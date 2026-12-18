@@ -2,9 +2,10 @@
 
 atsumaru clone using React + Typescript
 
-Web baca manga, manhwa, manhua, dan novel yang bisa di-host sendiri.
-Clean install: database mulai kosong bersih — tidak ada seri, user, atau
-komentar dummy. Akun admin dibuat lewat wizard installer.
+Suica itu web buat baca manga, manhwa, manhua, dan novel yang bisa kamu
+host sendiri. Pas pertama dipasang, databasenya kosong bersih. Nggak ada
+seri contoh, user dummy, atau komentar bawaan. Akun admin kamu buat
+sendiri lewat wizard installer, jadi isinya murni punyamu.
 
 ![Suica desktop](docs/screenshot-desktop.png)
 
@@ -12,33 +13,57 @@ komentar dummy. Akun admin dibuat lewat wizard installer.
 
 ## Fitur
 
-- Katalog manga/manhwa/manhua/novel: home rails, Explore dengan filter &
-  sort, pencarian, halaman info seri, mode Safe/18+ dengan konfirmasi umur.
-- Reader komik (swipe paged, zoom, settings) dan reader novel (tema, font,
-  komentar per paragraf), komentar seri dan chapter terpisah.
-- Akun: register/login, avatar + banner upload dengan crop, 2FA TOTP,
-  bookmark/status baca, history/continue reading, list publik/privat,
-  notifikasi, statistik, 9 tema.
-- Upload workflow: cek duplikat sebelum buat seri, upload chapter
-  multi-gambar/ZIP/CBZ dengan progress bar, draft → ready to publish →
-  review admin, scheduled release.
-- Grup scanlator/uploader: pengajuan grup, role Leader/Administrator/
-  Uploader/Member, invite-only, source per chapter, vote translasi,
-  tab Releases, forum/wall/chat grup, emoji custom grup (leader/admin
-  upload gambar/GIF animasi atau ZIP, dipakai lewat `:nama:` di
-  wall/chat/forum/komentar; maks 100/grup, 2 MB, 512×512 px).
-- Admin Dashboard: statistik, site settings terkelompok (Identity & SEO
-  termasuk logo/favicon, Footer & pages, Appearance & home rails default,
-  Uploads, Community, Moderation auto-hide report, Notifications per
-  kategori, Security, Premium & API — semua ditegakkan server-side),
-  kelola seri/chapter/user, moderasi, premium grant, email & payment
-  settings, audit log.
-- API publik read-only dengan API key per user.
-- Cloud storage untuk semua upload (Admin Dashboard > Storage): Local,
-  S3-compatible (AWS S3/Cloudflare R2/Backblaze B2/MinIO), atau Bunny
-  Storage — test connection per provider, hitungan file local vs cloud,
-  migrasi local ke cloud dengan progress, fallback ke local dengan
-  catatan jujur bila cloud gagal. Kosong/nonaktif = local `data/blobs`.
+- **Katalog yang enak dijelajahi.** Ada home rails yang bisa diatur,
+  halaman Explore dengan filter dan urutan, pencarian, dan halaman info
+  tiap seri. Mode Safe dan 18+ dipisah tegas: konten dewasa cuma muncul
+  buat akun yang sudah login dan menyalakan opt-in 18+, dan itu dicek
+  di server, bukan cuma disembunyikan di tampilan.
+- **Reader yang nggak ganggu.** Komik bisa dibaca swipe per halaman atau
+  scroll, ada zoom dan pengaturan tampilan. Novel punya pilihan tema
+  dan font, plus komentar per paragraf. Komentar seri dan komentar
+  chapter dipisah, jadi diskusi per chapter nggak nyampur sama diskusi
+  serinya.
+- **Akun pembaca lengkap.** Register dan login, foto profil dan banner
+  bisa di-upload lalu di-crop, 2FA pakai aplikasi authenticator (TOTP),
+  bookmark dan status baca, riwayat baca biar gampang lanjut dari
+  terakhir berhenti, list publik atau privat, notifikasi, statistik
+  bacaan, dan 9 tema warna. Password disimpan pakai argon2id, dan
+  percobaan login dibatasi biar nggak bisa ditebak paksa.
+- **Upload yang rapi alurnya.** Sebelum seri baru dibuat, sistem cek dulu
+  biar nggak ada seri dobel. Chapter bisa di-upload banyak gambar
+  sekaligus, atau satu file ZIP/CBZ, lengkap dengan progress bar.
+  Hasilnya masuk draft dulu, lalu siap publish, lalu direview admin.
+  Ada juga jadwal rilis kalau mau chapter tayang di jam tertentu.
+  Yang bisa publish cuma anggota grup uploader/scanlator; pembaca biasa
+  bisa request seri atau mengajukan grup uploader buat disetujui admin.
+- **Grup scanlator beneran.** Grup diajukan dulu ke admin, lalu punya
+  peran Leader, Administrator, Uploader, dan Member. Grup bisa
+  invite-only, tiap chapter tercatat sumbernya, pembaca bisa vote
+  translasi mana yang paling enak dibaca, dan ada tab Releases, forum,
+  wall, serta chat grup. Leader dan admin grup juga bisa upload emoji
+  custom (gambar, GIF animasi, atau ZIP berisi banyak gambar) yang
+  dipakai lewat `:nama:` di wall, chat, forum, dan komentar. Batasnya
+  100 emoji per grup, 2 MB, 512×512 px.
+- **Admin Dashboard buat ngurus semuanya.** Statistik situs, pengaturan
+  yang dikelompokkan rapi (identitas dan SEO termasuk logo/favicon,
+  footer dan halaman, tampilan dan home rails bawaan, batas upload,
+  komunitas, moderasi dengan auto-hide dari report, notifikasi per
+  kategori, keamanan, Premium dan API), kelola seri, chapter, dan
+  user, moderasi, kasih atau cabut Premium, pengaturan email dan
+  pembayaran, sampai audit log. Semua pengaturan itu beneran ditegakkan
+  di server, bukan cuma pajangan. Premium nggak bisa diaktifkan sendiri
+  secara gratis; hanya admin yang bisa memberi, sampai payment gateway
+  tersambung.
+- **API publik read-only.** Tiap user bisa bikin API key sendiri buat
+  baca data katalog dari aplikasi lain.
+- **Cloud storage buat semua upload.** Di Admin Dashboard > Storage kamu
+  bisa pilih simpan file di server sendiri, di S3-compatible (AWS S3,
+  Cloudflare R2, Backblaze B2, MinIO), atau di Bunny Storage. Ada test
+  connection per provider, hitungan file lokal vs cloud, dan migrasi
+  file lama ke cloud dengan progress. Kalau cloud lagi bermasalah,
+  upload jatuh ke penyimpanan lokal dan kamu dikasih tahu apa adanya,
+  nggak diam-diam hilang. Kalau storage nggak diisi, file tetap lokal
+  di `data/blobs` seperti biasa.
 
 ## Instalasi
 
@@ -67,24 +92,66 @@ Data (database, upload gambar, config) tersimpan di folder `data/`
 
 ## English
 
-Suica is a self-hosted manga, manhwa, manhua, and novel reading site.
-Clean install: the database starts completely empty — no dummy series,
-users, or comments. The admin account is created in the installer wizard.
+Suica is a manga, manhwa, manhua, and novel reading site you host
+yourself. A fresh install starts with a completely empty database: no
+sample series, no dummy users, no seeded comments. You create the admin
+account in the installer wizard, so everything on the site is yours.
 
-Features: catalog with home rails, Explore filters/sorts, search, series
-pages, Safe/18+ modes; comic and novel readers with separate series/chapter
-comments; accounts with avatar/banner upload, TOTP 2FA, bookmarks, history,
-lists, notifications, stats, and 9 themes; an upload workflow with duplicate
-checks, multi-image/ZIP/CBZ chapter uploads, draft → ready-to-publish →
-admin review, and scheduled releases; scanlator/uploader groups with roles,
-invites, per-chapter sources, translation voting, and custom group
-emojis (leader/admin upload single/GIF/ZIP, `:name:` in wall/chat/
-forum/comments; max 100 per group, 2 MB, 512×512 px); a full admin
-dashboard; a read-only public API with per-user keys; and cloud storage
-for all uploads (Admin Dashboard > Storage: Local, S3-compatible
-AWS/R2/B2/MinIO, or Bunny Storage, with per-provider test connection,
-local-vs-cloud counts, batched migration with progress/report, and
-honest local fallback on cloud failure).
+## Features
+
+- **A catalog that's easy to wander.** Customizable home rails, an
+  Explore page with filters and sorting, search, and a proper info page
+  for every series. Safe and 18+ modes are kept firmly apart: adult
+  content only shows up for signed-in accounts that turned on the 18+
+  opt-in, and that's checked on the server, not just hidden in the UI.
+- **A reader that stays out of the way.** Comics read page by page with
+  swipe, or as a scroll, with zoom and display settings. Novels get
+  theme and font choices, plus comments on individual paragraphs.
+  Series comments and chapter comments live separately, so chapter
+  discussion doesn't get buried under the series thread.
+- **Full reader accounts.** Register and sign in, upload and crop your
+  avatar and profile banner, turn on two-factor authentication (TOTP),
+  bookmark series and track reading status, pick up right where you
+  left off from your history, keep public or private lists, get
+  notifications, see your reading stats, and choose from 9 themes.
+  Passwords are hashed with argon2id, and sign-in attempts are
+  rate-limited so accounts can't be brute-forced.
+- **An upload flow that keeps things tidy.** Before a new series is
+  created, Suica checks for duplicates. Chapters go up as many images
+  at once, or as a single ZIP/CBZ, with a progress bar while they
+  upload. Work sits in draft, moves to ready-to-publish, then waits
+  for admin review, and releases can be scheduled for a set time.
+  Only uploader/scanlator group members can publish; everyone else can
+  request a series or apply to start an uploader group for admin
+  approval.
+- **Real scanlator groups.** Groups are applied for and approved by an
+  admin, with Leader, Administrator, Uploader, and Member roles. They
+  can be invite-only, every chapter records its source, readers can
+  vote on which translation reads best, and each group gets a Releases
+  tab, forum, wall, and group chat. Group leaders and admins can also
+  upload custom emojis (single images, animated GIFs, or a ZIP of
+  them) and use them as `:name:` in the wall, chat, forum, and
+  comments, up to 100 per group at 2 MB and 512×512 px each.
+- **An admin dashboard that runs the whole site.** Site stats, grouped
+  settings (identity and SEO including logo and favicon, footer and
+  pages, default appearance and home rails, upload limits, community
+  rules, moderation with report-based auto-hide, per-category
+  notifications, security, Premium and API), series, chapter, and user
+  management, moderation, granting or revoking Premium, email and
+  payment settings, and an audit log. Every setting is enforced on the
+  server, not just shown in the form. Premium can't be switched on for
+  free by users themselves; only an admin can grant it until a payment
+  gateway is connected.
+- **A read-only public API.** Each user can create their own API key to
+  read catalog data from other apps.
+- **Cloud storage for every upload.** Under Admin Dashboard > Storage
+  you can keep files on your own server, on S3-compatible storage
+  (AWS S3, Cloudflare R2, Backblaze B2, MinIO), or on Bunny Storage.
+  There's a test connection per provider, local-vs-cloud file counts,
+  and migration of older local files to the cloud with progress. If
+  the cloud hiccups, uploads fall back to local storage and you're
+  told plainly, nothing silently disappears. Leave storage empty and
+  files stay local in `data/blobs`, as before.
 
 Install: requires Bun 1.x — `bun install && bun run build && bun run start`,
 then open `http://localhost:3000/install`. Or `docker compose up -d --build`.
