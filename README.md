@@ -24,9 +24,15 @@ komentar dummy. Akun admin dibuat lewat wizard installer.
   review admin, scheduled release.
 - Grup scanlator/uploader: pengajuan grup, role Leader/Administrator/
   Uploader/Member, invite-only, source per chapter, vote translasi,
-  tab Releases, forum/wall/chat grup.
-- Admin Dashboard: statistik, site settings, kelola seri/chapter/user,
-  moderasi, premium grant, email & payment settings, audit log.
+  tab Releases, forum/wall/chat grup, emoji custom grup (leader/admin
+  upload gambar/GIF animasi atau ZIP, dipakai lewat `:nama:` di
+  wall/chat/forum/komentar; maks 100/grup, 2 MB, 512×512 px).
+- Admin Dashboard: statistik, site settings terkelompok (Identity & SEO
+  termasuk logo/favicon, Footer & pages, Appearance & home rails default,
+  Uploads, Community, Moderation auto-hide report, Notifications per
+  kategori, Security, Premium & API — semua ditegakkan server-side),
+  kelola seri/chapter/user, moderasi, premium grant, email & payment
+  settings, audit log.
 - API publik read-only dengan API key per user.
 
 ## Instalasi
@@ -66,7 +72,9 @@ comments; accounts with avatar/banner upload, TOTP 2FA, bookmarks, history,
 lists, notifications, stats, and 9 themes; an upload workflow with duplicate
 checks, multi-image/ZIP/CBZ chapter uploads, draft → ready-to-publish →
 admin review, and scheduled releases; scanlator/uploader groups with roles,
-invites, per-chapter sources, and translation voting; a full admin
+invites, per-chapter sources, translation voting, and custom group
+emojis (leader/admin upload single/GIF/ZIP, `:name:` in wall/chat/
+forum/comments; max 100 per group, 2 MB, 512×512 px); a full admin
 dashboard; and a read-only public API with per-user keys.
 
 Install: requires Bun 1.x — `bun install && bun run build && bun run start`,

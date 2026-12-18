@@ -4,7 +4,7 @@
 // starts completely empty: no dummy series, users, or comments are seeded.
 import { Database } from "bun:sqlite";
 import { drizzle } from "drizzle-orm/bun-sqlite";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync, unlinkSync } from "node:fs";
 import { dirname, join, normalize } from "node:path";
 import { Actions } from "./actions";
 import type { Ctx } from "./sdk";
@@ -71,6 +71,9 @@ function makeCtx(): Ctx {
       },
       async getUrl(key) { return "/blobs/" + key; },
       async delete(key) { try { unlinkSync(join(BLOB_DIR, normalize(key))); } catch { /* already gone */ } },
+      async size(key) {
+        try { return statSync(join(BLOB_DIR, normalize(key))).size; } catch { return null; }
+      },
     },
     invalidateQueries() { /* self-host: clients refetch on their own */ },
   };

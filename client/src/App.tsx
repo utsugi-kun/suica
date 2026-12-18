@@ -198,10 +198,15 @@ function applyThemeDom(name:string,animate=false){
 
 /* ---- chapter page upload: multi-image + ZIP extraction in the browser ---- */
 const PAGE_MIME_BY_EXT:Record<string,string>={jpg:"image/jpeg",jpeg:"image/jpeg",png:"image/png",webp:"image/webp",gif:"image/gif"};
-const PAGE_MAX_COUNT=200, PAGE_MAX_FILE=25*1024*1024, PAGE_MAX_TOTAL=300*1024*1024;
+const PAGE_MAX_FILE=25*1024*1024;
 const extOf=(name:string)=>(name.split(".").pop()||"").toLowerCase();
 const fmtBytes=(n:number)=>n>=1048576?(n/1048576).toFixed(1)+" MB":Math.max(1,Math.round(n/1024))+" KB";
 const naturalCmp=(a:string,b:string)=>a.localeCompare(b,undefined,{numeric:true,sensitivity:"base"});
+/* Group custom emojis: same limits the server enforces. Animated GIF/WebP
+   bytes are uploaded untouched (never canvas-compressed to a still). */
+const EMOJI_MAX_PER_GROUP=100, EMOJI_MAX_BYTES=2*1024*1024, EMOJI_MAX_DIM=512;
+const sanitizeEmojiName=(raw:string)=>String(raw||"").toLowerCase().replace(/\.[a-z0-9]+$/,"")
+ .replace(/[^a-z0-9_-]+/g,"_").replace(/^[_-]+|[_-]+$/g,"").slice(0,32).replace(/^[_-]+|[_-]+$/g,"");
 /* Upload workflow helpers: chapter/volume numbers from archive or folder
    names like "Series - Chapter 12.5.cbz", "Vol 3 Ch 042.zip", "ep-7". */
 const parseChapterMeta=(name:string)=>{
@@ -247,7 +252,7 @@ const EDITIONS=["Standard","Color","Volume","Uncensored"];
 const REQUEST_STATUSES=["Open","Looking into it","Queued","Added","Can't add","Duplicate"];
 const UPLOAD_STATUS_LABEL:Record<string,string>={draft:"Draft",ready:"Ready to publish",review:"In admin review",
  scheduled:"Scheduled",published:"Published",rejected:"Not approved"};
-async function extractZipImages(file:File):Promise<{name:string;blob:Blob}[]>{
+async function extractZipImages(file:File,opts?:{skipNonImages?:boolean;maxEntries?:number}):Promise<{name:string;blob:Blob}[]>{
  const buf=new Uint8Array(await file.arrayBuffer());
  const dv=new DataView(buf.buffer,buf.byteOffset,buf.byteLength);
  let eocd=-1;
@@ -263,9 +268,14 @@ async function extractZipImages(file:File):Promise<{name:string;blob:Blob}[]>{
   entries.push({name:dec.decode(buf.subarray(off+46,off+46+nameLen)),method:dv.getUint16(off+10,true),
    comp:dv.getUint32(off+20,true),size:dv.getUint32(off+24,true),local:dv.getUint32(off+42,true)});
   off+=46+nameLen+extraLen+commentLen;}
- const files=entries.filter(e=>!e.name.endsWith("/")&&!e.name.startsWith("__MACOSX/")
-  &&!/(^|\/)(\.DS_Store|Thumbs\.db|desktop\.ini)$/i.test(e.name));
- if(!files.length)throw new Error("“"+file.name+"” is empty — there are no page images inside it.");
+ let files=entries.filter(e=>!e.name.endsWith("/")&&!e.name.startsWith("__MACOSX/")
+  &&!/(^|\/)(\.DS_Store|Thumbs\.db|desktop\.ini)$/i.test(e.name)
+  &&!/(^|\/)\.[^/]+$/.test(e.name));
+ if(opts?.skipNonImages)files=files.filter(e=>PAGE_MIME_BY_EXT[extOf(e.name)]);
+ if(!files.length)throw new Error("“"+file.name+"” is empty — there are no "
+  +(opts?.skipNonImages?"JPG, PNG, WebP, or GIF images":"page images")+" inside it.");
+ if(opts?.maxEntries&&files.length>opts.maxEntries)
+  throw new Error("“"+file.name+"” has "+files.length+" images — at most "+opts.maxEntries+" can be added at once.");
  const bad=files.filter(e=>!PAGE_MIME_BY_EXT[extOf(e.name)]);
  if(bad.length)throw new Error("ZIP rejected: “"+file.name+"” contains non-image file"+(bad.length>1?"s":"")+" ("
   +bad.slice(0,3).map(e=>e.name.split("/").pop()).join(", ")+(bad.length>3?", …":"")
@@ -288,7 +298,7 @@ async function extractZipImages(file:File):Promise<{name:string;blob:Blob}[]>{
   out.push({name:e.name.split("/").pop()||e.name,blob:new Blob([bytes as unknown as BlobPart],{type:PAGE_MIME_BY_EXT[extOf(e.name)]})});}
  return out;
 }
-async function compressPageImage(blob:Blob):Promise<{blob:Blob;mime:string}>{
+async function compressPageImage(blob:Blob,targetBytes=4000000):Promise<{blob:Blob;mime:string}>{
  if(blob.type==="image/gif")return{blob,mime:"image/gif"};
  try{
   const bmp=await createImageBitmap(blob);
@@ -300,7 +310,8 @@ async function compressPageImage(blob:Blob):Promise<{blob:Blob;mime:string}>{
   const cx=canvas.getContext("2d");if(!cx)throw new Error("no canvas");
   cx.fillStyle="#ffffff";cx.fillRect(0,0,w,h);cx.drawImage(bmp,0,0,w,h);bmp.close();
   let out=await new Promise<Blob|null>(r=>canvas.toBlob(r,"image/jpeg",0.85));
-  if(out&&out.size>3800000)out=await new Promise<Blob|null>(r=>canvas.toBlob(r,"image/jpeg",0.68));
+  if(out&&out.size>targetBytes*0.95)out=await new Promise<Blob|null>(r=>canvas.toBlob(r,"image/jpeg",0.68));
+  if(out&&out.size>targetBytes*0.95)out=await new Promise<Blob|null>(r=>canvas.toBlob(r,"image/jpeg",0.5));
   if(!out)throw new Error("encode failed");
   return{blob:out,mime:"image/jpeg"};
  }catch{return{blob,mime:blob.type};}
@@ -728,7 +739,10 @@ export function App(){
  const qc=useQueryClient();
  const [token,setToken]=useState(()=>localStorage.getItem("suica-token")||"");
  const q=useQuery({queryKey:["suica",token],queryFn:()=>api.bootstrap({token})});
- const data:D=useMemo(()=>{const empty={me:null,site:null,series:[],chapters:[],users:[],comments:[],lists:[],listItems:[],groups:[],groupPosts:[],groupMembers:[],groupFollowIds:[],characters:[],posts:[],allMoments:[],bookmarks:[],ratings:[],notifications:[],history:[],groupIds:[],favCharIds:[],likedChapterIds:[],prefs:{},moments:[],blocked:[],uploaderApplications:[],seriesRequests:[],uploadGroupIds:[],canUpload:false,groupInvites:[],sourceVotes:[]};try{return q.data?{...empty,...JSON.parse(q.data.data)}:empty;}catch{return empty;}},[q.data]);
+ const data:D=useMemo(()=>{const empty={me:null,site:null,series:[],chapters:[],users:[],comments:[],lists:[],listItems:[],groups:[],groupEmojis:[],groupPosts:[],groupMembers:[],groupFollowIds:[],characters:[],posts:[],allMoments:[],bookmarks:[],ratings:[],notifications:[],history:[],groupIds:[],favCharIds:[],likedChapterIds:[],prefs:{},moments:[],blocked:[],uploaderApplications:[],seriesRequests:[],uploadGroupIds:[],canUpload:false,groupInvites:[],sourceVotes:[]};try{return q.data?{...empty,...JSON.parse(q.data.data)}:empty;}catch{return empty;}},[q.data]);
+ const chapterMaxPages=Math.min(1000,Math.max(1,Math.floor(Number(data.site?.chapterMaxPages))||200));
+ const chapterPageMaxMb=Math.min(25,Math.max(1,Math.floor(Number(data.site?.chapterPageMaxMb))||4));
+ const chapterMaxTotalMb=Math.min(2000,Math.max(1,Math.floor(Number(data.site?.chapterMaxTotalMb))||300));
  const [view,setView]=useState<D>({name:"home"});
  const [toast,setToast]=useState("");
  const [mega,setMega]=useState(false); const [avatarMenu,setAvatarMenu]=useState(false); const [bellMenu,setBellMenu]=useState(false);
@@ -781,7 +795,12 @@ export function App(){
  const [forumForm,setForumForm]=useState({category:"Discussion",title:"",body:""}); const [forumOpen,setForumOpen]=useState(false);
  const [postReply,setPostReply]=useState("");
  const [wallBody,setWallBody]=useState(""); const [wallReplyTo,setWallReplyTo]=useState<number|null>(null); const [wallReplyBody,setWallReplyBody]=useState("");
- const [chatBody,setChatBody]=useState(""); const [memberRole,setMemberRole]=useState("All roles"); const [lbTab,setLbTab]=useState("All Time");
+ const [chatBody,setChatBody]=useState("");
+ const [emojiManageFor,setEmojiManageFor]=useState(0);
+ const [emojiStage,setEmojiStage]=useState<D[]>([]); const [emojiStageGroup,setEmojiStageGroup]=useState(0);
+ const [emojiBusy,setEmojiBusy]=useState(false); const [emojiError,setEmojiError]=useState("");
+ const [emojiProgress,setEmojiProgress]=useState<D>(null);
+ const emojiFileRef=useRef<HTMLInputElement|null>(null); const [memberRole,setMemberRole]=useState("All roles"); const [lbTab,setLbTab]=useState("All Time");
  const [blockName,setBlockName]=useState("");
  const [profileForm,setProfileForm]=useState({bio:""});
  const [avatarCrop,setAvatarCrop]=useState<D>(null); const [cropZoom,setCropZoom]=useState(1); const [cropPos,setCropPos]=useState({x:0,y:0});
@@ -1022,6 +1041,113 @@ export function App(){
     dataBase64:await blobToBase64(prepared.blob),mimeType:prepared.mime});
   }catch(e){setCommentImageError(e instanceof Error?e.message:"That image could not be read. Try another file.");}
   setCommentImageBusy(false);};
+
+ // ----- group custom emojis: stage (single / multi / ZIP) -> preview -> upload -----
+ const groupEmojisOf=(gid:number):D[]=>((data.groupEmojis||[]) as D[])
+  .filter((e:D)=>e.groupId===gid&&e.url).sort((a:D,b:D)=>a.name.localeCompare(b.name));
+ const emojiAnimated=async(blob:Blob,mime:string)=>{
+  try{const b=new Uint8Array(await blob.arrayBuffer());
+   if(mime==="image/gif"){let n=0;for(let i=0;i+1<b.length;i++)
+     if(b[i]===0x21&&b[i+1]===0xf9){n++;if(n>1)return true;}return false;}
+   if(mime==="image/webp"){for(let i=12;i+3<b.length;i++)
+     if(b[i]===0x41&&b[i+1]===0x4e&&b[i+2]===0x49&&b[i+3]===0x4d)return true;}
+  }catch{/* preview badge only */}
+  return false;};
+ // Validates one emoji file. GIFs (and small-enough stills) keep their exact
+ // bytes so animation/transparency survive; only oversized stills are
+ // downscaled in the browser to fit 512px / 2 MB.
+ const prepareEmoji=async(name:string,blob:Blob):Promise<D>=>{
+  const mime=PAGE_MIME_BY_EXT[extOf(name)]||blob.type;
+  if(!Object.values(PAGE_MIME_BY_EXT).includes(mime))
+   throw new Error("“"+name+"” is not a JPG, PNG, WebP, or GIF image.");
+  const animated=await emojiAnimated(blob,mime);
+  let bmp:ImageBitmap;
+  try{bmp=await createImageBitmap(blob);}
+  catch{throw new Error("“"+name+"” could not be read as an image.");}
+  const w=bmp.width,h=bmp.height;
+  if(w<8||h<8){bmp.close();throw new Error("“"+name+"” is only "+w+"×"+h+" px — emojis need at least 8×8 px.");}
+  const tooBigDim=w>EMOJI_MAX_DIM||h>EMOJI_MAX_DIM;
+  if((mime==="image/gif"||animated)&&(tooBigDim||blob.size>EMOJI_MAX_BYTES)){bmp.close();
+   throw new Error("“"+name+"” is "+w+"×"+h+" px / "+fmtBytes(blob.size)
+    +" — animated emojis are kept as-is, so they must already fit "+EMOJI_MAX_DIM+"×"+EMOJI_MAX_DIM+" px and 2 MB.");}
+  if(!tooBigDim&&blob.size<=EMOJI_MAX_BYTES){bmp.close();
+   return{blob,mime,width:w,height:h,animated};}
+  const scale=Math.min(1,EMOJI_MAX_DIM/w,EMOJI_MAX_DIM/h);
+  const tw=Math.max(1,Math.round(w*scale)),th=Math.max(1,Math.round(h*scale));
+  const canvas=document.createElement("canvas");canvas.width=tw;canvas.height=th;
+  const cx=canvas.getContext("2d");if(!cx){bmp.close();throw new Error("“"+name+"” could not be resized in this browser.");}
+  cx.drawImage(bmp,0,0,tw,th);bmp.close();
+  let out=await new Promise<Blob|null>(r=>canvas.toBlob(r,"image/png"));
+  if(!out||out.size>EMOJI_MAX_BYTES)
+   out=await new Promise<Blob|null>(r=>canvas.toBlob(r,"image/webp",0.9));
+  if(!out||out.size>EMOJI_MAX_BYTES)
+   out=await new Promise<Blob|null>(r=>canvas.toBlob(r,"image/jpeg",0.85));
+  if(!out||out.size>EMOJI_MAX_BYTES)
+   throw new Error("“"+name+"” is still over 2 MB after resizing. Choose a smaller image.");
+  return{blob:out,mime:out.type,width:tw,height:th,animated:false};};
+ const stageEmojiFiles=async(files:File[],g:D)=>{
+  if(!files.length||emojiBusy)return;
+  setEmojiBusy(true);setEmojiError("");
+  const existing=groupEmojisOf(g.id);
+  const staged=emojiStageGroup===g.id?emojiStage:[];
+  const taken=new Set([...existing.map((e:D)=>e.name),...staged.map((e:D)=>e.name)]);
+  let room=EMOJI_MAX_PER_GROUP-existing.length-staged.length;
+  const problems:string[]=[];const added:D[]=[];
+  const items:{name:string;blob:Blob}[]=[];
+  for(const f of files){
+   if(/\.(zip|cbz)$/i.test(f.name)){
+    try{items.push(...await extractZipImages(f,{skipNonImages:true,maxEntries:EMOJI_MAX_PER_GROUP}));}
+    catch(e){problems.push(e instanceof Error?e.message:"“"+f.name+"” could not be extracted.");}}
+   else items.push({name:f.name,blob:f});}
+  for(const item of items){
+   if(room<=0){problems.push(g.name+" can have at most "+EMOJI_MAX_PER_GROUP
+     +" emojis — extra images were not added.");break;}
+   let name=sanitizeEmojiName(item.name);
+   if(!name){problems.push("“"+item.name+"” has no usable emoji name — rename the file with letters/numbers.");continue;}
+   if(taken.has(name)){let n=2;while(taken.has(name+"_"+n))n++;name=name+"_"+n;}
+   try{const prep=await prepareEmoji(item.name,item.blob);
+    taken.add(name);room--;
+    added.push({id:Math.random().toString(36).slice(2)+Date.now().toString(36)+added.length,
+     name,fileName:item.name,url:URL.createObjectURL(prep.blob),...prep});}
+   catch(e){problems.push(e instanceof Error?e.message:"“"+item.name+"” could not be added.");}}
+  if(emojiStageGroup!==g.id)staged.forEach((e:D)=>{if(e.url)URL.revokeObjectURL(e.url);});
+  setEmojiStageGroup(g.id);setEmojiStage([...staged,...added]);
+  if(problems.length)setEmojiError(problems.slice(0,4).join(" ")
+   +(problems.length>4?" (+"+(problems.length-4)+" more)":""));
+  else if(added.length)showToast(added.length+" emoji"+(added.length>1?"s":"")
+   +" ready — check the names, then upload.");
+  setEmojiBusy(false);};
+ const removeStagedEmoji=(id:string)=>{
+  setEmojiStage((rows:D[])=>{rows.filter((e:D)=>e.id===id)
+   .forEach((e:D)=>{if(e.url)URL.revokeObjectURL(e.url);});
+   return rows.filter((e:D)=>e.id!==id);});};
+ const clearStagedEmojis=()=>{
+  emojiStage.forEach((e:D)=>{if(e.url)URL.revokeObjectURL(e.url);});
+  setEmojiStage([]);setEmojiProgress(null);};
+ const uploadStagedEmojis=async(g:D)=>{
+  if(emojiBusy||!emojiStage.length||emojiStageGroup!==g.id)return;
+  if(!token){setAuthOpen(true);showToast("Sign in to upload group emojis.");return;}
+  setEmojiBusy(true);setEmojiError("");
+  const rows=[...emojiStage];const failed:D[]=[];let done=0;
+  setEmojiProgress({done:0,total:rows.length});
+  for(const row of rows){
+   const name=sanitizeEmojiName(row.name);
+   try{
+    if(!name)throw new Error("Give “"+row.fileName+"” a name with letters or numbers.");
+    const r=await api.act({token,kind:"groupEmojiUpload",payload:JSON.stringify(
+     {groupId:g.id,name,mimeType:row.mime,dataBase64:await blobToBase64(row.blob)})});
+    if(!r.ok)throw new Error(r.message);
+    if(row.url)URL.revokeObjectURL(row.url);
+   }catch(e){failed.push({...row,name:name||row.name,
+     error:e instanceof Error?e.message:"Upload failed."});}
+   done++;setEmojiProgress({done,total:rows.length});}
+  setEmojiStage(failed);
+  qc.invalidateQueries({queryKey:["suica"]});
+  const okCount=rows.length-failed.length;
+  if(okCount)showToast(okCount+" emoji"+(okCount>1?"s":"")+" added to "+g.name+".");
+  if(failed.length)setEmojiError(failed.map((e:D)=>":"+e.name+": — "+e.error).slice(0,4).join(" "));
+  setEmojiBusy(false);
+  window.setTimeout(()=>setEmojiProgress(null),1200);};
  // ----- upload workflow: duplicate search -> manual form -> chapter queue -----
  const openChapterUpload=(seriesId:number)=>{
   const last=data.chapters.filter((c:D)=>c.seriesId===seriesId&&(!c.status||c.status==="published"))
@@ -1100,9 +1226,9 @@ export function App(){
   const mkPages=(items:{name:string;blob:Blob}[])=>{
    const accepted:D[]=[];let total=0;
    for(const item of items){
-    if(accepted.length>=PAGE_MAX_COUNT){problems.push("A chapter can have at most "+PAGE_MAX_COUNT+" pages; extra images were not added.");break;}
+    if(accepted.length>=chapterMaxPages){problems.push("A chapter can have at most "+chapterMaxPages+" pages; extra images were not added.");break;}
     if(item.blob.size>PAGE_MAX_FILE){problems.push("“"+item.name+"” is over 25 MB and was skipped.");continue;}
-    if(total+item.blob.size>PAGE_MAX_TOTAL){problems.push("Chapter pages total over 300 MB; later images were not added.");break;}
+    if(total+item.blob.size>chapterMaxTotalMb*1024*1024){problems.push("Chapter pages total over "+chapterMaxTotalMb+" MB; later images were not added.");break;}
     total+=item.blob.size;
     accepted.push({id:Math.random().toString(36).slice(2)+Date.now().toString(36)+accepted.length,
      name:item.name,blob:item.blob,url:URL.createObjectURL(item.blob),size:item.blob.size,status:"ready"});}
@@ -1119,7 +1245,7 @@ export function App(){
   for(const f of files){
    const rel=(f as D).webkitRelativePath as string|undefined;
    if(["zip","cbz"].includes(extOf(f.name))||f.type==="application/zip"||f.type==="application/x-zip-compressed"){
-    if(f.size>PAGE_MAX_TOTAL){problems.push("“"+f.name+"” is over 300 MB. Split it into smaller archives.");continue;}
+    if(f.size>chapterMaxTotalMb*1024*1024){problems.push("“"+f.name+"” is over "+chapterMaxTotalMb+" MB. Split it into smaller archives.");continue;}
     setChapterExtracting("Extracting "+f.name+"…");
     try{pushBatch(f.name,await extractZipImages(f));}
     catch(e){problems.push(e instanceof Error?e.message:"That archive could not be extracted.");}
@@ -1197,9 +1323,9 @@ export function App(){
      setBatchPageStatus(batch.id,pg.id,"compressing");
      setChapterProgress({percent:Math.round(donePages/totalPages*94),
       status:"Ch. "+batch.number+" — preparing page "+(i+1)+" of "+batch.pages.length});
-     const prepared=await compressPageImage(pg.blob);
-     if(prepared.blob.size>4000000){setBatchPageStatus(batch.id,pg.id,"error");
-      throw new Error("Ch. "+batch.number+" page "+(i+1)+" (“"+pg.name+"”) is still over 4 MB after compression.");}
+     const prepared=await compressPageImage(pg.blob,chapterPageMaxMb*1000000);
+     if(prepared.blob.size>chapterPageMaxMb*1000000){setBatchPageStatus(batch.id,pg.id,"error");
+      throw new Error("Ch. "+batch.number+" page "+(i+1)+" (“"+pg.name+"”) is still over "+chapterPageMaxMb+" MB after compression.");}
      setBatchPageStatus(batch.id,pg.id,"uploading");
      const r=await api.act({token,kind:"chapterPageUpload",payload:JSON.stringify(
       {uploadId,index:i,dataBase64:await blobToBase64(prepared.blob),mimeType:prepared.mime,
@@ -1458,7 +1584,7 @@ export function App(){
 
 
  const me=data.me;
- const site=data.site||{siteName:"Suica",tagline:"Read manga, manhwa, manhua, and novels. Track your library, build lists, and join the community.",announcement:"",announcementOn:false,maintenance:false,maintenanceMessage:"",registrationOpen:true,uploadApproval:false,commentsOpen:true,defaultContent:"safe",customGenres:[],customTags:[],emailConfigured:false,paymentConfigured:false};
+ const site=data.site||{siteName:"Suica",tagline:"Read manga, manhwa, manhua, and novels. Track your library, build lists, and join the community.",announcement:"",announcementOn:false,maintenance:false,maintenanceMessage:"",registrationOpen:true,uploadApproval:false,commentsOpen:true,defaultContent:"safe",customGenres:[],customTags:[],seoDescription:"",seoKeywords:"",footerText:"",rulesText:"",defaultTheme:"Classic",chapterMaxPages:200,newUploaderDailyCap:5,groupCapPerUser:50,groupChatReputationGate:10,dmEnabled:true,communityPostingEnabled:true,leaderboardEnabled:true,publicApiKeysEnabled:true,premiumPageEnabled:true,premiumPriceText:"",savedMediaQuota:2000,commentImageAttachmentsEnabled:true,adminTwoFactorRequired:false,logoUrl:"",faviconUrl:"",footerLinks:"",guideText:"",homeRailsDefault:[],chapterPageMaxMb:4,chapterMaxTotalMb:300,trustedAutoApprovedChapters:10,scheduledReleasesEnabled:true,seriesRequestsEnabled:true,groupCreationEnabled:true,commentMaxLength:2000,autoHideReportThreshold:0,notificationsEnabled:true,notifNewChaptersEnabled:true,notifUploadReviewsEnabled:true,notifGroupsEnabled:true,notifSocialEnabled:true,notifAccountEnabled:true,premiumPerksText:"",emailVerificationRequired:false,sessionLifetimeDays:30,emailConfigured:false,paymentConfigured:false};
  const siteName=site.siteName||"Suica";
  const allGenres:string[]=[...GENRES,...(site.customGenres||[]).filter((g:string)=>!GENRES.includes(g))];
  const adminQy=useQuery({queryKey:["suica-admin",token],queryFn:()=>api.adminData({token}),
@@ -1476,6 +1602,32 @@ export function App(){
   if(me&&isTheme(saved)&&saved!==themeName){
    setThemeName(saved);localStorage.setItem("suica-theme",saved);applyThemeDom(saved,true);}
  },[data.prefs.theme,me?.id]); // eslint-disable-line
+ // Admin default theme: only for visitors who never picked a theme on this
+ // device and have no saved account theme. Their own choice always wins.
+ useEffect(()=>{if(!data.site)return;
+  if(localStorage.getItem("suica-theme")!==null||isTheme(data.prefs.theme))return;
+  if(isTheme(site.defaultTheme)&&site.defaultTheme!==themeName){
+   setThemeName(site.defaultTheme);applyThemeDom(site.defaultTheme,true);}
+ },[data.site?.defaultTheme,data.prefs.theme]); // eslint-disable-line
+ // SEO: title + description/keywords/Open Graph from admin settings.
+ useEffect(()=>{if(!data.site)return;
+  document.title=siteName;
+  const setMeta=(attr:string,key:string,value:string)=>{
+   if(!value)return;
+   let el=document.head.querySelector(`meta[${attr}="${key}"]`);
+   if(!el){el=document.createElement("meta");el.setAttribute(attr,key);document.head.appendChild(el);}
+   el.setAttribute("content",value);};
+  setMeta("name","description",site.seoDescription||site.tagline||"");
+  setMeta("name","keywords",site.seoKeywords||"");
+  setMeta("property","og:title",siteName);
+  setMeta("property","og:description",site.seoDescription||site.tagline||"");
+  setMeta("property","og:type","website");
+  if(site.logoUrl)setMeta("property","og:image",site.logoUrl);
+  if(site.faviconUrl){
+   let link=document.head.querySelector('link[rel="icon"]') as HTMLLinkElement|null;
+   if(!link){link=document.createElement("link");link.rel="icon";document.head.appendChild(link);}
+   link.href=site.faviconUrl;}
+ },[data.site,siteName]); // eslint-disable-line
  // In-app push alerts: while Suica is open, new notifications raise a browser
  // notification (background web push needs a service worker + push server,
  // which this hosted runtime does not provide).
@@ -1610,7 +1762,8 @@ export function App(){
     <button className={["series","group","groupPost"].includes(view.name)
       ?"absolute left-1/2 shrink-0 -translate-x-1/2 whitespace-nowrap text-[17px] font-black tracking-[0.12em] sm:text-xl md:static md:translate-x-0"
       :"shrink-0 whitespace-nowrap text-lg font-black tracking-[0.14em] sm:text-xl"}
-     onClick={()=>go({name:"home"})} aria-label={`${siteName} home`}>{siteName.toUpperCase()}</button>
+     onClick={()=>go({name:"home"})} aria-label={`${siteName} home`}>
+     {site.logoUrl?<span className="inline-flex items-center gap-2"><img src={site.logoUrl} alt="" className="h-8 w-auto max-w-[120px] object-contain"/>{siteName.toUpperCase()}</span>:siteName.toUpperCase()}</button>
     <button className="inp mx-auto hidden max-w-md flex-1 items-center gap-2 text-left text-sm md:flex" style={{color:"var(--dim)"}} onClick={()=>setSearchOpen(true)} aria-label="Search">
      <Icon n="search" size={16}/><span className="flex-1">Search series, users, groups…</span><kbd className="rounded border px-1.5 text-[11px]" style={{borderColor:"var(--border-strong)"}}>Ctrl K</kbd>
     </button>
@@ -1653,7 +1806,7 @@ export function App(){
    {mega&&<div className="mega-pop border-t" style={{borderColor:"var(--border)",background:"var(--surface-deep)"}}>
     <div className="mx-auto grid max-w-[1170px] gap-6 px-4 py-5 sm:grid-cols-2 lg:grid-cols-3">
      <div><h3 className="mb-2 text-xs font-bold uppercase tracking-wider" style={{color:"var(--dim)"}}>Suica</h3>
-      {[["Home","home",()=>go({name:"home"})],["Explore","compass",()=>go({name:"explore"})],["For You","flame",()=>go({name:"foryou"})],["Browse Lists","list",()=>go({name:"lists"})],["Groups","users",()=>go({name:"groups"})],["Leaderboard","trophy",()=>go({name:"leaderboard"})],["Community","msg",()=>go({name:"community"})],["Upload","upload",()=>go({name:"upload"})],["Premium","crown",()=>go({name:"premium"})]].map(([label,icon,fn]:D)=>(
+      {[["Home","home",()=>go({name:"home"})],["Explore","compass",()=>go({name:"explore"})],["For You","flame",()=>go({name:"foryou"})],["Browse Lists","list",()=>go({name:"lists"})],["Groups","users",()=>go({name:"groups"})],...(site.leaderboardEnabled?[["Leaderboard","trophy",()=>go({name:"leaderboard"})]]:[]),["Community","msg",()=>go({name:"community"})],["Upload","upload",()=>go({name:"upload"})],...(site.premiumPageEnabled?[["Premium","crown",()=>go({name:"premium"})]]:[])].map(([label,icon,fn]:D)=>(
        <button key={label} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-white/5" onClick={fn}><span className="text-sky-400"><Icon n={icon} size={16}/></span>{label}</button>))}
      </div>
      <div><h3 className="mb-2 text-xs font-bold uppercase tracking-wider" style={{color:"var(--dim)"}}>Browse</h3>
@@ -1678,7 +1831,7 @@ export function App(){
 
  const footerGroups:[string,[string,string,()=>void][]][]=[
   ["Browse",[["Home","home",()=>go({name:"home"})],["Explore","compass",()=>go({name:"explore"})],["For You","flame",()=>go({name:"foryou"})],["Browse Lists","list",()=>go({name:"lists"})],["Popular Manga","book",()=>preset({type:"Manga",sort:"Most Popular"})],["Popular Manhwa","book",()=>preset({type:"Manhwa",sort:"Most Popular"})],["Popular Manhua","book",()=>preset({type:"Manhua",sort:"Most Popular"})],["Popular Novels","book",()=>preset({type:"Novel",sort:"Most Popular"})]]],
-  ["Community",[["Community feed","msg",()=>go({name:"community"})],["Groups","users",()=>go({name:"groups"})],["Leaderboard","trophy",()=>go({name:"leaderboard"})],["Upload a series","upload",()=>go({name:"upload"})],["Premium","crown",()=>go({name:"premium"})]]],
+  ["Community",[["Community feed","msg",()=>go({name:"community"})],["Groups","users",()=>go({name:"groups"})],...(site.leaderboardEnabled?[["Leaderboard","trophy",()=>go({name:"leaderboard"})] as [string,string,()=>void]]:[]),["Upload a series","upload",()=>go({name:"upload"})],...(site.premiumPageEnabled?[["Premium","crown",()=>go({name:"premium"})] as [string,string,()=>void]]:[])]],
   ["Account",[["Bookmarks","bookmark",()=>me?go({name:"profile",section:"Bookmarks"}):setAuthOpen(true)],["My lists","list",()=>me?go({name:"profile",section:"My lists"}):setAuthOpen(true)],["History","clock",()=>me?go({name:"profile",section:"History"}):setAuthOpen(true)],["Notifications","bell",()=>me?go({name:"profile",section:"Notifications"}):setAuthOpen(true)],["Settings","settings",()=>me?go({name:"profile",section:"Settings"}):setAuthOpen(true)]]],
   ["Help",[["Rules","shield",()=>go({name:"doc",id:"Rules"})],["Guide","book",()=>go({name:"doc",id:"Guide"})],["Privacy","lock",()=>go({name:"doc",id:"Privacy"})],["Changelog","list",()=>go({name:"doc",id:"Changelog"})],["Install the app","download",()=>go({name:"doc",id:"Install"})]]]];
  const footer=view.name!=="premium"&&view.name!=="reader"&&(
@@ -1706,7 +1859,13 @@ export function App(){
      <div key={group}><h4 className="mb-2 font-bold">{group}</h4>
       {links.slice(0,5).map(([label,icon,fn])=><button key={label} className="flex items-center gap-2 py-1 text-sm hover:text-sky-300" style={{color:"var(--dim)"}} onClick={fn}><Icon n={icon} size={14}/>{label}</button>)}</div>))}
    </div>
-   <div className="border-t py-4 text-center text-xs" style={{borderColor:"#2a2a2a",color:"var(--faint)"}}>{siteName} — read more, one chapter at a time.</div>
+   {(()=>{const links=String(site.footerLinks||"").split("\n").map((x:string)=>x.trim()).filter(Boolean)
+     .map((line:string)=>{const [label,url]=line.split("|").map((y:string)=>y?.trim());
+      return label&&url&&/^https:\/\//.test(url)?{label,url}:null;}).filter(Boolean) as {label:string;url:string}[];
+    return links.length?<nav aria-label="Footer links" className="flex flex-wrap justify-center gap-x-5 gap-y-2 border-t px-4 py-3 text-sm" style={{borderColor:"var(--border)"}}>
+     {links.map(l=><a key={l.label+l.url} href={l.url} target="_blank" rel="noreferrer" className="hover:text-sky-300" style={{color:"var(--dim)"}}>{l.label}</a>)}
+    </nav>:null;})()}
+   <div className="whitespace-pre-wrap border-t px-4 py-4 text-center text-xs" style={{borderColor:"#2a2a2a",color:"var(--faint)"}}>{site.footerText?.trim()?site.footerText:siteName+" — read more, one chapter at a time."}</div>
   </footer>);
 
  const searchResults=useMemo(()=>{
@@ -1774,7 +1933,7 @@ export function App(){
         <span className="w-10 shrink-0"><Cover s={s} small/></span><span className="min-w-0"><b className="block truncate">{s.title}</b>
         <span className="text-xs" style={{color:"var(--dim)"}}>{s.type} · {s.status} · ★ {Number(s.rating||0).toFixed(1)} · {chaptersOf(s.id).length} chapters</span></span></button>))
       :<p className="p-4 text-sm" style={{color:"var(--dim)"}}>{searchQ.trim()?`No series match “${searchQ}” in ${safeMode?"Safe":"18+"} mode.`:`No ${safeMode?"non-18+":"18+"} series to show in ${safeMode?"Safe":"18+"} mode.`}</p>)}
-     {searchTab==="Users"&&searchResults.users.map((u:D)=>(<button key={u.id} className="flex w-full items-center gap-3 rounded-xl p-2 text-left hover:bg-white/5" onClick={()=>{rememberSearch(searchQ||u.username);setSearchOpen(false);go({name:"leaderboard"});}}><Avatar u={u}/><span><b>{u.username}</b><span className="block text-xs" style={{color:"var(--dim)"}}>Level {level(u.exp)} · {fmt(u.exp)} EXP</span></span></button>))}
+     {searchTab==="Users"&&searchResults.users.map((u:D)=>(<button key={u.id} className="flex w-full items-center gap-3 rounded-xl p-2 text-left hover:bg-white/5" onClick={()=>{rememberSearch(searchQ||u.username);setSearchOpen(false);if(site.leaderboardEnabled)go({name:"leaderboard"});}}><Avatar u={u}/><span><b>{u.username}</b><span className="block text-xs" style={{color:"var(--dim)"}}>Level {level(u.exp)} · {fmt(u.exp)} EXP</span></span></button>))}
      {searchTab==="Groups"&&searchResults.groups.map((g:D)=>(<button key={g.id} className="flex w-full items-center gap-3 rounded-xl p-2 text-left hover:bg-white/5" onClick={()=>{rememberSearch(searchQ||g.name);setSearchOpen(false);openGroup(g.id);}}><GroupIcon g={g} size={36}/><span><b>{g.name}</b><span className="block text-xs" style={{color:"var(--dim)"}}>{fmt(g.members)} members</span></span></button>))}
      {searchTab==="Lists"&&searchResults.lists.map((l:D)=>(<button key={l.id} className="block w-full rounded-xl p-3 text-left hover:bg-white/5" onClick={()=>{rememberSearch(searchQ||l.name);setSearchOpen(false);openListPage(l.id);}}><b>{l.name}</b><span className="block text-xs" style={{color:"var(--dim)"}}>by {userById(l.userId)?.username||"reader"} · {data.listItems.filter((i:D)=>i.listId===l.id).length} series</span></button>))}
      {searchTab==="Characters"&&searchResults.characters.map((c:D)=>(<button key={c.id} className="flex w-full items-center gap-3 rounded-xl p-2 text-left hover:bg-white/5" onClick={()=>{rememberSearch(searchQ||c.name);setSearchOpen(false);openSeries(c.seriesId);}}><Avatar u={{username:c.name,hue:c.hue}} img={charPortrait(c,seriesById(c.seriesId)?.title)}/><span><b>{c.name}</b><span className="block text-xs" style={{color:"var(--dim)"}}>{c.role} · {seriesById(c.seriesId)?.title}</span></span></button>))}
@@ -1870,7 +2029,7 @@ export function App(){
        {burgerRow("My posts","msg",()=>go({name:"profile",section:"My posts"}))}
        {burgerRow("Upload","upload",()=>go({name:"upload"}))}
        {me.role==="admin"&&burgerRow("Admin Dashboard","shield",()=>go({name:"admin"}))}
-       {burgerRow("Premium","crown",()=>go({name:"premium"}))}
+       {site.premiumPageEnabled&&burgerRow("Premium","crown",()=>go({name:"premium"}))}
        {burgerRow("Sign out","x",()=>{setBurgerOpen(false);signOut();})}
       </>:<>
        <button className="btn mb-2 mt-1 w-full" onClick={()=>{setBurgerOpen(false);setAuthMode("register");setAuthOpen(true);}}>Create account</button>
@@ -1884,7 +2043,7 @@ export function App(){
      {burgerRow("For You","flame",()=>go({name:"foryou"}))}
      {burgerRow("Browse Lists","list",()=>go({name:"lists"}))}
      {burgerRow("Groups","users",()=>go({name:"groups"}))}
-     {burgerRow("Leaderboard","trophy",()=>go({name:"leaderboard"}))}
+     {site.leaderboardEnabled&&burgerRow("Leaderboard","trophy",()=>go({name:"leaderboard"}))}
      {burgerRow("Community","msg",()=>go({name:"community"}))}
      <div className="my-2 border-t" style={{borderColor:"var(--border-soft)"}}/>
      {burgerHead("Suica")}
@@ -2052,7 +2211,16 @@ export function App(){
  const homeLayout=():{id:string;on:boolean}[]=>{
   let saved:D=null; try{saved=JSON.parse(data.prefs.homeLayout||localStorage.getItem("suica-home")||"null");}catch{saved=null;}
   const base=HOME_SECTIONS.map(([id])=>({id,on:true}));
-  if(!Array.isArray(saved))return base;
+  // No personal layout yet: the admin's default order/visibility applies.
+  if(!Array.isArray(saved)){
+   const adminDefault=Array.isArray(site.homeRailsDefault)?site.homeRailsDefault:[];
+   if(!adminDefault.length)return base;
+   const known0=new Set(base.map(x=>x.id));
+   const ordered0=adminDefault.filter((x:D)=>known0.has(x.id))
+    .map((x:D)=>({id:x.id,on:x.on!==false}))
+    .filter((x:D,i:number,a:D[])=>a.findIndex(y=>y.id===x.id)===i);
+   for(const b of base)if(!ordered0.some((x:D)=>x.id===b.id))ordered0.push(b);
+   return ordered0;}
   const known=new Set(base.map(x=>x.id));
   const rename:Record<string,string>={trending:"popular",lists:"listsForYou"};
   const migrated=saved.map((x:D)=>({...x,id:rename[x.id]||x.id}));
@@ -2212,7 +2380,8 @@ export function App(){
         <span className="toggle-knob absolute top-0.5 h-5 w-5 rounded-full bg-white" style={{left:item.on?22:2}}/></button>
       </div>);})}</div>
      <div className="mt-4 flex gap-2 pb-safe">
-      <button className="ghost flex-1" onClick={()=>saveHomeLayout(HOME_SECTIONS.map(([id])=>({id,on:true})))}>Reset to default</button>
+      <button className="ghost flex-1" onClick={()=>{localStorage.removeItem("suica-home");
+       if(token)actMut.mutate({kind:"pref",payload:{key:"homeLayout",value:""}});else qc.invalidateQueries({queryKey:["suica"]});}}>Reset to default</button>
       <button className="btn flex-1" onClick={()=>setCustomizeOpen(false)}>Done</button></div>
     </div></div>}
   </main>;
@@ -2559,12 +2728,12 @@ export function App(){
      <Segmented ariaLabel="Group type" options={["All","Scanlator","Uploader","Friends"]} value={groupType} onChange={setGroupType}/>
      <Select className="inp !w-auto font-medium" aria-label="Sort groups" value={groupSort} onChange={e=>setGroupSort(e.target.value)}>
       {["Most rep","Most members","Most followers","Newest"].map(o=><option key={o} value={o}>{o}</option>)}</Select>
-     <button className="btn inline-flex items-center justify-center gap-1.5" aria-expanded={newGroupOpen}
-      onClick={()=>me?setNewGroupOpen(!newGroupOpen):setAuthOpen(true)}><Icon n="plus" size={15}/>New group</button>
+     {(site.groupCreationEnabled||me?.role==="admin")&&<button className="btn inline-flex items-center justify-center gap-1.5" aria-expanded={newGroupOpen}
+      onClick={()=>me?setNewGroupOpen(!newGroupOpen):setAuthOpen(true)}><Icon n="plus" size={15}/>New group</button>}
     </div></div>
    {pendingInvitesPanel()}
    {me&&<p className="mt-3 text-sm" style={{color:"var(--dim)"}}>
-    You are in <b style={{color:"var(--text)"}}>{data.groupIds.length}</b> of 50 groups.
+    You are in <b style={{color:"var(--text)"}}>{data.groupIds.length}</b> of {site.groupCapPerUser} groups.
     Following a group is separate from joining it — follow for release pings, join to post and chat.</p>}
    {newGroupOpen&&me&&(data.prefs.emailVerified!=="1"
     ?<div className="panel mt-4 flex flex-wrap items-center gap-3 border p-4" style={{borderColor:"color-mix(in srgb,var(--accent2) 50%,transparent)"}}>
@@ -2598,11 +2767,51 @@ export function App(){
    style={{background:"color-mix(in srgb,var(--accent) 20%,transparent)",color:"var(--accent-soft)"}}><Icon n="zap" size={11}/>{fmt(u.exp||0)}</span>:null;
  const authorName=(u:D,colored=false)=>(<span className="inline-flex min-w-0 flex-wrap items-center gap-1.5">
    <b className="truncate text-sm" style={colored&&u?{color:`hsl(${u.hue??212} 85% 74%)`}:{}}>{u?.username||"reader"}</b>{userBadges(u)}{repPill(u)}</span>);
- const richText=(body:string)=>String(body||"").split(/(\*\*[^*]+\*\*|\*[^*\n]+\*|@[A-Za-z0-9_.-]+)/g).map((part,i)=>
-  part.startsWith("**")&&part.endsWith("**")&&part.length>4?<b key={i}>{part.slice(2,-2)}</b>
-  :part.startsWith("*")&&part.endsWith("*")&&part.length>2?<i key={i}>{part.slice(1,-1)}</i>
-  :part.startsWith("@")?<span key={i} className="font-semibold text-sky-300">{part}</span>
-  :<span key={i}>{part}</span>);
+ // :name: renders the group's custom emoji inline (animated GIF/WebP keeps
+ // animating). Outside a group it resolves against every group's emojis.
+ const emojiByShortcode=(name:string,groupId?:number):D=>{
+  const all=((data.groupEmojis||[]) as D[]).filter((e:D)=>e.name===name&&e.url);
+  return (groupId?all.find((e:D)=>e.groupId===groupId):undefined)
+   ||[...all].sort((a:D,b:D)=>a.groupId-b.groupId)[0];};
+ const richText=(body:string,groupId?:number):ReactNode=>String(body||"")
+  .split(/(\*\*[^*]+\*\*|\*[^*\n]+\*|@[A-Za-z0-9_.-]+|(?<![\w:]):[a-z0-9][a-z0-9_-]{0,31}:(?![\w:]))/g)
+  .map((part,i)=>{
+   if(part.startsWith("**")&&part.endsWith("**")&&part.length>4)
+    return <b key={i}>{richText(part.slice(2,-2),groupId)}</b>;
+   if(part.startsWith("*")&&part.endsWith("*")&&part.length>2)
+    return <i key={i}>{richText(part.slice(1,-1),groupId)}</i>;
+   if(part.startsWith("@"))return <span key={i} className="font-semibold text-sky-300">{part}</span>;
+   const m=part.match(/^:([a-z0-9][a-z0-9_-]{0,31}):$/);
+   if(m){const e=emojiByShortcode(m[1]!,groupId);
+    if(e)return <img key={i} src={e.url} alt={part} title={part} loading="lazy"
+     className="mx-0.5 inline-block h-[1.4em] w-auto max-w-[2.4em] rounded-[4px] object-contain align-[-0.32em]"/>;}
+   return <span key={i}>{part}</span>;});
+ // Emoji picker: this group's custom emojis first (or, outside a group, the
+ // emojis of groups you joined/lead), then the built-in set.
+ const emojiPicker=(insert:(t:string)=>void,groupId?:number)=>{
+  const myGroupIds=new Set([...(data.groupIds||[]),
+   ...(data.groups||[]).filter((g:D)=>me&&g.ownerId===me.id).map((g:D)=>g.id)]);
+  const sections:{label:string;rows:D[]}[]=[];
+  if(groupId){const g=(data.groups||[]).find((x:D)=>x.id===groupId);
+   sections.push({label:(g?.name||"Group")+" emojis",rows:groupEmojisOf(groupId)});}
+  else for(const g of (data.groups||[]).filter((g:D)=>myGroupIds.has(g.id))){
+   const rows=groupEmojisOf(g.id);if(rows.length)sections.push({label:g.name+" emojis",rows});}
+  return <div className="mt-2 max-h-52 overflow-y-auto rounded-xl p-2" style={{background:"var(--input)"}}
+   role="group" aria-label="Insert emoji">
+   {sections.map(sec=><div key={sec.label} className="mb-1.5">
+    <div className="px-1 pb-1 text-[11px] font-bold uppercase tracking-wide" style={{color:"var(--accent-soft)"}}>{sec.label}</div>
+    {sec.rows.length?<div className="flex flex-wrap gap-1">{sec.rows.map((e:D)=>
+     <button key={e.id} type="button" className="flex h-10 w-10 items-center justify-center rounded-lg transition hover:bg-white/10"
+      aria-label={`Insert emoji :${e.name}:`} title={`:${e.name}:`}
+      onClick={()=>insert(":"+e.name+": ")}>
+      <img src={e.url} alt="" loading="lazy" className="h-8 w-8 rounded object-contain"/></button>)}</div>
+    :<p className="px-1 pb-1 text-xs" style={{color:"var(--dim)"}}>No custom emojis yet — the group leader can upload some.</p>}
+   </div>)}
+   <div className="px-1 pb-1 text-[11px] font-bold uppercase tracking-wide" style={{color:"var(--dim)"}}>Built-in</div>
+   <div className="flex flex-wrap gap-1">
+    {GROUP_EMOJIS.map(e=><button key={e} type="button" className="flex h-9 w-9 items-center justify-center rounded-lg text-xl transition hover:bg-white/10"
+     aria-label={`Insert emoji ${e}`} onClick={()=>insert(e)}>{e}</button>)}
+   </div></div>;};
  const likedCommentIds=(data.prefs.likedComments||"").split(",").filter(Boolean);
  const dislikedCommentIds=(data.prefs.dislikedComments||"").split(",").filter(Boolean);
  const sortComments=(rows:D[],sort:string)=>[...rows].sort((a:D,b:D)=>
@@ -2617,35 +2826,34 @@ export function App(){
     aria-label={showReplies?"Hide replies":"Show replies"} title={showReplies?"Hide replies":"Show replies"}
     style={showReplies?{borderColor:"var(--accent)",color:"var(--accent-soft)"}:{}}
     onClick={()=>setShowReplies(!showReplies)}><Icon n="sliders" size={17}/></button></div>);
- const composer=(o:{id:string;value:string;set:(v:string)=>void;placeholder:string;onSubmit:()=>void;allowImage?:boolean})=>{
+ const composer=(o:{id:string;value:string;set:(v:string)=>void;placeholder:string;onSubmit:()=>void;allowImage?:boolean;groupId?:number})=>{
+  const allowImage=!!o.allowImage&&(site.commentImageAttachmentsEnabled||me?.role==="admin");
   const insert=(t:string)=>o.set(o.value+t);
   const toolBtn="flex h-9 w-9 items-center justify-center rounded-lg text-sm font-bold transition hover:bg-white/5";
   return <form className="panel rounded-2xl p-3" onSubmit={e=>{e.preventDefault();o.onSubmit();}}>
    <label className="sr-only" htmlFor={o.id}>{o.placeholder}</label>
-   <textarea id={o.id} rows={3} className="w-full resize-none bg-transparent px-1 py-1 text-[15px] outline-none"
+   <textarea id={o.id} rows={3} maxLength={site.commentMaxLength||2000} className="w-full resize-none bg-transparent px-1 py-1 text-[15px] outline-none"
     placeholder={o.placeholder} value={o.value} onChange={e=>o.set(e.target.value)}/>
-   {o.allowImage&&commentImage&&<div className="relative mt-1 w-fit max-w-full">
+   {allowImage&&commentImage&&<div className="relative mt-1 w-fit max-w-full">
     <img src={commentImage.url} alt={`Attached image ${commentImage.name}`}
      className="block max-h-52 w-auto max-w-full rounded-xl border object-contain" style={{borderColor:"var(--border)"}}/>
     <button type="button" className="absolute -right-2 -top-2 flex h-7 w-7 items-center justify-center rounded-full text-white shadow"
      style={{background:"var(--accent)"}} aria-label="Remove attached image" onClick={clearCommentImage}><Icon n="x" size={14}/></button>
     <span className="mt-1 block max-w-full truncate text-xs" style={{color:"var(--dim)"}}>{commentImage.name}</span></div>}
-   {o.allowImage&&commentImageError&&<p className="mt-2 text-sm text-red-300" role="alert">{commentImageError}</p>}
-   {emojiBarFor===o.id&&<div className="mt-2 flex flex-wrap gap-1 rounded-xl p-2" style={{background:"var(--input)"}} role="group" aria-label="Insert emoji">
-    {GROUP_EMOJIS.map(e=><button key={e} type="button" className="flex h-9 w-9 items-center justify-center rounded-lg text-xl transition hover:bg-white/10"
-     aria-label={`Insert emoji ${e}`} onClick={()=>insert(e)}>{e}</button>)}</div>}
+   {allowImage&&commentImageError&&<p className="mt-2 text-sm text-red-300" role="alert">{commentImageError}</p>}
+   {emojiBarFor===o.id&&emojiPicker(insert,o.groupId)}
    <div className="mt-1 flex items-center justify-end gap-0.5" style={{color:"var(--dim)"}}>
     <button type="button" className={toolBtn} aria-label="Bold" title="Bold" onClick={()=>insert("**bold**")}>B</button>
     <button type="button" className={toolBtn+" italic"} aria-label="Italic" title="Italic" onClick={()=>insert("*italic*")}>I</button>
     <button type="button" className={toolBtn} aria-label="Mention" title="Mention" onClick={()=>insert("@")}>@</button>
     <button type="button" className={toolBtn} aria-label="Emoji" title="Emoji" aria-expanded={emojiBarFor===o.id}
      style={emojiBarFor===o.id?{color:"var(--accent2)"}:{}} onClick={()=>setEmojiBarFor(emojiBarFor===o.id?"":o.id)}><Icon n="smile" size={18}/></button>
-    {o.allowImage&&<label className={toolBtn+" cursor-pointer"} title="Attach image" aria-label="Attach image">
+    {allowImage&&<label className={toolBtn+" cursor-pointer"} title="Attach image" aria-label="Attach image">
      {commentImageBusy?<span className="spinner" style={{width:15,height:15,borderWidth:2}}/>:<Icon n="paperclip" size={18}/>}
      <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" className="sr-only" aria-label="Attach image file"
       onChange={e=>{pickCommentImage(e.target.files?.[0]);e.target.value="";}}/></label>}
     <button className="btn ml-1 flex !h-9 !w-10 items-center justify-center !rounded-lg !px-0" aria-label="Send"
-     disabled={(!o.value.trim()&&!(o.allowImage&&commentImage))||commentImageBusy}><Icon n="arrowUp" size={18}/></button>
+     disabled={(!o.value.trim()&&!(allowImage&&commentImage))||commentImageBusy}><Icon n="arrowUp" size={18}/></button>
    </div></form>;};
  const commentThread=(c:D,depth:number,ctx:{groupId:number;postId?:number;canReply:boolean})=>{const u=userById(c.userId);
   const replies=showReplies?data.comments.filter((x:D)=>x.parentId===c.id)
@@ -2655,9 +2863,10 @@ export function App(){
    {depth>0&&<span className="absolute bottom-1 left-0 top-1 w-px" style={{background:"var(--border-strong)"}} aria-hidden="true"/>}
    <div className="flex items-center gap-2.5"><Avatar u={u} size={depth?28:34}/>
     <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">{authorName(u)}
+     {c.hidden?<span className="rounded bg-red-500/20 px-1.5 py-0.5 text-[10px] font-bold text-red-300">HIDDEN — pending review</span>:null}
      <span className="text-xs" style={{color:"var(--dim)"}}>· {ago(c.createdAt)}</span></span></div>
    <div className="mt-1.5" style={{marginLeft:depth?38:44}}>
-    <p className="whitespace-pre-wrap text-[15px] leading-relaxed">{richText(c.body)}</p>
+    <p className="whitespace-pre-wrap text-[15px] leading-relaxed">{richText(c.body,ctx.groupId)}</p>
     {c.imageUrl&&<img src={c.imageUrl} alt="Comment attachment"
      className="mt-2 max-h-72 w-auto max-w-full rounded-xl border object-contain" style={{borderColor:"var(--border)"}}/>}
     <div className="mt-1.5 flex flex-wrap items-center gap-4 text-[13px]" style={{color:"var(--dim)"}}>
@@ -2676,14 +2885,20 @@ export function App(){
      {me&&c.userId!==me.id&&<button className="hover:text-sky-300"
       onClick={()=>openReport("comment",c.id,"comment by "+(u?.username||"reader"))}>Report</button>}
     </div>
-    {wallReplyTo===c.id&&<form className="mt-3 flex gap-1.5" onSubmit={e=>{e.preventDefault();
+    {wallReplyTo===c.id&&<div className="mt-3">
+     {emojiBarFor==="reply-"+c.id&&emojiPicker((txt:string)=>setWallReplyBody(wallReplyBody+txt),ctx.groupId)}
+     <form className="mt-1.5 flex gap-1.5" onSubmit={e=>{e.preventDefault();
       if(!wallReplyBody.trim())return;
       act("comment",ctx.postId?{groupPostId:ctx.postId,parentId:c.id,kind:"forumpost",body:wallReplyBody.trim()}
        :{groupId:ctx.groupId,parentId:c.id,kind:"wall",body:wallReplyBody.trim()});
-      setWallReplyBody("");setWallReplyTo(null);}}>
+      setWallReplyBody("");setWallReplyTo(null);setEmojiBarFor("");}}>
      <input className="inp !rounded-xl" placeholder={`Reply to ${u?.username||"reader"}…`} aria-label="Reply"
       value={wallReplyBody} onChange={e=>setWallReplyBody(e.target.value)} autoFocus/>
-     <button className="btn shrink-0 !rounded-xl !px-3" disabled={!wallReplyBody.trim()}>Reply</button></form>}
+     <button type="button" className="ghost flex shrink-0 items-center !rounded-xl !px-2.5" aria-label="Emoji" title="Emoji"
+      aria-expanded={emojiBarFor==="reply-"+c.id}
+      style={emojiBarFor==="reply-"+c.id?{color:"var(--accent2)",borderColor:"var(--accent)"}:{}}
+      onClick={()=>setEmojiBarFor(emojiBarFor==="reply-"+c.id?"":"reply-"+c.id)}><Icon n="smile" size={18}/></button>
+     <button className="btn shrink-0 !rounded-xl !px-3" disabled={!wallReplyBody.trim()}>Reply</button></form></div>}
     {replies.map((r:D)=>commentThread(r,depth+1,ctx))}
    </div></div>;};
  const groupDetailPage=(id:number)=>{
@@ -2728,10 +2943,11 @@ export function App(){
   const myRole=myGroupRole(g);
   const canModerate=(GROUP_ROLE_RANK[myRole]||0)>=3;
   const isLeader=!!me&&(g.ownerId===me.id||me.role==="admin");
-  const releases=data.chapters.filter((c:D)=>c.groupId===g.id&&(!c.status||c.status==="published")
+  const releases=data.chapters.filter((c:D)=>(c.groupId===g.id||seriesById(c.seriesId)?.groupId===g.id)&&(!c.status||c.status==="published")
    &&(()=>{const ser=seriesById(c.seriesId);return !!ser&&isAdultSeries(ser)!==safeMode;})())
    .sort((a:D,b:D)=>new Date(b.createdAt).getTime()-new Date(a.createdAt).getTime());
   const releaseSeries=new Set(releases.map((c:D)=>c.seriesId)).size;
+  const hiddenReleases=data.chapters.filter((c:D)=>(c.groupId===g.id||seriesById(c.seriesId)?.groupId===g.id)&&(!c.status||c.status==="published")&&(()=>{const ser=seriesById(c.seriesId);return !!ser&&isAdultSeries(ser)===safeMode;})()).length;
   const pendingInvites=(data.groupInvites||[]).filter((i:D)=>i.groupId===g.id);
   const memberRows=data.groupMembers.filter((m:D)=>m.groupId===g.id)
    .map((m:D)=>({...m,user:userById(m.userId)}))
@@ -2741,8 +2957,13 @@ export function App(){
   const createdLabel=new Date(g.createdAt).toLocaleDateString(undefined,{month:"long",day:"numeric",year:"numeric"});
   const linkHost=(()=>{try{return g.link?new URL(g.link).hostname.replace(/^www\./,""):"";}catch{return "";}})();
   const linkLabel=linkHost.includes("discord")?"Discord":linkHost||"Website";
+  const customEmojis=groupEmojisOf(g.id);
+  const canManageEmojis=!!me&&(me.role==="admin"||g.ownerId===me.id||myRole==="Leader");
+  const stagedHere=emojiStageGroup===g.id?emojiStage:[];
   const insertGroupEmoji=(e:string)=>{
    if(groupTab==="Chat"){setChatBody(chatBody+e);}
+   else if(groupTab==="Forum"&&canPost){setForumOpen(true);
+    setForumForm(f=>({...f,body:f.body+e}));}
    else{switchTab("Wall");setWallBody(wallBody+e);}
    showToast("Emoji added to your message.");};
   return <main className="mx-auto max-w-[760px] px-4 pb-4">
@@ -2809,11 +3030,95 @@ export function App(){
    {leader&&<div className="mt-3 flex items-center gap-2 text-sm" style={{color:"var(--dim)"}}>
     <Avatar u={leader} size={22}/><span>Led by <b className="text-sky-300">{leader.username}</b></span></div>}
    {g.description&&<p className="mt-3 whitespace-pre-wrap text-[15px] leading-relaxed" style={{color:"var(--text-soft)"}}>{g.description}</p>}
-   <h2 className="mt-5 text-sm font-semibold" style={{color:"var(--text-soft)"}}>Emojis from this group</h2>
-   <div className="mt-2 flex flex-wrap gap-0.5" role="group" aria-label="Emojis from this group">
-    {GROUP_EMOJIS.map(e=><button key={e} className="flex h-8 w-8 items-center justify-center rounded-lg text-[19px] transition hover:bg-white/10"
-     aria-label={`Use emoji ${e}`} title="Add to your message" onClick={()=>insertGroupEmoji(e)}>{e}</button>)}
-   </div>
+   {(customEmojis.length>0||canManageEmojis)&&<div className="mt-5 flex flex-wrap items-center gap-2">
+    {customEmojis.length>0&&<><h2 className="text-sm font-semibold" style={{color:"var(--text-soft)"}}>Emojis from this group</h2>
+    <span className="text-xs" style={{color:"var(--dim)"}}>{customEmojis.length}/{EMOJI_MAX_PER_GROUP} custom</span></>}
+    {canManageEmojis&&<button className="ghost ml-auto inline-flex items-center gap-1.5 !rounded-lg !px-2.5 !py-1.5 text-[13px]"
+     aria-expanded={emojiManageFor===g.id}
+     style={emojiManageFor===g.id?{borderColor:"var(--accent)",color:"var(--accent-soft)"}:{}}
+     onClick={()=>{setEmojiManageFor(emojiManageFor===g.id?0:g.id);setEmojiError("");}}>
+     <Icon n="smile" size={15}/>{emojiManageFor===g.id?"Close emoji manager":"Manage emojis"}</button>}
+   </div>}
+   {customEmojis.length>0&&<div className="mt-2 flex flex-wrap items-center gap-0.5" role="group" aria-label="Emojis from this group">
+    {customEmojis.map((e:D)=><button key={e.id} className="flex h-9 w-9 items-center justify-center rounded-lg transition hover:bg-white/10"
+     aria-label={`Use emoji :${e.name}:`} title={`:${e.name}: — add to your message`}
+     onClick={()=>insertGroupEmoji(":"+e.name+": ")}>
+     <img src={e.url} alt="" loading="lazy" className="h-7 w-7 rounded object-contain"/></button>)}
+   </div>}
+   {canManageEmojis&&emojiManageFor===g.id&&<section className="panel mt-3 rounded-2xl p-4" aria-label="Manage group emojis">
+    <h3 className="flex items-center gap-2 font-bold"><span className="text-sky-300"><Icon n="upload" size={17}/></span>Upload group emojis</h3>
+    <p className="mt-1 text-[13px] leading-relaxed" style={{color:"var(--dim)"}}>
+     Leader/admin only. One image, several images, or a ZIP of images — file names become shortcodes
+     (e.g. <b style={{color:"var(--accent-soft)"}}>wave-cat.gif</b> → <b style={{color:"var(--accent-soft)"}}>:wave-cat:</b>).
+     JPG, PNG, WebP, or GIF (animated GIF/WebP stays animated), max 2 MB and 512×512 px each,
+     up to {EMOJI_MAX_PER_GROUP} emojis per group.</p>
+    <div className="mt-3 flex flex-wrap items-center gap-2">
+     <label className={"btn inline-flex cursor-pointer items-center gap-1.5 !rounded-xl"+(emojiBusy?" pointer-events-none opacity-60":"")}>
+      {emojiBusy&&!emojiProgress?<span className="spinner" style={{width:15,height:15,borderWidth:2}}/>:<Icon n="image" size={16}/>}
+      Add images or ZIP
+      <input ref={emojiFileRef} type="file" multiple className="sr-only"
+       accept="image/jpeg,image/png,image/webp,image/gif,.zip,.cbz"
+       aria-label="Choose emoji images or a ZIP of emoji images"
+       onChange={e=>{const fs=Array.from(e.target.files||[]);e.target.value="";
+        void stageEmojiFiles(fs,g);}}/></label>
+     {stagedHere.length>0&&<button className="ghost !rounded-xl" disabled={emojiBusy}
+      onClick={clearStagedEmojis}>Clear preview</button>}
+     <span className="text-xs" style={{color:"var(--dim)"}}>{customEmojis.length} uploaded
+      {stagedHere.length?" · "+stagedHere.length+" in preview":""}</span>
+    </div>
+    {emojiError&&<p className="mt-2 text-sm text-red-300" role="alert">{emojiError}</p>}
+    {stagedHere.length>0&&<>
+     <div className="mt-3 grid grid-cols-2 gap-2 min-[420px]:grid-cols-3 sm:grid-cols-4" aria-label="Emoji upload preview">
+      {stagedHere.map((e:D)=><div key={e.id} className="relative rounded-xl border p-2"
+        style={{borderColor:e.error?"rgba(248,113,113,.55)":"var(--border)",background:"var(--input)"}}>
+       <img src={e.url} alt={`Preview of :${e.name}:`} className="mx-auto h-14 w-14 rounded-lg object-contain"/>
+       {e.animated&&<span className="absolute left-1.5 top-1.5 rounded-full px-1.5 py-0.5 text-[10px] font-bold text-white"
+        style={{background:"var(--accent)"}}>GIF</span>}
+       <button type="button" className="absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-full text-white"
+        style={{background:"rgba(0,0,0,.65)"}} aria-label={`Remove ${e.fileName} from preview`}
+        disabled={emojiBusy} onClick={()=>removeStagedEmoji(e.id)}><Icon n="x" size={12}/></button>
+       <label className="mt-1.5 block text-[11px] font-medium" style={{color:"var(--dim)"}}>Shortcode
+        <span className="mt-0.5 flex items-center gap-0.5">
+         <span aria-hidden="true">:</span>
+         <input className="inp min-w-0 flex-1 !rounded-lg !px-1.5 !py-1 text-[13px]"
+          aria-label={`Shortcode name for ${e.fileName}`} value={e.name} disabled={emojiBusy}
+          onChange={ev=>setEmojiStage((rows:D[])=>rows.map((r:D)=>r.id===e.id?{...r,name:ev.target.value}:r))}
+          onBlur={ev=>setEmojiStage((rows:D[])=>rows.map((r:D)=>r.id===e.id
+           ?{...r,name:sanitizeEmojiName(ev.target.value)||r.name}:r))}/>
+         <span aria-hidden="true">:</span></span></label>
+       <span className="mt-1 block truncate text-[11px]" style={{color:"var(--dim)"}}
+        title={e.fileName}>{e.width}×{e.height} · {fmtBytes(e.blob.size)}</span>
+       {e.error&&<span className="mt-0.5 block text-[11px] text-red-300">{e.error}</span>}
+      </div>)}
+     </div>
+     {emojiProgress&&<div className="mt-3" role="progressbar" aria-label="Emoji upload progress"
+       aria-valuemin={0} aria-valuemax={emojiProgress.total} aria-valuenow={emojiProgress.done}>
+      <div className="h-2 overflow-hidden rounded-full" style={{background:"var(--input)"}}>
+       <div className="h-full rounded-full transition-all" style={{background:"var(--accent)",
+        width:(emojiProgress.total?Math.round(emojiProgress.done/emojiProgress.total*100):0)+"%"}}/></div>
+      <p className="mt-1 text-xs" style={{color:"var(--dim)"}}>Uploading {emojiProgress.done}/{emojiProgress.total}…</p></div>}
+     <button className="btn mt-3 inline-flex items-center gap-1.5 !rounded-xl" disabled={emojiBusy}
+      onClick={()=>void uploadStagedEmojis(g)}>
+      {emojiBusy?<span className="spinner" style={{width:15,height:15,borderWidth:2}}/>:<Icon n="upload" size={16}/>}
+      Upload {stagedHere.length} emoji{stagedHere.length>1?"s":""}</button>
+    </>}
+    {customEmojis.length>0&&<div className="mt-4 border-t pt-3" style={{borderColor:"var(--border-soft)"}}>
+     <h4 className="text-sm font-semibold">Uploaded emojis</h4>
+     <div className="mt-2 grid grid-cols-2 gap-2 min-[420px]:grid-cols-3 sm:grid-cols-4">
+      {customEmojis.map((e:D)=><div key={e.id} className="relative rounded-xl border p-2 text-center"
+        style={{borderColor:"var(--border)",background:"var(--input)"}}>
+       <img src={e.url} alt={`:${e.name}:`} loading="lazy" className="mx-auto h-12 w-12 rounded-lg object-contain"/>
+       {!!e.animated&&<span className="absolute left-1.5 top-1.5 rounded-full px-1.5 py-0.5 text-[10px] font-bold text-white"
+        style={{background:"var(--accent)"}}>GIF</span>}
+       <span className="mt-1 block truncate text-xs font-medium" title={`:${e.name}:`}>:{e.name}:</span>
+       <button className="mt-1 inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-red-300 transition hover:bg-white/5"
+        aria-label={`Delete emoji :${e.name}:`}
+        onClick={()=>askConfirm("Delete emoji :"+e.name+":?",
+         "Members will no longer be able to use :"+e.name+": in "+g.name+". Old messages will show the :"+e.name+": text.",
+         ()=>act("groupEmojiDelete",{id:e.id}))}><Icon n="trash" size={13}/>Delete</button>
+      </div>)}
+     </div></div>}
+   </section>}
    <div className="sticky z-30 -mx-4 px-4 py-2" style={{top:"calc(3.5rem + env(safe-area-inset-top,0px))",background:"var(--bg)"}}>
     <Segmented ariaLabel="Group sections"
      options={isUploadGroup?["Forum","Releases","Wall","Chat","Members"]:["Forum","Wall","Chat","Members"]}
@@ -2844,16 +3149,21 @@ export function App(){
     </div>
     {forumOpen&&canPost&&<form className="panel mt-3 grid gap-2 rounded-2xl p-4" onSubmit={e=>{e.preventDefault();
       if(forumForm.title.trim()){act("groupPost",{groupId:g.id,...forumForm});
-       setForumForm({category:"Discussion",title:"",body:""});setForumOpen(false);}}}>
+       setForumForm({category:"Discussion",title:"",body:""});setForumOpen(false);setEmojiBarFor("");}}}>
      <div className="grid gap-2 sm:grid-cols-[190px_1fr]">
       <Select className="inp" aria-label="Forum category" value={forumForm.category}
        onChange={e=>setForumForm({...forumForm,category:e.target.value})}>
        {FORUM_CATS.slice(1).map(([c])=><option key={c} value={c}>{c}</option>)}</Select>
       <input className="inp" placeholder="Post title" aria-label="Forum post title"
        value={forumForm.title} onChange={e=>setForumForm({...forumForm,title:e.target.value})} required/></div>
-     <textarea className="inp" rows={4} placeholder="Write your post…" aria-label="Forum post body"
+     <textarea className="inp" rows={4} placeholder="Write your post… :emoji: works too" aria-label="Forum post body"
       value={forumForm.body} onChange={e=>setForumForm({...forumForm,body:e.target.value})}/>
-     <div className="flex gap-2"><button className="btn" disabled={!forumForm.title.trim()}>Publish post</button>
+     {emojiBarFor==="forum-new"&&emojiPicker((txt:string)=>setForumForm(f=>({...f,body:f.body+txt})),g.id)}
+     <div className="flex flex-wrap gap-2"><button className="btn" disabled={!forumForm.title.trim()}>Publish post</button>
+      <button type="button" className="ghost inline-flex items-center gap-1.5" aria-label="Emoji" title="Emoji"
+       aria-expanded={emojiBarFor==="forum-new"}
+       style={emojiBarFor==="forum-new"?{color:"var(--accent2)",borderColor:"var(--accent)"}:{}}
+       onClick={()=>setEmojiBarFor(emojiBarFor==="forum-new"?"":"forum-new")}><Icon n="smile" size={17}/>Emoji</button>
       <button type="button" className="ghost" onClick={()=>setForumOpen(false)}>Cancel</button></div></form>}
     <div className="mt-3 flex flex-wrap gap-1.5" role="group" aria-label="Forum categories">
      {FORUM_CATS.map(([c,icon])=><button key={c} aria-pressed={forumCat===c}
@@ -2941,16 +3251,20 @@ export function App(){
        <span className="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold"
         style={{background:"color-mix(in srgb,var(--accent) 20%,transparent)",color:"var(--accent-soft)"}}>{g.name}</span>
       </div>);})}
-     {!releases.length&&<p className="panel rounded-2xl p-5 text-center text-sm" style={{color:"var(--dim)"}}>
-      No releases yet. Members with the Uploader role publish chapters under {g.name} from Upload.</p>}
+     {!releases.length&&(hiddenReleases>0
+      ?<div className="panel rounded-2xl p-5 text-center text-sm" style={{color:"var(--dim)"}}>
+        <p>{g.name} has {hiddenReleases} release{hiddenReleases===1?"":"s"}, hidden in {safeMode?"Safe":"18+"} mode because {hiddenReleases===1?"its series is":"their series are"} tagged {safeMode?"18+":"non-18+"}.</p>
+        <button className="btn-primary mt-3" onClick={()=>requestSafe(!safeMode)}>Switch to {safeMode?"18+":"Safe"} mode</button></div>
+      :<p className="panel rounded-2xl p-5 text-center text-sm" style={{color:"var(--dim)"}}>
+        No releases yet. Members with the Uploader role publish chapters under {g.name} from Upload.</p>)}
     </div>
    </section>}
    {groupTab==="Wall"&&<section className="mt-2" aria-label="Group wall">
-    {composer({id:"group-wall",value:wallBody,set:setWallBody,placeholder:"Share your thoughts…",allowImage:true,
+    {composer({id:"group-wall",value:wallBody,set:setWallBody,placeholder:"Share your thoughts…",allowImage:true,groupId:g.id,
        onSubmit:()=>{if(!me){setAuthOpen(true);showToast("Sign in to write on the wall.");return;}
         if(!canPost){showToast(inviteOnly?g.name+" is invite-only. Ask its leader to add you.":"Join "+g.name+" to write on its wall.");return;}
         if(wallBody.trim()||commentImage){act("comment",{groupId:g.id,kind:"wall",body:wallBody.trim(),
-        ...(commentImage?{imageBase64:commentImage.dataBase64,imageMimeType:commentImage.mimeType}:{})});
+        ...((site.commentImageAttachmentsEnabled||me?.role==="admin")&&commentImage?{imageBase64:commentImage.dataBase64,imageMimeType:commentImage.mimeType}:{})});
         setWallBody("");clearCommentImage();setEmojiBarFor("");}}})}
     {commentSortRow(wallSort,setWallSort,"Sort wall posts")}
     <div className="mt-1">
@@ -2997,7 +3311,7 @@ export function App(){
           <span className="text-xs" style={{color:"var(--dim)"}}>
            {new Date(x.createdAt).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"})}</span>
          </div>
-         <p className="mt-0.5 whitespace-pre-wrap text-[15px] leading-relaxed">{richText(x.body)}</p>
+         <p className="mt-0.5 whitespace-pre-wrap text-[15px] leading-relaxed">{richText(x.body,g.id)}</p>
         </div>
        </div>);})
       :<p className="py-8 text-center text-sm" style={{color:"var(--dim)"}}>
@@ -3008,17 +3322,23 @@ export function App(){
       onClick={()=>{const el=chatScrollRef.current;if(el){el.scrollTo({top:el.scrollHeight,behavior:"smooth"});setChatAtBottom(true);}}}>
       Jump to present</button>}
     </div>
-    {!me||(me.exp||0)<=10
+    {!me||((me.exp||0)<=site.groupChatReputationGate&&me.role!=="admin")
      ?<div className="panel mt-3 flex flex-wrap items-center justify-center gap-2 rounded-2xl px-4 py-3.5 text-center text-sm" style={{color:"var(--text-soft)"}}>
-       <span>You need more than 10 reputation to chat here</span>
+       <span>You need more than {site.groupChatReputationGate} reputation to chat here</span>
        {!me&&<button className="font-semibold text-sky-300" onClick={()=>setAuthOpen(true)}>Sign in</button>}</div>
      :canPost
-      ?<form className="mt-3 flex gap-1.5" onSubmit={e=>{e.preventDefault();
-        if(chatBody.trim()){act("post",{channel:"group:"+g.id,body:chatBody.trim()});setChatBody("");}}}>
-        <input className="inp !rounded-xl" placeholder={`Message ${g.name}…`} aria-label="Group chat message"
-         value={chatBody} onChange={e=>setChatBody(e.target.value)}/>
-        <button className="btn flex shrink-0 items-center gap-1.5 !rounded-xl" disabled={!chatBody.trim()}>
-         <Icon n="send" size={15}/>Send</button></form>
+      ?<div className="mt-3">
+        {emojiBarFor==="group-chat"&&emojiPicker((txt:string)=>setChatBody(chatBody+txt),g.id)}
+        <form className="mt-1.5 flex gap-1.5" onSubmit={e=>{e.preventDefault();
+         if(chatBody.trim()){act("post",{channel:"group:"+g.id,body:chatBody.trim()});setChatBody("");setEmojiBarFor("");}}}>
+         <input className="inp !rounded-xl" placeholder={`Message ${g.name}…`} aria-label="Group chat message"
+          value={chatBody} onChange={e=>setChatBody(e.target.value)}/>
+         <button type="button" className="ghost flex shrink-0 items-center !rounded-xl !px-2.5" aria-label="Emoji" title="Emoji"
+          aria-expanded={emojiBarFor==="group-chat"}
+          style={emojiBarFor==="group-chat"?{color:"var(--accent2)",borderColor:"var(--accent)"}:{}}
+          onClick={()=>setEmojiBarFor(emojiBarFor==="group-chat"?"":"group-chat")}><Icon n="smile" size={18}/></button>
+         <button className="btn flex shrink-0 items-center gap-1.5 !rounded-xl" disabled={!chatBody.trim()}>
+          <Icon n="send" size={15}/>Send</button></form></div>
       :joinPrompt("chat with members")}
    </section>}
    {groupTab==="Members"&&<section className="mt-2" aria-label="Group members">
@@ -3134,7 +3454,7 @@ export function App(){
      </span>
     </div>
     <h1 className="mt-4 text-[24px] font-extrabold leading-tight">{x.title}</h1>
-    {x.body&&<p className="mt-3 whitespace-pre-wrap text-[15px] leading-relaxed" style={{color:"var(--text-soft)"}}>{richText(x.body)}</p>}
+    {x.body&&<p className="mt-3 whitespace-pre-wrap text-[15px] leading-relaxed" style={{color:"var(--text-soft)"}}>{richText(x.body,x.groupId)}</p>}
     <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm" style={{color:"var(--dim)"}}>
      <span className="inline-flex items-center gap-1.5">
       <button aria-label="Upvote post" aria-pressed={liked} style={liked?{color:"var(--accent2)"}:{}}
@@ -3186,11 +3506,11 @@ export function App(){
      ?<div className="panel flex items-center gap-2.5 rounded-2xl p-4 text-sm" style={{color:"var(--dim)"}}>
        <span className="text-sky-300"><Icon n="lock" size={16}/></span>
        This thread is closed by the group moderators. You can still read the replies.</div>
-     :composer({id:"post-comment",value:postReply,set:setPostReply,placeholder:"Your comment here…",allowImage:true,
+     :composer({id:"post-comment",value:postReply,set:setPostReply,placeholder:"Your comment here…",allowImage:true,groupId:x.groupId,
        onSubmit:()=>{if(!me){setAuthOpen(true);showToast("Sign in to comment.");return;}
         if(!canPost){showToast("Join "+(g?.name||"the group")+" to comment on this post.");return;}
         if(postReply.trim()||commentImage){act("comment",{groupPostId:x.id,kind:"forumpost",body:postReply.trim(),
-        ...(commentImage?{imageBase64:commentImage.dataBase64,imageMimeType:commentImage.mimeType}:{})});
+        ...((site.commentImageAttachmentsEnabled||me?.role==="admin")&&commentImage?{imageBase64:commentImage.dataBase64,imageMimeType:commentImage.mimeType}:{})});
         setPostReply("");clearCommentImage();setEmojiBarFor("");}}})}
    </div>
    {commentSortRow(postSort,setPostSort,"Sort comments")}
@@ -3201,6 +3521,11 @@ export function App(){
   </main>;
  };
  const leaderboardPage=()=>{
+  if(!site.leaderboardEnabled)return <main className="mx-auto max-w-[720px] px-4 py-14 text-center">
+   <span className="mx-auto flex h-16 w-16 items-center justify-center rounded-full text-sky-300" style={{background:"color-mix(in srgb,var(--accent) 16%,transparent)"}}><Icon n="trophy" size={30}/></span>
+   <h1 className="mt-4 text-2xl font-black">Leaderboard is off</h1>
+   <p className="mx-auto mt-2 max-w-md text-sm" style={{color:"var(--dim)"}}>The admin has turned the leaderboard off for now.</p>
+   <button className="btn mt-6" onClick={()=>go({name:"home"})}>Back home</button></main>;
   const factor:Record<string,number>={"This Week":0.06,"This Month":0.24,"All Time":1,"Uploaders":0.5,"Commenters":0.35};
   const ranked=[...data.users].map((u:D)=>({...u,score:lbTab==="Uploaders"?(u.uploaderPoints||0)
    :Math.round(u.exp*(factor[lbTab]||1))+(lbTab==="Commenters"?data.comments.filter((c:D)=>c.userId===u.id).length*300:0)}))
@@ -3230,7 +3555,7 @@ export function App(){
    <div className="flex items-center gap-2"><Avatar u={u} size={32}/>
     <span className="min-w-0 flex-1"><b className="text-sm">{u?.username||"reader"}</b>{u?.role==="admin"&&<span className="ml-1 rounded bg-red-500/20 px-1 text-[10px] font-bold text-red-300">ADMIN</span>}
     <span className="block text-xs" style={{color:"var(--dim)"}}>{ago(c.createdAt)}{showSeries&&c.seriesId?" · "+(seriesById(c.seriesId)?.title||""):""}{showSeries&&c.chapterId?" · Chapter "+(data.chapters.find((x:D)=>x.id===c.chapterId)?.number??""):""}{c.kind==="review"?" · Review":""}</span></span></div>
-   {c.body&&<p className="mt-2 whitespace-pre-wrap text-sm">{/^¶\d+ /.test(c.body)?<><span className="mr-1.5 rounded bg-sky-500/20 px-1.5 py-0.5 text-[11px] font-bold text-sky-200">{c.body.split(" ")[0]}</span>{c.body.replace(/^¶\d+ /,"")}</>:c.body}</p>}
+   {c.body&&<p className="mt-2 whitespace-pre-wrap text-sm">{/^¶\d+ /.test(c.body)?<><span className="mr-1.5 rounded bg-sky-500/20 px-1.5 py-0.5 text-[11px] font-bold text-sky-200">{c.body.split(" ")[0]}</span>{richText(c.body.replace(/^¶\d+ /,""),c.groupId||undefined)}</>:richText(c.body,c.groupId||undefined)}</p>}
    {c.imageUrl&&<img src={c.imageUrl} alt={`Image attached to ${u?.username||"reader"}'s comment`} loading="lazy"
      className="mt-2.5 block max-h-[420px] w-auto max-w-full rounded-xl border object-contain" style={{borderColor:"var(--border)"}}/>}
    <div className="mt-2 flex gap-3 text-xs" style={{color:"var(--dim)"}}>
@@ -3245,7 +3570,7 @@ export function App(){
    </div>
    {replies.map((r:D)=>{const ru=userById(r.userId);return <div key={r.id} className="ml-8 mt-3 border-l pl-3" style={{borderColor:"var(--border)"}}>
      <div className="flex items-center gap-2"><Avatar u={ru} size={24}/><b className="text-sm">{ru?.username||"reader"}</b><span className="text-xs" style={{color:"var(--dim)"}}>{ago(r.createdAt)}</span></div>
-     {r.body&&<p className="mt-1 text-sm">{r.body}</p>}
+     {r.body&&<p className="mt-1 whitespace-pre-wrap text-sm">{richText(r.body,r.groupId||c.groupId||undefined)}</p>}
      {r.imageUrl&&<img src={r.imageUrl} alt={`Image attached to ${ru?.username||"reader"}'s reply`} loading="lazy"
        className="mt-2 block max-h-[300px] w-auto max-w-full rounded-xl border object-contain" style={{borderColor:"var(--border)"}}/>}</div>;})}
   </div>);};
@@ -3254,26 +3579,33 @@ export function App(){
    ?<div className="panel flex items-center gap-2.5 p-3.5 text-sm" style={{color:"var(--dim)"}}><span className="text-sky-300"><Icon n="lock" size={16}/></span>Comments are currently turned off by the admin.</div>
   :me?<form className="panel p-3" onSubmit={e=>{e.preventDefault();
     if(commentBody.trim()||commentImage){act("comment",{seriesId,chapterId,listId,parentId:replyTo,kind,body:commentBody.trim(),
-     ...(commentImage?{imageBase64:commentImage.dataBase64,imageMimeType:commentImage.mimeType}:{})});
-     setCommentBody("");setReplyTo(null);clearCommentImage();}}}>
+     ...((site.commentImageAttachmentsEnabled||me?.role==="admin")&&commentImage?{imageBase64:commentImage.dataBase64,imageMimeType:commentImage.mimeType}:{})});
+     setCommentBody("");setReplyTo(null);clearCommentImage();setEmojiBarFor("");}}}>
    {replyTo&&<div className="mb-2 text-xs text-sky-300">Replying to a comment <button type="button" className="underline" onClick={()=>setReplyTo(null)}>cancel</button></div>}
    <label className="sr-only" htmlFor={`cb-${kind}-${seriesId}-${chapterId}-${listId}`}>{kind==="review"?"Write a review":"Write a comment"}</label>
-   <textarea id={`cb-${kind}-${seriesId}-${chapterId}-${listId}`} className="inp" rows={3} placeholder={kind==="review"?"Share your review…":kind==="listcomment"?"What do you think of this list?":"Your comment here…"} value={commentBody} onChange={e=>setCommentBody(e.target.value)}/>
-   {commentImage&&<div className="relative mt-2.5 w-fit max-w-full">
+   <textarea id={`cb-${kind}-${seriesId}-${chapterId}-${listId}`} className="inp" rows={3} maxLength={site.commentMaxLength||2000} placeholder={kind==="review"?"Share your review…":kind==="listcomment"?"What do you think of this list?":"Your comment here…"} value={commentBody} onChange={e=>setCommentBody(e.target.value)}/>
+   {(site.commentImageAttachmentsEnabled||me?.role==="admin")&&commentImage&&<div className="relative mt-2.5 w-fit max-w-full">
      <img src={commentImage.url} alt={`Attached image ${commentImage.name}`} className="block max-h-52 w-auto max-w-full rounded-xl border object-contain" style={{borderColor:"var(--border)"}}/>
      <button type="button" className="absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-full text-white shadow-lg transition-transform active:scale-90"
       style={{background:"rgba(0,0,0,.72)"}} aria-label="Remove attached image" onClick={clearCommentImage}><Icon n="x" size={15}/></button>
      <span className="mt-1 block max-w-full truncate text-xs" style={{color:"var(--dim)"}}>{commentImage.name}</span></div>}
    {commentImageError&&<p className="mt-2 text-sm text-red-300" role="alert">{commentImageError}</p>}
-   <input ref={commentImageRef} type="file" accept="image/jpeg,image/png,image/webp,image/gif" className="sr-only"
-    aria-label="Attach an image to your comment" onChange={e=>{pickCommentImage(e.target.files?.[0]);e.target.value="";}}/>
+   {emojiBarFor==="comment-form"&&emojiPicker((txt:string)=>setCommentBody(commentBody+txt))}
+   {(site.commentImageAttachmentsEnabled||me?.role==="admin")&&<input ref={commentImageRef} type="file" accept="image/jpeg,image/png,image/webp,image/gif" className="sr-only"
+    aria-label="Attach an image to your comment" onChange={e=>{pickCommentImage(e.target.files?.[0]);e.target.value="";}}/>}
    <div className="mt-2 flex items-center gap-2">
-    <button type="button" className="ghost inline-flex items-center gap-1.5 text-sm" disabled={commentImageBusy}
-     onClick={()=>commentImageRef.current?.click()} aria-label="Attach image">
-     {commentImageBusy?<span className="spinner" style={{width:15,height:15,borderWidth:2}}/>:<Icon n="image" size={16}/>}
-     {commentImageBusy?"Preparing…":commentImage?"Replace image":"Add image"}</button>
+    {(site.commentImageAttachmentsEnabled||me?.role==="admin")
+     ?<button type="button" className="ghost inline-flex items-center gap-1.5 text-sm" disabled={commentImageBusy}
+       onClick={()=>commentImageRef.current?.click()} aria-label="Attach image">
+       {commentImageBusy?<span className="spinner" style={{width:15,height:15,borderWidth:2}}/>:<Icon n="image" size={16}/>}
+       {commentImageBusy?"Preparing…":commentImage?"Replace image":"Add image"}</button>
+     :<span className="text-xs" style={{color:"var(--dim)"}}>Image attachments are turned off by the admin.</span>}
+    <button type="button" className="ghost inline-flex items-center gap-1.5 text-sm" aria-label="Emoji" title="Emoji"
+     aria-expanded={emojiBarFor==="comment-form"}
+     style={emojiBarFor==="comment-form"?{color:"var(--accent2)",borderColor:"var(--accent)"}:{}}
+     onClick={()=>setEmojiBarFor(emojiBarFor==="comment-form"?"":"comment-form")}><Icon n="smile" size={16}/>Emoji</button>
     <span className="flex-1"/>
-    <button className="btn" disabled={(!commentBody.trim()&&!commentImage)||commentImageBusy}>Post {kind==="review"?"review":"comment"}</button></div></form>
+    <button className="btn" disabled={(!commentBody.trim()&&!((site.commentImageAttachmentsEnabled||me?.role==="admin")&&commentImage))||commentImageBusy}>Post {kind==="review"?"review":"comment"}</button></div></form>
   :needLogin(kind==="review"?"write a review":"comment"));
 
  const seriesPage=(id:number)=>{
@@ -4739,7 +5071,9 @@ export function App(){
       {data.groupIds.length===0&&<p className="px-2 py-1 text-sm" style={{color:"var(--dim)"}}>No groups joined yet.</p>}
      </div></nav>
     <section className="min-w-0">
-     {me?<form className="panel mb-3 p-3" onSubmit={e=>{e.preventDefault();if(postBody.trim()){act("post",{channel,body:postBody.trim()});setPostBody("");}}}>
+     {me&&!site.communityPostingEnabled&&me.role!=="admin"
+      ?<div className="panel mb-3 flex items-center gap-2.5 p-3.5 text-sm" style={{color:"var(--dim)"}}><span className="text-sky-300"><Icon n="lock" size={16}/></span>Community posting is currently turned off by the admin. You can still read the feed.</div>
+      :me?<form className="panel mb-3 p-3" onSubmit={e=>{e.preventDefault();if(postBody.trim()){act("post",{channel,body:postBody.trim()});setPostBody("");}}}>
        <label className="sr-only" htmlFor="post-body">Post to #{channel}</label>
        <textarea id="post-body" className="inp" rows={3} placeholder={`Share something in #${channel}…`} value={postBody} onChange={e=>setPostBody(e.target.value)}/>
        <div className="mt-2 text-right"><button className="btn" disabled={!postBody.trim()}>Post</button></div></form>
@@ -4747,21 +5081,23 @@ export function App(){
      <div className="space-y-3">{feed.length?feed.map((p:D)=>{const u=userById(p.userId);return(
        <article key={p.id} className="panel p-4"><div className="flex items-center gap-2"><Avatar u={u} size={36}/>
         <span><b className="text-sm">{u?.username||"reader"}</b><span className="block text-xs" style={{color:"var(--dim)"}}>#{p.channel} · {ago(p.createdAt)}</span></span></div>
-        <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed">{p.body}</p>
+        <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed">{richText(p.body)}</p>
         <div className="mt-2 flex gap-3 text-xs" style={{color:"var(--dim)"}}>
          <button className="hover:text-pink-300" onClick={()=>act("likePost",{id:p.id})}>♥ {p.likes}</button>
          <button className="hover:text-sky-300" aria-pressed={(data.prefs.savedPosts||"").split(",").includes(String(p.id))}
           onClick={()=>{const cur=(data.prefs.savedPosts||"").split(",").filter(Boolean);const has=cur.includes(String(p.id));
            act("pref",{key:"savedPosts",value:(has?cur.filter((x:string)=>x!==String(p.id)):[...cur,String(p.id)]).join(",")});}}>
           {(data.prefs.savedPosts||"").split(",").includes(String(p.id))?"Saved":"Save"}</button>
-         {me&&u&&u.id!==me.id&&<button className="hover:text-sky-300" onClick={()=>openDm(u.username)}>Message</button>}
+         {me&&u&&u.id!==me.id&&(site.dmEnabled||me.role==="admin")&&<button className="hover:text-sky-300" onClick={()=>openDm(u.username)}>Message</button>}
          {me&&u&&u.id!==me.id&&<button className="hover:text-red-300" onClick={()=>act("block",{name:u.username})}>Block</button>}
          {me&&u&&u.id!==me.id&&<button className="hover:text-red-300" onClick={()=>openReport("post",p.id,"post by "+u.username)}>Report</button>}
         </div></article>);}):empty("Nothing here yet. Start the conversation.")}</div>
     </section>
     <aside className="panel h-fit p-3 lg:sticky lg:top-20" aria-label="Direct messages">
      <h3 className="mb-2 flex items-center gap-2 font-bold"><span className="text-sky-400"><Icon n="msg" size={17}/></span>Direct messages</h3>
-     {me?<>
+     {me&&!site.dmEnabled&&me.role!=="admin"
+      ?<p className="flex items-center gap-2.5 text-sm" style={{color:"var(--dim)"}}><span className="text-sky-300"><Icon n="lock" size={16}/></span>Direct messages are currently turned off by the admin.</p>
+      :me?<>
       <Segmented className="mb-2" ariaLabel="Message folders" options={["Chats","Requests"]} value={dmTab} onChange={setDmTab}/>
       {dmTab==="Requests"&&<div className="space-y-2">
        {dmRequests.length?dmRequests.map((name:string)=>{const u=data.users.find((x:D)=>x.username===name);const first=data.posts.filter((x:D)=>x.channel==="dm:"+[me.username,name].sort().join(":")&&x.userId!==me.id).slice(-1)[0];return(
@@ -4781,7 +5117,7 @@ export function App(){
       {dmUser&&<div className="mt-3 border-t pt-3" style={{borderColor:"var(--border)"}}>
        <div className="mb-2 text-sm font-semibold">Chat with {dmUser}</div>
        <div className="max-h-56 space-y-2 overflow-y-auto">
-        {dmPosts.length?[...dmPosts].reverse().map((p:D)=>(<div key={p.id} className={`max-w-[85%] rounded-2xl px-3 py-2 text-sm ${p.userId===me.id?"ml-auto text-white":""}`} style={{background:p.userId===me.id?"var(--accent)":"var(--input)"}}>{p.body}</div>))
+        {dmPosts.length?[...dmPosts].reverse().map((p:D)=>(<div key={p.id} className={`max-w-[85%] rounded-2xl px-3 py-2 text-sm ${p.userId===me.id?"ml-auto text-white":""}`} style={{background:p.userId===me.id?"var(--accent)":"var(--input)"}}>{richText(p.body)}</div>))
          :<p className="text-sm" style={{color:"var(--dim)"}}>No messages yet. Say hello.</p>}</div>
        <form className="mt-2 flex gap-1.5" onSubmit={e=>{e.preventDefault();if(dmBody.trim()){act("post",{channel:"dm:"+[me.username,dmUser].sort().join(":"),body:dmBody.trim()});setDmBody("");}}}>
         <input className="inp" placeholder="Message…" aria-label={`Message ${dmUser}`} value={dmBody} onChange={e=>setDmBody(e.target.value)}/>
@@ -5167,8 +5503,9 @@ export function App(){
       {sourceSelect(chapterForm,setChapterForm,"Chapter source",chapterBusy)}
       <label className="text-sm">Scheduled release (optional)
        <input type="datetime-local" className="inp mt-1" aria-label="Scheduled release time"
-        value={chapterForm.scheduledAt} disabled={chapterBusy}
-        onChange={e=>setChapterForm({...chapterForm,scheduledAt:e.target.value})}/></label>
+        value={chapterForm.scheduledAt} disabled={chapterBusy||!site.scheduledReleasesEnabled}
+        onChange={e=>setChapterForm({...chapterForm,scheduledAt:e.target.value})}/>
+       {!site.scheduledReleasesEnabled&&<span className="mt-1 block text-xs text-amber-200">Scheduled releases are turned off by the admin.</span>}</label>
      </div>
      <p className="mt-2 text-xs" style={{color:"var(--dim)"}} aria-live="polite">
       {draftSavedAt?"Draft autosaved on this device at "+draftSavedAt+". ":"Drafts autosave on this device as you type. "}
@@ -5215,7 +5552,7 @@ export function App(){
        <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed" style={{color:"var(--dim)"}}>
         Each archive or folder becomes one queued chapter. Chapter and volume numbers are read
         from file names like “Vol 3 Ch 042.cbz” — edit them below before publishing.
-        Max {PAGE_MAX_COUNT} pages per chapter, 25 MB per image.</p>
+        Max {chapterMaxPages} pages per chapter, {chapterPageMaxMb} MB per page after compression, {chapterMaxTotalMb} MB per chapter.</p>
        <span className="mt-3 flex flex-wrap justify-center gap-2">
         <button type="button" className="btn !py-2 text-sm" disabled={chapterBusy||!!chapterExtracting}
          onClick={e=>{e.stopPropagation();chapterFileRef.current?.click();}}>Choose archives / images</button>
@@ -5362,6 +5699,8 @@ export function App(){
     onClick={()=>go({name:"upload"})}>
     <span className="inline-flex" style={{transform:"rotate(180deg)"}}><Icon n="chev" size={16}/></span>Uploads</button>
    <h1 className="text-xl font-black">Request a series</h1>
+   {!site.seriesRequestsEnabled&&me?.role!=="admin"&&<p className="mt-3 rounded-xl border border-amber-500/50 bg-amber-500/10 p-3.5 text-sm text-amber-200" role="status">
+    Series requests are currently turned off by the admin. Your existing requests below still show their status.</p>}
    <p className="mt-1 text-sm leading-relaxed" style={{color:"var(--dim)"}}>
     Search first to check it is not already on Suica. Requests move through
     Open → Looking into it → Queued → Added (or Can't add / Duplicate).</p>
@@ -5451,7 +5790,15 @@ export function App(){
  };
 
  const premiumPage=()=>{
-  const perks:[string,string,string][]=[["ban","No ads, ever","A clean reader from first panel to last."],["zap","Early chapters","Read new chapters before everyone else."],["crown","Premium badge","Stand out in comments and the leaderboard."],["download","Offline library","Download chapters and read anywhere."],["sparkle","Priority requests","Your series requests jump the queue."],["moon","Exclusive reader themes","Novel themes and fonts only for Premium."],["image","Saved media vault","A bigger vault for moments and passages."],["headphones","Listen mode","Text-to-speech for novel chapters, hands-free."]];
+  if(!site.premiumPageEnabled)return <main className="mx-auto max-w-[720px] px-4 py-14 text-center">
+   <span className="mx-auto flex h-16 w-16 items-center justify-center rounded-full text-sky-300" style={{background:"color-mix(in srgb,var(--accent) 16%,transparent)"}}><Icon n="crown" size={30}/></span>
+   <h1 className="mt-4 text-2xl font-black">Premium is off</h1>
+   <p className="mx-auto mt-2 max-w-md text-sm" style={{color:"var(--dim)"}}>The admin has turned the Premium page off for now. Existing Premium members keep their perks.</p>
+   <button className="btn mt-6" onClick={()=>go({name:"home"})}>Back home</button></main>;
+  const customPerks=String(site.premiumPerksText||"").split("\n").map((x:string)=>x.trim()).filter(Boolean)
+   .map((line:string)=>{const [title,...rest]=line.split("|").map((y:string)=>y.trim());
+    return["sparkle",title||line,rest.join(" | ")] as [string,string,string];});
+  const perks:[string,string,string][]=customPerks.length?customPerks:[["ban","No ads, ever","A clean reader from first panel to last."],["zap","Early chapters","Read new chapters before everyone else."],["crown","Premium badge","Stand out in comments and the leaderboard."],["download","Offline library","Download chapters and read anywhere."],["sparkle","Priority requests","Your series requests jump the queue."],["moon","Exclusive reader themes","Novel themes and fonts only for Premium."],["image","Saved media vault","A bigger vault for moments and passages."],["headphones","Listen mode","Text-to-speech for novel chapters, hands-free."]];
   const faqs:[string,string][]=[["Can I cancel anytime?","Yes. Premium stays active until the end of your billing period, and your library is always yours."],["Does Premium unlock 18+ content?","No. Adult content is controlled separately by the Safe / 18+ toggle in the menu."],["Is my library kept if I cancel?","Absolutely. Bookmarks, lists, history, moments, and ratings remain on your account."],["Can I gift Premium?","Yes — enter any reader's username below and their Premium activates instantly with a notification from you."],["Which devices are supported?","Premium follows your account on phone, tablet, and desktop, including the installed PWA."]];
   return <main className="min-h-screen" style={{background:"radial-gradient(1000px 560px at 50% -12%,color-mix(in srgb,var(--accent2) 40%,transparent),transparent),radial-gradient(700px 420px at 85% 30%,color-mix(in srgb,var(--accent-deep) 18%,transparent),transparent),#101418"}}>
    <div className="mx-auto max-w-[900px] px-4 pb-16 pt-safe">
@@ -5460,6 +5807,7 @@ export function App(){
      <span className="chip on font-bold">{siteName.toUpperCase()} PREMIUM</span>
      <h1 className="mx-auto mt-5 max-w-2xl text-4xl font-black leading-[1.08] sm:text-6xl">Read without limits.<br/><span style={{background:"linear-gradient(90deg,var(--accent2),var(--accent))",WebkitBackgroundClip:"text",color:"transparent"}}>Support the stories you love.</span></h1>
      <p className="mx-auto mt-4 max-w-xl" style={{color:"var(--dim)"}}>Ad-free reading, early chapters, offline downloads, and listen mode — while keeping your whole library in sync everywhere.</p>
+     {site.premiumPriceText?.trim()&&<p className="mx-auto mt-4 w-fit max-w-full whitespace-pre-wrap rounded-full border border-sky-400/60 bg-sky-500/10 px-4 py-1.5 text-sm font-semibold text-sky-200">{site.premiumPriceText}</p>}
      {data.prefs.premium&&<p className="mt-5 inline-block rounded-full border border-sky-400 px-4 py-1.5 text-sm text-sky-200">Premium ({data.prefs.premium}) is active on your account</p>}
     {!site.paymentConfigured&&<p className="mx-auto mt-4 max-w-md rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-sm text-amber-200">
      Payment gateway is not connected yet, so checkout below activates Premium manually — no card is charged. An admin can also grant Premium from the dashboard.</p>}
@@ -5507,6 +5855,14 @@ export function App(){
   Install:[["Add to home screen","Open Suica in your mobile browser, tap the browser menu, and choose Add to Home Screen / Install app. Suica then opens full-screen like a native app."],["Desktop","In Chrome or Edge, use the install icon in the address bar, or menu → Install Suica."],["Offline reading","Premium members can download chapters for offline reading from the reader toolbar."],["Trouble installing?","Make sure you are on the latest browser version and that JavaScript is enabled, then reload and try again."]]};
  const docPage=(id:string)=>{
   if(!DOCS[id])return notFoundPage("page");
+  if(id==="Rules"&&site.rulesText?.trim())return <main className="mx-auto max-w-[720px] px-4 pb-4">
+   <p className="mt-8 text-xs font-bold uppercase tracking-[0.2em] text-sky-300">{siteName}</p>
+   <h1 className="mt-1 text-4xl font-black">Rules</h1>
+   <article className="panel mt-6 p-5">
+    {site.rulesText.trim().split(/\n\s*\n/).map((para:string,i:number)=>(
+     <p key={i} className="whitespace-pre-wrap leading-7" style={{color:"var(--text-soft)",marginTop:i?14:0}}>{para}</p>))}
+   </article>
+   <button className="ghost mt-4" onClick={()=>go({name:"home"})}>← Back home</button></main>;
   const sections=DOCS[id]!;
   if(id==="Privacy")return <main className="mx-auto max-w-[720px] px-4 pb-4">
    <p className="mt-8 text-xs font-bold uppercase tracking-[0.2em] text-sky-300">Suica</p>
@@ -5539,6 +5895,14 @@ export function App(){
       <span className="text-sm leading-relaxed">{step}</span></li>))}</ol>
     {sections.map(([h,body])=>(<section key={h} className="panel mt-3 p-5"><h2 className="mb-1.5 font-bold">{h}</h2><p className="text-sm leading-relaxed" style={{color:"var(--text-soft)"}}>{body}</p></section>))}
    </main>;}
+  if(id==="Guide"&&site.guideText?.trim())return <main className="mx-auto max-w-[720px] px-4 pb-4">
+   <p className="mt-8 text-xs font-bold uppercase tracking-[0.2em] text-sky-300">{siteName}</p>
+   <h1 className="mt-1 text-4xl font-black">Guide</h1>
+   <article className="panel mt-6 p-5">
+    {site.guideText.trim().split(/\n\s*\n/).map((para:string,i:number)=>(
+     <p key={i} className="whitespace-pre-wrap leading-7" style={{color:"var(--text-soft)",marginTop:i?14:0}}>{para}</p>))}
+   </article>
+   <button className="ghost mt-4" onClick={()=>go({name:"home"})}>← Back home</button></main>;
   if(id==="Guide"){
    const dir=data.prefs.readingDirection||"LTR";
    return <main className="mx-auto max-w-[1170px] px-4 pb-4 sm:px-4">
@@ -5601,6 +5965,11 @@ export function App(){
    <h1 className="mt-4 text-2xl font-black">Admin access only</h1>
    <p className="mx-auto mt-2 max-w-md text-sm" style={{color:"var(--dim)"}}>This dashboard is for site admins. The server rejects admin actions from regular accounts, so there is nothing to unlock here.</p>
    <button className="btn mt-6" onClick={()=>go({name:"home"})}>Back home</button></main>;
+  if(site.adminTwoFactorRequired&&!me.totpEnabled)return <main className="mx-auto max-w-[720px] px-4 py-14 text-center">
+   <span className="mx-auto flex h-16 w-16 items-center justify-center rounded-full text-sky-300" style={{background:"color-mix(in srgb,var(--accent) 16%,transparent)"}}><Icon n="shield" size={30}/></span>
+   <h1 className="mt-4 text-2xl font-black">Two-factor authentication required</h1>
+   <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed" style={{color:"var(--dim)"}}>This site requires 2FA for admins. Turn it on in Profile → Settings, then reopen the Admin Dashboard. The server blocks admin actions until then.</p>
+   <button className="btn mt-6" onClick={()=>go({name:"profile",section:"Settings"})}>Set up 2FA in Settings</button></main>;
   const tabs:[string,string][]=[["Overview","chart"],["Site settings","settings"],["Series","book"],["Chapters","list"],
    ["Users","users"],["Moderation","shield"],["Uploader groups","upload"],["Groups","users"],["Genres & tags","hash"],["Premium","crown"],
    ["Email & payment","mail"],["Audit log","history"]];
@@ -5686,25 +6055,105 @@ export function App(){
    }
    else if(adminTab==="Site settings"&&siteForm){
     const f=siteForm;const upd=(patch:D)=>setSiteForm({...f,...patch});
+    const numField=(label:string,key:string,def:number,min:number,max:number,hint:string)=>(
+     <label className="block text-sm"><span className="mb-1 block font-medium">{label}</span>
+      <input type="number" inputMode="numeric" min={min} max={max} step={1} className="inp" aria-label={label}
+       value={f[key]??def} onChange={e=>upd({[key]:e.target.value===""?"":Number(e.target.value)})}/>
+      <span className="mt-1 block text-xs leading-relaxed" style={{color:"var(--dim)"}}>{hint} ({min}–{max}, clamped on save.)</span></label>);
+    const railsDefault:{id:string;on:boolean}[]=(()=>{const saved=Array.isArray(f.homeRailsDefault)?f.homeRailsDefault:[];
+     const known=new Set(HOME_SECTIONS.map(([id])=>id));
+     const ordered=saved.filter((x:D)=>known.has(x.id)).map((x:D)=>({id:x.id,on:x.on!==false}))
+      .filter((x:D,i:number,a:D[])=>a.findIndex(y=>y.id===x.id)===i);
+     for(const [id] of HOME_SECTIONS)if(!ordered.some((x:D)=>x.id===id))ordered.push({id,on:true});
+     return ordered;})();
     content=<form className="space-y-4" onSubmit={e=>{e.preventDefault();
       adminAct("saveSettings",{patch:{siteName:f.siteName,tagline:f.tagline,announcement:f.announcement,
        announcementOn:f.announcementOn,maintenance:f.maintenance,maintenanceMessage:f.maintenanceMessage,
        registrationOpen:f.registrationOpen,uploadApproval:f.uploadApproval,commentsOpen:f.commentsOpen,
-       defaultContent:f.defaultContent}});}}>
-     <section className="panel p-4"><h3 className="mb-3 font-bold">Identity</h3>
+       defaultContent:f.defaultContent,
+       logoUrl:f.logoUrl??"",faviconUrl:f.faviconUrl??"",
+       seoDescription:f.seoDescription??"",seoKeywords:f.seoKeywords??"",
+       footerText:f.footerText??"",footerLinks:f.footerLinks??"",
+       rulesText:f.rulesText??"",guideText:f.guideText??"",
+       defaultTheme:f.defaultTheme??"Classic",homeRailsDefault:railsDefault,
+       chapterMaxPages:f.chapterMaxPages??200,chapterPageMaxMb:f.chapterPageMaxMb??4,
+       chapterMaxTotalMb:f.chapterMaxTotalMb??300,newUploaderDailyCap:f.newUploaderDailyCap??5,
+       trustedAutoApprovedChapters:f.trustedAutoApprovedChapters??10,
+       scheduledReleasesEnabled:f.scheduledReleasesEnabled!==false,
+       seriesRequestsEnabled:f.seriesRequestsEnabled!==false,
+       groupCreationEnabled:f.groupCreationEnabled!==false,
+       groupCapPerUser:f.groupCapPerUser??50,groupChatReputationGate:f.groupChatReputationGate??10,
+       dmEnabled:f.dmEnabled!==false,communityPostingEnabled:f.communityPostingEnabled!==false,
+       leaderboardEnabled:f.leaderboardEnabled!==false,
+       commentMaxLength:f.commentMaxLength??2000,
+       autoHideReportThreshold:f.autoHideReportThreshold??0,
+       notificationsEnabled:f.notificationsEnabled!==false,
+       notifNewChaptersEnabled:f.notifNewChaptersEnabled!==false,
+       notifUploadReviewsEnabled:f.notifUploadReviewsEnabled!==false,
+       notifGroupsEnabled:f.notifGroupsEnabled!==false,
+       notifSocialEnabled:f.notifSocialEnabled!==false,
+       notifAccountEnabled:f.notifAccountEnabled!==false,
+       publicApiKeysEnabled:f.publicApiKeysEnabled!==false,
+       premiumPageEnabled:f.premiumPageEnabled!==false,premiumPriceText:f.premiumPriceText??"",
+       premiumPerksText:f.premiumPerksText??"",
+       savedMediaQuota:f.savedMediaQuota??2000,
+       commentImageAttachmentsEnabled:f.commentImageAttachmentsEnabled!==false,
+       adminTwoFactorRequired:!!f.adminTwoFactorRequired,
+       emailVerificationRequired:!!f.emailVerificationRequired,
+       sessionLifetimeDays:f.sessionLifetimeDays??30}});}}>
+     <section className="panel p-4"><h3 className="mb-3 font-bold">Identity &amp; SEO</h3>
       <div className="grid gap-3 sm:grid-cols-2">
        {field("Site name",<input className="inp" aria-label="Site name" value={f.siteName} onChange={e=>upd({siteName:e.target.value})} required/>)}
        {field("Default content for new visitors",<Select className="inp" aria-label="Default content" value={f.defaultContent} onChange={e=>upd({defaultContent:e.target.value})}>
         <option value="safe">Safe (only non-18+)</option><option value="adult">18+ (only 18+ series)</option></Select>)}
+       {field("Logo URL (https, empty = text only)",<input className="inp" aria-label="Logo URL" placeholder="https://example.com/logo.png" value={f.logoUrl??""} onChange={e=>upd({logoUrl:e.target.value})}/>)}
+       {field("Favicon URL (https, empty = default)",<input className="inp" aria-label="Favicon URL" placeholder="https://example.com/favicon.png" value={f.faviconUrl??""} onChange={e=>upd({faviconUrl:e.target.value})}/>)}
       </div>
+      {f.logoUrl&&<p className="mt-2 flex items-center gap-2 text-xs" style={{color:"var(--dim)"}}>Logo preview: <img src={f.logoUrl} alt="Logo preview" className="h-8 w-auto max-w-[140px] object-contain"/></p>}
       <div className="mt-3">{field("Tagline (footer)",<input className="inp" aria-label="Tagline" value={f.tagline} onChange={e=>upd({tagline:e.target.value})}/>)}</div>
-      <p className="mt-2 text-xs" style={{color:"var(--faint)"}}>The name and tagline apply to the header, footer, menus, and emails immediately after saving.</p>
+      <div className="mt-3 grid gap-3">
+       {field("Meta description",<textarea className="inp" rows={2} aria-label="SEO meta description" maxLength={300} placeholder="Read manga, manhwa, manhua, and novels…" value={f.seoDescription??""} onChange={e=>upd({seoDescription:e.target.value})}/>)}
+       {field("Meta keywords (comma separated)",<input className="inp" aria-label="SEO meta keywords" maxLength={300} placeholder="manga, manhwa, manhua, novel" value={f.seoKeywords??""} onChange={e=>upd({seoKeywords:e.target.value})}/>)}
+      </div>
+      <p className="mt-2 text-xs" style={{color:"var(--faint)"}}>Name, logo, and tagline apply to the header, footer, menus, and emails immediately after saving. SEO fields apply to the page title, description, keywords, and Open Graph tags when the site loads.</p>
+     </section>
+     <section className="panel p-4"><h3 className="mb-3 font-bold">Footer &amp; pages</h3>
+      {field("Footer text (bottom line; empty = default)",<textarea className="inp" rows={2} aria-label="Footer text" placeholder="© 2026 Suica — read more, one chapter at a time." value={f.footerText??""} onChange={e=>upd({footerText:e.target.value})}/>)}
+      <div className="mt-3">{field("Footer links (one per line: Label | https://example.com, max 8)",
+       <textarea className="inp" rows={3} aria-label="Footer links" placeholder={"Discord | https://discord.gg/example\nBlog | https://blog.example.com"}
+        value={f.footerLinks??""} onChange={e=>upd({footerLinks:e.target.value})}/>)}</div>
+      <div className="mt-3">{field("Custom rules text (empty = built-in rules; blank line = new paragraph)",
+       <textarea className="inp" rows={5} aria-label="Rules text" maxLength={8000}
+        placeholder={"Be kind to other readers.\n\nNo spam or scam links."}
+        value={f.rulesText??""} onChange={e=>upd({rulesText:e.target.value})}/>)}</div>
+      <div className="mt-3">{field("Custom guide text (empty = built-in guide; blank line = new paragraph)",
+       <textarea className="inp" rows={5} aria-label="Guide text" maxLength={8000}
+        placeholder={"Welcome! Start with Explore to find a series.\n\nBookmark it to track your progress."}
+        value={f.guideText??""} onChange={e=>upd({guideText:e.target.value})}/>)}</div>
      </section>
      <section className="panel p-4"><h3 className="font-bold">Announcement banner</h3>
       {toggle("Show announcement","A banner on the home page. Readers can dismiss it; editing the text shows it again.",f.announcementOn,v=>upd({announcementOn:v}))}
       {field("Announcement text",<textarea className="inp" rows={2} aria-label="Announcement text" placeholder="New chapters every Friday…" value={f.announcement} onChange={e=>upd({announcement:e.target.value})}/>)}
      </section>
-     <section className="panel p-4"><h3 className="font-bold">Access & features</h3>
+     <section className="panel p-4"><h3 className="mb-3 font-bold">Appearance &amp; home</h3>
+      {field("Default theme for new visitors",<Select className="inp" aria-label="Default theme" value={f.defaultTheme??"Classic"} onChange={e=>upd({defaultTheme:e.target.value})}>
+       {THEMES.map(th=><option key={th.name} value={th.name}>{th.name}</option>)}</Select>)}
+      <p className="mb-2 mt-3 text-sm font-medium">Home rails default (order &amp; visibility)</p>
+      <p className="mb-2 text-xs leading-relaxed" style={{color:"var(--dim)"}}>Applies to visitors and readers who never customized their home. A reader's own Customize home choice always wins.</p>
+      <div className="space-y-1.5">{railsDefault.map((item:{id:string;on:boolean},i:number)=>{const label=HOME_SECTIONS.find(([id])=>id===item.id)?.[1]||item.id;return(
+       <div key={item.id} className="flex items-center gap-2 rounded-xl border px-3 py-2" style={{borderColor:"var(--border)",background:"var(--surface-alt)",opacity:item.on?1:.55}}>
+        <span className="min-w-0 flex-1 truncate text-sm font-medium">{label}</span>
+        <button type="button" className="ghost !px-2 !py-1 text-xs" aria-label={`Move ${label} up`} disabled={i===0} style={{opacity:i===0?.35:1}}
+         onClick={()=>{const next=[...railsDefault];const tmp=next[i-1]!;next[i-1]=next[i]!;next[i]=tmp;upd({homeRailsDefault:next});}}>↑</button>
+        <button type="button" className="ghost !px-2 !py-1 text-xs" aria-label={`Move ${label} down`} disabled={i===railsDefault.length-1} style={{opacity:i===railsDefault.length-1?.35:1}}
+         onClick={()=>{const next=[...railsDefault];const tmp=next[i+1]!;next[i+1]=next[i]!;next[i]=tmp;upd({homeRailsDefault:next});}}>↓</button>
+        <button type="button" role="switch" aria-checked={item.on} aria-label={`Show ${label} by default`} className="relative h-6 w-11 shrink-0 rounded-full" style={{background:item.on?"var(--accent)":"var(--border-strong)"}}
+         onClick={()=>upd({homeRailsDefault:railsDefault.map((x:{id:string;on:boolean})=>x.id===item.id?{...x,on:!x.on}:x)})}>
+         <span className="toggle-knob absolute top-0.5 h-5 w-5 rounded-full bg-white" style={{left:item.on?22:2}}/></button>
+       </div>);})}</div>
+      <button type="button" className="ghost mt-3 text-sm" onClick={()=>upd({homeRailsDefault:[]})}>Reset rails to built-in default</button>
+     </section>
+     <section className="panel p-4"><h3 className="font-bold">Access</h3>
       <div className="divide-y" style={{borderColor:"var(--border-soft)"}}>
        {toggle("Maintenance mode","Readers see a maintenance screen and cannot interact. Admins keep full access.",f.maintenance,v=>upd({maintenance:v}))}
        {toggle("Registration open","Turn off to stop new accounts. Existing readers can still sign in.",f.registrationOpen,v=>upd({registrationOpen:v}))}
@@ -5712,6 +6161,72 @@ export function App(){
        {toggle("Comments open","Turn off to pause comments and reviews everywhere (admins can still post).",f.commentsOpen,v=>upd({commentsOpen:v}))}
       </div>
       <div className="mt-2">{field("Maintenance message",<textarea className="inp" rows={2} aria-label="Maintenance message" value={f.maintenanceMessage} onChange={e=>upd({maintenanceMessage:e.target.value})}/>)}</div>
+     </section>
+     <section className="panel p-4"><h3 className="mb-3 font-bold">Uploads</h3>
+      <div className="grid gap-3 sm:grid-cols-2">
+       {numField("Chapter max pages","chapterMaxPages",200,1,1000,"Most page images one chapter upload may contain.")}
+       {numField("Page image max size (MB)","chapterPageMaxMb",4,1,25,"Largest page image after browser compression; the server rejects bigger pages.")}
+       {numField("Chapter total max size (MB)","chapterMaxTotalMb",300,1,2000,"Largest total of a chapter's uploaded pages; enforced by the server when the chapter is created.")}
+       {numField("New-uploader daily cap","newUploaderDailyCap",5,0,100,"Chapters a non-trusted uploader may submit per day. 0 pauses new-uploader submissions.")}
+       {numField("Auto-trusted after published chapters","trustedAutoApprovedChapters",10,0,1000,"Uploaders become trusted automatically at this many published chapters. 0 = manual only. Lowering it promotes existing uploaders on save.")}
+      </div>
+      <div className="divide-y" style={{borderColor:"var(--border-soft)"}}>
+       {toggle("Scheduled releases","Allow choosing a future release time for chapters. Turning this off rejects new schedules; already-scheduled chapters still publish when due, and approving a scheduled chapter publishes it immediately.",f.scheduledReleasesEnabled!==false,v=>upd({scheduledReleasesEnabled:v}))}
+       {toggle("Series requests","Allow readers to request series that are not on the site yet (admins can still send requests).",f.seriesRequestsEnabled!==false,v=>upd({seriesRequestsEnabled:v}))}
+       {toggle("Group creation","Allow creating friends groups and applying to start an uploader/scanlator group (admins can still create groups). Joining and following stay open.",f.groupCreationEnabled!==false,v=>upd({groupCreationEnabled:v}))}
+      </div>
+     </section>
+     <section className="panel p-4"><h3 className="mb-3 font-bold">Community</h3>
+      <div className="grid gap-3 sm:grid-cols-2">
+       {numField("Group cap per user","groupCapPerUser",50,1,500,"Most groups one account may join, create, or accept invites into.")}
+       {numField("Group chat reputation gate","groupChatReputationGate",10,0,100000,"Readers need more than this reputation (EXP) to chat in a group.")}
+       {numField("Comment max length (characters)","commentMaxLength",2000,50,10000,"Longest comment, review, wall post, or forum reply. Longer posts are rejected, not trimmed.")}
+       {numField("Saved media quota","savedMediaQuota",2000,1,100000,"Moments/passages kept per reader; saving past it drops the oldest.")}
+      </div>
+      <div className="divide-y" style={{borderColor:"var(--border-soft)"}}>
+       {toggle("Direct messages","Allow readers to send DMs from Community (admins can always message).",f.dmEnabled!==false,v=>upd({dmEnabled:v}))}
+       {toggle("Community posting","Allow posting in Community channels like #general (admins can always post). Group chat and forums are separate.",f.communityPostingEnabled!==false,v=>upd({communityPostingEnabled:v}))}
+       {toggle("Leaderboard","Show the Leaderboard page and its menu links.",f.leaderboardEnabled!==false,v=>upd({leaderboardEnabled:v}))}
+       {toggle("Comment image attachments","Allow readers to attach an image to comments, group wall posts, and forum replies (admins can always attach).",f.commentImageAttachmentsEnabled!==false,v=>upd({commentImageAttachmentsEnabled:v}))}
+      </div>
+     </section>
+     <section className="panel p-4"><h3 className="mb-3 font-bold">Moderation</h3>
+      <div className="grid gap-3 sm:grid-cols-2">
+       {numField("Auto-hide after open reports","autoHideReportThreshold",0,0,100,"A comment, community post, or series is hidden from the public once this many open reports pile up. 0 = off. Admins unhide from the Moderation tab; lowering this applies to existing reports on save.")}
+      </div>
+     </section>
+     <section className="panel p-4"><h3 className="font-bold">Notifications</h3>
+      <div className="divide-y" style={{borderColor:"var(--border-soft)"}}>
+       {toggle("Notifications (master)","Turn off to stop all in-app notifications below. Email verification and password-reset codes are always delivered so nobody gets locked out.",f.notificationsEnabled!==false,v=>upd({notificationsEnabled:v}))}
+       {toggle("New chapters","Notify bookmarkers when a chapter of a series they follow publishes.",f.notifNewChaptersEnabled!==false,v=>upd({notifNewChaptersEnabled:v}))}
+       {toggle("Upload reviews","Upload approvals/rejections, series request updates, trusted-uploader changes, and admin review alerts.",f.notifUploadReviewsEnabled!==false,v=>upd({notifUploadReviewsEnabled:v}))}
+       {toggle("Groups","Group invites, joins, pings, role changes, and uploader group applications.",f.notifGroupsEnabled!==false,v=>upd({notifGroupsEnabled:v}))}
+       {toggle("Social","Comment replies, list comments, and list forks.",f.notifSocialEnabled!==false,v=>upd({notifSocialEnabled:v}))}
+       {toggle("Account & moderation","Welcome, Premium, 2FA, role changes, and auto-hide notices. Verification/reset codes bypass this switch.",f.notifAccountEnabled!==false,v=>upd({notifAccountEnabled:v}))}
+      </div>
+     </section>
+     <section className="panel p-4"><h3 className="mb-3 font-bold">Security</h3>
+      <div className="divide-y" style={{borderColor:"var(--border-soft)"}}>
+       {toggle("Require email verification","While Brevo email is connected, unverified readers cannot post, comment, create groups, request series, or upload until they verify (Profile → Developers). Reading and bookmarking stay open. Does nothing until Brevo is connected in Email & payment.",!!f.emailVerificationRequired,v=>upd({emailVerificationRequired:v}))}
+       {toggle("Require 2FA for admins","Admins without two-factor authentication cannot open this dashboard or run admin actions, cannot turn 2FA off, and new admins must enable 2FA before promotion. You must enable 2FA on your own account first (Profile → Settings).",!!f.adminTwoFactorRequired,v=>upd({adminTwoFactorRequired:v}))}
+      </div>
+      {f.emailVerificationRequired&&!site.emailConfigured&&<p className="mt-2 rounded-xl border border-amber-500/50 bg-amber-500/10 p-3 text-sm text-amber-200">Brevo email is not connected yet, so required verification is not enforced. Connect Brevo in Email &amp; payment to activate it.</p>}
+      {f.adminTwoFactorRequired&&!me.totpEnabled&&<p className="mt-2 rounded-xl border border-amber-500/50 bg-amber-500/10 p-3 text-sm text-amber-200">Your account has no 2FA yet, so saving with this on will be rejected. Enable it in Profile → Settings first.</p>}
+      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+       {numField("Session lifetime (days)","sessionLifetimeDays",30,0,365,"Sign-ins expire this many days after login, including existing sessions. 0 = never expires.")}
+      </div>
+     </section>
+     <section className="panel p-4"><h3 className="font-bold">Premium &amp; API</h3>
+      <div className="divide-y" style={{borderColor:"var(--border-soft)"}}>
+       {toggle("Premium page","Show the Premium page and plan links, and allow activating or gifting Premium. Admin grants from this dashboard still work when off.",f.premiumPageEnabled!==false,v=>upd({premiumPageEnabled:v}))}
+       {toggle("Public API keys","Allow creating API keys in Profile → Developers and calling the read-only public API. Turning this off stops existing keys too.",f.publicApiKeysEnabled!==false,v=>upd({publicApiKeysEnabled:v}))}
+      </div>
+      {field("Premium price text (shown on the Premium page; empty = hidden)",
+       <input className="inp" aria-label="Premium price text" maxLength={200} placeholder="Rp15.000/month · Rp120.000/year" value={f.premiumPriceText??""} onChange={e=>upd({premiumPriceText:e.target.value})}/>)}
+      <div className="mt-3">{field("Premium perks (one per line: Title | description; empty = built-in perks)",
+       <textarea className="inp" rows={4} aria-label="Premium perks" maxLength={2000}
+        placeholder={"No ads, ever | A clean reader from first panel to last.\nEarly chapters | Read new chapters before everyone else."}
+        value={f.premiumPerksText??""} onChange={e=>upd({premiumPerksText:e.target.value})}/>)}</div>
      </section>
      <button className="btn !px-6" disabled={adminMut.isPending}>Save site settings</button>
     </form>;
@@ -5730,6 +6245,7 @@ export function App(){
          <b className="block truncate text-sm">{x.title}</b>
          <span className="block truncate text-xs" style={{color:"var(--dim)"}}>{x.type} · {x.status} · {x.chapterCount} ch · {fmt(x.views)} views · by {x.uploader}
           {!x.approved&&<span className="ml-1.5 rounded bg-amber-500 px-1.5 py-0.5 font-bold text-black">Pending</span>}
+          {x.hidden===1&&<span className="ml-1.5 rounded bg-red-500/20 px-1.5 py-0.5 font-bold text-red-300">Hidden (reports)</span>}
           {x.featured===1&&<span className="ml-1.5 text-sky-300">★ Featured</span>}
           {x.trendingPin===1&&<span className="ml-1.5 text-sky-300">📌 Pinned</span>}</span>
         </div>
@@ -5737,6 +6253,7 @@ export function App(){
        <div className="mt-2.5 flex flex-wrap gap-1.5">
         {!x.approved&&<button className="btn !px-3 !py-1.5 text-sm" onClick={()=>adminAct("seriesUpdate",{id:x.id,fields:{approved:true}})}>Approve</button>}
         {x.approved===1&&<button className="ghost !py-1.5 text-sm" onClick={()=>adminAct("seriesUpdate",{id:x.id,fields:{approved:false}})}>Hide (unapprove)</button>}
+        {x.hidden===1&&<button className="btn !px-3 !py-1.5 text-sm" onClick={()=>adminAct("seriesUpdate",{id:x.id,fields:{hidden:false}})}>Unhide series</button>}
         <button className="ghost !py-1.5 text-sm" aria-pressed={x.featured===1} onClick={()=>adminAct("seriesUpdate",{id:x.id,fields:{featured:x.featured!==1}})}>{x.featured?"★ Featured":"☆ Feature"}</button>
         <button className="ghost !py-1.5 text-sm" aria-pressed={x.trendingPin===1} onClick={()=>adminAct("seriesUpdate",{id:x.id,fields:{trendingPin:x.trendingPin!==1}})}>{x.trendingPin?"📌 Pinned":"Pin trending"}</button>
         <Select className="inp !w-auto !py-1.5 text-sm" aria-label={`Status of ${x.title}`} value={x.status}
@@ -5795,7 +6312,7 @@ export function App(){
          onSubmit={e=>{e.preventDefault();adminAct("chapterUpdate",{id:c.id,fields:{number:chapterEdit.number,title:chapterEdit.title,pages:chapterEdit.pages,content:chapterEdit.content}});setChapterEdit(null);}}>
          {field("Number",<input type="number" step="0.5" min={0} className="inp" aria-label="Chapter number" value={chapterEdit.number} onChange={e=>setChapterEdit({...chapterEdit,number:Number(e.target.value)})}/>)}
          {field("Title",<input className="inp" aria-label="Chapter title" value={chapterEdit.title} onChange={e=>setChapterEdit({...chapterEdit,title:e.target.value})}/>)}
-         {field(c.pageUrls?.length?"Pages (from images)":"Pages",<input type="number" min={1} max={200} className="inp" aria-label="Pages" readOnly={!!c.pageUrls?.length} value={c.pageUrls?.length||chapterEdit.pages} onChange={e=>setChapterEdit({...chapterEdit,pages:Number(e.target.value)})}/>)}
+         {field(c.pageUrls?.length?"Pages (from images)":"Pages",<input type="number" min={1} max={site.chapterMaxPages} className="inp" aria-label="Pages" readOnly={!!c.pageUrls?.length} value={c.pageUrls?.length||chapterEdit.pages} onChange={e=>setChapterEdit({...chapterEdit,pages:Number(e.target.value)})}/>)}
          <div className="sm:col-span-3">{field("Content (dialogue lines / novel paragraphs)",<textarea className="inp" rows={5} aria-label="Chapter content" value={chapterEdit.content} onChange={e=>setChapterEdit({...chapterEdit,content:e.target.value})}/>)}</div>
          <div className="flex gap-2 sm:col-span-3"><button className="btn">Save chapter</button>
           <button type="button" className="ghost" onClick={()=>setChapterEdit(null)}>Cancel</button></div>
@@ -5868,6 +6385,7 @@ export function App(){
        <div key={r.id} className="panel p-3">
         <div className="flex flex-wrap items-baseline gap-x-2 text-sm">
          <b className="capitalize">{r.targetType} #{r.targetId}</b>
+         {r.targetHidden&&<span className="rounded bg-red-500/20 px-1.5 py-0.5 text-[10px] font-bold text-red-300">AUTO-HIDDEN</span>}
          <span style={{color:"var(--dim)"}}>reported by {r.reporter} · {ago(r.createdAt)}</span></div>
         {r.preview&&<p className="mt-1.5 rounded-lg p-2.5 text-sm" style={{background:"var(--surface-alt)",color:"var(--text-soft)"}}>{r.preview}</p>}
         {r.reason&&<p className="mt-1.5 text-sm"><span style={{color:"var(--dim)"}}>Reason:</span> {r.reason}</p>}
@@ -5876,6 +6394,7 @@ export function App(){
           r.targetType==="user"?"The reported user will be banned and the report resolved.":"The reported content will be deleted and the report resolved.",
           ()=>adminAct("reportAction",{id:r.id,action:"deleteContent"}))}>
           {r.targetType==="user"?"Ban user & resolve":"Delete content & resolve"}</button>
+         {r.targetHidden&&<button className="btn !px-3 !py-1.5 text-sm" onClick={()=>adminAct("reportAction",{id:r.id,action:"unhide"})}>Unhide &amp; dismiss reports</button>}
          <button className="ghost !py-1.5 text-sm" onClick={()=>adminAct("reportAction",{id:r.id,action:"resolve"})}>Resolve</button>
          <button className="ghost !py-1.5 text-sm" onClick={()=>adminAct("reportAction",{id:r.id,action:"dismiss"})}>Dismiss</button>
         </div>
@@ -5898,6 +6417,7 @@ export function App(){
         <div className="min-w-0 flex-1">
          <b className="text-sm">{c.username}</b>
          <span className="text-xs" style={{color:"var(--dim)"}}> · {c.kind}{c.seriesTitle?" · "+c.seriesTitle:""} · {ago(c.createdAt)} · ♥ {c.likes}</span>
+         {c.hidden?<span className="ml-1.5 rounded bg-red-500/20 px-1.5 py-0.5 text-[10px] font-bold text-red-300">HIDDEN</span>:null}
          <p className="mt-1 line-clamp-3 text-sm">{c.body}</p></div>
         <button className="ghost shrink-0 !py-1.5 text-sm text-red-300" onClick={()=>askConfirm("Delete comment?","This comment and its replies will be deleted.",()=>adminAct("commentDelete",{id:c.id}))}>Delete</button>
        </div>))}
@@ -5909,6 +6429,7 @@ export function App(){
         <div className="min-w-0 flex-1">
          <b className="text-sm">{post.username}</b>
          <span className="text-xs" style={{color:"var(--dim)"}}> · #{post.channel} · {ago(post.createdAt)} · ♥ {post.likes}</span>
+         {post.hidden?<span className="ml-1.5 rounded bg-red-500/20 px-1.5 py-0.5 text-[10px] font-bold text-red-300">HIDDEN</span>:null}
          <p className="mt-1 line-clamp-3 text-sm">{post.body}</p></div>
         <button className="ghost shrink-0 !py-1.5 text-sm text-red-300" onClick={()=>askConfirm("Delete post?","This community post will be deleted.",()=>adminAct("postDelete",{id:post.id}))}>Delete</button>
        </div>))}
@@ -5962,7 +6483,7 @@ export function App(){
       <h3 className="mb-1 font-bold">Upload reviews {badge(reviews.length+pendingSeries.length)}</h3>
       <p className="mb-3 text-sm leading-relaxed" style={{color:"var(--dim)"}}>
        New uploaders' series and chapters land here. Trusted uploaders skip review
-       and the daily cap ({5} chapters/day for new uploaders).</p>
+       and the daily cap ({site.newUploaderDailyCap} chapters/day for new uploaders).</p>
       {pendingSeries.length>0&&<div className="mb-3 space-y-2">{pendingSeries.map((x:D)=>(
        <div key={"s"+x.id} className="panel flex flex-wrap items-center gap-3 p-3.5">
         <span className="min-w-0 flex-1">
@@ -6600,12 +7121,12 @@ export function App(){
       <article key={p.id} className="panel p-4"><div className="flex items-center gap-2"><Avatar u={u} size={32}/>
        <span><b className="text-sm">{u?.username||"reader"}</b>
        <span className="block text-xs" style={{color:"var(--dim)"}}>{ago(p.createdAt)} · ♥ {p.likes}</span></span></div>
-       <p className="mt-2 whitespace-pre-wrap text-sm">{p.body}</p></article>);})
+       <p className="mt-2 whitespace-pre-wrap text-sm">{richText(p.body)}</p></article>);})
       :emptyCard("msg","Your wall is quiet","Posts visitors leave here will collect on your wall.")}
     </div>}
     {pubTab==="Posts"&&(myPosts.length?<div className="space-y-3">{myPosts.map((p:D)=>(
       <article key={p.id} className="panel p-4"><span className="text-xs" style={{color:"var(--dim)"}}>#{p.channel} · {ago(p.createdAt)} · ♥ {p.likes}</span>
-       <p className="mt-1 whitespace-pre-wrap text-sm">{p.body}</p></article>))}</div>
+       <p className="mt-1 whitespace-pre-wrap text-sm">{richText(p.body)}</p></article>))}</div>
      :emptyCard("msg","No posts yet","Posts and reviews you write in the forums collect here."))}
     {pubTab==="Badges"&&(earnedBadges.length?<div className="grid gap-3 sm:grid-cols-2">{earnedBadges.map(([name,desc])=>(
       <div key={name} className="panel flex items-center gap-3 p-4">
@@ -6882,6 +7403,7 @@ export function App(){
     ["genres","Genre names with series counts."],
     ["stats","Site name, series/chapter counts, total views."]];
    const createKey=async()=>{
+    if(!site.publicApiKeysEnabled){showToast("Public API keys are currently turned off by the admin.");return;}
     try{const r=await api.act({token,kind:"apiKeyCreate",payload:"{}"});
      showToast(r.message);
      if(r.ok&&r.data){setApiKeyShown(r.data);setApiTest({...apiTest,key:r.data});qc.invalidateQueries({queryKey:["suica"]});}}
@@ -6894,6 +7416,8 @@ export function App(){
        <Icon n={icon} size={15}/>{t2}</button>))}
     </div>
     {devTab==="Applications"&&<div className="space-y-4">
+     {!site.publicApiKeysEnabled&&<div className="flex items-center gap-2.5 rounded-xl border border-amber-500/50 bg-amber-500/10 p-3.5 text-sm text-amber-200">
+      <Icon n="lock" size={16}/>Public API keys are currently turned off by the admin. Existing keys stop working until they are turned back on; you can still revoke yours below.</div>}
      {!verified&&<div>
       <button className="btn" onClick={()=>act("verifySend",{})}>Verify your email</button>
       <p className="mt-2.5 max-w-md text-sm leading-relaxed" style={{color:"var(--dim)"}}>API keys are tied to a verified email ({me.email}). We will send a 6-digit code{site.emailConfigured?" by email":" — it lands in your notifications until an admin connects Brevo"}.</p>
@@ -6941,7 +7465,7 @@ export function App(){
        {apiTest.resource==="seriesDetail"&&<input className="inp" type="number" aria-label="Series id" placeholder="Series id" value={apiTest.id}
         onChange={e=>setApiTest({...apiTest,id:e.target.value})}/>}
       </div>
-      <button className="btn mt-3" disabled={apiTest.busy||!apiTest.key.trim()} onClick={async()=>{
+      <button className="btn mt-3" disabled={apiTest.busy||!apiTest.key.trim()||!site.publicApiKeysEnabled} onClick={async()=>{
        setApiTest({...apiTest,busy:true,result:""});
        try{const r=await api.publicApi({apiKey:apiTest.key.trim(),resource:apiTest.resource,query:apiTest.query,id:Number(apiTest.id)||0});
         setApiTest(prev=>({...prev,busy:false,result:r.ok?JSON.stringify(JSON.parse(r.data),null,2).slice(0,4000):"Error: "+r.message}));}
@@ -7002,7 +7526,10 @@ export function App(){
    content=<div className="panel p-6 text-center"><span className="text-sky-300"><Icon n="crown" size={40}/></span>
     <h3 className="mt-2 text-xl font-black">{premium?`Premium (${data.prefs.premium}) is active`:"You are on the free plan"}</h3>
     <p className="mx-auto mt-1 max-w-md text-sm" style={{color:"var(--dim)"}}>Ad-free reading, early chapters, offline library, more badge slots, and an exclusive badge.</p>
-    <button className="btn mt-4" onClick={()=>go({name:"premium"})}>{premium?"Manage Premium":"See Premium plans"}</button></div>;
+    {site.premiumPriceText?.trim()&&site.premiumPageEnabled&&<p className="mx-auto mt-3 w-fit max-w-full whitespace-pre-wrap rounded-full border border-sky-400/60 bg-sky-500/10 px-4 py-1.5 text-sm font-semibold text-sky-200">{site.premiumPriceText}</p>}
+    {site.premiumPageEnabled
+     ?<button className="btn mt-4" onClick={()=>go({name:"premium"})}>{premium?"Manage Premium":"See Premium plans"}</button>
+     :<p className="mt-4 text-sm" style={{color:"var(--dim)"}}>Premium plans are currently turned off by the admin.</p>}</div>;
   }
   else if(section==="Preferences"){
    const groups:[string,string[]][]=[
@@ -7357,7 +7884,7 @@ export function App(){
     <div className="panel mt-4 flex items-center justify-between gap-3 p-4">
      <span><b className="text-sm">Allow group invites</b>
       <span className="block text-xs" style={{color:"var(--dim)"}}>
-       Group leaders and administrators can invite you to join their group. You are in {mine.length} of 50 groups.</span></span>
+       Group leaders and administrators can invite you to join their group. You are in {mine.length} of {site.groupCapPerUser} groups.</span></span>
      {switchBtn(prefBool("allowGroupInvites",true),"Allow group invites",
       ()=>act("pref",{key:"allowGroupInvites",value:prefBool("allowGroupInvites",true)?"0":"1"}))}
     </div>
@@ -7429,7 +7956,7 @@ export function App(){
         <span className="min-w-0 flex-1"><b className="text-sm">{u?.username||"reader"}</b>
         <span className="block text-xs" style={{color:"var(--dim)"}}>#{x.channel} · {ago(x.createdAt)} · ♥ {x.likes}</span></span>
         <button className="ghost text-xs" onClick={()=>act("pref",{key:"savedPosts",value:savedPostIds.filter((id:string)=>id!==String(x.id)).join(",")})}>Unsave</button></div>
-        <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed">{x.body}</p></article>);})}</div>
+        <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed">{richText(x.body)}</p></article>);})}</div>
       :emptyCard("bookmark","Nothing saved yet","Hit Save on a post to keep it here."))}
      {savedTab==="Comments"&&(savedComments.length?<div className="space-y-3">{savedComments.map((c:D)=>commentBlock(c,true))}</div>
       :emptyCard("msg","Nothing saved yet","Save a comment from any discussion to keep it here."))}
@@ -7478,9 +8005,9 @@ export function App(){
    </div>;
   }
   else if(section==="Saved media"){
-   const quota=2000; const used=data.moments.length;
+   const quota=site.savedMediaQuota||2000; const used=data.moments.length;
    content=<div>
-    <p className="-mt-2 text-sm" style={{color:"var(--dim)"}}>Saving past 2000 drops the oldest.</p>
+    <p className="-mt-2 text-sm" style={{color:"var(--dim)"}}>Saving past {quota.toLocaleString()} drops the oldest.</p>
     <p className="mt-2 font-mono text-sm"><b>{used}</b> <span style={{color:"var(--dim)"}}>/ {quota.toLocaleString()}</span></p>
     <div className="mt-2.5 h-2 overflow-hidden rounded-full" style={{background:"var(--border)"}} role="progressbar"
      aria-valuenow={used} aria-valuemin={0} aria-valuemax={quota} aria-label="Saved media quota">
@@ -7694,7 +8221,7 @@ export function App(){
     <div className="mt-4 space-y-3">
      {posts.map((p:D)=>(
       <article key={"p"+p.id} className="panel p-4"><span className="text-xs" style={{color:"var(--dim)"}}>#{p.channel} · {ago(p.createdAt)} · ♥ {p.likes}</span>
-       <p className="mt-1 whitespace-pre-wrap text-sm">{p.body}</p></article>))}
+       <p className="mt-1 whitespace-pre-wrap text-sm">{richText(p.body)}</p></article>))}
      {revs.map((c:D)=>commentBlock(c,true))}
      {!posts.length&&!revs.length&&emptyCard("msg","You haven't posted anything yet","Posts and reviews you write in the forums collect here.")}
     </div>

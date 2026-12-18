@@ -10,6 +10,9 @@ export interface Ctx {
     put(key: string, bytes: Uint8Array, opts?: { contentType?: string }): Promise<void>;
     getUrl(key: string): Promise<string>;
     delete(key: string): Promise<void>;
+    // Byte size of a stored blob, or null when missing. Used to enforce the
+    // admin chapter-total-size limit server-side at chapter creation.
+    size?(key: string): Promise<number | null>;
   };
   invalidateQueries(): void;
 }

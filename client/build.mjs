@@ -1,6 +1,6 @@
 // Builds the React client into client/dist (served by server/src/index.ts).
 import tailwind from "bun-plugin-tailwind";
-import { cpSync, mkdirSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
