@@ -1,0 +1,43 @@
+DROP TABLE IF EXISTS entries;
+--> statement-breakpoint
+DROP TABLE IF EXISTS entry_details;
+--> statement-breakpoint
+CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL, email TEXT NOT NULL, pass_hash TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'user', bio TEXT NOT NULL DEFAULT '', hue INTEGER NOT NULL DEFAULT 265, exp INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
+--> statement-breakpoint
+CREATE TABLE sessions (token TEXT PRIMARY KEY, user_id INTEGER NOT NULL, created_at INTEGER NOT NULL);
+--> statement-breakpoint
+CREATE TABLE series (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, type TEXT NOT NULL, status TEXT NOT NULL, genres TEXT NOT NULL, tags TEXT NOT NULL, synopsis TEXT NOT NULL, author TEXT NOT NULL, artist TEXT NOT NULL, year INTEGER NOT NULL, hue INTEGER NOT NULL, rating REAL NOT NULL DEFAULT 0, views INTEGER NOT NULL DEFAULT 0, follows INTEGER NOT NULL DEFAULT 0, adult INTEGER NOT NULL DEFAULT 0, uploader_id INTEGER, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+--> statement-breakpoint
+CREATE TABLE chapters (id INTEGER PRIMARY KEY AUTOINCREMENT, series_id INTEGER NOT NULL, number REAL NOT NULL, title TEXT NOT NULL, pages INTEGER NOT NULL DEFAULT 8, content TEXT NOT NULL DEFAULT '', views INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
+--> statement-breakpoint
+CREATE TABLE bookmarks (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, series_id INTEGER NOT NULL, status TEXT NOT NULL, updated_at INTEGER NOT NULL);
+--> statement-breakpoint
+CREATE TABLE ratings (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, series_id INTEGER NOT NULL, score INTEGER NOT NULL);
+--> statement-breakpoint
+CREATE TABLE comments (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, series_id INTEGER, chapter_id INTEGER, parent_id INTEGER, kind TEXT NOT NULL DEFAULT 'comment', body TEXT NOT NULL, likes INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
+--> statement-breakpoint
+CREATE TABLE lists (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', is_public INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL);
+--> statement-breakpoint
+CREATE TABLE list_items (id INTEGER PRIMARY KEY AUTOINCREMENT, list_id INTEGER NOT NULL, series_id INTEGER NOT NULL);
+--> statement-breakpoint
+CREATE TABLE notifications (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, text TEXT NOT NULL, is_read INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
+--> statement-breakpoint
+CREATE TABLE history (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, series_id INTEGER NOT NULL, chapter_id INTEGER NOT NULL, progress INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL);
+--> statement-breakpoint
+CREATE TABLE groups_tbl (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, description TEXT NOT NULL, hue INTEGER NOT NULL, members INTEGER NOT NULL DEFAULT 0, owner_id INTEGER, created_at INTEGER NOT NULL);
+--> statement-breakpoint
+CREATE TABLE group_members (id INTEGER PRIMARY KEY AUTOINCREMENT, group_id INTEGER NOT NULL, user_id INTEGER NOT NULL);
+--> statement-breakpoint
+CREATE TABLE posts (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, channel TEXT NOT NULL, body TEXT NOT NULL, likes INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
+--> statement-breakpoint
+CREATE TABLE characters (id INTEGER PRIMARY KEY AUTOINCREMENT, series_id INTEGER NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL, hue INTEGER NOT NULL);
+--> statement-breakpoint
+CREATE TABLE fav_chars (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, character_id INTEGER NOT NULL);
+--> statement-breakpoint
+CREATE TABLE liked_chapters (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, chapter_id INTEGER NOT NULL);
+--> statement-breakpoint
+CREATE TABLE prefs (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL);
+--> statement-breakpoint
+CREATE TABLE moments (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, series_id INTEGER NOT NULL, chapter_id INTEGER, note TEXT NOT NULL, created_at INTEGER NOT NULL);
+--> statement-breakpoint
+CREATE TABLE blocked (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, name TEXT NOT NULL);

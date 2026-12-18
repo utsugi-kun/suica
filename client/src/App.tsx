@@ -1,0 +1,7829 @@
+import { Children, isValidElement, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+const SafeAreaTopScrim = (_p:{backgroundColor?:string}) => null;
+import { api } from "./api";
+/* Dummy catalog covers: original anime-style illustrations generated for
+   Suica's seeded series (no copyrighted manga art). Stored as owned build
+   assets; a real uploaded cover (coverUrl) always takes precedence. */
+import coverLastCartographer from "./assets/covers/last-cartographer.jpg";
+import coverCrimsonHarbor from "./assets/covers/crimson-harbor-nights.jpg";
+import coverVillainsButler from "./assets/covers/villains-butler.jpg";
+import coverStarfallDelivery from "./assets/covers/starfall-delivery.jpg";
+import coverSilentAlchemist from "./assets/covers/silent-alchemist.jpg";
+import coverDragonChef from "./assets/covers/dragon-chef.jpg";
+import coverLevelZeroHero from "./assets/covers/level-zero-hero.jpg";
+import coverPaperCranes from "./assets/covers/paper-cranes-kyoto.jpg";
+import coverIronBloom from "./assets/covers/iron-bloom-rebellion.jpg";
+import coverRoommateGhost from "./assets/covers/roommate-ghost.jpg";
+import coverNinthSea from "./assets/covers/ninth-sea.jpg";
+import coverDukesGarden from "./assets/covers/dukes-secret-garden.jpg";
+import coverNeonRonin from "./assets/covers/neon-ronin-2099.jpg";
+import coverLittleWitch from "./assets/covers/little-witch-bakery.jpg";
+import coverThroneAsh from "./assets/covers/throne-ash-thorns.jpg";
+import coverGatekeeper from "./assets/covers/gatekeeper-hollow.jpg";
+import coverPianist from "./assets/covers/pianist-who-forgot.jpg";
+import coverCultivation from "./assets/covers/cultivation-is-hard.jpg";
+import coverSwordSaint from "./assets/covers/sword-saint-second-life.jpg";
+import coverAuroraLibrary from "./assets/covers/aurora-library.jpg";
+import coverMechaHeart from "./assets/covers/mecha-heart-academy.jpg";
+import coverFoxBride from "./assets/covers/fox-brides-promise.jpg";
+import coverDungeonRealEstate from "./assets/covers/dungeon-real-estate.jpg";
+const DUMMY_COVERS:Record<string,string>={
+ "The Last Cartographer":coverLastCartographer,
+ "Crimson Harbor Nights":coverCrimsonHarbor,
+ "Reborn as the Villain's Butler":coverVillainsButler,
+ "Starfall Delivery Service":coverStarfallDelivery,
+ "The Silent Alchemist":coverSilentAlchemist,
+ "Dragon Chef of Ember Street":coverDragonChef,
+ "Level Zero Hero":coverLevelZeroHero,
+ "Paper Cranes Over Kyoto":coverPaperCranes,
+ "Iron Bloom Rebellion":coverIronBloom,
+ "My Roommate Is a Ghost":coverRoommateGhost,
+ "Chronicles of the Ninth Sea":coverNinthSea,
+ "The Duke's Secret Garden":coverDukesGarden,
+ "Neon Ronin 2099":coverNeonRonin,
+ "Little Witch's Bakery":coverLittleWitch,
+ "Throne of Ash and Thorns":coverThroneAsh,
+ "Gatekeeper of the Hollow":coverGatekeeper,
+ "The Pianist Who Forgot":coverPianist,
+ "Cultivation Is Hard, Okay?":coverCultivation,
+ "Sword Saint's Second Life":coverSwordSaint,
+ "Aurora Library":coverAuroraLibrary,
+ "Mecha Heart Academy":coverMechaHeart,
+ "The Fox Bride's Promise":coverFoxBride,
+ "Dungeon Real Estate Agent":coverDungeonRealEstate};
+const coverSrc=(s:any):string|undefined=>s?.coverUrl||(s?.title?DUMMY_COVERS[s.title]:undefined);
+/* Dummy avatars, group icons/banners, and character portraits: original
+   anime-style illustrations generated for Suica's seeded users, groups,
+   and characters (no copyrighted art, no text). Owned build assets; an
+   uploaded avatar/banner always takes precedence over the dummy art. */
+import avSakura from "./assets/avatars/sakura_reads.jpg";
+import avMoonpage from "./assets/avatars/moonpage.jpg";
+import avKaito from "./assets/avatars/kaito_ink.jpg";
+import avNomad from "./assets/avatars/novel_nomad.jpg";
+import avPirate from "./assets/avatars/panelpirate.jpg";
+import avYuna from "./assets/avatars/yuna.moe.jpg";
+import avFox from "./assets/avatars/chapterfox.jpg";
+import avInkStars from "./assets/avatars/inkandstars.jpg";
+const DUMMY_AVATARS:Record<string,string>={"sakura_reads":avSakura,"moonpage":avMoonpage,"kaito_ink":avKaito,"novel_nomad":avNomad,"panelpirate":avPirate,"yuna.moe":avYuna,"chapterfox":avFox,"inkandstars":avInkStars};
+import gMidnightIcon from "./assets/groups/midnight-readers-icon.jpg";
+import gMidnightBanner from "./assets/groups/midnight-readers-banner.jpg";
+import gCafeIcon from "./assets/groups/manhwa-cafe-icon.jpg";
+import gCafeBanner from "./assets/groups/manhwa-cafe-banner.jpg";
+import gNovelIcon from "./assets/groups/novel-corner-icon.jpg";
+import gNovelBanner from "./assets/groups/novel-corner-banner.jpg";
+import gScanIcon from "./assets/groups/scanlation-watch-icon.jpg";
+import gScanBanner from "./assets/groups/scanlation-watch-banner.jpg";
+import gGalleryIcon from "./assets/groups/cover-art-gallery-icon.jpg";
+import gGalleryBanner from "./assets/groups/cover-art-gallery-banner.jpg";
+import gWelcomeIcon from "./assets/groups/new-readers-welcome-icon.jpg";
+import gWelcomeBanner from "./assets/groups/new-readers-welcome-banner.jpg";
+import gMoonlightIcon from "./assets/groups/moonlight-scans-icon.jpg";
+import gOfficialIcon from "./assets/groups/official-icon.jpg";
+const DUMMY_GROUP_ART:Record<string,{icon:string;banner?:string}>={"Midnight Readers":{icon:gMidnightIcon,banner:gMidnightBanner},"Manhwa Café":{icon:gCafeIcon,banner:gCafeBanner},"Novel Corner":{icon:gNovelIcon,banner:gNovelBanner},"Scanlation Watch":{icon:gScanIcon,banner:gScanBanner},"Cover Art Gallery":{icon:gGalleryIcon,banner:gGalleryBanner},"New Readers Welcome":{icon:gWelcomeIcon,banner:gWelcomeBanner},"Moonlight Scans":{icon:gMoonlightIcon},"Official":{icon:gOfficialIcon}};
+const groupArt=(g:any)=>g?.name?DUMMY_GROUP_ART[g.name]:undefined;
+import chMoonlit1 from "./assets/characters/moonlit-blade-academy-1.jpg";
+import chMoonlit2 from "./assets/characters/moonlit-blade-academy-2.jpg";
+import chMoonlit3 from "./assets/characters/moonlit-blade-academy-3.jpg";
+import chCartographer1 from "./assets/characters/last-cartographer-1.jpg";
+import chCartographer2 from "./assets/characters/last-cartographer-2.jpg";
+import chCartographer3 from "./assets/characters/last-cartographer-3.jpg";
+import chCrimson1 from "./assets/characters/crimson-harbor-nights-1.jpg";
+import chCrimson2 from "./assets/characters/crimson-harbor-nights-2.jpg";
+import chCrimson3 from "./assets/characters/crimson-harbor-nights-3.jpg";
+import chButler1 from "./assets/characters/villains-butler-1.jpg";
+import chButler2 from "./assets/characters/villains-butler-2.jpg";
+import chButler3 from "./assets/characters/villains-butler-3.jpg";
+import chStarfall1 from "./assets/characters/starfall-delivery-1.jpg";
+import chStarfall2 from "./assets/characters/starfall-delivery-2.jpg";
+import chStarfall3 from "./assets/characters/starfall-delivery-3.jpg";
+import chAlchemist1 from "./assets/characters/silent-alchemist-1.jpg";
+import chAlchemist2 from "./assets/characters/silent-alchemist-2.jpg";
+import chAlchemist3 from "./assets/characters/silent-alchemist-3.jpg";
+import chDragonChef1 from "./assets/characters/dragon-chef-1.jpg";
+import chDragonChef2 from "./assets/characters/dragon-chef-2.jpg";
+import chDragonChef3 from "./assets/characters/dragon-chef-3.jpg";
+import chLevelZero1 from "./assets/characters/level-zero-hero-1.jpg";
+import chLevelZero2 from "./assets/characters/level-zero-hero-2.jpg";
+import chLevelZero3 from "./assets/characters/level-zero-hero-3.jpg";
+import chCranes1 from "./assets/characters/paper-cranes-kyoto-1.jpg";
+import chCranes2 from "./assets/characters/paper-cranes-kyoto-2.jpg";
+import chCranes3 from "./assets/characters/paper-cranes-kyoto-3.jpg";
+import chIronBloom1 from "./assets/characters/iron-bloom-rebellion-1.jpg";
+import chIronBloom2 from "./assets/characters/iron-bloom-rebellion-2.jpg";
+import chIronBloom3 from "./assets/characters/iron-bloom-rebellion-3.jpg";
+import chGhost1 from "./assets/characters/roommate-ghost-1.jpg";
+import chGhost2 from "./assets/characters/roommate-ghost-2.jpg";
+import chGhost3 from "./assets/characters/roommate-ghost-3.jpg";
+import chNinthSea1 from "./assets/characters/ninth-sea-1.jpg";
+import chNinthSea2 from "./assets/characters/ninth-sea-2.jpg";
+import chNinthSea3 from "./assets/characters/ninth-sea-3.jpg";
+import chDuke1 from "./assets/characters/dukes-secret-garden-1.jpg";
+import chDuke2 from "./assets/characters/dukes-secret-garden-2.jpg";
+import chDuke3 from "./assets/characters/dukes-secret-garden-3.jpg";
+import chRonin1 from "./assets/characters/neon-ronin-2099-1.jpg";
+import chRonin2 from "./assets/characters/neon-ronin-2099-2.jpg";
+import chRonin3 from "./assets/characters/neon-ronin-2099-3.jpg";
+import chWitch1 from "./assets/characters/little-witch-bakery-1.jpg";
+import chWitch2 from "./assets/characters/little-witch-bakery-2.jpg";
+import chWitch3 from "./assets/characters/little-witch-bakery-3.jpg";
+import chThrone1 from "./assets/characters/throne-ash-thorns-1.jpg";
+import chThrone2 from "./assets/characters/throne-ash-thorns-2.jpg";
+import chThrone3 from "./assets/characters/throne-ash-thorns-3.jpg";
+import chGatekeeper1 from "./assets/characters/gatekeeper-hollow-1.jpg";
+import chGatekeeper2 from "./assets/characters/gatekeeper-hollow-2.jpg";
+import chGatekeeper3 from "./assets/characters/gatekeeper-hollow-3.jpg";
+import chPianist1 from "./assets/characters/pianist-who-forgot-1.jpg";
+import chPianist2 from "./assets/characters/pianist-who-forgot-2.jpg";
+import chPianist3 from "./assets/characters/pianist-who-forgot-3.jpg";
+import chCultivation1 from "./assets/characters/cultivation-is-hard-1.jpg";
+import chCultivation2 from "./assets/characters/cultivation-is-hard-2.jpg";
+import chCultivation3 from "./assets/characters/cultivation-is-hard-3.jpg";
+import chSwordSaint1 from "./assets/characters/sword-saint-second-life-1.jpg";
+import chSwordSaint2 from "./assets/characters/sword-saint-second-life-2.jpg";
+import chSwordSaint3 from "./assets/characters/sword-saint-second-life-3.jpg";
+import chAurora1 from "./assets/characters/aurora-library-1.jpg";
+import chAurora2 from "./assets/characters/aurora-library-2.jpg";
+import chAurora3 from "./assets/characters/aurora-library-3.jpg";
+import chMecha1 from "./assets/characters/mecha-heart-academy-1.jpg";
+import chMecha2 from "./assets/characters/mecha-heart-academy-2.jpg";
+import chMecha3 from "./assets/characters/mecha-heart-academy-3.jpg";
+import chFoxBride1 from "./assets/characters/fox-brides-promise-1.jpg";
+import chFoxBride2 from "./assets/characters/fox-brides-promise-2.jpg";
+import chFoxBride3 from "./assets/characters/fox-brides-promise-3.jpg";
+import chDungeon1 from "./assets/characters/dungeon-real-estate-1.jpg";
+import chDungeon2 from "./assets/characters/dungeon-real-estate-2.jpg";
+import chDungeon3 from "./assets/characters/dungeon-real-estate-3.jpg";
+const DUMMY_CHARACTERS:Record<string,string>={"Moonlit Blade Academy|Protagonist":chMoonlit1,"Moonlit Blade Academy|Deuteragonist":chMoonlit2,"Moonlit Blade Academy|Supporting":chMoonlit3,"The Last Cartographer|Protagonist":chCartographer1,"The Last Cartographer|Deuteragonist":chCartographer2,"The Last Cartographer|Supporting":chCartographer3,"Crimson Harbor Nights|Protagonist":chCrimson1,"Crimson Harbor Nights|Deuteragonist":chCrimson2,"Crimson Harbor Nights|Supporting":chCrimson3,"Reborn as the Villain's Butler|Protagonist":chButler1,"Reborn as the Villain's Butler|Deuteragonist":chButler2,"Reborn as the Villain's Butler|Supporting":chButler3,"Starfall Delivery Service|Protagonist":chStarfall1,"Starfall Delivery Service|Deuteragonist":chStarfall2,"Starfall Delivery Service|Supporting":chStarfall3,"The Silent Alchemist|Protagonist":chAlchemist1,"The Silent Alchemist|Deuteragonist":chAlchemist2,"The Silent Alchemist|Supporting":chAlchemist3,"Dragon Chef of Ember Street|Protagonist":chDragonChef1,"Dragon Chef of Ember Street|Deuteragonist":chDragonChef2,"Dragon Chef of Ember Street|Supporting":chDragonChef3,"Level Zero Hero|Protagonist":chLevelZero1,"Level Zero Hero|Deuteragonist":chLevelZero2,"Level Zero Hero|Supporting":chLevelZero3,"Paper Cranes Over Kyoto|Protagonist":chCranes1,"Paper Cranes Over Kyoto|Deuteragonist":chCranes2,"Paper Cranes Over Kyoto|Supporting":chCranes3,"Iron Bloom Rebellion|Protagonist":chIronBloom1,"Iron Bloom Rebellion|Deuteragonist":chIronBloom2,"Iron Bloom Rebellion|Supporting":chIronBloom3,"My Roommate Is a Ghost|Protagonist":chGhost1,"My Roommate Is a Ghost|Deuteragonist":chGhost2,"My Roommate Is a Ghost|Supporting":chGhost3,"Chronicles of the Ninth Sea|Protagonist":chNinthSea1,"Chronicles of the Ninth Sea|Deuteragonist":chNinthSea2,"Chronicles of the Ninth Sea|Supporting":chNinthSea3,"The Duke's Secret Garden|Protagonist":chDuke1,"The Duke's Secret Garden|Deuteragonist":chDuke2,"The Duke's Secret Garden|Supporting":chDuke3,"Neon Ronin 2099|Protagonist":chRonin1,"Neon Ronin 2099|Deuteragonist":chRonin2,"Neon Ronin 2099|Supporting":chRonin3,"Little Witch's Bakery|Protagonist":chWitch1,"Little Witch's Bakery|Deuteragonist":chWitch2,"Little Witch's Bakery|Supporting":chWitch3,"Throne of Ash and Thorns|Protagonist":chThrone1,"Throne of Ash and Thorns|Deuteragonist":chThrone2,"Throne of Ash and Thorns|Supporting":chThrone3,"Gatekeeper of the Hollow|Protagonist":chGatekeeper1,"Gatekeeper of the Hollow|Deuteragonist":chGatekeeper2,"Gatekeeper of the Hollow|Supporting":chGatekeeper3,"The Pianist Who Forgot|Protagonist":chPianist1,"The Pianist Who Forgot|Deuteragonist":chPianist2,"The Pianist Who Forgot|Supporting":chPianist3,"Cultivation Is Hard, Okay?|Protagonist":chCultivation1,"Cultivation Is Hard, Okay?|Deuteragonist":chCultivation2,"Cultivation Is Hard, Okay?|Supporting":chCultivation3,"Sword Saint's Second Life|Protagonist":chSwordSaint1,"Sword Saint's Second Life|Deuteragonist":chSwordSaint2,"Sword Saint's Second Life|Supporting":chSwordSaint3,"Aurora Library|Protagonist":chAurora1,"Aurora Library|Deuteragonist":chAurora2,"Aurora Library|Supporting":chAurora3,"Mecha Heart Academy|Protagonist":chMecha1,"Mecha Heart Academy|Deuteragonist":chMecha2,"Mecha Heart Academy|Supporting":chMecha3,"The Fox Bride's Promise|Protagonist":chFoxBride1,"The Fox Bride's Promise|Deuteragonist":chFoxBride2,"The Fox Bride's Promise|Supporting":chFoxBride3,"Dungeon Real Estate Agent|Protagonist":chDungeon1,"Dungeon Real Estate Agent|Deuteragonist":chDungeon2,"Dungeon Real Estate Agent|Supporting":chDungeon3};
+const charPortrait=(c:any,seriesTitle?:string)=>seriesTitle?DUMMY_CHARACTERS[seriesTitle+"|"+c?.role]:undefined;
+const FIELDS: any = new Proxy({}, { get: () => new Proxy({}, { get: () => ({}) }) });
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+type D = any;
+const GENRES = ["Action","Adventure","Comedy","Drama","Fantasy","Historical","Horror","Martial Arts","Music","Mystery","Romance","School","Sci-Fi","Slice of Life","Supernatural","Cyberpunk"];
+const TYPES = ["Manga","Manhwa","Manhua","Novel"];
+const STATUSES = ["Ongoing","Completed","Hiatus"];
+const READ_STATUSES = ["Reading","Plan to Read","Completed","On Hold","Dropped","Favorite"];
+const SORTS = ["Most Popular","Trending Now","Highest Rated","Most Followed","Most Viewed","Recently Updated","Recently Added","Oldest Added","Title A–Z","Title Z–A","Most Chapters","Fewest Chapters","Newest Year","Oldest Year","Rating: Low to High","Views: Low to High","Follows: Low to High","Random"];
+const typeColor = (t:string)=> t==="Manga"?"var(--accent)":t==="Manhwa"?"#2f7de1":t==="Manhua"?"#e07b2a":"#14919b";
+const fmt=(n:number)=> n>=1e6?(n/1e6).toFixed(1)+"M":n>=1e3?(n/1e3).toFixed(1)+"K":String(n??0);
+const ago=(d:string|number)=>{const s=(Date.now()-new Date(d).getTime())/1000;if(s<3600)return Math.max(1,Math.floor(s/60))+"m ago";if(s<86400)return Math.floor(s/3600)+"h ago";if(s<86400*30)return Math.floor(s/86400)+"d ago";if(s<86400*365)return Math.floor(s/(86400*30))+"mo ago";return Math.floor(s/(86400*365))+"y ago";};
+const level=(exp:number)=>Math.floor(Math.sqrt((exp||0)/100))+1;
+const initials=(t:string)=>t.split(/\s+/).filter(Boolean).slice(0,2).map(w=>w[0]).join("").toUpperCase();
+// Site themes: palettes live in theme.css as html[data-theme="..."] variable
+// sets; these preview colors mirror them for the picker cards. Classic is
+// the default Suica blue on dark gray.
+const THEMES:{name:string;bg:string;panel:string;accent:string;line:string}[]=[
+ {name:"Classic",bg:"#171717",panel:"#202020",accent:"#2b7de9",line:"#3d3d3d"},
+ {name:"Midnight",bg:"#0a0f1e",panel:"#111830",accent:"#6366f1",line:"#26335c"},
+ {name:"Void",bg:"#050505",panel:"#0d0d10",accent:"#a78bfa",line:"#26262f"},
+ {name:"Graphite",bg:"#141415",panel:"#1d1d1f",accent:"#d1d5db",line:"#3a3a3d"},
+ {name:"Plum",bg:"#180f22",panel:"#221631",accent:"#c084fc",line:"#42305e"},
+ {name:"Ash",bg:"#1c1917",panel:"#292524",accent:"#d6d3d1",line:"#4a423c"},
+ {name:"Jade",bg:"#0a1512",panel:"#10201b",accent:"#34d399",line:"#234239"},
+ {name:"Snowfall",bg:"#f2f6fb",panel:"#ffffff",accent:"#0284c7",line:"#dbe7f3"},
+ {name:"Gingerbread",bg:"#201511",panel:"#2c1e17",accent:"#f2a65a",line:"#543c2c"}];
+const isTheme=(n:D)=>THEMES.some(t=>t.name===n);
+let themeAnimTimer:number|undefined;
+function applyThemeDom(name:string,animate=false){
+ const root=document.documentElement;
+ if(animate){root.classList.add("theme-anim");window.clearTimeout(themeAnimTimer);
+  themeAnimTimer=window.setTimeout(()=>root.classList.remove("theme-anim"),450);}
+ root.dataset.theme=name;
+ const meta=document.querySelector('meta[name="theme-color"]');
+ const bg=THEMES.find(t=>t.name===name)?.bg;
+ if(meta&&bg)meta.setAttribute("content",bg);
+}
+
+
+/* ---- chapter page upload: multi-image + ZIP extraction in the browser ---- */
+const PAGE_MIME_BY_EXT:Record<string,string>={jpg:"image/jpeg",jpeg:"image/jpeg",png:"image/png",webp:"image/webp",gif:"image/gif"};
+const PAGE_MAX_COUNT=200, PAGE_MAX_FILE=25*1024*1024, PAGE_MAX_TOTAL=300*1024*1024;
+const extOf=(name:string)=>(name.split(".").pop()||"").toLowerCase();
+const fmtBytes=(n:number)=>n>=1048576?(n/1048576).toFixed(1)+" MB":Math.max(1,Math.round(n/1024))+" KB";
+const naturalCmp=(a:string,b:string)=>a.localeCompare(b,undefined,{numeric:true,sensitivity:"base"});
+/* Upload workflow helpers: chapter/volume numbers from archive or folder
+   names like "Series - Chapter 12.5.cbz", "Vol 3 Ch 042.zip", "ep-7". */
+const parseChapterMeta=(name:string)=>{
+ const base=name.replace(/\.(cbz|zip)$/i,"");
+ const vol=base.match(/\b(?:vol(?:ume)?\.?|v)\s*(\d+(?:\.\d+)?)/i);
+ const ch=base.match(/\b(?:chapter|chap|ch|episode|ep)\.?\s*#?\s*(\d+(?:\.\d+)?)/i)
+  ||base.match(/#\s*(\d+(?:\.\d+)?)/)
+  ||base.match(/[-_ ]\s*(\d+(?:\.\d+)?)\s*$/);
+ const title=base.replace(/^.*?\b(?:chapter|chap|ch|episode|ep)\.?\s*#?\s*\d+(?:\.\d+)?\s*[-–—:]?\s*/i,"").trim();
+ return{number:ch?Number(ch[1]):null,volume:vol?Number(vol[1]):null,
+  title:title&&title.toLowerCase()!==base.toLowerCase()&&!/^\d+$/.test(title)?title.slice(0,120):""};};
+/* Draft autosave store: queued chapter batches incl. page blobs in
+   IndexedDB, keyed by series, so a reload restores the full queue. */
+const draftDb=()=>new Promise<IDBDatabase>((resolve,reject)=>{
+ const req=indexedDB.open("suica-upload-drafts",1);
+ req.onupgradeneeded=()=>{req.result.createObjectStore("batches");};
+ req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});
+async function saveDraftBatches(seriesId:number,batches:D[]){
+ try{const db=await draftDb();
+  await new Promise<void>((resolve,reject)=>{
+   const tx=db.transaction("batches","readwrite");
+   tx.objectStore("batches").put(batches.map(b=>({id:b.id,name:b.name,number:b.number,title:b.title,
+    volume:b.volume,edition:b.edition,pages:b.pages.map((x:D)=>({id:x.id,name:x.name,blob:x.blob,size:x.size}))})),seriesId);
+   tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);});
+  db.close();}catch{/* IndexedDB unavailable: metadata autosave still applies */}}
+async function loadDraftBatches(seriesId:number):Promise<D[]>{
+ try{const db=await draftDb();
+  const rows=await new Promise<D[]>((resolve,reject)=>{
+   const req=db.transaction("batches").objectStore("batches").get(seriesId);
+   req.onsuccess=()=>resolve(req.result||[]);req.onerror=()=>reject(req.error);});
+  db.close();
+  return rows.map((b:D)=>({...b,expanded:false,
+   pages:(b.pages||[]).map((x:D)=>({...x,url:URL.createObjectURL(x.blob),status:"ready"}))}));
+ }catch{return[];}}
+async function clearDraftBatches(seriesId:number){
+ try{const db=await draftDb();
+  await new Promise<void>((resolve,reject)=>{
+   const tx=db.transaction("batches","readwrite");
+   tx.objectStore("batches").delete(seriesId);
+   tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);});
+  db.close();}catch{/* noop */}}
+const EDITIONS=["Standard","Color","Volume","Uncensored"];
+const REQUEST_STATUSES=["Open","Looking into it","Queued","Added","Can't add","Duplicate"];
+const UPLOAD_STATUS_LABEL:Record<string,string>={draft:"Draft",ready:"Ready to publish",review:"In admin review",
+ scheduled:"Scheduled",published:"Published",rejected:"Not approved"};
+async function extractZipImages(file:File):Promise<{name:string;blob:Blob}[]>{
+ const buf=new Uint8Array(await file.arrayBuffer());
+ const dv=new DataView(buf.buffer,buf.byteOffset,buf.byteLength);
+ let eocd=-1;
+ for(let i=buf.length-22;i>=Math.max(0,buf.length-22-65536);i--){if(dv.getUint32(i,true)===0x06054b50){eocd=i;break;}}
+ if(eocd<0)throw new Error("“"+file.name+"” could not be read as a ZIP. It may be corrupted.");
+ const count=dv.getUint16(eocd+10,true);let off=dv.getUint32(eocd+16,true);
+ if(count===0xffff||off===0xffffffff)throw new Error("That ZIP is too large (ZIP64). Split the chapter into smaller ZIPs.");
+ type Entry={name:string;method:number;comp:number;size:number;local:number};
+ const entries:Entry[]=[];const dec=new TextDecoder();
+ for(let n=0;n<count;n++){
+  if(off+46>buf.length||dv.getUint32(off,true)!==0x02014b50)throw new Error("“"+file.name+"” could not be read as a ZIP. It may be corrupted.");
+  const nameLen=dv.getUint16(off+28,true),extraLen=dv.getUint16(off+30,true),commentLen=dv.getUint16(off+32,true);
+  entries.push({name:dec.decode(buf.subarray(off+46,off+46+nameLen)),method:dv.getUint16(off+10,true),
+   comp:dv.getUint32(off+20,true),size:dv.getUint32(off+24,true),local:dv.getUint32(off+42,true)});
+  off+=46+nameLen+extraLen+commentLen;}
+ const files=entries.filter(e=>!e.name.endsWith("/")&&!e.name.startsWith("__MACOSX/")
+  &&!/(^|\/)(\.DS_Store|Thumbs\.db|desktop\.ini)$/i.test(e.name));
+ if(!files.length)throw new Error("“"+file.name+"” is empty — there are no page images inside it.");
+ const bad=files.filter(e=>!PAGE_MIME_BY_EXT[extOf(e.name)]);
+ if(bad.length)throw new Error("ZIP rejected: “"+file.name+"” contains non-image file"+(bad.length>1?"s":"")+" ("
+  +bad.slice(0,3).map(e=>e.name.split("/").pop()).join(", ")+(bad.length>3?", …":"")
+  +"). A chapter ZIP may only contain JPG, PNG, WebP, or GIF images.");
+ files.sort((a,b)=>naturalCmp(a.name.split("/").pop()||a.name,b.name.split("/").pop()||b.name)||naturalCmp(a.name,b.name));
+ const out:{name:string;blob:Blob}[]=[];
+ for(const e of files){
+  if(e.size>PAGE_MAX_FILE)throw new Error("Page “"+e.name.split("/").pop()+"” in the ZIP is over 25 MB. Compress it and zip again.");
+  if(e.local+30>buf.length||dv.getUint32(e.local,true)!==0x04034b50)throw new Error("“"+file.name+"” could not be read as a ZIP. It may be corrupted.");
+  const start=e.local+30+dv.getUint16(e.local+26,true)+dv.getUint16(e.local+28,true);
+  const data=buf.subarray(start,start+e.comp);
+  let bytes:Uint8Array;
+  if(e.method===0)bytes=data.slice();
+  else if(e.method===8){
+   if(typeof DecompressionStream==="undefined")throw new Error("This browser cannot extract ZIP files. Upload the page images directly instead.");
+   const stream=new Blob([data.slice() as unknown as BlobPart]).stream()
+    .pipeThrough(new DecompressionStream("deflate-raw"));
+   bytes=new Uint8Array(await new Response(stream).arrayBuffer());}
+  else throw new Error("That ZIP uses an unsupported compression method. Re-zip it with standard ZIP compression.");
+  out.push({name:e.name.split("/").pop()||e.name,blob:new Blob([bytes as unknown as BlobPart],{type:PAGE_MIME_BY_EXT[extOf(e.name)]})});}
+ return out;
+}
+async function compressPageImage(blob:Blob):Promise<{blob:Blob;mime:string}>{
+ if(blob.type==="image/gif")return{blob,mime:"image/gif"};
+ try{
+  const bmp=await createImageBitmap(blob);
+  const scale=Math.min(1,1400/bmp.width,6000/bmp.height);
+  if(scale===1&&blob.size<=900000&&PAGE_MIME_BY_EXT[extOf("x."+(blob.type.split("/")[1]||""))]){
+   bmp.close();return{blob,mime:blob.type};}
+  const w=Math.max(1,Math.round(bmp.width*scale)),h=Math.max(1,Math.round(bmp.height*scale));
+  const canvas=document.createElement("canvas");canvas.width=w;canvas.height=h;
+  const cx=canvas.getContext("2d");if(!cx)throw new Error("no canvas");
+  cx.fillStyle="#ffffff";cx.fillRect(0,0,w,h);cx.drawImage(bmp,0,0,w,h);bmp.close();
+  let out=await new Promise<Blob|null>(r=>canvas.toBlob(r,"image/jpeg",0.85));
+  if(out&&out.size>3800000)out=await new Promise<Blob|null>(r=>canvas.toBlob(r,"image/jpeg",0.68));
+  if(!out)throw new Error("encode failed");
+  return{blob:out,mime:"image/jpeg"};
+ }catch{return{blob,mime:blob.type};}
+}
+
+const PATHS:Record<string,string>={menu:"M4 6h16M4 12h16M4 18h16",search:"M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14Zm10 17-4.3-4.3",bell:"M18 9a6 6 0 1 0-12 0c0 6-2 7-2 7h16s-2-1-2-7ZM10 20a2 2 0 0 0 4 0",bookmark:"M6 3h12v18l-6-4-6 4z",compass:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm3.5-12.5-2 5-5 2 2-5z",x:"M6 6l12 12M18 6L6 18",chev:"m9 6 6 6-6 6",star:"m12 3 2.7 5.6 6.1.8-4.5 4.2 1.1 6L12 16.7 6.6 19.6l1.1-6L3.2 9.4l6.1-.8z",heart:"M12 20.5S4 15.5 4 9.8A4.6 4.6 0 0 1 12 7a4.6 4.6 0 0 1 8 2.8c0 5.7-8 10.7-8 10.7Z",eye:"M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Zm10 3a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z",list:"M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01",users:"M16 19a4 4 0 0 0-8 0M12 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z",trophy:"M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0zM7 6H4a3 3 0 0 0 3 4M17 6h3a3 3 0 0 1-3 4",upload:"M12 16V4m0 0 4 4m-4-4L8 8M4 20h16",settings:"M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm7-3a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.3 1a7 7 0 0 0-2-1.2L14.2 3h-4l-.4 2.7a7 7 0 0 0-2 1.2l-2.3-1-2 3.4 2 1.5A7 7 0 0 0 5.4 12c0 .4 0 .8.1 1.2l-2 1.5 2 3.4 2.3-1a7 7 0 0 0 2 1.2l.4 2.7h4l.4-2.7a7 7 0 0 0 2-1.2l2.3 1 2-3.4-2-1.5c.1-.4.1-.8.1-1.2Z",msg:"M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5Z",home:"m3 11 9-8 9 8M5 10v10h14V10",clock:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-13v5l3 2",flame:"M12 22c4 0 7-2.7 7-6.5 0-3-2-5.5-3.5-7C14 6.7 13 5 13 2c-3 2-5 4.5-5 7-1-.5-1.7-1.3-2.2-2.5C5.3 8 5 10 5 12.5 5 18 8 22 12 22Z",crown:"m3 8 4 4 5-6 5 6 4-4v9H3z",book:"M4 19V5a2 2 0 0 1 2-2h14v16H6a2 2 0 0 0-2 2Zm0 0a2 2 0 0 0 2 2h14",play:"M6 4l14 8-14 8z",check:"m4 12 5 5L20 6",plus:"M12 5v14M5 12h14",filter:"M4 5h16l-6 7v5l-4 2v-7z",shield:"M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z",gift:"M4 11h16v9H4zM12 11v9M4 7h16v4H4zM12 7a3 3 0 1 1 3-3c0 2-3 3-3 3Zm0 0a3 3 0 1 0-3-3c0 2 3 3 3 3Z",code:"m8 8-4 4 4 4M16 8l4 4-4 4M13 4l-2 16",link:"M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1.5 1.5M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1.5-1.5",mail:"M3 6h18v12H3zM3 7l9 6 9-6",download:"M12 4v11m0 0 4-4m-4 4-4-4M4 20h16",headphones:"M4 15v-2a8 8 0 0 1 16 0v2M4 15h3v5H5a1 1 0 0 1-1-1zM20 15h-3v5h2a1 1 0 0 0 1-1z",pause:"M8 5v14M16 5v14",ban:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm-6.5-6.5 13-13",image:"M4 5h16v14H4zM4 16l5-5 3 3 3-3 5 5M9 9h.01",quote:"M7 7h4v4c0 3-2 5-4 6M15 7h4v4c0 3-2 5-4 6",sparkle:"M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 15l.9 2.6L22.5 18.5l-2.6.9L19 22l-.9-2.6-2.6-.9 2.6-.9z",zap:"M13 2 4 14h6l-1 8 9-12h-6z",moon:"M20 14A8 8 0 1 1 10 4a6.5 6.5 0 0 0 10 10Z",lock:"M6 11h12v10H6zM9 11V8a3 3 0 0 1 6 0v3",check2:"m4 12 5 5L20 6",thumb:"M7 11v9H4v-9h3Zm0 0 4.2-7.2c1.6 0 2.8 1.2 2.8 2.8L13.4 11H20a2 2 0 0 1 2 2.4l-1.2 5A2 2 0 0 1 18.8 20H7",thumbDown:"M7 13V4H4v9h3Zm0 0 4.2 7.2c1.6 0 2.8-1.2 2.8-2.8L13.4 13H20a2 2 0 0 0 2-2.4l-1.2-5A2 2 0 0 0 18.8 4H7",share:"M13 5.5 20 12l-7 6.5V15c-5 0-8 1.5-10 4.5C3.5 13 6.5 9 13 8.5z",fork:"M6 3v6a3 3 0 0 0 3 3h6a3 3 0 0 1 3 3v6M6 3a2 2 0 1 0 0 .01M18 3v6M18 3a2 2 0 1 0 0 .01M18 21a2 2 0 1 0 0 .01",sliders:"M5 7h9M18 7h1M5 17h3M12 17h7M16 4v6M10 14v6",crop:"M6 2v14a2 2 0 0 0 2 2h14M2 6h14a2 2 0 0 1 2 2v14",reload:"M20 12a8 8 0 1 1-2.3-5.6M20 3v4h-4",maximize:"M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5",battery:"M2 8h16v8H2zM20 11v2M5 11v2M9 11v2",gauge:"M5 19a9 9 0 1 1 14 0M12 14l4-4",contrast:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-18v18a9 9 0 0 0 0-18Z",hash:"M9 3 7 21M17 3l-2 18M4 8h17M3 16h17",tap:"M9 11V5a2 2 0 1 1 4 0v6l4 1c1 .3 1.6 1.2 1.4 2.3l-.7 4A3 3 0 0 1 14.7 21H11a5 5 0 0 1-4-2.2L4.6 15c-.5-.8-.2-1.8.6-2.2.7-.4 1.6-.1 2 .6L9 15",vibrate:"M8 4h8v16H8zM4 8v8M20 8v8",scrollbar:"M17 3v18M17 7h.01M17 17h.01M7 5h6M7 10h6M7 15h6",copy:"M9 9h11v11H9zM5 15H4V4h11v1",squareCheck:"M5 4h14v16H5zM9 12l2 2 4-4",palette:"M12 21a9 9 0 1 1 9-9c0 2-1.6 3-3.5 3H15a2.5 2.5 0 0 0-1.8 4c.4.5.3 2-1.2 2ZM7.5 10h.01M12 7h.01M16.5 10h.01",idcard:"M3 5h18v14H3zM8 10a2 2 0 1 0 0 .01M5.5 16c.7-1.4 4.3-1.4 5 0M14 9h4M14 13h4",history:"M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 8v4l3 2",user:"M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 10a7 7 0 0 1 14 0",android:"M7 10h10v7a2 2 0 0 1-2 2h-6a2 2 0 0 1-2-2zM7 10l-1.5-3M17 10l1.5-3M9.5 13h.01M14.5 13h.01M5 12v4M19 12v4",pencil:"M17 3a2.8 2.8 0 1 1 4 4L8 20l-5 1 1-5z",trash:"M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6",calendar:"M5 5h14v16H5zM5 10h14M8 3v4M16 3v4",chart:"M4 20V10M10 20V4M16 20v-8M22 20H2",globe:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3Z",phone:"M7 2h10v20H7zM11 18h2",key:"M14 10a4 4 0 1 0 4 4c.7 0 1.3-.2 1.9-.5L22 15v-3h-3v-3h-3l-1.4 1.4c-.3-.1-.6-.1-1-.1A4 4 0 0 0 14 10Zm-4 0h.01",grip:"M9 5h.01M9 12h.01M9 19h.01M15 5h.01M15 12h.01M15 19h.01",pin:"M12 21s-6-5.3-6-10a6 6 0 0 1 12 0c0 4.7-6 10-6 10Zm0-8a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z",logout:"M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9",dots:"M12 5h.01M12 12h.01M12 19h.01",grid:"M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",rows:"M4 6h16M4 12h16M4 18h16",arrowUp:"M12 19V5m0 0-6 6m6-6 6 6",info:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM12 11v6M12 7h.01",camera:"M4 8h3l2-3h6l2 3h3v11H4zM12 16a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z",cloud:"M7 18.5a4.5 4.5 0 1 1 .6-8.96A6 6 0 0 1 19.3 11 3.6 3.6 0 0 1 18 18.5H7Zm5-7.5v6m0-6-2.2 2.2M12 11l2.2 2.2",tag:"M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9zM7.5 7.5h.01",send:"M22 2 11 13M22 2l-7 20-4-9-9-4z",thumbtack:"M9 4h6l-1 7 3 3H7l3-3zM12 14v7",arrowDown:"M12 5v14m0 0 6-6m-6 6-6-6",smile:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM8.5 14.5c1 1.2 2.2 1.8 3.5 1.8s2.5-.6 3.5-1.8M9 9.5h.01M15 9.5h.01",paperclip:"m21 12.5-8.5 8.5a5.5 5.5 0 0 1-7.8-7.8L13 5a3.7 3.7 0 0 1 5.2 5.2l-8.2 8.2a1.85 1.85 0 0 1-2.6-2.6L14 9.2",megaphone:"m3 11 14-5v12L3 13zM7 13v5a2 2 0 0 0 4 0v-3.5",discord:"M5 6c4-1.5 10-1.5 14 0l1.5 10c-2 1.5-4 2.3-6 2.7l-1-2c1.5-.4 2.6-1 3.5-1.7-3 1.4-7 1.4-10 0 .9.7 2 1.3 3.5 1.7l-1 2c-2-.4-4-1.2-6-2.7zM8.5 14h.01M15.5 14h.01"};
+function Icon({n,size=20}:{n:string;size?:number}){return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={PATHS[n]||PATHS.book}/></svg>;}
+/* Official provider logos, redrawn as inline SVG in each service's own
+   shape and brand colors (Discord Clyde on blurple, AniList blue A on
+   navy, Comick unicorn, MyAnimeList MAL, MangaBaka mascot, Toraka
+   four-square gradient mark, X, GitHub, Kitsu, website globe). */
+function ProviderLogo({provider,size=20}:{provider:string;size?:number}){
+ const common={width:size,height:size,viewBox:"0 0 24 24","aria-hidden":true,className:"shrink-0"} as const;
+ switch(provider){
+  case "discord":return <svg {...common}><rect width="24" height="24" rx="5.5" fill="#5865F2"/>
+   <path fill="#fff" d="M5.6 6.8c2-.9 4.2-1.3 6.4-1.3s4.4.4 6.4 1.3c1.2 2.2 1.9 4.8 2 7.4-1.6 1.2-3.2 2-4.8 2.5l-.9-1.5c.8-.3 1.5-.7 2.2-1.2-2.9 1.3-6.9 1.3-9.8 0 .7.5 1.4.9 2.2 1.2l-.9 1.5c-1.6-.5-3.2-1.3-4.8-2.5.1-2.6.8-5.2 2-7.4Z"/>
+   <ellipse cx="9.3" cy="11.9" rx="1.05" ry="1.3" fill="#5865F2"/><ellipse cx="14.7" cy="11.9" rx="1.05" ry="1.3" fill="#5865F2"/></svg>;
+  case "anilist":return <svg {...common}><rect width="24" height="24" rx="5.5" fill="#0b1622"/>
+   <path fill="#02a9ff" fillRule="evenodd" d="M12 4.2 19.8 19.5h-4.3l-1.25-2.7H9.75L8.5 19.5H4.2Zm0 5.9 1.7 3.9H10.3Z"/></svg>;
+  case "myanimelist":return <svg {...common}><rect width="24" height="24" rx="5.5" fill="#2e51a2"/>
+   <text x="12" y="15.6" textAnchor="middle" fontFamily="Arial,Helvetica,sans-serif" fontSize="7.6" fontWeight="800" letterSpacing=".4" fill="#fff">MAL</text></svg>;
+  case "comick":return <svg {...common}><rect width="24" height="24" rx="5.5" fill="#16233f"/>
+   <polygon points="8.6,6 5.9,1.7 11,4.1" fill="#f472b6"/><polygon points="8.9,6.1 7.4,3.4 10.6,4.6" fill="#facc15"/>
+   <path fill="#dc2626" d="M13.8 7.6c3 .8 5.2 3.6 5.8 7.4l.6 5.9h-6.4l-1.2-9.4Z"/>
+   <path fill="#fff7e8" d="M9.2 20.4c-2.6 0-4.2-1.7-4.4-4L4 12.2c-.1-1.6.8-2.7 2.3-3.3l3.2-3.2C11 4.1 13.6 3.9 15.7 5.1c2.4 1.4 3.6 4.1 3.5 7.2l-.2 8.1h-4.4l.1-5.3c-1.3.9-2.8 1.3-4.3 1.3Z"/>
+   <path fill="#38bdf8" d="M15.7 5.1c2.4 1.4 3.6 4.1 3.5 7.2l-.2 8.1h-2.7c.8-4.6.5-9.3-1.8-13.4.3-.7.7-1.3 1.2-1.9Z"/>
+   <circle cx="18.6" cy="17.6" r="1.9" fill="#facc15"/><path fill="#dc2626" d="m18.6 16.3.42 1.25 1.32.02-1.06.8.39 1.26-1.07-.77-1.07.77.39-1.26-1.06-.8 1.32-.02Z"/>
+   <circle cx="9.6" cy="11.2" r=".85" fill="#16233f"/><circle cx="7.4" cy="13.9" r="1.15" fill="#f9a8d4" opacity=".85"/>
+   <circle cx="5.9" cy="14.6" r=".5" fill="#16233f"/></svg>;
+  case "mangabaka":return <svg {...common}><rect width="24" height="24" rx="5.5" fill="#dff3e6"/>
+   <polygon points="4.2,9.5 4.8,3.2 9.2,6.2" fill="#17473e"/><polygon points="19.8,9.5 19.2,3.2 14.8,6.2" fill="#17473e"/>
+   <rect x="3.6" y="5" width="16.8" height="16" rx="6" fill="#17473e"/>
+   <ellipse cx="12" cy="13.8" rx="5.3" ry="5.1" fill="#f7dbc6"/>
+   <path fill="#17473e" d="M6.7 12.6c-.2-3.4 2.2-5.6 5.3-5.6s5.5 2.2 5.3 5.6c-1.2-1.5-2.3-2.2-3.4-2.5.4.8.5 1.5.4 2.2-.7-1-1.5-1.6-2.3-1.8-.8.2-1.6.8-2.3 1.8-.1-.7 0-1.4.4-2.2-1.1.3-2.2 1-3.4 2.5Z"/>
+   <ellipse cx="9.8" cy="14.2" rx=".95" ry="1.25" fill="#86a832"/><ellipse cx="14.2" cy="14.2" rx=".95" ry="1.25" fill="#86a832"/>
+   <circle cx="9.8" cy="14.4" r=".42" fill="#1c2b12"/><circle cx="14.2" cy="14.4" r=".42" fill="#1c2b12"/>
+   <circle cx="8.3" cy="16.3" r="1" fill="#f9a8d4" opacity=".7"/><circle cx="15.7" cy="16.3" r="1" fill="#f9a8d4" opacity=".7"/>
+   <path d="M11.3 16.9c.4.35 1 .35 1.4 0" stroke="#b0715a" strokeWidth=".7" fill="none" strokeLinecap="round"/></svg>;
+  case "toraka":return <svg {...common}><defs>
+    <linearGradient id="toraka-tr" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stopColor="#5ec8a8"/><stop offset=".55" stopColor="#a3d635"/><stop offset="1" stopColor="#fde047"/></linearGradient>
+    <linearGradient id="toraka-bl" x1="1" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#22d3ee"/><stop offset="1" stopColor="#1d6fe0"/></linearGradient></defs>
+   <rect x="2.4" y="2.4" width="8.7" height="8.7" rx="3" fill="#1e88e5"/>
+   <rect x="12.9" y="2.4" width="8.7" height="8.7" rx="3" fill="url(#toraka-tr)"/>
+   <rect x="2.4" y="12.9" width="8.7" height="8.7" rx="3" fill="url(#toraka-bl)"/>
+   <rect x="12.9" y="12.9" width="8.7" height="8.7" rx="3" fill="#2563eb"/>
+   <path d="M10.7 13.3 13.3 10.7" stroke="#6fd3a7" strokeWidth="1.7" strokeLinecap="round"/></svg>;
+  case "twitter":return <svg {...common}><rect width="24" height="24" rx="5.5" fill="#000"/>
+   <path fill="#fff" d="M4.2 4h3.4l4 5.6L16.4 4h2.5l-6.1 7.1L19.3 20h-3.4l-4.3-6.1L6.4 20H3.9l6.6-7.6Z"/></svg>;
+  case "github":return <svg {...common}><rect width="24" height="24" rx="5.5" fill="#181717"/>
+   <path fill="#fff" d="M12 3.4c-4.8 0-8.6 3.9-8.6 8.6 0 3.8 2.4 7 5.8 8.1.4.1.6-.2.6-.4v-1.5c-2.4.5-2.9-1.1-2.9-1.1-.4-1-1-1.3-1-1.3-.8-.5.1-.5.1-.5.8.1 1.3.9 1.3.9.7 1.3 2 1 2.5.7.1-.6.3-1 .5-1.2-1.9-.2-3.9-.9-3.9-4.2 0-.9.3-1.7.9-2.3-.1-.2-.4-1.1.1-2.3 0 0 .7-.2 2.4.9a8.3 8.3 0 0 1 4.4 0c1.7-1.1 2.4-.9 2.4-.9.5 1.2.2 2.1.1 2.3.5.6.8 1.4.8 2.3 0 3.3-2 4-3.9 4.2.3.3.6.8.6 1.7v2.5c0 .2.1.5.6.4a8.6 8.6 0 0 0 5.7-8.1c0-4.7-3.8-8.6-8.5-8.6Z"/></svg>;
+  case "kitsu":return <svg {...common}><rect width="24" height="24" rx="5.5" fill="#fd755c"/>
+   <path fill="#fff" d="M5 3.8 8.8 6h6.4L19 3.8l-.9 8.4c-.6 4.1-3.1 7.2-6.1 8.3-3-1.1-5.5-4.2-6.1-8.3Z"/>
+   <circle cx="9.2" cy="11.4" r="1" fill="#fd755c"/><circle cx="14.8" cy="11.4" r="1" fill="#fd755c"/>
+   <path fill="#fd755c" d="M10.6 15.2h2.8l-1.4 1.8Z"/></svg>;
+  default:return <svg {...common}><rect width="24" height="24" rx="5.5" fill="#14919b"/>
+   <g fill="none" stroke="#fff" strokeWidth="1.5"><circle cx="12" cy="12" r="6.5"/><path d="M5.5 12h13M12 5.5c1.9 2 2.9 4.2 2.9 6.5s-1 4.5-2.9 6.5c-1.9-2-2.9-4.2-2.9-6.5s1-4.5 2.9-6.5Z"/></g></svg>;
+ }
+}
+
+/* ---- custom form controls (CSS/JS, no native select/checkbox/range) ----
+   Select/Checkbox/Slider accept the same props the native elements used
+   (value, onChange with e.target.value / e.target.checked, <option>
+   children) so every call site keeps working, but render fully custom
+   themed UI: a listbox dropdown, an animated checkbox, and a draggable
+   slider with keyboard support. */
+const nodeText=(n:ReactNode):string=>{
+ if(n===null||n===undefined||typeof n==="boolean")return "";
+ if(typeof n==="string"||typeof n==="number")return String(n);
+ if(Array.isArray(n))return n.map(nodeText).join("");
+ if(isValidElement(n))return nodeText((n.props as D).children);
+ return "";};
+type SelectProps={id?:string;className?:string;style?:CSSProperties;value?:string|number;defaultValue?:string|number;
+ disabled?:boolean;required?:boolean;onChange?:(e:{target:{value:string}})=>void;children?:ReactNode;"aria-label"?:string};
+function Select({id,className="",style,value,defaultValue,disabled,required,onChange,children,"aria-label":ariaLabel}:SelectProps){
+ const options:{value:string;label:string}[]=[];
+ Children.forEach(children,(child:D)=>{
+  if(!isValidElement(child))return;
+  const props=child.props as D;
+  const label=nodeText(props.children).trim();
+  options.push({value:String(props.value??label),label});});
+ const [inner,setInner]=useState(String(defaultValue??options[0]?.value??""));
+ const current=String(value??inner);
+ const selected=options.find(o=>o.value===current);
+ const [open,setOpen]=useState(false);
+ const [hi,setHi]=useState(0);
+ const wrapRef=useRef<HTMLSpanElement|null>(null);
+ const btnRef=useRef<HTMLButtonElement|null>(null);
+ const listRef=useRef<HTMLSpanElement|null>(null);
+ const selIdx=Math.max(0,options.findIndex(o=>o.value===current));
+ useEffect(()=>{
+  if(!open)return;
+  setHi(selIdx);
+  const onDoc=(e:PointerEvent)=>{if(wrapRef.current&&!wrapRef.current.contains(e.target as Node))setOpen(false);};
+  const onKey=(e:KeyboardEvent)=>{if(e.key==="Escape"){setOpen(false);btnRef.current?.focus();}};
+  document.addEventListener("pointerdown",onDoc);
+  document.addEventListener("keydown",onKey);
+  return()=>{document.removeEventListener("pointerdown",onDoc);document.removeEventListener("keydown",onKey);};
+ },[open]); // eslint-disable-line
+ useEffect(()=>{
+  if(!open)return;
+  const el=listRef.current?.children[hi] as HTMLElement|undefined;
+  el?.scrollIntoView({block:"nearest"});
+ },[hi,open]);
+ const choose=(o:{value:string;label:string})=>{
+  setInner(o.value);setOpen(false);
+  onChange?.({target:{value:o.value}});
+  btnRef.current?.focus();};
+ const onKeyDown=(e:D)=>{
+  if(disabled)return;
+  if(e.key==="ArrowDown"||e.key==="ArrowUp"){
+   e.preventDefault();
+   if(!open){setOpen(true);setHi(selIdx);}
+   else setHi(h=>(h+(e.key==="ArrowDown"?1:-1)+options.length)%Math.max(1,options.length));
+  }else if(e.key==="Home"&&open){e.preventDefault();setHi(0);}
+  else if(e.key==="End"&&open){e.preventDefault();setHi(options.length-1);}
+  else if((e.key==="Enter"||e.key===" ")&&open){
+   e.preventDefault();
+   const o=options[hi];if(o)choose(o);
+  }else if(e.key==="Tab")setOpen(false);};
+ const wrapCls=/!w-auto|!w-\[/.test(className)?"relative inline-block max-w-full align-middle"
+  :/sm:w-/.test(className)?"relative block w-full shrink-0 sm:w-auto"
+  :className.includes("inp")?"relative block w-full"
+  :"relative inline-block max-w-full align-middle";
+ return <span ref={wrapRef} className={wrapCls}>
+  <button ref={btnRef} type="button" id={id} disabled={disabled} aria-label={ariaLabel}
+   aria-haspopup="listbox" aria-expanded={open} aria-required={required||undefined}
+   className={`custom-select-btn ${className}`} style={style}
+   onClick={()=>{if(!disabled)setOpen(o=>!o);}} onKeyDown={onKeyDown}>
+   <span className="min-w-0 flex-1 truncate text-left">{selected?selected.label:current}</span>
+   <span className={`custom-select-chev ${open?"open":""}`} aria-hidden="true">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+   </span>
+  </button>
+  {open&&<span ref={listRef} role="listbox" aria-label={ariaLabel} className="custom-select-panel">
+   {options.map((o,i)=><button key={o.value+"|"+i} type="button" role="option" aria-selected={o.value===current}
+     tabIndex={-1}
+     className={`custom-select-opt ${o.value===current?"on":""} ${i===hi?"hi":""}`}
+     onMouseEnter={()=>setHi(i)} onClick={()=>choose(o)}>
+     <span className="min-w-0 flex-1 truncate text-left">{o.label}</span>
+     {o.value===current&&<span className="shrink-0" aria-hidden="true"><Icon n="check" size={15}/></span>}
+    </button>)}
+  </span>}
+ </span>;
+}
+type CheckboxProps={className?:string;checked?:boolean;disabled?:boolean;
+ onChange?:(e:{target:{checked:boolean}})=>void;"aria-label"?:string};
+function Checkbox({className="",checked,disabled,onChange,"aria-label":ariaLabel}:CheckboxProps){
+ const on=!!checked;
+ return <button type="button" role="checkbox" aria-checked={on} aria-label={ariaLabel} disabled={disabled}
+  className={`custom-check ${on?"on":""} ${className}`}
+  onClick={()=>{if(!disabled)onChange?.({target:{checked:!on}});}}>
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m4.5 12.5 5 5L19.5 7"/></svg>
+ </button>;
+}
+type SliderProps={className?:string;min?:number;max?:number;step?:number;value?:number;
+ onChange?:(e:{target:{value:string}})=>void;"aria-label"?:string};
+function Slider({className="",min=0,max=100,step=1,value,onChange,"aria-label":ariaLabel}:SliderProps){
+ const lo=Number(min),hiV=Number(max),st=Number(step)||1;
+ const val=Math.min(hiV,Math.max(lo,Number(value)??lo));
+ const pct=hiV>lo?((val-lo)/(hiV-lo))*100:0;
+ const trackRef=useRef<HTMLDivElement|null>(null);
+ const decimals=(String(st).split(".")[1]||"").length;
+ const emit=(raw:number)=>{
+  const snapped=Math.min(hiV,Math.max(lo,Math.round((raw-lo)/st)*st+lo));
+  const fixed=Number(snapped.toFixed(decimals));
+  if(fixed!==val)onChange?.({target:{value:String(fixed)}});};
+ const fromPointer=(clientX:number)=>{
+  const el=trackRef.current;if(!el)return;
+  const r=el.getBoundingClientRect();
+  const ratio=r.width?Math.min(1,Math.max(0,(clientX-r.left)/r.width)):0;
+  emit(lo+ratio*(hiV-lo));};
+ return <div ref={trackRef} role="slider" tabIndex={0} aria-label={ariaLabel}
+  aria-valuemin={lo} aria-valuemax={hiV} aria-valuenow={val} aria-valuetext={String(val)}
+  className={`custom-slider ${className}`}
+  onPointerDown={e=>{e.currentTarget.setPointerCapture(e.pointerId);fromPointer(e.clientX);}}
+  onPointerMove={e=>{if(e.buttons&1)fromPointer(e.clientX);}}
+  onKeyDown={e=>{
+   const big=st*10;
+   if(e.key==="ArrowRight"||e.key==="ArrowUp"){e.preventDefault();emit(val+st);}
+   else if(e.key==="ArrowLeft"||e.key==="ArrowDown"){e.preventDefault();emit(val-st);}
+   else if(e.key==="PageUp"){e.preventDefault();emit(val+big);}
+   else if(e.key==="PageDown"){e.preventDefault();emit(val-big);}
+   else if(e.key==="Home"){e.preventDefault();emit(lo);}
+   else if(e.key==="End"){e.preventDefault();emit(hiV);}}}>
+  <span className="custom-slider-fill" style={{width:pct+"%"}} aria-hidden="true"/>
+  <span className="custom-slider-thumb" style={{left:pct+"%"}} aria-hidden="true"/>
+ </div>;
+}
+
+function Cover({s,small}:{s:D;small?:boolean}){
+ const h=s?.hue??212;
+ const src=coverSrc(s);
+ if(src)return <div className="cover relative w-full overflow-hidden rounded-lg shrink-0" style={{aspectRatio:"2/3",background:"var(--surface-alt)"}} role="img" aria-label={`Cover of ${s?.title}`}>
+  <img src={src} alt="" loading="lazy" decoding="async" className="cover-art absolute inset-0 h-full w-full object-cover"/>
+  {!small&&<><div className="absolute inset-x-0 bottom-0 p-2.5" style={{background:"linear-gradient(transparent,rgba(0,0,0,.82))"}}>
+   <div className="text-[13px] font-bold leading-tight text-white line-clamp-3 break-words">{s?.title}</div>
+   <div className="text-[10px] text-white/70 mt-0.5 truncate">{s?.author}</div></div>
+  <span className="absolute left-1.5 top-1.5 rounded px-1.5 py-0.5 text-[10px] font-bold text-white" style={{background:typeColor(s?.type)}}>{s?.type}</span></>}
+  {small&&<span className="absolute inset-x-0 bottom-0 h-1" style={{background:typeColor(s?.type)}}/>}
+  {s?.adult===1&&<span className={`absolute top-1.5 rounded bg-red-600 px-1.5 py-0.5 text-[10px] font-bold text-white ${small?"left-1.5":"right-1.5"}`}>18+</span>}
+  {s?.approved===0&&<span className="absolute bottom-1.5 left-1.5 rounded bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold text-black">Pending</span>}
+ </div>;
+ if(small)return <div className="cover relative flex w-full items-center justify-center overflow-hidden rounded-lg shrink-0" style={{aspectRatio:"2/3",background:`linear-gradient(160deg,hsl(${h} 65% 42%),hsl(${(h+70)%360} 70% 18%) 70%)`}} role="img" aria-label={`Cover of ${s?.title}`}>
+  <div className="cover-art absolute rounded-full opacity-30" style={{width:"90%",height:"55%",right:"-30%",top:"-12%",background:`radial-gradient(circle,hsl(${(h+40)%360} 90% 75%),transparent 70%)`}}/>
+  <span className="relative font-black tracking-wide text-white drop-shadow" style={{fontSize:"clamp(11px,32%,20px)"}}>{initials(s?.title||"?")}</span>
+  <span className="absolute inset-x-0 bottom-0 h-1" style={{background:typeColor(s?.type)}}/>
+  {s?.adult===1&&<span className="absolute left-0.5 top-0.5 rounded bg-red-600 px-1 text-[8px] font-bold leading-4 text-white">18+</span>}
+ </div>;
+ return <div className="cover relative w-full overflow-hidden rounded-lg shrink-0" style={{aspectRatio:"2/3",background:`linear-gradient(160deg,hsl(${h} 65% 42%),hsl(${(h+70)%360} 70% 18%) 70%)`}} role="img" aria-label={`Cover of ${s?.title}`}>
+  <div className="cover-art absolute rounded-full opacity-30" style={{width:"85%",height:"55%",right:"-30%",top:"-12%",background:`radial-gradient(circle,hsl(${(h+40)%360} 90% 75%),transparent 70%)`}}/>
+  <div className="cover-art absolute rounded-full border border-white/25" style={{width:"70%",aspectRatio:"1",left:"-25%",bottom:"18%"}}/>
+  <div className="absolute inset-x-0 bottom-0 p-2.5" style={{background:"linear-gradient(transparent,rgba(0,0,0,.82))"}}>
+   <div className="text-[13px] font-bold leading-tight text-white line-clamp-3 break-words">{s?.title}</div>
+   <div className="text-[10px] text-white/70 mt-0.5 truncate">{s?.author}</div>
+  </div>
+  <span className="absolute left-1.5 top-1.5 rounded px-1.5 py-0.5 text-[10px] font-bold text-white" style={{background:typeColor(s?.type)}}>{s?.type}</span>
+  {s?.adult===1&&<span className="absolute right-1.5 top-1.5 rounded bg-red-600 px-1.5 py-0.5 text-[10px] font-bold text-white">18+</span>}
+  {s?.approved===0&&<span className="absolute bottom-1.5 left-1.5 rounded bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold text-black">Pending approval</span>}
+ </div>;
+}
+function Avatar({u,size=36,img}:{u:D;size?:number;img?:string}){
+ // Uploaded avatar wins; then an explicit image (character portrait / source
+ // emblem); then the seeded dummy portrait for that username.
+ const src=u?.avatarUrl||img||(u?.username?DUMMY_AVATARS[u.username]:undefined);
+ if(src)return <img src={src} alt={`${u?.username||"Reader"} avatar`} loading="lazy" decoding="async" className="rounded-full object-cover shrink-0" style={{width:size,height:size}}/>;
+ return <span className="inline-flex items-center justify-center rounded-full font-bold text-white shrink-0" style={{width:size,height:size,fontSize:size*0.38,background:`linear-gradient(135deg,hsl(${u?.hue??212} 70% 50%),hsl(${((u?.hue??212)+60)%360} 70% 32%))`}}>{initials(u?.username||"?")}</span>;}
+function GroupIcon({g,size=56,round=false}:{g:D;size?:number;round?:boolean}){
+ const art=groupArt(g);
+ if(art)return <img src={art.icon} alt="" aria-hidden="true" loading="lazy" decoding="async"
+  className={`shrink-0 object-cover shadow-lg ${round?"rounded-full":"rounded-xl"}`}
+  style={{width:size,height:size,border:size>=28?"2px solid var(--surface)":"none"}}/>;
+ return <span className={`flex shrink-0 items-center justify-center font-black text-white shadow-lg ${round?"rounded-full":"rounded-xl"}`}
+  style={{width:size,height:size,fontSize:size*0.34,background:`linear-gradient(140deg,hsl(${g?.hue??212} 70% 46%),hsl(${((g?.hue??212)+60)%360} 72% 28%))`,border:size>=28?"2px solid var(--surface)":"none"}} aria-hidden="true">{initials(g?.name||"?")}</span>;}
+
+
+function Segmented({options,value,onChange,ariaLabel,className="",icons}:{options:string[];value:string;onChange:(v:string)=>void;ariaLabel:string;className?:string;icons?:Record<string,string>}){
+ const wrapRef=useRef<HTMLDivElement|null>(null); const btnRefs=useRef<(HTMLButtonElement|null)[]>([]);
+ const [ind,setInd]=useState({x:0,w:0,ready:false});
+ const measure=()=>{const i=options.indexOf(value);const b=btnRefs.current[i];if(b)setInd({x:b.offsetLeft,w:b.offsetWidth,ready:true});};
+ useEffect(()=>{measure();const t=window.setTimeout(measure,60);window.addEventListener("resize",measure);return()=>{window.clearTimeout(t);window.removeEventListener("resize",measure);};},[value,options.join("|")]); // eslint-disable-line
+ return <div ref={wrapRef} className={`seg flex rounded-xl p-1 ${className}`} style={{background:"var(--input)"}} role="tablist" aria-label={ariaLabel}>
+  <span className="seg-ind" style={{width:ind.w,transform:`translateX(${ind.x}px)`,opacity:ind.ready?1:0}} aria-hidden="true"/>
+  {options.map((o,i)=><button key={o} ref={el=>{btnRefs.current[i]=el;}} role="tab" aria-selected={value===o}
+   className="seg-btn flex flex-1 items-center justify-center whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-medium"
+   style={{color:value===o?"var(--on-accent)":"var(--dim)"}} onClick={()=>onChange(o)}>{icons?.[o]&&<span className="mr-1.5 inline-flex"><Icon n={icons[o]} size={15}/></span>}{o}</button>)}
+ </div>;
+}
+function Rail({children,ariaLabel,mandatory}:{children:ReactNode;ariaLabel:string;mandatory?:boolean}){
+ const ref=useRef<HTMLDivElement|null>(null);
+ const slide=(dir:number)=>{const el=ref.current;if(el)el.scrollBy({left:dir*Math.max(280,el.clientWidth*0.8),behavior:"smooth"});};
+ return <div className="group/rail relative">
+  <div ref={ref} className="rail flex gap-3 overflow-x-auto pb-2 no-scrollbar" style={mandatory?{scrollSnapType:"x mandatory"}:undefined} aria-label={ariaLabel}>{children}</div>
+  <button className="rail-btn absolute -left-2 top-[38%] z-10 hidden h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border text-lg opacity-0 shadow-xl md:flex md:group-hover/rail:opacity-100" style={{background:"color-mix(in srgb,var(--surface) 94%,transparent)",borderColor:"var(--border-strong)"}} aria-label={`Scroll ${ariaLabel} left`} onClick={()=>slide(-1)}>‹</button>
+  <button className="rail-btn absolute -right-2 top-[38%] z-10 hidden h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border text-lg opacity-0 shadow-xl md:flex md:group-hover/rail:opacity-100" style={{background:"color-mix(in srgb,var(--surface) 94%,transparent)",borderColor:"var(--border-strong)"}} aria-label={`Scroll ${ariaLabel} right`} onClick={()=>slide(1)}>›</button>
+ </div>;
+}
+function HeroSlider({items,onOpen,onExplore}:{items:D[];onOpen:(id:number)=>void;onExplore:()=>void}){
+ const [idx,setIdx]=useState(0); const [paused,setPaused]=useState(false);
+ const touchX=useRef<number|null>(null);
+ useEffect(()=>{if(paused||items.length<2)return;if(window.matchMedia("(prefers-reduced-motion: reduce)").matches)return;
+  const t=window.setInterval(()=>setIdx(i=>(i+1)%items.length),5200);return()=>window.clearInterval(t);},[paused,items.length]);
+ useEffect(()=>{if(idx>=items.length)setIdx(0);},[items.length,idx]);
+ if(!items.length)return null;
+ const goTo=(i:number)=>setIdx(((i%items.length)+items.length)%items.length);
+ return <section className="relative mt-4 overflow-hidden rounded-2xl border" style={{borderColor:"var(--border)"}} aria-roledescription="carousel" aria-label="Trending series"
+  onMouseEnter={()=>setPaused(true)} onMouseLeave={()=>setPaused(false)}
+  onTouchStart={e=>{touchX.current=e.touches[0]?.clientX??null;setPaused(true);}}
+  onTouchEnd={e=>{const x=e.changedTouches[0]?.clientX;if(touchX.current!==null&&x!==undefined&&Math.abs(x-touchX.current)>42)goTo(idx+(x<touchX.current?1:-1));touchX.current=null;window.setTimeout(()=>setPaused(false),4000);}}>
+  <div className="hero-track flex" style={{transform:`translateX(-${idx*100}%)`}}>
+   {items.map((hero:D,i:number)=>(
+    <div key={hero.id} className="relative w-full shrink-0 overflow-hidden" style={{background:`linear-gradient(110deg,hsl(${hero.hue} 55% 22%),#1b1b1b 65%)`}} aria-hidden={i!==idx}>
+     {coverSrc(hero)&&<><img src={coverSrc(hero)} alt="" aria-hidden="true" loading="lazy" decoding="async"
+       className="absolute inset-0 h-full w-full object-cover" style={{objectPosition:"72% 22%",opacity:0.5}}/>
+      <div className="absolute inset-0" aria-hidden="true" style={{background:"linear-gradient(100deg,rgba(12,12,16,.94) 30%,rgba(12,12,16,.55) 62%,rgba(12,12,16,.18))"}}/></>}
+     <div className="relative flex items-center gap-5 p-5 pb-9 sm:p-7 sm:pb-10">
+      <button className="group w-24 shrink-0 sm:w-32" onClick={()=>onOpen(hero.id)} aria-label={`Open ${hero.title}`} tabIndex={i===idx?0:-1}><Cover s={hero}/></button>
+      <div className="min-w-0">
+       <span className="chip on !py-1 text-xs font-bold">{hero.featured?"★ Featured":hero.trendingPin?"📌 Pinned trending":"Trending #"+(i+1)}</span>
+       <h1 className="mt-2 line-clamp-2 text-2xl font-black leading-tight sm:text-4xl">{hero.title}</h1>
+       <p className="mt-2 hidden max-w-xl text-sm line-clamp-2 sm:block" style={{color:"#cfcfcf"}}>{hero.synopsis}</p>
+       <div className="mt-3 flex flex-wrap gap-2">
+        <button className="btn inline-flex items-center gap-2" onClick={()=>onOpen(hero.id)} tabIndex={i===idx?0:-1}><Icon n="play" size={16}/>Start reading</button>
+        <button className="ghost" onClick={onExplore} tabIndex={i===idx?0:-1}>Explore all</button></div>
+      </div></div></div>))}
+  </div>
+  <button className="rail-btn absolute left-2 top-1/2 z-10 hidden h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border text-lg shadow-xl sm:flex" style={{background:"rgba(20,20,20,.72)",borderColor:"var(--border-strong)"}} aria-label="Previous trending series" onClick={()=>goTo(idx-1)}>‹</button>
+  <button className="rail-btn absolute right-2 top-1/2 z-10 hidden h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border text-lg shadow-xl sm:flex" style={{background:"rgba(20,20,20,.72)",borderColor:"var(--border-strong)"}} aria-label="Next trending series" onClick={()=>goTo(idx+1)}>›</button>
+  <div className="absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 gap-1.5">
+   {items.map((hero:D,i:number)=><button key={hero.id} aria-label={`Go to trending ${i+1}: ${hero.title}`} aria-current={i===idx}
+    className="hero-dot h-2 rounded-full" style={{width:i===idx?26:8,background:i===idx?"linear-gradient(90deg,var(--accent-deep),var(--accent2))":"rgba(255,255,255,.4)"}} onClick={()=>goTo(i)}/>)}
+  </div>
+ </section>;
+}
+
+// Minimal QR encoder (byte mode, ECC level M, versions 1-10) so the TOTP
+// secret never leaves the device. Mask 0 is always used; any mask is valid.
+const QR_TABLE:[number,number,[number,number][]][]=[
+ [26,10,[[1,16]]],[44,16,[[1,28]]],[70,26,[[1,44]]],[100,18,[[2,32]]],[134,24,[[2,43]]],
+ [172,16,[[4,27]]],[196,18,[[4,31]]],[242,22,[[2,38],[2,39]]],[292,22,[[3,36],[2,37]]],
+ [346,26,[[4,43],[1,44]]]];
+const QR_ALIGN=[[],[6,18],[6,22],[6,26],[6,30],[6,34],[6,22,38],[6,24,42],[6,26,46],[6,28,50]];
+const QR_REMAINDER=[0,7,7,7,7,7,0,0,0,0];
+function qrMatrix(text:string):boolean[][]{
+ const bytes=[...new TextEncoder().encode(text)];
+ let version=0,dataCw=0;
+ for(let v=1;v<=10;v++){
+  const[total,,groups]=QR_TABLE[v-1]!;
+  const dc=groups.reduce((n,[c,s])=>n+c*s,0);
+  const bits=4+(v<=9?8:16)+bytes.length*8;
+  if(bits<=dc*8){version=v;dataCw=dc;void total;break;}
+ }
+ if(!version)version=10,dataCw=QR_TABLE[9]![2].reduce((n,[c,s])=>n+c*s,0);
+ const bitArr:number[]=[];
+ const push=(val:number,len:number)=>{for(let i=len-1;i>=0;i--)bitArr.push((val>>>i)&1);};
+ push(0b0100,4);push(bytes.length,version<=9?8:16);
+ for(const b of bytes)push(b,8);
+ const cap=dataCw*8;
+ for(let i=0;i<4&&bitArr.length<cap;i++)bitArr.push(0);
+ while(bitArr.length%8)bitArr.push(0);
+ const data:number[]=[];
+ for(let i=0;i<bitArr.length;i+=8){let b=0;for(let j=0;j<8;j++)b=(b<<1)|(bitArr[i+j]||0);data.push(b);}
+ for(let pad=0xec;data.length<dataCw;pad^=0xec^0x11)data.push(pad);
+ // Reed-Solomon over GF(256), primitive 0x11d
+ const exp=new Array(512).fill(0),log=new Array(256).fill(0);
+ for(let i=0,x=1;i<255;i++){exp[i]=x;log[x]=i;x<<=1;if(x&0x100)x^=0x11d;}
+ for(let i=255;i<512;i++)exp[i]=exp[i-255];
+ const mul=(a:number,b:number)=>a&&b?exp[log[a]!+log[b]!]!:0;
+ const[,ecLen,groups]=QR_TABLE[version-1]!;
+ let gen=[1];
+ for(let i=0;i<ecLen;i++){const next=new Array(gen.length+1).fill(0);
+  for(let j=0;j<gen.length;j++){next[j]^=mul(gen[j]!,exp[i]!);next[j+1]^=gen[j]!;}
+  gen=next;}
+ const ecOf=(block:number[])=>{const res=new Array(ecLen).fill(0);
+  for(const b of block){const factor=b^res.shift();res.push(0);
+   for(let i=0;i<ecLen;i++)res[i]^=mul(gen[ecLen-1-i]!,factor);}
+  return res;};
+ const blocks:number[][]=[];const ecs:number[][]=[];let offset=0;
+ for(const[count,size]of groups)for(let i=0;i<count;i++){
+  const block=data.slice(offset,offset+size);offset+=size;
+  blocks.push(block);ecs.push(ecOf(block));}
+ const finalBits:number[]=[];
+ const maxBlock=Math.max(...blocks.map(b=>b.length));
+ for(let i=0;i<maxBlock;i++)for(const b of blocks)if(i<b.length)push2(finalBits,b[i]!);
+ for(let i=0;i<ecLen;i++)for(const e of ecs)push2(finalBits,e[i]!);
+ function push2(arr:number[],byte:number){for(let i=7;i>=0;i--)arr.push((byte>>>i)&1);}
+ for(let i=0;i<(QR_REMAINDER[version-1]||0);i++)finalBits.push(0);
+ // Matrix
+ const size=version*4+17;
+ const mod:boolean[][]=Array.from({length:size},()=>new Array(size).fill(false));
+ const fn:boolean[][]=Array.from({length:size},()=>new Array(size).fill(false));
+ const set=(x:number,y:number,v:boolean)=>{if(x>=0&&x<size&&y>=0&&y<size){mod[y]![x]=v;fn[y]![x]=true;}};
+ const finder=(cx:number,cy:number)=>{for(let dy=-4;dy<=4;dy++)for(let dx=-4;dx<=4;dx++){
+  const d=Math.max(Math.abs(dx),Math.abs(dy));
+  set(cx+dx,cy+dy,d!==2&&d!==4);}};
+ finder(3,3);finder(size-4,3);finder(3,size-4);
+ for(let i=8;i<size-8;i++){set(i,6,i%2===0);set(6,i,i%2===0);}
+ const align=QR_ALIGN[version-1]!;
+ for(const cy of align)for(const cx of align){
+  if((cx===6&&cy===6)||(cx===6&&cy===size-7)||(cx===size-7&&cy===6))continue;
+  for(let dy=-2;dy<=2;dy++)for(let dx=-2;dx<=2;dx++)
+   set(cx+dx,cy+dy,Math.max(Math.abs(dx),Math.abs(dy))!==1);}
+ set(8,size-8,true); // dark module
+ // Reserve format info areas
+ for(let i=0;i<9;i++){if(i!==6){set(i,8,false);set(8,i,false);}}
+ for(let i=0;i<8;i++){set(size-1-i,8,false);set(8,size-1-i,false);}
+ if(version>=7)for(let i=0;i<18;i++){set(Math.floor(i/3),size-11+(i%3),false);set(size-11+(i%3),Math.floor(i/3),false);}
+ // Place data, mask 0: (row+col) even
+ let bitIdx=0;let upward=true;
+ for(let col=size-1;col>0;col-=2){
+  if(col===6)col=5;
+  for(let rowI=0;rowI<size;rowI++){
+   const row=upward?size-1-rowI:rowI;
+   for(const x of[col,col-1]){
+    if(fn[row]![x])continue;
+    let bit=finalBits[bitIdx++]||0;
+    if((row+x)%2===0)bit^=1;
+    mod[row]![x]=bit===1;
+   }}
+  upward=!upward;
+ }
+ // Format info: ECC M = 00, mask 000
+ const fmtData=0;
+ let rem=fmtData;
+ for(let i=0;i<10;i++)rem=(rem<<1)^(((rem>>>9)&1)*0x537);
+ const fmt=((fmtData<<10)|rem)^0x5412;
+ const fmtBit=(i:number)=>((fmt>>>i)&1)===1;
+ for(let i=0;i<=5;i++)set(8,i,fmtBit(i));
+ set(8,7,fmtBit(6));set(8,8,fmtBit(7));set(7,8,fmtBit(8));
+ for(let i=9;i<15;i++)set(14-i,8,fmtBit(i));
+ for(let i=0;i<8;i++)set(size-1-i,8,fmtBit(i));
+ for(let i=8;i<15;i++)set(8,size-15+i,fmtBit(i));
+ set(8,size-8,true);
+ if(version>=7){
+  let vrem=version;
+  for(let i=0;i<12;i++)vrem=(vrem<<1)^(((vrem>>>11)&1)*0x1f25);
+  const vinfo=(version<<12)|vrem;
+  for(let i=0;i<18;i++){const b=((vinfo>>>i)&1)===1;
+   set(Math.floor(i/3),size-11+(i%3),b);set(size-11+(i%3),Math.floor(i/3),b);}}
+ return mod;
+}
+function QrCode({text,size=196}:{text:string;size?:number}){
+ const matrix=qrMatrix(text);const n=matrix.length;const quiet=4;
+ const cells:string[]=[];
+ matrix.forEach((row,y)=>row.forEach((on,x)=>{if(on)cells.push(`M${x+quiet} ${y+quiet}h1v1h-1z`);}));
+ return <svg width={size} height={size} viewBox={`0 0 ${n+quiet*2} ${n+quiet*2}`} role="img" aria-label="QR code for authenticator setup" className="rounded-xl bg-white p-0">
+  <rect width={n+quiet*2} height={n+quiet*2} fill="#fff"/>
+  <path d={cells.join("")} fill="#111"/></svg>;
+}
+const LINK_PROVIDERS:[string,string,string][]=[
+ ["discord","Discord","#5865F2"],["anilist","AniList","#02a9ff"],["comick","Comick","#16233f"],
+ ["myanimelist","MyAnimeList","#2e51a2"],["mangabaka","MangaBaka","#009767"],["toraka","Toraka","#2563eb"],
+ ["twitter","Twitter / X","#000"],["github","GitHub","#181717"],["kitsu","Kitsu","#fd755c"],
+ ["website","Website","#14919b"]];
+const linkUrl=(key:string,value:string)=>{
+ if(key==="website")return value;
+ if(key==="anilist")return "https://anilist.co/user/"+value;
+ if(key==="myanimelist")return "https://myanimelist.net/profile/"+value;
+ if(key==="twitter")return "https://x.com/"+value.replace(/^@/,"");
+ if(key==="github")return "https://github.com/"+value;
+ if(key==="kitsu")return "https://kitsu.app/users/"+value;
+ return "";
+};
+
+export function App(){
+ const qc=useQueryClient();
+ const [token,setToken]=useState(()=>localStorage.getItem("suica-token")||"");
+ const q=useQuery({queryKey:["suica",token],queryFn:()=>api.bootstrap({token})});
+ const data:D=useMemo(()=>{const empty={me:null,site:null,series:[],chapters:[],users:[],comments:[],lists:[],listItems:[],groups:[],groupPosts:[],groupMembers:[],groupFollowIds:[],characters:[],posts:[],allMoments:[],bookmarks:[],ratings:[],notifications:[],history:[],groupIds:[],favCharIds:[],likedChapterIds:[],prefs:{},moments:[],blocked:[],uploaderApplications:[],seriesRequests:[],uploadGroupIds:[],canUpload:false,groupInvites:[],sourceVotes:[]};try{return q.data?{...empty,...JSON.parse(q.data.data)}:empty;}catch{return empty;}},[q.data]);
+ const [view,setView]=useState<D>({name:"home"});
+ const [toast,setToast]=useState("");
+ const [mega,setMega]=useState(false); const [avatarMenu,setAvatarMenu]=useState(false); const [bellMenu,setBellMenu]=useState(false);
+ const [searchOpen,setSearchOpen]=useState(false); const [searchQ,setSearchQ]=useState(""); const [searchTab,setSearchTab]=useState("Series");
+ const [authOpen,setAuthOpen]=useState(false); const [authMode,setAuthMode]=useState<"login"|"register"|"reset">("login");
+ const [authForm,setAuthForm]=useState({username:"",email:"",password:"",code:""}); const [totpNeeded,setTotpNeeded]=useState(false);
+ const [safeMode,setSafeMode]=useState(()=>localStorage.getItem("suica-safe")!=="0");
+ const [ageConfirmOpen,setAgeConfirmOpen]=useState(false);
+ const [period,setPeriod]=useState("1W");
+ const [listFor,setListFor]=useState<number|null>(null); const [newListName,setNewListName]=useState("");
+ // explore
+ const [exQ,setExQ]=useState(""); const [exGenres,setExGenres]=useState<string[]>([]); const [exTypes,setExTypes]=useState<string[]>([]); const [exTags,setExTags]=useState<string[]>([]); const [exStatus,setExStatus]=useState<string[]>([]);
+ const [exSort,setExSort]=useState("Most Popular"); const [exAdv,setExAdv]=useState(false); const [exFiltersOpen,setExFiltersOpen]=useState(false); const [yearMin,setYearMin]=useState(""); const [yearMax,setYearMax]=useState(""); const [chMin,setChMin]=useState(""); const [chMax,setChMax]=useState(""); const [exCount,setExCount]=useState(18);
+ // series / reader
+ const [seriesTab,setSeriesTab]=useState("Comments"); const [chQ,setChQ]=useState(""); const [chSortAsc,setChSortAsc]=useState(false); const [chFilter,setChFilter]=useState("Overview");
+ const [chSearchOpen,setChSearchOpen]=useState(false); const [chUploader,setChUploader]=useState("All");
+ const [rateOpen,setRateOpen]=useState(false); const [tagsOpen,setTagsOpen]=useState(false); const [genresOpen,setGenresOpen]=useState(false); const [synOpen,setSynOpen]=useState(false); const [statsOpen,setStatsOpen]=useState(false); const [altOpen,setAltOpen]=useState(false);
+ const [seriesOverflowOpen,setSeriesOverflowOpen]=useState(false); const [seriesSection,setSeriesSection]=useState("Overview");
+ const [commentSort,setCommentSort]=useState("Relevant"); const [momentsShown,setMomentsShown]=useState(false);
+ const [commentBody,setCommentBody]=useState(""); const [replyTo,setReplyTo]=useState<number|null>(null);
+ const [commentImage,setCommentImage]=useState<D>(null); const [commentImageBusy,setCommentImageBusy]=useState(false); const [commentImageError,setCommentImageError]=useState("");
+ const commentImageRef=useRef<HTMLInputElement|null>(null);
+ const [readerWidth,setReaderWidth]=useState(760); const [readerGap,setReaderGap]=useState(16); const [autoScroll,setAutoScroll]=useState(0); const [readerDrawer,setReaderDrawer]=useState(""); const [pageIdx,setPageIdx]=useState(0);
+ const [rp,setRp]=useState<D>(()=>{const base={direction:"LTR",swipeMode:"Snap",pageSpan:"Single",brightness:100,contrast:100,grayscale:false,preload:"Next 3 pages",loading:"Progressive",
+  ui:{clock:true,battery:true,scrollbar:true,uiAnimation:true,haptic:true,doubleTap:true,longPress:true,capture:true,fullscreen:true,home:true,notification:true,reload:true,commentsBtn:true,progressBar:true,pageProgress:true,chapterProgress:true}};
+  try{const saved=JSON.parse(localStorage.getItem("suica-reader")||"null");if(saved)return{...base,...saved,ui:{...base.ui,...(saved.ui||{})}};}catch{/* fresh defaults */}
+  return base;});
+ const setReaderPref=(patch:D)=>setRp((p:D)=>{const next={...p,...patch,ui:{...p.ui,...(patch.ui||{})}};localStorage.setItem("suica-reader",JSON.stringify(next));return next;});
+ const [dragX,setDragX]=useState(0); const [trackAnim,setTrackAnim]=useState(false);
+ const [zoom,setZoom]=useState({scale:1,x:0,y:0}); const [indicatorOn,setIndicatorOn]=useState(false);
+ const [clockNow,setClockNow]=useState(""); const [batteryPct,setBatteryPct]=useState<number|null>(null);
+ const [readChapters,setReadChapters]=useState<number[]>(()=>{try{return JSON.parse(localStorage.getItem("suica-read-chapters")||"[]");}catch{return[];}});
+ const gestureRef=useRef<D>(null); const lastTapRef=useRef(0); const tapTimerRef=useRef<number|undefined>(undefined);
+ const indicatorTimerRef=useRef<number|undefined>(undefined); const longPressRef=useRef<number|undefined>(undefined);
+ const momentumRef=useRef<number|undefined>(undefined); const readerKeyRef=useRef<((e:KeyboardEvent)=>void)|null>(null); const viewportRef=useRef<HTMLDivElement|null>(null);
+ const [viewportW,setViewportW]=useState(()=>typeof window!=="undefined"?window.innerWidth:390);
+ // community / lists / groups / leaderboard
+ const [channel,setChannel]=useState("general"); const [postBody,setPostBody]=useState(""); const [dmUser,setDmUser]=useState(""); const [dmBody,setDmBody]=useState("");
+ const [listForm,setListForm]=useState({name:"",description:"",isPublic:true});
+ const [listTab,setListTab]=useState("Series"); const [listSort,setListSort]=useState("Author's order"); const [hideBookmarked,setHideBookmarked]=useState(false);
+ const [groupForm,setGroupForm]=useState({name:"",description:"",type:"Friends",tag:"",link:""});
+ const [groupQ,setGroupQ]=useState(""); const [groupType,setGroupType]=useState("All"); const [groupSort,setGroupSort]=useState("Most rep");
+ const [groupTab,setGroupTab]=useState("Forum"); const [groupTabQ,setGroupTabQ]=useState("");
+ const [forumSort,setForumSort]=useState("Hot"); const [forumCat,setForumCat]=useState("All");
+ const [wallSort,setWallSort]=useState("Relevant"); const [postSort,setPostSort]=useState("Relevant");
+ const [showReplies,setShowReplies]=useState(true); const [emojiBarFor,setEmojiBarFor]=useState("");
+ const [chatSearchOpen,setChatSearchOpen]=useState(false); const [chatPinOpen,setChatPinOpen]=useState(false);
+ const [chatAtBottom,setChatAtBottom]=useState(true); const [postMenuOpen,setPostMenuOpen]=useState(false);
+ const chatScrollRef=useRef<HTMLDivElement|null>(null); const viewedPostsRef=useRef<Set<number>>(new Set());
+ const [forumForm,setForumForm]=useState({category:"Discussion",title:"",body:""}); const [forumOpen,setForumOpen]=useState(false);
+ const [postReply,setPostReply]=useState("");
+ const [wallBody,setWallBody]=useState(""); const [wallReplyTo,setWallReplyTo]=useState<number|null>(null); const [wallReplyBody,setWallReplyBody]=useState("");
+ const [chatBody,setChatBody]=useState(""); const [memberRole,setMemberRole]=useState("All roles"); const [lbTab,setLbTab]=useState("All Time");
+ const [blockName,setBlockName]=useState("");
+ const [profileForm,setProfileForm]=useState({bio:""});
+ const [avatarCrop,setAvatarCrop]=useState<D>(null); const [cropZoom,setCropZoom]=useState(1); const [cropPos,setCropPos]=useState({x:0,y:0});
+ const [avatarBusy,setAvatarBusy]=useState(false); const [avatarError,setAvatarError]=useState("");
+ const avatarFileRef=useRef<HTMLInputElement|null>(null); const cropDrag=useRef<D>(null);
+ const [bannerCrop,setBannerCrop]=useState<D>(null); const [bannerZoom,setBannerZoom]=useState(1); const [bannerPos,setBannerPos]=useState({x:0,y:0});
+ const [bannerBusy,setBannerBusy]=useState(false); const [bannerError,setBannerError]=useState("");
+ const bannerFileRef=useRef<HTMLInputElement|null>(null); const bannerDrag=useRef<D>(null);
+ const [uploadForm,setUploadForm]=useState({title:"",altTitles:"",format:"Comic",type:"Manga",status:"Ongoing",genres:"Fantasy",tags:"",synopsis:"",author:"",artist:"",year:new Date().getFullYear(),adult:false,aiAssistance:"",groupId:0,sourceType:"group",sourceName:"",candidateCoverUrl:"",externalSource:"",externalId:""});
+ const [chapterForm,setChapterForm]=useState({seriesId:0,number:1,title:"",pages:10,content:"",groupId:0,sourceType:"group",sourceName:"",edition:"Standard",volume:"",scheduledAt:""});
+ // Upload workflow steps: hub -> search (duplicate check) -> manual -> chapter queue
+ const [uploadStep,setUploadStep]=useState<"hub"|"search"|"manual"|"chapter">("hub");
+ const [dupQ,setDupQ]=useState(""); const [dupBusy,setDupBusy]=useState(false);
+ const [dupError,setDupError]=useState(""); const [dupSearchedFor,setDupSearchedFor]=useState("");
+ const [candidates,setCandidates]=useState<D[]>([]);
+ const [chapterBatches,setChapterBatches]=useState<D[]>([]);
+ const [draftSavedAt,setDraftSavedAt]=useState("");
+ const [pendingUploadSeries,setPendingUploadSeries]=useState<D>(null);
+ const chapterFolderRef=useRef<HTMLInputElement|null>(null);
+ const [startGroupOpen,setStartGroupOpen]=useState(false);
+ const [startGroupForm,setStartGroupForm]=useState({name:"",link:"",description:""});
+ const [startGroupBusy,setStartGroupBusy]=useState(false); const [startGroupError,setStartGroupError]=useState("");
+ const [seriesRequestQ,setSeriesRequestQ]=useState("");
+ const [seriesRequestForm,setSeriesRequestForm]=useState({format:"Comic",type:"Manga",link:"",note:"",altTitles:"",author:"",year:"",genres:""});
+ const [seriesRequestBusy,setSeriesRequestBusy]=useState(false); const [seriesRequestError,setSeriesRequestError]=useState("");
+ const [groupMemberName,setGroupMemberName]=useState("");
+ const [groupInviteRole,setGroupInviteRole]=useState("Uploader");
+ const [pingOpen,setPingOpen]=useState(false); const [pingBody,setPingBody]=useState("");
+ const [chapterDrag,setChapterDrag]=useState(false);
+ const [chapterBusy,setChapterBusy]=useState(false);
+ const [chapterExtracting,setChapterExtracting]=useState("");
+ const [chapterProgress,setChapterProgress]=useState<D>(null);
+ const [chapterError,setChapterError]=useState("");
+ const chapterFileRef=useRef<HTMLInputElement|null>(null);
+ const [newCover,setNewCover]=useState<D>(null); const [newSeriesBusy,setNewSeriesBusy]=useState(false); const [newSeriesError,setNewSeriesError]=useState("");
+ const [interests,setInterests]=useState<string[]>(["Action","Fantasy"]);
+ const [customizeOpen,setCustomizeOpen]=useState(false);
+ const [announceGone,setAnnounceGone]=useState(()=>localStorage.getItem("suica-announce")==="0");
+ const [devTab,setDevTab]=useState("Applications"); const [verifyCode,setVerifyCode]=useState("");
+ const [savedTab,setSavedTab]=useState("Posts"); const [momentsTab,setMomentsTab]=useState("All");
+ const [dmTab,setDmTab]=useState("Chats"); const [attestFor,setAttestFor]=useState(""); const [attestChecked,setAttestChecked]=useState(false);
+ const [giftUser,setGiftUser]=useState(""); const [giftPlan,setGiftPlan]=useState("Monthly"); const [faqOpen,setFaqOpen]=useState(0);
+ const [installEvt,setInstallEvt]=useState<D>(null); const [installTab,setInstallTab]=useState("Android");
+ const [novelTheme,setNovelTheme]=useState("Midnight"); const [novelFont,setNovelFont]=useState("Serif");
+ const [novelSize,setNovelSize]=useState(18); const [novelLine,setNovelLine]=useState(1.9);
+ const [findQ,setFindQ]=useState(""); const [ttsOn,setTtsOn]=useState(false); const [paraIdx,setParaIdx]=useState(0); const [paraBody,setParaBody]=useState("");
+ const [newGroupOpen,setNewGroupOpen]=useState(false);
+ const [genreMore,setGenreMore]=useState(false); const [pubMode,setPubMode]=useState("Edit"); const [pubTab,setPubTab]=useState("Overview");
+ const [prefTab,setPrefTab]=useState("Notifications"); const [statHeatTab,setStatHeatTab]=useState("All"); const [statRange,setStatRange]=useState("12 months");
+ const [bmQ,setBmQ]=useState(""); const [bmGenreF,setBmGenreF]=useState("Genres"); const [bmStatusF,setBmStatusF]=useState("Status"); const [bmTypeF,setBmTypeF]=useState("Type"); const [bmSort,setBmSort]=useState("Updated"); const [bmView,setBmView]=useState("rows");
+ const [myListFilter,setMyListFilter]=useState("All"); const [myListQ,setMyListQ]=useState(""); const [myListSort,setMyListSort]=useState("Newest"); const [newListOpen,setNewListOpen]=useState(false);
+ const [savedKind,setSavedKind]=useState("All"); const [savedSort,setSavedSort]=useState("Recent");
+ const [histQ,setHistQ]=useState(""); const [histSelect,setHistSelect]=useState(false); const [histPicked,setHistPicked]=useState<number[]>([]);
+ const [notifTypeF,setNotifTypeF]=useState("All types");
+ const [myPostKind,setMyPostKind]=useState("All"); const [myPostSort,setMyPostSort]=useState("Newest");
+ const [setForm,setSetForm]=useState({email:"",emailPw:"",username:"",userPw:"",oldPw:"",newPw:"",confirmPw:"",deletePw:"",deleteOpen:false});
+ const [socialForm,setSocialForm]=useState({discord:"",twitter:"",website:""}); const [socialOpen,setSocialOpen]=useState(false); const [bioOpen,setBioOpen]=useState(false);
+ const [speedResult,setSpeedResult]=useState(""); const [speedRunning,setSpeedRunning]=useState(false);
+ const profileTabsRef=useRef<HTMLDivElement|null>(null);
+ const [burgerOpen,setBurgerOpen]=useState(false); const [contentOpen,setContentOpen]=useState(false); const [footerOpen,setFooterOpen]=useState("");
+ const [notifOpen,setNotifOpen]=useState(false); const [contentDraft,setContentDraft]=useState<D>(null); const [pushOn,setPushOn]=useState(()=>localStorage.getItem("suica-push")==="1"); const [notifTab,setNotifTab]=useState("All"); const [notifShown,setNotifShown]=useState(8);
+ const [appBannerGone,setAppBannerGone]=useState(()=>localStorage.getItem("suica-app-banner")==="1");
+ const [recentSearches,setRecentSearches]=useState<string[]>(()=>{try{return JSON.parse(localStorage.getItem("suica-recent-searches")||"[]");}catch{return[];}});
+ const [themeName,setThemeName]=useState(()=>{const saved=localStorage.getItem("suica-theme");return isTheme(saved)?saved!:"Classic";});
+ const [themePickerOpen,setThemePickerOpen]=useState(false);
+ const [contentPrefs,setContentPrefs]=useState<D>(()=>{const base={types:{Manga:true,Manhwa:true,Manhua:true,Novel:true},format:{Comics:true,Novels:true},rating:{Safe:true,Suggestive:true,Erotica:false,Pornographic:false},excluded:[] as string[]};
+  try{const saved=JSON.parse(localStorage.getItem("suica-content-prefs")||"null");if(saved)return{...base,...saved,types:{...base.types,...saved.types},format:{...base.format,...saved.format},rating:{...base.rating,...saved.rating}};}catch{/* defaults */} return base;});
+ const [adminTab,setAdminTab]=useState("Overview"); const [adminQ,setAdminQ]=useState(""); const [closedReportsOpen,setClosedReportsOpen]=useState(false);
+ const [siteForm,setSiteForm]=useState<D>(null); const [seriesEdit,setSeriesEdit]=useState<D>(null);
+ const [chapterSeriesId,setChapterSeriesId]=useState(0); const [chapterEdit,setChapterEdit]=useState<D>(null);
+ const [taxAdd,setTaxAdd]=useState({genres:"",tags:""}); const [taxRename,setTaxRename]=useState<D>(null);
+ const [emailTestTo,setEmailTestTo]=useState(""); const [resetCodeShown,setResetCodeShown]=useState<D>(null);
+ const [premiumPlan,setPremiumPlan]=useState<Record<number,string>>({});
+ const [groupEdit,setGroupEdit]=useState<D>(null);
+ const [confirmBox,setConfirmBox]=useState<D>(null);
+ const [reportFor,setReportFor]=useState<D>(null); const [reportReason,setReportReason]=useState("");
+ const [totpSetup,setTotpSetup]=useState<D>(null); const [totpCode,setTotpCode]=useState("");
+ const [totpDisableForm,setTotpDisableForm]=useState({password:"",code:""});
+ const [passkeyStatus,setPasskeyStatus]=useState("");
+ const [apiKeyShown,setApiKeyShown]=useState(""); const [apiTest,setApiTest]=useState({key:"",resource:"series",query:"",id:"",result:"",busy:false});
+ const [linksForm,setLinksForm]=useState<D>(null);
+ const [artCrop,setArtCrop]=useState<D>(null); const [artZoom,setArtZoom]=useState(1); const [artPos,setArtPos]=useState({x:0,y:0});
+ const [artBusy,setArtBusy]=useState(false); const [artError,setArtError]=useState("");
+ const artFileRef=useRef<HTMLInputElement|null>(null); const artTargetRef=useRef<D>(null); const artDrag=useRef<D>(null);
+ const safeTouchedRef=useRef(false); const notifSeenRef=useRef<number|null>(null);
+ const scrollRef=useRef<HTMLDivElement|null>(null);
+ const [readerChrome,setReaderChrome]=useState(true); const [readerProgress,setReaderProgress]=useState(0);
+ const lastScrollY=useRef(0);
+ const loadMoreRef=useRef<HTMLDivElement|null>(null);
+
+ const showToast=(m:string)=>{setToast(m);window.setTimeout(()=>setToast(""),3200);};
+ const actMut=useMutation({mutationFn:(a:{kind:string;payload:D})=>api.act({token,kind:a.kind,payload:JSON.stringify(a.payload)}),
+  onSuccess:(r)=>{showToast(r.message);qc.invalidateQueries({queryKey:["suica"]});},onError:(e)=>showToast(String(e))});
+ const act=(kind:string,payload:D)=>{if(!token){setAuthOpen(true);showToast("Sign in to use this feature.");return;}
+  if(kind==="comment"&&data.site&&!data.site.commentsOpen&&data.me?.role!=="admin"){showToast("Comments are currently turned off by the admin.");return;}
+  actMut.mutate({kind,payload});};
+ const adminMut=useMutation({mutationFn:(a:{kind:string;payload:D})=>api.admin({token,kind:a.kind,payload:JSON.stringify(a.payload)}),
+  onSuccess:(r,a)=>{showToast(r.message);
+   if(r.ok&&a.kind==="userResetCode"&&r.data)setResetCodeShown({username:a.payload.username,code:r.data});
+   qc.invalidateQueries({queryKey:["suica"]});qc.invalidateQueries({queryKey:["suica-admin"]});},
+  onError:(e)=>showToast(String(e))});
+ const adminAct=(kind:string,payload:D)=>adminMut.mutate({kind,payload});
+ const askConfirm=(title:string,body:string,run:()=>void)=>setConfirmBox({title,body,run});
+ // Upload gate mirrors the server: admin, or Uploader role and above in a
+ // scanlator/uploader group. Plain Members and Friends groups cannot upload.
+ const GROUP_ROLE_RANK:Record<string,number>={Leader:4,Administrator:3,Moderator:3,Uploader:2,Member:1};
+ const normGroupRole=(r:string)=>r==="Moderator"?"Administrator":["Leader","Administrator","Uploader","Member"].includes(r)?r:"Member";
+ const groupRoleOf=(g:D,uid?:number):string=>{
+  const id=uid??data.me?.id;if(!g||!id)return "";
+  if(g.ownerId===id)return "Leader";
+  const m=(data.groupMembers||[]).find((x:D)=>x.groupId===g.id&&x.userId===id);
+  return m?normGroupRole(m.role):"";};
+ const myGroupRole=(g:D)=>data.me?.role==="admin"?"Leader":groupRoleOf(g);
+ const myUploadGroups=():D[]=>{
+  const meNow=data.me;if(!meNow)return[];
+  return (data.groups||[]).filter((g:D)=>["Uploader","Scanlator"].includes(g.type)
+   &&(meNow.role==="admin"||g.ownerId===meNow.id
+    ||(GROUP_ROLE_RANK[groupRoleOf(g)]||0)>=2
+    ||(data.uploadGroupIds||[]).includes(g.id)));};
+ // Chapter source: group / individual user / Official / translator credit.
+ const sourceOf=(c:D)=>{
+  if(c.sourceType==="official")return{key:"official",type:"official",label:"Official",groupId:0,userId:0};
+  if(c.sourceType==="credit"&&c.sourceName)
+   return{key:"credit:"+String(c.sourceName).toLowerCase(),type:"credit",label:String(c.sourceName),groupId:0,userId:c.uploaderId||0};
+  const g=c.groupId?(data.groups||[]).find((x:D)=>x.id===c.groupId):null;
+  if(g&&(c.sourceType==="group"||!c.sourceType))
+   return{key:"group:"+g.id,type:"group",label:g.name,groupId:g.id,userId:c.uploaderId||0};
+  const u=c.uploaderId?(data.users||[]).find((x:D)=>x.id===c.uploaderId):null;
+  if(u)return{key:"user:"+u.id,type:"user",label:u.username,groupId:0,userId:u.id};
+  if(c.sourceName)return{key:"credit:"+String(c.sourceName).toLowerCase(),type:"credit",label:String(c.sourceName),groupId:0,userId:0};
+  return{key:"user:0",type:"user",label:"Suica team",groupId:0,userId:0};};
+ const SOURCE_TYPE_LABEL:Record<string,string>={group:"Scanlator group",user:"Individual uploader",official:"Official release",credit:"Translator credit"};
+ // All translation sources on a series, with coverage + votes.
+ const sourcesOf=(seriesId:number)=>{
+  const chs=chaptersOf(seriesId);
+  const totalNumbers=new Set(chs.map((c:D)=>c.number)).size;
+  const votes=(data.sourceVotes||[]).filter((v:D)=>v.seriesId===seriesId);
+  const map=new Map<string,D>();
+  for(const c of chs){const src=sourceOf(c);
+   const cur=map.get(src.key)||{...src,chapters:[],numbers:new Set<number>(),latest:c.createdAt};
+   cur.chapters.push(c);cur.numbers.add(c.number);
+   if(new Date(c.createdAt)>new Date(cur.latest))cur.latest=c.createdAt;
+   map.set(src.key,cur);}
+  return[...map.values()].map((src:D)=>{
+   const nums=[...src.numbers].sort((a:number,b:number)=>a-b);
+   const myVote=votes.find((v:D)=>data.me&&v.userId===data.me.id);
+   return{...src,nums,totalNumbers,
+    coverage:totalNumbers?Math.round(nums.length/totalNumbers*100):0,
+    range:nums.length?(nums.length===1?"Ch. "+nums[0]:"Ch. "+nums[0]+"–"+nums[nums.length-1]):"",
+    votes:votes.filter((v:D)=>v.sourceKey===src.key).length,
+    totalVotes:votes.length,voted:!!myVote&&myVote.sourceKey===src.key};})
+   .sort((a:D,b:D)=>b.votes-a.votes||b.chapters.length-a.chapters.length);};
+ // Tiered uploader badge from finished-read points.
+ const uploaderTier=(points:number)=>{
+  const tiers:[number,string,string][]=[[2500,"Diamond Uploader","#7dd3fc"],[1000,"Platinum Uploader","#e2e8f0"],
+   [500,"Gold Uploader","#fbbf24"],[200,"Silver Uploader","#cbd5e1"],[50,"Bronze Uploader","#d97706"],
+   [1,"Uploader","var(--accent2)"]];
+  for(const [min,label,color] of tiers)if(points>=min)return{label,color,points};
+  return null;};
+ const isGroupLeader=(uid:number)=>(data.groups||[]).some((g:D)=>["Uploader","Scanlator"].includes(g.type)&&g.ownerId===uid);
+ // Group chips labeled with the member's role (profile).
+ const userGroupChips=(uid:number)=>{
+  const rows=(data.groupMembers||[]).filter((m:D)=>m.userId===uid)
+   .map((m:D)=>({m,g:(data.groups||[]).find((g:D)=>g.id===m.groupId)}))
+   .filter((x:D)=>x.g)
+   .sort((a:D,b:D)=>(GROUP_ROLE_RANK[b.m.role]||0)-(GROUP_ROLE_RANK[a.m.role]||0));
+  if(!rows.length)return null;
+  return <span className="flex flex-wrap items-center gap-1.5">{rows.map(({m,g}:D)=>(
+   <button key={m.id} className="inline-flex items-center gap-1.5 rounded-full py-1 pl-1 pr-2.5 text-[12px] font-medium transition hover:border-sky-400"
+    style={{background:"var(--surface-alt)",border:"1px solid var(--border)",color:"var(--text-soft)"}}
+    aria-label={`Open group ${g.name}, your role ${normGroupRole(m.role)}`}
+    onClick={()=>openGroup(g.id)}>
+    <GroupIcon g={g} size={20} round/>
+    {g.name}<span className="font-bold" style={{color:"var(--accent-soft)"}}>{normGroupRole(m.role)}</span>
+   </button>))}</span>;};
+ const canUploadNow=()=>data.me?.role==="admin"||myUploadGroups().length>0;
+ const selectedUploadGroupId=(wanted:number)=>{
+  const groups=myUploadGroups();
+  if(groups.some((g:D)=>g.id===wanted))return wanted;
+  return data.me?.role==="admin"?0:(groups[0]?.id||0);};
+ const submitStartGroup=async()=>{
+  if(startGroupBusy)return;
+  if(!token){setAuthOpen(true);showToast("Sign in to start an uploader group.");return;}
+  const name=startGroupForm.name.trim(),description=startGroupForm.description.trim();
+  if(name.length<2){setStartGroupError("Enter your group name.");return;}
+  if(description.length<8){setStartGroupError("Tell the admin what your group translates or uploads.");return;}
+  setStartGroupBusy(true);setStartGroupError("");
+  try{
+   const r=await api.act({token,kind:"requestUploaderGroup",payload:JSON.stringify(
+    {name,link:startGroupForm.link.trim(),description})});
+   if(!r.ok){setStartGroupError(r.message);setStartGroupBusy(false);return;}
+   showToast(r.message);qc.invalidateQueries({queryKey:["suica"]});
+   setStartGroupOpen(false);setStartGroupForm({name:"",link:"",description:""});
+  }catch{setStartGroupError("Sending failed. Check your connection and try again.");}
+  setStartGroupBusy(false);};
+ const submitSeriesRequest=async()=>{
+  if(seriesRequestBusy)return;
+  if(!token){setAuthOpen(true);showToast("Sign in to request a series.");return;}
+  const title=seriesRequestQ.trim();
+  if(title.length<2){setSeriesRequestError("Search for the series title first.");return;}
+  setSeriesRequestBusy(true);setSeriesRequestError("");
+  try{
+   const r=await api.act({token,kind:"requestSeries",payload:JSON.stringify(
+    {title,type:seriesRequestForm.format==="Novel"?"Novel":seriesRequestForm.type,
+    link:seriesRequestForm.link.trim(),note:seriesRequestForm.note.trim(),
+    altTitles:seriesRequestForm.altTitles.trim(),author:seriesRequestForm.author.trim(),
+    year:seriesRequestForm.year?Number(seriesRequestForm.year):null,genres:seriesRequestForm.genres.trim()})});
+   if(!r.ok){setSeriesRequestError(r.message);setSeriesRequestBusy(false);return;}
+   showToast(r.message);qc.invalidateQueries({queryKey:["suica"]});
+   setSeriesRequestForm({format:"Comic",type:"Manga",link:"",note:"",altTitles:"",author:"",year:"",genres:""});
+  }catch{setSeriesRequestError("Sending failed. Check your connection and try again.");}
+  setSeriesRequestBusy(false);};
+ const openReport=(targetType:string,targetId:number,label:string)=>{
+  if(!token){setAuthOpen(true);showToast("Sign in to report.");return;}
+  setReportReason("");setReportFor({targetType,targetId,label});};
+ // ----- avatar upload: choose -> crop square in the browser -> compress -> save -----
+ const AVATAR_BOX=288;
+ const cropScale=(crop:D,zoom:number)=>(AVATAR_BOX/Math.min(crop.w,crop.h))*zoom;
+ const clampCrop=(crop:D,zoom:number,pos:{x:number;y:number})=>{const sc=cropScale(crop,zoom);
+  return{x:Math.min(0,Math.max(AVATAR_BOX-crop.w*sc,pos.x)),y:Math.min(0,Math.max(AVATAR_BOX-crop.h*sc,pos.y))};};
+ const closeAvatarCrop=()=>{if(avatarCrop?.url)URL.revokeObjectURL(avatarCrop.url);setAvatarCrop(null);cropDrag.current=null;};
+ const blobToBase64=(blob:Blob)=>new Promise<string>((resolve,reject)=>{const r=new FileReader();
+  r.onload=()=>resolve(String(r.result).split(",")[1]||"");r.onerror=()=>reject(new Error("read failed"));r.readAsDataURL(blob);});
+ // ----- comment image: choose -> compress in the browser -> attach to the form -----
+ const clearCommentImage=()=>{if(commentImage?.url)URL.revokeObjectURL(commentImage.url);setCommentImage(null);setCommentImageError("");};
+ const pickCommentImage=async(file:File|undefined)=>{
+  if(!file)return;
+  setCommentImageError("");
+  if(!Object.values(PAGE_MIME_BY_EXT).includes(file.type)&&!PAGE_MIME_BY_EXT[extOf(file.name)]){
+   setCommentImageError("“"+file.name+"” is not an image. Comment images must be JPG, PNG, WebP, or GIF.");return;}
+  if(file.size>25*1024*1024){setCommentImageError("That image is over 25 MB. Choose a smaller one.");return;}
+  setCommentImageBusy(true);
+  try{
+   const prepared=await compressPageImage(file);
+   if(prepared.blob.size>2500000)throw new Error("That image is still too large after compression (max 2.5 MB). Choose a smaller one.");
+   if(commentImage?.url)URL.revokeObjectURL(commentImage.url);
+   setCommentImage({name:file.name,url:URL.createObjectURL(prepared.blob),
+    dataBase64:await blobToBase64(prepared.blob),mimeType:prepared.mime});
+  }catch(e){setCommentImageError(e instanceof Error?e.message:"That image could not be read. Try another file.");}
+  setCommentImageBusy(false);};
+ // ----- upload workflow: duplicate search -> manual form -> chapter queue -----
+ const openChapterUpload=(seriesId:number)=>{
+  const last=data.chapters.filter((c:D)=>c.seriesId===seriesId&&(!c.status||c.status==="published"))
+   .sort((a:D,b:D)=>a.number-b.number).slice(-1)[0];
+  let savedContent="";
+  try{savedContent=localStorage.getItem("suica-chapter-draft-"+seriesId)||"";}catch{/* private mode */}
+  setChapterForm(f=>({...f,seriesId,number:(last?.number||0)+1,title:"",content:savedContent,volume:"",scheduledAt:""}));
+  setChapterBatches([]);setChapterError("");setChapterProgress(null);
+  setUploadStep("chapter");go({name:"upload"});
+  void loadDraftBatches(seriesId).then(rows=>{
+   if(rows.length){setChapterBatches(rows);
+    showToast("Restored "+rows.length+" autosaved draft chapter"+(rows.length>1?"s":"")+" for this series.");}});};
+ const searchDuplicates=async()=>{
+  const q=dupQ.trim();
+  if(q.length<2){setDupError("Type at least 2 characters to search.");return;}
+  if(!token){setAuthOpen(true);showToast("Sign in to upload.");return;}
+  setDupBusy(true);setDupError("");setCandidates([]);
+  try{
+   const r=await api.act({token,kind:"searchCandidates",payload:JSON.stringify(
+    {query:q,groupId:selectedUploadGroupId(uploadForm.groupId)})});
+   if(!r.ok){setDupError(r.message);setDupBusy(false);return;}
+   setCandidates(r.data?JSON.parse(r.data):[]);
+   setDupSearchedFor(q);
+  }catch{setDupError("External search failed. Check your connection, or use “Can't find it” to add it manually.");setDupSearchedFor(q);}
+  setDupBusy(false);};
+ const [candidateBusy,setCandidateBusy]=useState("");
+ const useCandidate=async(c:D)=>{
+  // Choosing an external candidate creates the series on Suica (pending
+  // review for new uploaders) and goes straight to chapter upload.
+  if(candidateBusy)return;
+  if(!token){setAuthOpen(true);showToast("Sign in to upload.");return;}
+  setCandidateBusy(c.source+"-"+c.externalId);setDupError("");
+  try{
+   const r=await api.act({token,kind:"createSeries",payload:JSON.stringify({
+    title:c.title,altTitles:c.altTitles||"",type:c.type||"Manga",status:c.status||"Ongoing",
+    genres:c.genres||"Fantasy",tags:c.tags||"",synopsis:c.synopsis||"",author:c.author||"",
+    artist:c.artist||"",year:c.year||new Date().getFullYear(),adult:!!c.adult,aiAssistance:"",
+    groupId:selectedUploadGroupId(uploadForm.groupId),sourceType:uploadForm.sourceType,sourceName:uploadForm.sourceName,candidateCoverUrl:c.coverUrl||"",
+    externalSource:c.source||"",externalId:c.externalId||"",coverDataBase64:"",coverMimeType:""})});
+   if(!r.ok){setDupError(r.message);setCandidateBusy("");return;}
+   showToast(r.message);qc.invalidateQueries({queryKey:["suica"]});
+   const seriesId=Number(r.data)||0;
+   setPendingUploadSeries({id:seriesId,title:c.title,type:c.type||"Manga",
+    approved:/published/i.test(r.message)?1:0,hue:212,author:c.author||""});
+   setDupQ("");setDupSearchedFor("");setCandidates([]);
+   setChapterForm(f=>({...f,seriesId,number:1,title:"",content:"",volume:"",scheduledAt:"",edition:"Standard"}));
+   setChapterBatches([]);setUploadStep("chapter");
+  }catch{setDupError("Creating the series failed. Check your connection and try again.");}
+  setCandidateBusy("");};
+ const cantFindIt=()=>{
+  setUploadForm(f=>({...f,title:dupQ.trim(),altTitles:"",synopsis:"",author:"",artist:"",
+   candidateCoverUrl:"",externalSource:"",externalId:""}));
+  clearNewCover();setNewSeriesError("");setUploadStep("manual");};
+ // Draft autosave: chapter metadata + novel text survive a reload on this device.
+ useEffect(()=>{
+  if(uploadStep!=="chapter"||!chapterForm.seriesId)return;
+  const timer=window.setTimeout(()=>{
+   try{
+    localStorage.setItem("suica-chapter-draft-"+chapterForm.seriesId,chapterForm.content);
+    localStorage.setItem("suica-upload-meta",JSON.stringify({seriesId:chapterForm.seriesId,
+     edition:chapterForm.edition,batches:chapterBatches.map((b:D)=>({name:b.name,number:b.number,
+      title:b.title,volume:b.volume,edition:b.edition,pages:b.pages.length}))}));
+    setDraftSavedAt(new Date().toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}));
+   }catch{/* storage full/blocked */}
+   if(chapterBatches.length)void saveDraftBatches(chapterForm.seriesId,chapterBatches);
+  },700);
+  return()=>window.clearTimeout(timer);
+ },[uploadStep,chapterForm,chapterBatches]);
+ // ----- chapter batches: each .cbz/.zip/folder becomes one queued chapter -----
+ const addChapterFiles=async(fileList:FileList|File[])=>{
+  const files=Array.from(fileList);if(!files.length)return;
+  setChapterError("");
+  const problems:string[]=[];
+  const newBatches:D[]=[];
+  const looseByFolder=new Map<string,{name:string;blob:Blob}[]>();
+  const mkPages=(items:{name:string;blob:Blob}[])=>{
+   const accepted:D[]=[];let total=0;
+   for(const item of items){
+    if(accepted.length>=PAGE_MAX_COUNT){problems.push("A chapter can have at most "+PAGE_MAX_COUNT+" pages; extra images were not added.");break;}
+    if(item.blob.size>PAGE_MAX_FILE){problems.push("“"+item.name+"” is over 25 MB and was skipped.");continue;}
+    if(total+item.blob.size>PAGE_MAX_TOTAL){problems.push("Chapter pages total over 300 MB; later images were not added.");break;}
+    total+=item.blob.size;
+    accepted.push({id:Math.random().toString(36).slice(2)+Date.now().toString(36)+accepted.length,
+     name:item.name,blob:item.blob,url:URL.createObjectURL(item.blob),size:item.blob.size,status:"ready"});}
+   return accepted;};
+  const pushBatch=(name:string,items:{name:string;blob:Blob}[])=>{
+   const pages=mkPages(items);
+   if(!pages.length)return;
+   const meta=parseChapterMeta(name);
+   const siblings=[...chapterBatches,...newBatches];
+   const nextNumber=meta.number??((siblings.length?siblings[siblings.length-1].number:chapterForm.number-1)+1);
+   newBatches.push({id:Math.random().toString(36).slice(2)+Date.now().toString(36)+newBatches.length,
+    name,number:nextNumber,title:meta.title,volume:meta.volume??chapterForm.volume,
+    edition:chapterForm.edition,pages,expanded:newBatches.length===0&&chapterBatches.length===0});};
+  for(const f of files){
+   const rel=(f as D).webkitRelativePath as string|undefined;
+   if(["zip","cbz"].includes(extOf(f.name))||f.type==="application/zip"||f.type==="application/x-zip-compressed"){
+    if(f.size>PAGE_MAX_TOTAL){problems.push("“"+f.name+"” is over 300 MB. Split it into smaller archives.");continue;}
+    setChapterExtracting("Extracting "+f.name+"…");
+    try{pushBatch(f.name,await extractZipImages(f));}
+    catch(e){problems.push(e instanceof Error?e.message:"That archive could not be extracted.");}
+    setChapterExtracting("");
+   }else if(PAGE_MIME_BY_EXT[extOf(f.name)]||Object.values(PAGE_MIME_BY_EXT).includes(f.type)){
+    const folder=rel&&rel.includes("/")?rel.split("/")[0]!:"";
+    const arr=looseByFolder.get(folder)||[];arr.push({name:f.name,blob:f});looseByFolder.set(folder,arr);
+   }else problems.push("“"+f.name+"” is not an image, .cbz, or .zip and was skipped.");}
+  for(const [folder,items] of looseByFolder){
+   items.sort((a,b)=>naturalCmp(a.name,b.name));
+   pushBatch(folder||("Chapter "+chapterForm.number+" images"),items);}
+  if(newBatches.length){
+   setChapterBatches(prev=>[...prev,...newBatches]);
+   showToast(newBatches.length+" chapter"+(newBatches.length>1?"s":"")+" added to the queue — check numbers, then publish.");}
+  if(problems.length)setChapterError(problems.join(" "));
+ };
+ const updateBatch=(id:string,patch:D)=>setChapterBatches(prev=>prev.map((b:D)=>b.id===id?{...b,...patch}:b));
+ const removeBatch=(id:string)=>setChapterBatches(prev=>{
+  const gone=prev.find((b:D)=>b.id===id);
+  gone?.pages.forEach((x:D)=>URL.revokeObjectURL(x.url));
+  const next=prev.filter((b:D)=>b.id!==id);
+  if(!next.length&&chapterForm.seriesId)void clearDraftBatches(chapterForm.seriesId);
+  return next;});
+ const moveBatchPage=(batchId:string,pageId:string,dir:number)=>setChapterBatches(prev=>prev.map((b:D)=>{
+  if(b.id!==batchId)return b;
+  const i=b.pages.findIndex((x:D)=>x.id===pageId),j=i+dir;
+  if(i<0||j<0||j>=b.pages.length)return b;
+  const pages=[...b.pages];const [it]=pages.splice(i,1);pages.splice(j,0,it);
+  return{...b,pages};}));
+ const removeBatchPage=(batchId:string,pageId:string)=>setChapterBatches(prev=>prev.map((b:D)=>{
+  if(b.id!==batchId)return b;
+  const gone=b.pages.find((x:D)=>x.id===pageId);if(gone)URL.revokeObjectURL(gone.url);
+  return{...b,pages:b.pages.filter((x:D)=>x.id!==pageId)};}));
+ const setBatchPageStatus=(batchId:string,pageId:string,status:string)=>
+  setChapterBatches(prev=>prev.map((b:D)=>b.id!==batchId?b
+   :{...b,pages:b.pages.map((x:D)=>x.id===pageId?{...x,status}:x)}));
+ // One publish button for the whole queue: draft / ready / publish intent.
+ const submitBatches=async(intent:"draft"|"ready"|"publish")=>{
+  if(chapterForm.sourceType==="credit"&&chapterForm.sourceName.trim().length<2){
+   setChapterError("Enter the translator credit for this source first.");return;}
+  const ser=data.series.find((s:D)=>s.id===chapterForm.seriesId);
+  if(!ser){setChapterError("Choose a series first.");return;}
+  if(!token){setAuthOpen(true);showToast("Sign in to upload a chapter.");return;}
+  setChapterError("");
+  const scheduledAt=chapterForm.scheduledAt?new Date(chapterForm.scheduledAt).toISOString():"";
+  if(ser.type==="Novel"){
+   if(!chapterForm.content.trim()){setChapterError("Write the chapter text first — one paragraph per blank line.");return;}
+   setChapterBusy(true);setChapterProgress({percent:55,status:"Saving chapter…"});
+   try{
+    const r=await api.act({token,kind:"createChapter",payload:JSON.stringify(
+     {seriesId:chapterForm.seriesId,number:chapterForm.number,title:chapterForm.title,
+      content:chapterForm.content,pageKeys:[],groupId:selectedUploadGroupId(chapterForm.groupId),
+      sourceType:chapterForm.sourceType,sourceName:chapterForm.sourceName,
+      edition:chapterForm.edition,volume:chapterForm.volume,intent,scheduledAt})});
+    if(!r.ok)throw new Error(r.message);
+    setChapterProgress({percent:100,status:r.message});showToast(r.message);
+    qc.invalidateQueries({queryKey:["suica"]});
+    try{localStorage.removeItem("suica-chapter-draft-"+chapterForm.seriesId);}catch{/* noop */}
+    setChapterForm(f=>({...f,number:f.number+1,title:"",content:"",scheduledAt:""}));
+    window.setTimeout(()=>setChapterProgress(null),3200);
+   }catch(e){setChapterProgress(null);setChapterError(e instanceof Error?e.message:"Saving failed. Try again.");}
+   setChapterBusy(false);return;
+  }
+  if(!chapterBatches.length){setChapterError("Drop at least one .cbz/.zip, a folder of images, or page images first.");return;}
+  const batches=chapterBatches;
+  const totalPages=batches.reduce((a:number,b:D)=>a+b.pages.length,0)||1;
+  let donePages=0;const results:string[]=[];
+  setChapterBusy(true);
+  try{
+   for(const batch of batches){
+    if(!batch.pages.length)throw new Error("“"+batch.name+"” has no pages left. Remove it or add images.");
+    const uploadId=crypto.randomUUID();const keys:string[]=[];
+    for(let i=0;i<batch.pages.length;i++){
+     const pg=batch.pages[i];
+     setBatchPageStatus(batch.id,pg.id,"compressing");
+     setChapterProgress({percent:Math.round(donePages/totalPages*94),
+      status:"Ch. "+batch.number+" — preparing page "+(i+1)+" of "+batch.pages.length});
+     const prepared=await compressPageImage(pg.blob);
+     if(prepared.blob.size>4000000){setBatchPageStatus(batch.id,pg.id,"error");
+      throw new Error("Ch. "+batch.number+" page "+(i+1)+" (“"+pg.name+"”) is still over 4 MB after compression.");}
+     setBatchPageStatus(batch.id,pg.id,"uploading");
+     const r=await api.act({token,kind:"chapterPageUpload",payload:JSON.stringify(
+      {uploadId,index:i,dataBase64:await blobToBase64(prepared.blob),mimeType:prepared.mime,
+       groupId:selectedUploadGroupId(chapterForm.groupId)})});
+     if(!r.ok||!r.data){setBatchPageStatus(batch.id,pg.id,"error");
+      throw new Error("Ch. "+batch.number+" page "+(i+1)+" failed: "+r.message);}
+     keys.push(r.data);donePages++;setBatchPageStatus(batch.id,pg.id,"done");
+     setChapterProgress({percent:Math.round(donePages/totalPages*94),
+      status:"Uploaded "+donePages+" of "+totalPages+" pages"});}
+    const r=await api.act({token,kind:"createChapter",payload:JSON.stringify(
+     {seriesId:chapterForm.seriesId,number:batch.number,title:batch.title,content:"",pageKeys:keys,
+      groupId:selectedUploadGroupId(chapterForm.groupId),sourceType:chapterForm.sourceType,sourceName:chapterForm.sourceName,edition:batch.edition,volume:batch.volume,
+      intent,scheduledAt})});
+    if(!r.ok)throw new Error(r.message);
+    results.push(r.message);}
+   setChapterProgress({percent:100,status:results.join(" ")});
+   showToast(results.length===1?results[0]!:results.length+" chapters processed. "+results.join(" "));
+   qc.invalidateQueries({queryKey:["suica"]});
+   batches.forEach((b:D)=>b.pages.forEach((x:D)=>URL.revokeObjectURL(x.url)));
+   setChapterBatches([]);void clearDraftBatches(chapterForm.seriesId);
+   setChapterForm(f=>({...f,scheduledAt:""}));
+   window.setTimeout(()=>setChapterProgress(null),4200);
+  }catch(e){
+   setChapterProgress(null);
+   setChapterError((e instanceof Error?e.message:"Upload failed.")+" Your queue is still here — fix the problem and try again.");
+  }
+  setChapterBusy(false);
+ };
+ const uploadAvatar=async(dataBase64:string,mimeType:string)=>{
+  setAvatarBusy(true);setAvatarError("");
+  try{const r=await api.act({token,kind:"avatarUpload",payload:JSON.stringify({dataBase64,mimeType})});
+   if(r.ok){showToast(r.message);closeAvatarCrop();qc.invalidateQueries({queryKey:["suica"]});}
+   else setAvatarError(r.message);
+  }catch{setAvatarError("Upload failed. Check your connection and try again.");}
+  setAvatarBusy(false);};
+ const onAvatarFile=async(file:File|undefined)=>{
+  if(!file)return;setAvatarError("");
+  const okTypes=["image/jpeg","image/png","image/webp","image/gif"];
+  if(!okTypes.includes(file.type)){setAvatarError("Choose a JPG, PNG, WebP, or GIF image.");return;}
+  if(file.type==="image/gif"){
+   if(file.size>2*1024*1024){setAvatarError("Animated GIF avatars must be under 2 MB.");return;}
+   try{await uploadAvatar(await blobToBase64(file),"image/gif");}catch{setAvatarError("That GIF could not be read. Try another file.");}
+   return;}
+  if(file.size>10*1024*1024){setAvatarError("That image is over 10 MB. Choose a smaller one.");return;}
+  const url=URL.createObjectURL(file);const img=new Image();
+  img.onload=()=>{const crop={url,w:img.naturalWidth,h:img.naturalHeight};
+   if(!crop.w||!crop.h){URL.revokeObjectURL(url);setAvatarError("That image could not be read. Try another file.");return;}
+   setCropZoom(1);const sc=cropScale(crop,1);
+   setCropPos({x:(AVATAR_BOX-crop.w*sc)/2,y:(AVATAR_BOX-crop.h*sc)/2});setAvatarCrop(crop);};
+  img.onerror=()=>{URL.revokeObjectURL(url);setAvatarError("That image could not be read. Try another file.");};
+  img.src=url;};
+ const saveAvatarCrop=async()=>{
+  if(!avatarCrop||avatarBusy)return;setAvatarBusy(true);setAvatarError("");
+  try{const img=new Image();await new Promise<void>((resolve,reject)=>{img.onload=()=>resolve();img.onerror=()=>reject(new Error("load"));img.src=avatarCrop.url;});
+   const sc=cropScale(avatarCrop,cropZoom);const side=AVATAR_BOX/sc;
+   const canvas=document.createElement("canvas");canvas.width=512;canvas.height=512;
+   const cx=canvas.getContext("2d");if(!cx)throw new Error("canvas");
+   cx.drawImage(img,-cropPos.x/sc,-cropPos.y/sc,side,side,0,0,512,512);
+   const blob=await new Promise<Blob|null>(resolve=>canvas.toBlob(resolve,"image/jpeg",0.88));
+   if(!blob)throw new Error("encode");
+   setAvatarBusy(false);await uploadAvatar(await blobToBase64(blob),"image/jpeg");
+  }catch{setAvatarBusy(false);setAvatarError("That image could not be processed. Try another file.");}};
+ const removeAvatar=async()=>{
+  if(avatarBusy)return;setAvatarBusy(true);setAvatarError("");
+  try{const r=await api.act({token,kind:"avatarRemove",payload:"{}"});
+   if(r.ok){showToast(r.message);qc.invalidateQueries({queryKey:["suica"]});}else setAvatarError(r.message);
+  }catch{setAvatarError("Could not remove the avatar. Try again.");}
+  setAvatarBusy(false);};
+ // ----- profile banner upload: choose -> crop wide (3:1) -> compress -> save -----
+ const BANNER_BOX={w:336,h:112};
+ const bannerScale=(crop:D,zoom:number)=>Math.max(BANNER_BOX.w/crop.w,BANNER_BOX.h/crop.h)*zoom;
+ const clampBanner=(crop:D,zoom:number,pos:{x:number;y:number})=>{const sc=bannerScale(crop,zoom);
+  return{x:Math.min(0,Math.max(BANNER_BOX.w-crop.w*sc,pos.x)),y:Math.min(0,Math.max(BANNER_BOX.h-crop.h*sc,pos.y))};};
+ const closeBannerCrop=()=>{if(bannerCrop?.url)URL.revokeObjectURL(bannerCrop.url);setBannerCrop(null);bannerDrag.current=null;};
+ const uploadBanner=async(dataBase64:string,mimeType:string)=>{
+  setBannerBusy(true);setBannerError("");
+  try{const r=await api.act({token,kind:"profileBannerUpload",payload:JSON.stringify({dataBase64,mimeType})});
+   if(r.ok){showToast(r.message);closeBannerCrop();qc.invalidateQueries({queryKey:["suica"]});}
+   else setBannerError(r.message);
+  }catch{setBannerError("Upload failed. Check your connection and try again.");}
+  setBannerBusy(false);};
+ const onBannerFile=async(file:File|undefined)=>{
+  if(!file)return;setBannerError("");
+  const okTypes=["image/jpeg","image/png","image/webp","image/gif"];
+  if(!okTypes.includes(file.type)){setBannerError("Choose a JPG, PNG, WebP, or GIF image.");return;}
+  if(file.type==="image/gif"){
+   if(file.size>2*1024*1024){setBannerError("Animated GIF banners must be under 2 MB.");return;}
+   try{await uploadBanner(await blobToBase64(file),"image/gif");}catch{setBannerError("That GIF could not be read. Try another file.");}
+   return;}
+  if(file.size>10*1024*1024){setBannerError("That image is over 10 MB. Choose a smaller one.");return;}
+  const url=URL.createObjectURL(file);const img=new Image();
+  img.onload=()=>{const crop={url,w:img.naturalWidth,h:img.naturalHeight};
+   if(!crop.w||!crop.h){URL.revokeObjectURL(url);setBannerError("That image could not be read. Try another file.");return;}
+   setBannerZoom(1);const sc=bannerScale(crop,1);
+   setBannerPos({x:(BANNER_BOX.w-crop.w*sc)/2,y:(BANNER_BOX.h-crop.h*sc)/2});setBannerCrop(crop);};
+  img.onerror=()=>{URL.revokeObjectURL(url);setBannerError("That image could not be read. Try another file.");};
+  img.src=url;};
+ const saveBannerCrop=async()=>{
+  if(!bannerCrop||bannerBusy)return;setBannerBusy(true);setBannerError("");
+  try{const img=new Image();await new Promise<void>((resolve,reject)=>{img.onload=()=>resolve();img.onerror=()=>reject(new Error("load"));img.src=bannerCrop.url;});
+   const sc=bannerScale(bannerCrop,bannerZoom);
+   const canvas=document.createElement("canvas");canvas.width=1500;canvas.height=500;
+   const cx=canvas.getContext("2d");if(!cx)throw new Error("canvas");
+   cx.drawImage(img,-bannerPos.x/sc,-bannerPos.y/sc,BANNER_BOX.w/sc,BANNER_BOX.h/sc,0,0,1500,500);
+   const blob=await new Promise<Blob|null>(resolve=>canvas.toBlob(resolve,"image/jpeg",0.86));
+   if(!blob)throw new Error("encode");
+   setBannerBusy(false);await uploadBanner(await blobToBase64(blob),"image/jpeg");
+  }catch{setBannerBusy(false);setBannerError("That image could not be processed. Try another file.");}};
+ const removeBanner=async()=>{
+  if(bannerBusy)return;setBannerBusy(true);setBannerError("");
+  try{const r=await api.act({token,kind:"profileBannerRemove",payload:"{}"});
+   if(r.ok){showToast(r.message);qc.invalidateQueries({queryKey:["suica"]});}else setBannerError(r.message);
+  }catch{setBannerError("Could not remove the banner. Try again.");}
+  setBannerBusy(false);};
+ // ----- series cover/banner upload: choose -> crop -> compress -> save -----
+ const ART_BOX={cover:{w:240,h:360,outW:600,outH:900},banner:{w:336,h:126,outW:1280,outH:480}};
+ const artScale=(crop:D,zoom:number)=>{const box=ART_BOX[crop.kind as "cover"|"banner"];
+  return Math.max(box.w/crop.w,box.h/crop.h)*zoom;};
+ const clampArt=(crop:D,zoom:number,pos:{x:number;y:number})=>{const box=ART_BOX[crop.kind as "cover"|"banner"];const sc=artScale(crop,zoom);
+  return{x:Math.min(0,Math.max(box.w-crop.w*sc,pos.x)),y:Math.min(0,Math.max(box.h-crop.h*sc,pos.y))};};
+ const closeArtCrop=()=>{if(artCrop?.url)URL.revokeObjectURL(artCrop.url);setArtCrop(null);artDrag.current=null;};
+ const pickArt=(seriesId:number,kind:"cover"|"banner")=>{artTargetRef.current={seriesId,kind};setArtError("");artFileRef.current?.click();};
+ const pickNewCover=()=>{artTargetRef.current={kind:"cover",forNewSeries:true};setArtError("");setNewSeriesError("");artFileRef.current?.click();};
+ const clearNewCover=()=>{if(newCover?.url)URL.revokeObjectURL(newCover.url);setNewCover(null);};
+ const onArtFile=(file:File|undefined)=>{
+  const target=artTargetRef.current;if(!file||!target)return;setArtError("");
+  if(!["image/jpeg","image/png","image/webp"].includes(file.type)){showToast("Choose a JPG, PNG, or WebP image.");return;}
+  if(file.size>12*1024*1024){showToast("That image is over 12 MB. Choose a smaller one.");return;}
+  const url=URL.createObjectURL(file);const img=new Image();
+  img.onload=()=>{const crop={...target,url,w:img.naturalWidth,h:img.naturalHeight};
+   if(!crop.w||!crop.h){URL.revokeObjectURL(url);showToast("That image could not be read.");return;}
+   setArtZoom(1);const box=ART_BOX[target.kind as "cover"|"banner"];const sc=artScale(crop,1);
+   setArtPos({x:(box.w-crop.w*sc)/2,y:(box.h-crop.h*sc)/2});setArtCrop(crop);};
+  img.onerror=()=>{URL.revokeObjectURL(url);showToast("That image could not be read.");};
+  img.src=url;};
+ const saveArtCrop=async()=>{
+  if(!artCrop||artBusy)return;setArtBusy(true);setArtError("");
+  try{const img=new Image();await new Promise<void>((resolve,reject)=>{img.onload=()=>resolve();img.onerror=()=>reject(new Error("load"));img.src=artCrop.url;});
+   const box=ART_BOX[artCrop.kind as "cover"|"banner"];const sc=artScale(artCrop,artZoom);
+   const canvas=document.createElement("canvas");canvas.width=box.outW;canvas.height=box.outH;
+   const cx=canvas.getContext("2d");if(!cx)throw new Error("canvas");
+   cx.drawImage(img,-artPos.x/sc,-artPos.y/sc,box.w/sc,box.h/sc,0,0,box.outW,box.outH);
+   const blob=await new Promise<Blob|null>(resolve=>canvas.toBlob(resolve,"image/jpeg",0.86));
+   if(!blob)throw new Error("encode");
+   if(artCrop.forNewSeries){
+    // New series cover: keep the cropped/compressed image in the form and
+    // send it with createSeries, which stores it as the series cover.
+    const dataBase64=await blobToBase64(blob);
+    if(newCover?.url)URL.revokeObjectURL(newCover.url);
+    setNewCover({url:URL.createObjectURL(blob),dataBase64,mimeType:"image/jpeg",size:blob.size});
+    closeArtCrop();showToast("Cover ready — it will be saved with the series.");
+    setArtBusy(false);return;}
+   const r=await api.act({token,kind:artCrop.kind==="cover"?"coverUpload":"bannerUpload",
+    payload:JSON.stringify({seriesId:artCrop.seriesId,dataBase64:await blobToBase64(blob),mimeType:"image/jpeg"})});
+   if(r.ok){showToast(r.message);closeArtCrop();qc.invalidateQueries({queryKey:["suica"]});qc.invalidateQueries({queryKey:["suica-admin"]});}
+   else setArtError(r.message);
+  }catch{setArtError("That image could not be processed. Try another file.");}
+  setArtBusy(false);};
+ const submitNewSeries=async()=>{
+  if(newSeriesBusy)return;
+  if(!token){setAuthOpen(true);showToast("Sign in to publish a series.");return;}
+  if(!uploadForm.title.trim()){setNewSeriesError("Give the series a title first.");return;}
+  if(uploadForm.sourceType==="credit"&&uploadForm.sourceName.trim().length<2){
+   setNewSeriesError("Enter the translator credit for this source first.");return;}
+  setNewSeriesBusy(true);setNewSeriesError("");
+  try{
+   const r=await api.act({token,kind:"createSeries",payload:JSON.stringify(
+    {...uploadForm,type:uploadForm.format==="Novel"?"Novel":uploadForm.type,
+     groupId:selectedUploadGroupId(uploadForm.groupId),
+     coverDataBase64:newCover?.dataBase64||"",coverMimeType:newCover?.mimeType||""})});
+   if(!r.ok){setNewSeriesError(r.message);setNewSeriesBusy(false);return;}
+   showToast(r.message);qc.invalidateQueries({queryKey:["suica"]});
+   clearNewCover();
+   const groupId=uploadForm.groupId;
+   setUploadForm({title:"",altTitles:"",format:"Comic",type:"Manga",status:"Ongoing",genres:"Fantasy",tags:"",synopsis:"",author:"",artist:"",year:new Date().getFullYear(),adult:false,aiAssistance:"",groupId,sourceType:uploadForm.sourceType,sourceName:uploadForm.sourceName,candidateCoverUrl:"",externalSource:"",externalId:""});
+   setDupQ("");setDupSearchedFor("");setCandidates([]);
+   const seriesId=Number(r.data)||0;
+   if(seriesId){
+    setPendingUploadSeries({id:seriesId,title:uploadForm.title,type:uploadForm.format==="Novel"?"Novel":uploadForm.type,
+     approved:/published/i.test(r.message)?1:0,hue:212,author:uploadForm.author});
+    // Straight into the chapter upload step for the new series. The series
+    // row may still be in review; drafts can be added meanwhile.
+    setChapterForm(f=>({...f,seriesId,number:1,title:"",content:"",volume:"",scheduledAt:"",edition:"Standard"}));
+    setChapterBatches([]);setUploadStep("chapter");
+   }else setUploadStep("hub");
+  }catch{setNewSeriesError("Publishing failed. Check your connection and try again.");}
+  setNewSeriesBusy(false);};
+ const authMut=useMutation({mutationFn:()=>api.auth({mode:authMode,username:authForm.username.trim(),email:authForm.email.trim(),password:authForm.password,code:authForm.code.trim()}),
+  onSuccess:(r)=>{showToast(r.message);
+   if(!r.ok&&r.data==="totp-required")setTotpNeeded(true);
+   if(r.ok&&r.token){localStorage.setItem("suica-token",r.token);setToken(r.token);setAuthOpen(false);setTotpNeeded(false);setAuthForm({username:"",email:"",password:"",code:""});}},onError:(e)=>showToast(String(e))});
+ const stopTts=()=>{try{window.speechSynthesis?.cancel();}catch{/* noop */}setTtsOn(false);};
+ const speak=(text:string)=>{if(!("speechSynthesis" in window)){showToast("Text-to-speech is not available in this browser.");return;}
+  if(ttsOn){stopTts();return;} window.speechSynthesis.cancel();
+  const u=new SpeechSynthesisUtterance(text);u.rate=1;u.onend=()=>setTtsOn(false);u.onerror=()=>setTtsOn(false);
+  window.speechSynthesis.speak(u);setTtsOn(true);};
+ const signOut=()=>{localStorage.removeItem("suica-token");setToken("");setAvatarMenu(false);setView({name:"home"});window.scrollTo({top:0,behavior:"instant" as ScrollBehavior});showToast("Signed out.");};
+ const go=(v:D)=>{const apply=()=>{setView(v);setMega(false);setBurgerOpen(false);setAvatarMenu(false);setBellMenu(false);window.scrollTo({top:0,behavior:"instant" as ScrollBehavior});};
+  const vt=(document as D).startViewTransition;
+  if(vt&&!window.matchMedia("(prefers-reduced-motion: reduce)").matches){try{vt.call(document,apply);return;}catch{/* fall through */}}
+  apply();};
+ const openSeries=(id:number)=>{setSeriesTab("Comments");setSeriesSection("Overview");setSeriesOverflowOpen(false);setChQ("");setChFilter("Overview");setChSearchOpen(false);setChUploader("All");setRateOpen(false);setTagsOpen(false);setGenresOpen(false);setSynOpen(false);setStatsOpen(false);setAltOpen(false);setMomentsShown(false);setReplyTo(null);go({name:"series",id});};
+ const openListPage=(id:number)=>{setListTab("Series");setListSort("Author's order");setHideBookmarked(false);setReplyTo(null);go({name:"list",id});
+  if(token)api.act({token,kind:"listView",payload:JSON.stringify({id})}).then(()=>qc.invalidateQueries({queryKey:["suica"]})).catch(()=>{});};
+ const openChapter=(seriesId:number,chapterId:number,page=0)=>{setReplyTo(null);setReaderWidth(seriesById(seriesId)?.type==="Novel"?560:760);setFindQ("");stopTts();setPageIdx(page);setReaderDrawer("");setReaderChrome(true);setReaderProgress(0);setDragX(0);setZoom({scale:1,x:0,y:0});lastScrollY.current=0;go({name:"reader",seriesId,chapterId});
+  if(token)api.act({token,kind:"history",payload:JSON.stringify({seriesId,chapterId,progress:0})}).then(()=>qc.invalidateQueries({queryKey:["suica"]})).catch(()=>{});};
+
+ useEffect(()=>{const h=(e:D)=>{e.preventDefault();setInstallEvt(e);};window.addEventListener("beforeinstallprompt",h);return()=>window.removeEventListener("beforeinstallprompt",h);},[]);
+ useEffect(()=>()=>{try{window.speechSynthesis?.cancel();}catch{/* noop */}},[view.chapterId]);
+ useEffect(()=>{const h=(e:KeyboardEvent)=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="k"){e.preventDefault();setSearchOpen(true);}if(e.key==="Escape"){setSearchOpen(false);setMega(false);setBurgerOpen(false);setContentOpen(false);setNotifOpen(false);setAuthOpen(false);setSeriesOverflowOpen(false);setAgeConfirmOpen(false);}};window.addEventListener("keydown",h);return()=>window.removeEventListener("keydown",h);},[]);
+ useEffect(()=>{if(!autoScroll)return;const t=window.setInterval(()=>{const el=scrollRef.current;if(el)el.scrollTop+=autoScroll;else window.scrollBy({top:autoScroll});},50);return()=>window.clearInterval(t);},[autoScroll]);
+ useEffect(()=>{const onResize=()=>setViewportW(window.innerWidth);window.addEventListener("resize",onResize);return()=>window.removeEventListener("resize",onResize);},[]);
+ // Phone series page: keep the sticky section tabs in sync with scroll.
+ useEffect(()=>{
+  if(view.name!=="series"||viewportW>=768)return;
+  let raf=0;
+  const update=()=>{
+   raf=0;
+   const ids=["Overview","Chapters","Similar","Comments"];
+   let current="Overview";
+   for(const name of ids){
+    const el=document.getElementById("series-mobile-"+name.toLowerCase());
+    if(el&&el.getBoundingClientRect().top<=150)current=name;
+   }
+   setSeriesSection(prev=>prev===current?prev:current);
+  };
+  const onScroll=()=>{if(!raf)raf=window.requestAnimationFrame(update);};
+  update();
+  window.addEventListener("scroll",onScroll,{passive:true});
+  return()=>{window.removeEventListener("scroll",onScroll);if(raf)window.cancelAnimationFrame(raf);};
+ },[view.name,view.id,viewportW,data]);
+ useEffect(()=>{if(view.name!=="reader")return;
+  const tick=()=>setClockNow(new Date().toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}));
+  tick();const t=window.setInterval(tick,20000);
+  const nav=navigator as D;
+  if(nav.getBattery)nav.getBattery().then((b:D)=>{const upd=()=>setBatteryPct(Math.round(b.level*100));upd();b.addEventListener("levelchange",upd);}).catch(()=>{});
+  return()=>window.clearInterval(t);},[view.name]);
+ useEffect(()=>{if(view.name!=="reader")setReaderChrome(true);},[view.name]);
+ useEffect(()=>{if(view.name!=="reader")return;const h=(e:KeyboardEvent)=>readerKeyRef.current?.(e);
+  window.addEventListener("keydown",h);return()=>window.removeEventListener("keydown",h);},[view.name]);
+ useEffect(()=>{
+  if(view.name!=="explore")return;const el=loadMoreRef.current;if(!el)return;
+  const ob=new IntersectionObserver(entries=>{if(entries[0]?.isIntersecting)setExCount(c=>c+18);},{rootMargin:"600px 0px"});
+  ob.observe(el);return()=>ob.disconnect();
+ },[view.name,exCount,data]);
+ useEffect(()=>{if(data?.me)setProfileForm({bio:data.me.bio||""});},[data?.me?.id]); // eslint-disable-line
+ useEffect(()=>{
+  if(view.name!=="profile")return;
+  const t=window.setTimeout(()=>{
+   const wrap=profileTabsRef.current;const btn=wrap?.querySelector('[data-active="true"]') as HTMLElement|null;
+   if(wrap&&btn)wrap.scrollTo({left:Math.max(0,btn.offsetLeft-wrap.clientWidth/2+btn.offsetWidth/2),behavior:"smooth"});
+  },60);
+  return()=>window.clearTimeout(t);
+ },[view.name,view.section]);
+ useEffect(()=>{if(contentOpen)setContentDraft(JSON.parse(JSON.stringify(contentPrefs)));},[contentOpen]); // eslint-disable-line
+
+
+ const me=data.me;
+ const site=data.site||{siteName:"Suica",tagline:"Read manga, manhwa, manhua, and novels. Track your library, build lists, and join the community.",announcement:"",announcementOn:false,maintenance:false,maintenanceMessage:"",registrationOpen:true,uploadApproval:false,commentsOpen:true,defaultContent:"safe",customGenres:[],customTags:[],emailConfigured:false,paymentConfigured:false};
+ const siteName=site.siteName||"Suica";
+ const allGenres:string[]=[...GENRES,...(site.customGenres||[]).filter((g:string)=>!GENRES.includes(g))];
+ const adminQy=useQuery({queryKey:["suica-admin",token],queryFn:()=>api.adminData({token}),
+  enabled:view.name==="admin"&&me?.role==="admin"});
+ const adminData:D=useMemo(()=>{try{return adminQy.data?.ok?JSON.parse(adminQy.data.data):null;}catch{return null;}},[adminQy.data]);
+ useEffect(()=>{if(adminData&&!siteForm)setSiteForm({...adminData.settings,
+   emailApiKey:"",smtpPass:"",paymentSecretKey:""});},[adminData]); // eslint-disable-line
+ useEffect(()=>{if(data.site&&localStorage.getItem("suica-safe")===null&&!safeTouchedRef.current)
+   setSafeMode(site.defaultContent!=="adult");},[data.site]); // eslint-disable-line
+ // The inline script in index.html already applied the device theme before
+ // first paint; this keeps the DOM in sync if it ever drifts.
+ useEffect(()=>{applyThemeDom(themeName);},[]); // eslint-disable-line
+ // A signed-in account's saved theme wins over the device choice.
+ useEffect(()=>{const saved=data.prefs.theme;
+  if(me&&isTheme(saved)&&saved!==themeName){
+   setThemeName(saved);localStorage.setItem("suica-theme",saved);applyThemeDom(saved,true);}
+ },[data.prefs.theme,me?.id]); // eslint-disable-line
+ // In-app push alerts: while Suica is open, new notifications raise a browser
+ // notification (background web push needs a service worker + push server,
+ // which this hosted runtime does not provide).
+ useEffect(()=>{if(!pushOn||!token)return;
+  const t2=window.setInterval(()=>qc.invalidateQueries({queryKey:["suica"]}),45000);
+  return()=>window.clearInterval(t2);},[pushOn,token]); // eslint-disable-line
+ useEffect(()=>{const latest=data.notifications[0];
+  if(notifSeenRef.current===null){notifSeenRef.current=latest?.id||0;return;}
+  if(latest&&latest.id>notifSeenRef.current){
+   notifSeenRef.current=latest.id;
+   if(pushOn&&"Notification" in window&&Notification.permission==="granted"){
+    try{new Notification(siteName,{body:latest.text});}catch{/* unsupported */}}}
+ },[data.notifications]); // eslint-disable-line
+ const isAdultSeries=(s:D)=>!!s&&(s.adult===1||s.adult===true
+  ||String(s.tags||"").split(",").concat(String(s.genres||"").split(","))
+   .some((t:string)=>t.trim().toLowerCase()==="18+"));
+ const seriesRating=(s:D)=>isAdultSeries(s)?"Erotica":String(s.genres).split(",").includes("Romance")?"Suggestive":"Safe";
+ const allSeries:D[]=data.series.filter((s:D)=>isAdultSeries(s)!==safeMode
+  &&(safeMode?contentPrefs.rating?.[seriesRating(s)]!==false:true)
+  &&contentPrefs.types?.[s.type]!==false
+  &&(s.type==="Novel"?contentPrefs.format?.Novels!==false:contentPrefs.format?.Comics!==false)
+  &&!(contentPrefs.excluded||[]).some((g:string)=>String(s.genres).split(",").includes(g)||String(s.tags).split(",").map((t:string)=>t.trim()).includes(g)));
+ const chaptersOf=(sid:number)=>data.chapters.filter((c:D)=>c.seriesId===sid&&(!c.status||c.status==="published")).sort((a:D,b:D)=>a.number-b.number);
+ const seriesById=(id:number)=>data.series.find((s:D)=>s.id===id);
+ const userById=(id:number)=>data.users.find((u:D)=>u.id===id);
+ const bookmarkOf=(sid:number)=>data.bookmarks.find((b:D)=>b.seriesId===sid);
+ const ratingOf=(sid:number)=>data.ratings.find((r:D)=>r.seriesId===sid)?.score;
+ const unread=data.notifications.filter((n:D)=>!n.isRead).length;
+ useEffect(()=>{if(view.name==="groupPost"&&token&&view.id&&!viewedPostsRef.current.has(view.id)){
+  viewedPostsRef.current.add(view.id);
+  api.act({token,kind:"groupPostView",payload:JSON.stringify({id:view.id})})
+   .then(()=>qc.invalidateQueries({queryKey:["suica"]})).catch(()=>undefined);}},[view.name,view.id,token]); // eslint-disable-line
+ useEffect(()=>{if(view.name==="group"&&groupTab==="Chat"){const el=chatScrollRef.current;
+  if(el){el.scrollTop=el.scrollHeight;setChatAtBottom(true);}}},[view.name,view.id,groupTab]);
+ const allTags:string[]=[...new Set([...allSeries.flatMap((s:D)=>String(s.tags).split(",").map((t:string)=>t.trim()).filter(Boolean)),...(site.customTags||[])])] as string[];
+ const toggleIn=(arr:string[],v:string,set:(x:string[])=>void)=>set(arr.includes(v)?arr.filter(x=>x!==v):[...arr,v]);
+ const setSafe=(v:boolean)=>{safeTouchedRef.current=true;setSafeMode(v);localStorage.setItem("suica-safe",v?"1":"0");if(token)actMut.mutate({kind:"pref",payload:{key:"safeMode",value:v?"1":"0"}});};
+ const requestSafe=(v:boolean)=>{if(v===safeMode)return;if(!v){setAgeConfirmOpen(true);return;}setSafe(true);};
+ const confirmAdultMode=()=>{setAgeConfirmOpen(false);setSafe(false);showToast("18+ mode on — only 18+ series are shown.");};
+ const preset=(p:D)=>{setExSort(p.sort||"Most Popular");setExTypes(p.type?[p.type]:[]);setExStatus(p.status?[p.status]:[]);setExGenres(p.genre?[p.genre]:[]);setExCount(18);go({name:"explore"});};
+ const rememberSearch=(q:string)=>{const t=q.trim();if(!t)return;const next=[t,...recentSearches.filter(x=>x.toLowerCase()!==t.toLowerCase())].slice(0,8);setRecentSearches(next);localStorage.setItem("suica-recent-searches",JSON.stringify(next));};
+ const saveContentPrefs=(next:D)=>{setContentPrefs(next);localStorage.setItem("suica-content-prefs",JSON.stringify(next));
+  if(token)actMut.mutate({kind:"pref",payload:{key:"contentPrefs",value:JSON.stringify(next)}});};
+ // Picking a theme recolors the whole site at once (CSS variables keyed by
+ // data-theme), remembers it on this device for guests, and saves it to the
+ // account when signed in so it follows the user.
+ const pickTheme=(name:string)=>{
+  if(!isTheme(name))return;
+  setThemeName(name);localStorage.setItem("suica-theme",name);applyThemeDom(name,true);
+  if(token)actMut.mutate({kind:"pref",payload:{key:"theme",value:name}});
+  else showToast("Theme: "+name);};
+ const themeCard=(t:(typeof THEMES)[number])=>{const on=themeName===t.name;return(
+  <button key={t.name} role="radio" aria-checked={on} aria-label={`Theme ${t.name}`} className="text-left"
+   onClick={()=>pickTheme(t.name)}>
+   <span className="relative block overflow-hidden rounded-xl border p-2.5 transition-all duration-300"
+    style={{background:t.bg,borderColor:on?t.accent:"var(--border)",boxShadow:on?`0 0 0 1px ${t.accent}`:"none"}}>
+    <span className="block rounded-lg p-2" style={{background:t.panel}}>
+     <span className="flex items-center gap-1.5">
+      <span className="block h-2.5 w-2.5 shrink-0 rounded-full" style={{background:t.accent}}/>
+      <span className="block h-1.5 w-3/5 rounded-full" style={{background:t.line}}/></span>
+     <span className="mt-2 block h-1.5 w-4/5 rounded-full" style={{background:t.line}}/>
+     <span className="mt-1.5 block h-1.5 w-2/5 rounded-full" style={{background:t.accent,opacity:.75}}/></span>
+    {on&&<span className="absolute bottom-1.5 right-1.5 flex h-5 w-5 items-center justify-center rounded-full text-white" style={{background:t.accent}}><Icon n="check" size={12}/></span>}
+   </span>
+   <span className="mt-1.5 block text-sm font-medium" style={{color:on?"var(--text)":"var(--dim)"}}>{t.name}</span>
+  </button>);};
+
+ function SeriesCard({s,idx=0}:{s:D;idx?:number}){
+  const chs=chaptersOf(s.id);const last=chs[chs.length-1];const bm=bookmarkOf(s.id);
+  return <div className="group anim-card min-w-0" style={{animationDelay:Math.min(idx,11)*45+"ms"}}>
+   <button className="relative block w-full text-left" onClick={()=>openSeries(s.id)} aria-label={`Open ${s.title}`}>
+    <Cover s={s} small/>
+    <span className="absolute left-0 top-0 z-10 flex overflow-hidden rounded-br-lg text-[10px] font-bold leading-5 text-white shadow">
+     {last&&<span className="bg-black/70 px-1.5 backdrop-blur-sm">{last.number}</span>}
+     {bm&&<span className="px-1.5" style={{background:bm.status==="Reading"?"var(--accent-deep)":"var(--muted)"}}>{bm.status==="Plan to Read"?"Planned":bm.status}</span>}
+    </span>
+    <span className="absolute bottom-0 left-0 z-10 flex overflow-hidden rounded-tr-lg text-[10px] font-bold leading-5 text-white shadow">
+     <span className="inline-flex items-center gap-0.5 px-1.5" style={{background:"#8a6d1f"}}><Icon n="star" size={10}/>{s.rating?Number(s.rating).toFixed(1):"—"}</span>
+     <span className="hidden items-center gap-0.5 px-1.5 min-[360px]:inline-flex" style={{background:"var(--accent-deep)"}}><Icon n="eye" size={10}/>{fmt(s.views||0)}</span>
+    </span>
+   </button>
+   <button className="mt-1.5 block w-full text-left text-sm font-medium leading-snug line-clamp-2 hover:text-sky-300" onClick={()=>openSeries(s.id)}>{s.title}</button>
+   {last&&<button className="mt-0.5 text-xs hover:text-sky-300" style={{color:"var(--dim)"}} onClick={()=>openChapter(s.id,last.id)}>{ago(last.createdAt)}</button>}
+  </div>;
+ }
+ const grid=(list:D[])=> <div className="grid grid-cols-3 gap-x-3 gap-y-5 sm:grid-cols-4 md:grid-cols-6">{list.map((s:D,i:number)=><SeriesCard key={s.id} s={s} idx={i}/>)}</div>;
+ const rail=(list:D[])=> <Rail ariaLabel="Series rail">{list.map((s:D,i:number)=><div key={s.id} className="w-[128px] shrink-0 sm:w-[150px]"><SeriesCard s={s} idx={i}/></div>)}</Rail>;
+ const sectionHead=(title:string,icon:string,action?:()=>void,actionLabel="View all")=>(
+  <div className="mb-3 mt-7 flex items-center justify-between gap-3 sm:mt-9">
+   {action?<button className="group inline-flex min-w-0 items-center gap-1 text-left" onClick={action} aria-label={`${title} — ${actionLabel}`}>
+     <h2 className="truncate text-xl font-semibold tracking-tight sm:text-2xl">{title}</h2>
+     <span className="shrink-0 transition-transform duration-300 group-hover:translate-x-1" style={{color:"var(--dim)"}}><Icon n="chev" size={19}/></span></button>
+    :<h2 className="flex min-w-0 items-center gap-2 truncate text-xl font-semibold tracking-tight sm:text-2xl">{title}</h2>}
+   <span className="sr-only">{icon}</span>
+  </div>);
+ const empty=(msg:string,btn?:string,onBtn?:()=>void)=>(<div className="panel p-8 text-center"><p style={{color:"var(--dim)"}}>{msg}</p>{btn&&<button className="btn mt-4" onClick={onBtn}>{btn}</button>}</div>);
+ const needLogin=(what:string)=>empty(`Sign in to ${what}.`,"Sign in",()=>setAuthOpen(true));
+ const emptyState=(variant:number,icon:string,title:string,msg:string,btn?:string,onBtn?:()=>void)=>{
+  if(variant===1)return <div className="panel p-5 text-center sm:p-8">
+   <span className="mx-auto mb-3 flex h-16 w-16 items-center justify-center rounded-full text-sky-300" style={{background:"radial-gradient(circle at 35% 30%,color-mix(in srgb,var(--accent2) 45%,transparent),color-mix(in srgb,var(--accent) 12%,transparent))"}}><Icon n={icon} size={28}/></span>
+   <h3 className="font-bold">{title}</h3><p className="mx-auto mt-1 max-w-sm text-sm" style={{color:"var(--dim)"}}>{msg}</p>
+   {btn&&<button className="btn mt-4" onClick={onBtn}>{btn}</button>}</div>;
+  if(variant===2)return <div className="rounded-2xl border border-dashed p-5 text-center sm:p-8" style={{borderColor:"var(--border-strong)"}}>
+   <span className="mx-auto flex h-10 w-10 items-center justify-center rounded-full text-sky-300 sm:h-12 sm:w-12" style={{background:"color-mix(in srgb,var(--accent) 14%,transparent)"}}><Icon n={icon} size={22}/></span><h3 className="mt-2 font-bold">{title}</h3>
+   <p className="mx-auto mt-1 max-w-sm text-sm" style={{color:"var(--dim)"}}>{msg}</p>
+   {btn&&<button className="ghost mt-3 sm:mt-4" onClick={onBtn}>{btn}</button>}</div>;
+  return <div className="flex flex-col items-center gap-2 py-10 text-center">
+   <span className="flex h-12 w-12 items-center justify-center rounded-full" style={{background:"var(--surface-alt)",color:"var(--accent-soft)"}}><Icon n={icon} size={22}/></span>
+   <h3 className="font-bold">{title}</h3><p className="max-w-sm text-sm" style={{color:"var(--dim)"}}>{msg}</p>
+   {btn&&<button className="mt-2 text-sm font-semibold text-sky-300 hover:underline" onClick={onBtn}>{btn} →</button>}</div>;};
+ const notFoundPage=(what="page")=>(
+  <main className="mx-auto max-w-[1170px] px-4 py-14 text-center sm:px-4">
+   <div className="text-7xl font-black tracking-tight" style={{background:"linear-gradient(135deg,var(--accent),var(--accent2))",WebkitBackgroundClip:"text",color:"transparent"}}>404</div>
+   <h1 className="mt-2 text-2xl font-black">This {what} wandered off</h1>
+   <p className="mx-auto mt-2 max-w-md text-sm" style={{color:"var(--dim)"}}>The {what} you are looking for does not exist or was moved. Your library is safe — pick a path back.</p>
+   <div className="mt-6 flex flex-wrap justify-center gap-2">
+    <button className="btn" onClick={()=>go({name:"home"})}>Back home</button>
+    <button className="ghost" onClick={()=>go({name:"explore"})}>Explore series</button>
+    <button className="ghost" onClick={()=>setSearchOpen(true)}>Search Suica</button></div></main>);
+
+ // ---------- Header / footer / modals ----------
+ const header=view.name!=="premium"&&view.name!=="reader"&&(
+  <header className="sticky top-0 z-40 border-b pt-safe" style={{background:"color-mix(in srgb,var(--bg) 94%,transparent)",borderColor:"var(--border)",backdropFilter:"blur(10px)"}}>
+   <div className="relative mx-auto flex h-14 max-w-[1170px] items-center gap-1 px-4 sm:gap-3">
+    <button className="ghost hidden !p-2 md:block" aria-label="Open menu" onClick={()=>{setMega(!mega);setAvatarMenu(false);setBellMenu(false);}}><Icon n="menu"/></button>
+    {view.name==="series"&&<button className="inline-flex shrink-0 items-center gap-0.5 text-[17px] font-medium md:hidden"
+     onClick={()=>go({name:"home"})} aria-label="Back to home">
+     <span className="inline-flex" style={{transform:"rotate(180deg)"}}><Icon n="chev" size={20}/></span>Home</button>}
+    {(view.name==="group"||view.name==="groupPost")&&<button className="inline-flex shrink-0 items-center gap-0.5 text-[17px] font-medium md:hidden"
+     onClick={()=>go({name:"groups"})} aria-label="Back to groups">
+     <span className="inline-flex" style={{transform:"rotate(180deg)"}}><Icon n="chev" size={20}/></span>Groups</button>}
+    <button className={["series","group","groupPost"].includes(view.name)
+      ?"absolute left-1/2 shrink-0 -translate-x-1/2 whitespace-nowrap text-[17px] font-black tracking-[0.12em] sm:text-xl md:static md:translate-x-0"
+      :"shrink-0 whitespace-nowrap text-lg font-black tracking-[0.14em] sm:text-xl"}
+     onClick={()=>go({name:"home"})} aria-label={`${siteName} home`}>{siteName.toUpperCase()}</button>
+    <button className="inp mx-auto hidden max-w-md flex-1 items-center gap-2 text-left text-sm md:flex" style={{color:"var(--dim)"}} onClick={()=>setSearchOpen(true)} aria-label="Search">
+     <Icon n="search" size={16}/><span className="flex-1">Search series, users, groups…</span><kbd className="rounded border px-1.5 text-[11px]" style={{borderColor:"var(--border-strong)"}}>Ctrl K</kbd>
+    </button>
+    <div className="ml-auto flex items-center gap-0.5 sm:gap-2">
+     {!["series","group","groupPost"].includes(view.name)&&<button className="!p-2 md:hidden" aria-label="Get the Android app" onClick={()=>go({name:"doc",id:"Install"})}><Icon n="download"/></button>}
+     <div className="relative">
+      <button className="relative !p-2" aria-label={unread?`Notifications, ${unread} unread`:"Notifications"} onClick={()=>{if(!me){setAuthOpen(true);return;}
+       if(window.innerWidth<768){setNotifTab("All");setNotifShown(8);setNotifOpen(true);}else{setBellMenu(!bellMenu);setAvatarMenu(false);}}}><Icon n="bell"/>
+       {unread>0&&<span className="absolute -right-0.5 -top-0.5 rounded-full px-1 text-[10px] font-bold leading-4 text-white" style={{background:"var(--accent)"}}>{unread>99?"99+":unread}</span>}</button>
+      {bellMenu&&<div className="panel dropdown-pop absolute right-0 top-12 z-50 hidden w-[320px] max-w-[86vw] p-2 shadow-2xl md:block">
+       <div className="flex items-center justify-between px-2 py-1"><b>Notifications</b><button className="text-xs text-sky-300" onClick={()=>act("notifRead",{})}>Mark all read</button></div>
+       <div className="max-h-80 overflow-y-auto">{data.notifications.length===0?<p className="p-3 text-sm" style={{color:"var(--dim)"}}>No notifications yet.</p>:data.notifications.slice(0,20).map((n:D)=>(
+        <button key={n.id} className="block w-full rounded-lg px-2 py-2 text-left text-sm hover:bg-white/5" onClick={()=>{act("notifRead",{id:n.id});go({name:"profile",section:"Notifications"});}}>
+         <span className={n.isRead?"":"font-semibold"}>{n.text}</span><span className="block text-xs" style={{color:"var(--dim)"}}>{ago(n.createdAt)}</span></button>))}</div>
+      </div>}
+     </div>
+     {!["series","group","groupPost"].includes(view.name)&&<button className="!p-2 md:hidden" aria-label="Content preferences" onClick={()=>setContentOpen(true)}><Icon n="sliders"/></button>}
+     <button className="!p-2 md:hidden" aria-label="Search" onClick={()=>setSearchOpen(true)}><Icon n="search"/></button>
+     <button className="!p-2 md:hidden" aria-label="Open menu" aria-expanded={burgerOpen} onClick={()=>setBurgerOpen(true)}>
+      <span className="flex flex-col items-end gap-[7px]" aria-hidden="true"><span className="block h-[2px] w-6 rounded bg-current"/><span className="block h-[2px] w-6 rounded bg-current"/></span></button>
+     <button className="ghost hidden !p-2 md:block" aria-label="Explore" data-tip="Explore" data-tip-pos="bottom" onClick={()=>go({name:"explore"})}><Icon n="compass"/></button>
+     <button className="ghost hidden !p-2 md:block" aria-label="My bookmarks" data-tip="Bookmarks" data-tip-pos="bottom" onClick={()=>me?go({name:"profile",section:"Bookmarks"}):setAuthOpen(true)}><Icon n="bookmark"/></button>
+     {me?<div className="relative hidden md:block">
+       <button aria-label="Account menu" onClick={()=>{setAvatarMenu(!avatarMenu);setBellMenu(false);}}><Avatar u={me} size={36}/></button>
+       {avatarMenu&&<div className="panel dropdown-pop absolute right-0 top-12 z-50 w-56 p-2 shadow-2xl">
+        <div className="px-2 py-2"><div className="font-bold">{me.username} {me.role==="admin"&&<span className="ml-1 rounded bg-red-500/20 px-1.5 py-0.5 text-[10px] font-bold text-red-300">ADMIN</span>}</div>
+        <div className="text-xs" style={{color:"var(--dim)"}}>Level {level(me.exp)} · {fmt(me.exp)} EXP{data.prefs.premium?" · Premium":""}</div></div>
+        {[["Overview","home"],["Bookmarks","bookmark"],["My lists","list"],["History","clock"],["Notifications","bell"],["Settings","settings"],["Upload","upload"]].map(([label,icon])=>(
+         <button key={label} className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm hover:bg-white/5" onClick={()=>label==="Upload"?go({name:"upload"}):go({name:"profile",section:label})}><Icon n={icon||"home"} size={16}/>{label}</button>))}
+        {me.role==="admin"&&<button className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm font-semibold text-sky-300 hover:bg-sky-500/10" onClick={()=>go({name:"admin"})}><Icon n="shield" size={16}/>Admin Dashboard</button>}
+        <button className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm hover:bg-white/5" onClick={()=>{setAvatarMenu(false);setThemePickerOpen(true);}}>
+         <Icon n="palette" size={16}/>Theme<span className="ml-auto text-xs" style={{color:"var(--dim)"}}>{themeName}</span></button>
+        <button className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm text-red-300 hover:bg-white/5" onClick={signOut}><Icon n="x" size={16}/>Sign out</button>
+       </div>}
+      </div>
+     :<><button className="ghost hidden shrink-0 whitespace-nowrap !px-3.5 text-sm md:block" onClick={()=>{setAuthMode("login");setAuthOpen(true);}}>Sign in</button>
+       <button className="btn hidden shrink-0 whitespace-nowrap !px-4 text-sm md:block" onClick={()=>{setAuthMode("register");setAuthOpen(true);}}>Register</button></>}
+    </div>
+   </div>
+   {mega&&<div className="mega-pop border-t" style={{borderColor:"var(--border)",background:"var(--surface-deep)"}}>
+    <div className="mx-auto grid max-w-[1170px] gap-6 px-4 py-5 sm:grid-cols-2 lg:grid-cols-3">
+     <div><h3 className="mb-2 text-xs font-bold uppercase tracking-wider" style={{color:"var(--dim)"}}>Suica</h3>
+      {[["Home","home",()=>go({name:"home"})],["Explore","compass",()=>go({name:"explore"})],["For You","flame",()=>go({name:"foryou"})],["Browse Lists","list",()=>go({name:"lists"})],["Groups","users",()=>go({name:"groups"})],["Leaderboard","trophy",()=>go({name:"leaderboard"})],["Community","msg",()=>go({name:"community"})],["Upload","upload",()=>go({name:"upload"})],["Premium","crown",()=>go({name:"premium"})]].map(([label,icon,fn]:D)=>(
+       <button key={label} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-white/5" onClick={fn}><span className="text-sky-400"><Icon n={icon} size={16}/></span>{label}</button>))}
+     </div>
+     <div><h3 className="mb-2 text-xs font-bold uppercase tracking-wider" style={{color:"var(--dim)"}}>Browse</h3>
+      {[["Popular Manga",{type:"Manga",sort:"Most Popular"}],["Popular Manhwa",{type:"Manhwa",sort:"Most Popular"}],["Popular Manhua",{type:"Manhua",sort:"Most Popular"}],["Popular Novels",{type:"Novel",sort:"Most Popular"}],["Recently Updated",{sort:"Recently Updated"}],["Recently Added",{sort:"Recently Added"}],["Completed Series",{status:"Completed"}],["Top Rated",{sort:"Highest Rated"}],["Action",{genre:"Action"}],["Romance",{genre:"Romance"}]].map(([label,p]:D)=>(
+       <button key={label} className="block w-full rounded-lg px-2 py-1.5 text-left text-sm hover:bg-white/5" onClick={()=>preset(p)}>{label}</button>))}
+     </div>
+     <div><h3 className="mb-2 text-xs font-bold uppercase tracking-wider" style={{color:"var(--dim)"}}>Account</h3>
+      {me?<>{[["Profile","Overview"],["Bookmarks","Bookmarks"],["Statistics","Statistics"],["Preferences","Preferences"],["Settings","Settings"]].map(([label,sec])=>(
+        <button key={label} className="block w-full rounded-lg px-2 py-1.5 text-left text-sm hover:bg-white/5" onClick={()=>go({name:"profile",section:sec})}>{label}</button>))}
+        {me.role==="admin"&&<button className="block w-full rounded-lg px-2 py-1.5 text-left text-sm font-semibold text-sky-300 hover:bg-sky-500/10" onClick={()=>go({name:"admin"})}>🛡 Admin Dashboard</button>}</>
+       :<><button className="btn mb-2 w-full" onClick={()=>{setAuthMode("register");setAuthOpen(true);setMega(false);}}>Create account</button>
+         <button className="ghost w-full" onClick={()=>{setAuthMode("login");setAuthOpen(true);setMega(false);}}>Sign in</button></>}
+      <div className="mt-5 flex items-center justify-between rounded-xl border p-3" style={{borderColor:"var(--border)",background:"var(--surface)"}}>
+       <div><div className="text-sm font-semibold">{safeMode?"Safe mode":"18+ mode"}</div><div className="text-xs" style={{color:"var(--dim)"}}>{safeMode?"Only non-18+ series are shown.":"Only 18+ series are shown."}</div></div>
+       <button role="switch" aria-checked={!safeMode} aria-label="Toggle adult content" className="relative h-7 w-12 shrink-0 rounded-full" style={{background:safeMode?"var(--border-strong)":"var(--accent2)"}} onClick={()=>requestSafe(!safeMode)}>
+        <span className="toggle-knob absolute top-1 h-5 w-5 rounded-full bg-white" style={{left:safeMode?4:24}}/></button>
+      </div>
+      <div className="mt-3 flex gap-2">{["Rules","Guide","Privacy","Changelog","Install"].map(d=><button key={d} className="text-xs text-sky-300 hover:underline" onClick={()=>go({name:"doc",id:d})}>{d}</button>)}</div>
+     </div>
+    </div></div>}
+  </header>);
+
+ const footerGroups:[string,[string,string,()=>void][]][]=[
+  ["Browse",[["Home","home",()=>go({name:"home"})],["Explore","compass",()=>go({name:"explore"})],["For You","flame",()=>go({name:"foryou"})],["Browse Lists","list",()=>go({name:"lists"})],["Popular Manga","book",()=>preset({type:"Manga",sort:"Most Popular"})],["Popular Manhwa","book",()=>preset({type:"Manhwa",sort:"Most Popular"})],["Popular Manhua","book",()=>preset({type:"Manhua",sort:"Most Popular"})],["Popular Novels","book",()=>preset({type:"Novel",sort:"Most Popular"})]]],
+  ["Community",[["Community feed","msg",()=>go({name:"community"})],["Groups","users",()=>go({name:"groups"})],["Leaderboard","trophy",()=>go({name:"leaderboard"})],["Upload a series","upload",()=>go({name:"upload"})],["Premium","crown",()=>go({name:"premium"})]]],
+  ["Account",[["Bookmarks","bookmark",()=>me?go({name:"profile",section:"Bookmarks"}):setAuthOpen(true)],["My lists","list",()=>me?go({name:"profile",section:"My lists"}):setAuthOpen(true)],["History","clock",()=>me?go({name:"profile",section:"History"}):setAuthOpen(true)],["Notifications","bell",()=>me?go({name:"profile",section:"Notifications"}):setAuthOpen(true)],["Settings","settings",()=>me?go({name:"profile",section:"Settings"}):setAuthOpen(true)]]],
+  ["Help",[["Rules","shield",()=>go({name:"doc",id:"Rules"})],["Guide","book",()=>go({name:"doc",id:"Guide"})],["Privacy","lock",()=>go({name:"doc",id:"Privacy"})],["Changelog","list",()=>go({name:"doc",id:"Changelog"})],["Install the app","download",()=>go({name:"doc",id:"Install"})]]]];
+ const footer=view.name!=="premium"&&view.name!=="reader"&&(
+  <footer className="mt-16 border-t" style={{borderColor:"var(--border)",background:"var(--surface-deep)"}}>
+   <div className="mx-auto max-w-[1170px] px-4 py-8 md:hidden">
+    <div className="text-xl font-black tracking-[0.18em]">{siteName.toUpperCase()}</div>
+    <p className="mt-1 text-sm" style={{color:"var(--dim)"}}>{site.tagline}</p>
+    {footerGroups.map(([group,links])=>{const open=footerOpen===group;return(
+     <div key={group} className="mt-2 border-b" style={{borderColor:"var(--surface-alt)"}}>
+      <button className="flex min-h-12 w-full items-center gap-2 text-left text-[15px] font-semibold"
+       aria-expanded={open} onClick={()=>setFooterOpen(open?"":group)}>
+       <span className="flex-1">{group}</span>
+       <span className="acc-chev inline-flex" style={{color:"var(--dim)",transform:open?"rotate(90deg)":"none"}}><Icon n="chev" size={16}/></span>
+      </button>
+      <div className={`acc ${open?"open":""}`}><div>
+       {links.map(([label,icon,fn])=>(
+        <button key={label} className="flex min-h-11 w-full items-center gap-3 py-2 pl-1 text-left text-[15px]" onClick={fn}>
+         <span className="text-sky-400"><Icon n={icon} size={18}/></span>{label}</button>))}
+      </div></div>
+     </div>);})}
+   </div>
+   <div className="mx-auto hidden max-w-[1170px] gap-8 px-4 py-10 sm:grid-cols-2 md:grid lg:grid-cols-4">
+    <div><div className="text-xl font-black tracking-[0.18em]">{siteName.toUpperCase()}</div><p className="mt-2 text-sm" style={{color:"var(--dim)"}}>{site.tagline}</p></div>
+    {footerGroups.slice(0,3).map(([group,links])=>(
+     <div key={group}><h4 className="mb-2 font-bold">{group}</h4>
+      {links.slice(0,5).map(([label,icon,fn])=><button key={label} className="flex items-center gap-2 py-1 text-sm hover:text-sky-300" style={{color:"var(--dim)"}} onClick={fn}><Icon n={icon} size={14}/>{label}</button>)}</div>))}
+   </div>
+   <div className="border-t py-4 text-center text-xs" style={{borderColor:"#2a2a2a",color:"var(--faint)"}}>{siteName} — read more, one chapter at a time.</div>
+  </footer>);
+
+ const searchResults=useMemo(()=>{
+  const t=searchQ.trim().toLowerCase(); if(!t)return{series:allSeries.slice(0,8),users:data.users.slice(0,8),groups:data.groups,lists:data.lists.slice(0,8),characters:data.characters.filter((c:D)=>{const ser=seriesById(c.seriesId);return !!ser&&isAdultSeries(ser)!==safeMode;}).slice(0,8)};
+  return{series:allSeries.filter((s:D)=>(s.title+" "+s.author+" "+s.genres+" "+s.tags).toLowerCase().includes(t)).slice(0,12),
+   users:data.users.filter((u:D)=>u.username.toLowerCase().includes(t)).slice(0,12),
+   groups:data.groups.filter((g:D)=>(g.name+" "+g.description).toLowerCase().includes(t)),
+   lists:data.lists.filter((l:D)=>(l.name+" "+l.description).toLowerCase().includes(t)).slice(0,12),
+   characters:data.characters.filter((c:D)=>{const ser=seriesById(c.seriesId);return !!ser&&isAdultSeries(ser)!==safeMode&&c.name.toLowerCase().includes(t);}).slice(0,12)};
+ },[searchQ,data,safeMode]); // eslint-disable-line
+
+
+ // ---------- Mobile burger / sheets ----------
+ const burgerRow=(label:string,icon:string,fn:()=>void,extra?:ReactNode)=>(
+  <button key={label} className="flex w-full items-center gap-3.5 rounded-xl px-2 py-2.5 text-left text-[16px] hover:bg-white/5" onClick={fn}>
+   <span className="flex w-6 shrink-0 justify-center" style={{color:"var(--text-soft)"}}><Icon n={icon} size={21}/></span>
+   <span className="min-w-0 flex-1 truncate">{label}</span>{extra}</button>);
+ const burgerHead=(label:string)=><h3 key={label} className="mb-1 mt-6 px-2 text-[13px] font-bold uppercase tracking-wider" style={{color:"var(--dim)"}}>{label}</h3>;
+ const sheetToggle=(label:string,on:boolean,fn:()=>void,icon?:ReactNode)=>(
+  <div key={label} className="flex items-center gap-3 py-3">
+   {icon}<span className="min-w-0 flex-1 text-[16px]" style={{color:on?"var(--text)":"var(--dim)"}}>{label}</span>
+   <button role="switch" aria-checked={on} aria-label={label} className="relative h-8 w-[52px] shrink-0 rounded-full transition-colors duration-300"
+    style={{background:on?"var(--accent)":"var(--border-strong)"}} onClick={fn}>
+    <span className="toggle-knob absolute top-1 h-6 w-6 rounded-full bg-white shadow" style={{left:on?24:4}}/></button>
+  </div>);
+ const sheetShell=(label:string,title:string,close:()=>void,children:ReactNode,footer?:ReactNode)=>(
+  <div className="modal-backdrop fixed inset-0 z-50 flex items-end justify-center bg-black/70 sm:items-center sm:p-4" onClick={close}>
+   <div className="sheet-pop flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-[26px] border shadow-2xl sm:rounded-[26px]"
+    style={{background:"var(--surface-deep)",borderColor:"var(--border)"}} onClick={e=>e.stopPropagation()} role="dialog" aria-modal="true" aria-label={label}>
+    <div className="shrink-0 px-5 pb-3 pt-2.5">
+     <span className="mx-auto mb-3 block h-1 w-12 rounded-full sm:hidden" style={{background:"var(--border-strong)"}} aria-hidden="true"/>
+     <div className="flex items-center justify-between gap-3">
+      <h3 className="text-[26px] font-bold tracking-tight">{title}</h3>
+      <button className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border" style={{background:"var(--input)",borderColor:"var(--border-strong)"}} aria-label={`Close ${label}`} onClick={close}><Icon n="x" size={17}/></button>
+     </div></div>
+    <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-5">{children}</div>
+    {footer}
+   </div></div>);
+
+ const popular=[...allSeries].sort((a:D,b:D)=>b.views-a.views);
+ const modals=<>
+  {searchOpen&&<div className="modal-backdrop fixed inset-0 z-50 flex items-start justify-center bg-black/70 p-0 sm:p-3 sm:pt-[8vh]" onClick={()=>setSearchOpen(false)}>
+   <div className="panel modal-panel flex max-h-[100dvh] w-full max-w-2xl flex-col overflow-hidden !rounded-none pt-safe shadow-2xl sm:!rounded-[14px] sm:pt-0" onClick={e=>e.stopPropagation()} role="dialog" aria-label="Search Suica">
+    <div className="flex items-center gap-2 border-b p-3" style={{borderColor:"var(--border)"}}>
+     <Icon n="search"/><input autoFocus className="flex-1 bg-transparent text-base outline-none" placeholder="Search Suica…" aria-label="Search query" value={searchQ} onChange={e=>setSearchQ(e.target.value)} onKeyDown={e=>{if(e.key==="Enter")rememberSearch(searchQ);}}/>
+     <button className="shrink-0 px-2 py-1.5 text-sm font-semibold text-sky-300" onClick={()=>setSearchOpen(false)}>Cancel</button></div>
+    <div className="flex gap-1 overflow-x-auto border-b p-2 no-scrollbar" style={{borderColor:"var(--border)"}}>
+     {["Series","Users","Groups","Lists","Characters"].map(t=><button key={t} className={`chip ${searchTab===t?"on":""}`} onClick={()=>setSearchTab(t)}>{t}</button>)}</div>
+    <div className="min-h-0 flex-1 overflow-y-auto p-2 sm:max-h-[55vh]">
+     {!searchQ.trim()&&<div className="px-2 pb-2 pt-1">
+      {recentSearches.length>0&&<>
+       <div className="mb-2 flex items-center justify-between"><h4 className="text-sm font-bold">Recent searches</h4>
+        <button className="text-sm font-semibold text-sky-300" onClick={()=>{setRecentSearches([]);localStorage.removeItem("suica-recent-searches");}}>Clear</button></div>
+       <div className="mb-4 flex flex-wrap gap-1.5">{recentSearches.map(r=>(
+        <button key={r} className="chip inline-flex items-center gap-1.5" onClick={()=>setSearchQ(r)}><Icon n="clock" size={13}/>{r}</button>))}</div></>}
+      <h4 className="mb-2 text-sm font-bold">Popular searches</h4>
+      <div className="flex flex-wrap gap-1.5">
+       {[...popular.slice(0,6).map((x:D)=>x.title),"Action","Romance","Fantasy","Completed"].filter((v,i,a)=>a.indexOf(v)===i).map(r=>(
+        <button key={r} className="chip inline-flex items-center gap-1.5" onClick={()=>{setSearchQ(r);rememberSearch(r);}}><Icon n="flame" size={13}/>{r}</button>))}
+      </div>
+      <h4 className="mb-1 mt-5 text-sm font-bold">{searchTab==="Series"?"Trending series":searchTab}</h4>
+     </div>}
+     {searchTab==="Series"&&(searchResults.series.length?searchResults.series.map((s:D)=>(
+       <button key={s.id} className="flex w-full items-center gap-3 rounded-xl p-2 text-left hover:bg-white/5" onClick={()=>{rememberSearch(searchQ||s.title);setSearchOpen(false);openSeries(s.id);}}>
+        <span className="w-10 shrink-0"><Cover s={s} small/></span><span className="min-w-0"><b className="block truncate">{s.title}</b>
+        <span className="text-xs" style={{color:"var(--dim)"}}>{s.type} · {s.status} · ★ {Number(s.rating||0).toFixed(1)} · {chaptersOf(s.id).length} chapters</span></span></button>))
+      :<p className="p-4 text-sm" style={{color:"var(--dim)"}}>{searchQ.trim()?`No series match “${searchQ}” in ${safeMode?"Safe":"18+"} mode.`:`No ${safeMode?"non-18+":"18+"} series to show in ${safeMode?"Safe":"18+"} mode.`}</p>)}
+     {searchTab==="Users"&&searchResults.users.map((u:D)=>(<button key={u.id} className="flex w-full items-center gap-3 rounded-xl p-2 text-left hover:bg-white/5" onClick={()=>{rememberSearch(searchQ||u.username);setSearchOpen(false);go({name:"leaderboard"});}}><Avatar u={u}/><span><b>{u.username}</b><span className="block text-xs" style={{color:"var(--dim)"}}>Level {level(u.exp)} · {fmt(u.exp)} EXP</span></span></button>))}
+     {searchTab==="Groups"&&searchResults.groups.map((g:D)=>(<button key={g.id} className="flex w-full items-center gap-3 rounded-xl p-2 text-left hover:bg-white/5" onClick={()=>{rememberSearch(searchQ||g.name);setSearchOpen(false);openGroup(g.id);}}><GroupIcon g={g} size={36}/><span><b>{g.name}</b><span className="block text-xs" style={{color:"var(--dim)"}}>{fmt(g.members)} members</span></span></button>))}
+     {searchTab==="Lists"&&searchResults.lists.map((l:D)=>(<button key={l.id} className="block w-full rounded-xl p-3 text-left hover:bg-white/5" onClick={()=>{rememberSearch(searchQ||l.name);setSearchOpen(false);openListPage(l.id);}}><b>{l.name}</b><span className="block text-xs" style={{color:"var(--dim)"}}>by {userById(l.userId)?.username||"reader"} · {data.listItems.filter((i:D)=>i.listId===l.id).length} series</span></button>))}
+     {searchTab==="Characters"&&searchResults.characters.map((c:D)=>(<button key={c.id} className="flex w-full items-center gap-3 rounded-xl p-2 text-left hover:bg-white/5" onClick={()=>{rememberSearch(searchQ||c.name);setSearchOpen(false);openSeries(c.seriesId);}}><Avatar u={{username:c.name,hue:c.hue}} img={charPortrait(c,seriesById(c.seriesId)?.title)}/><span><b>{c.name}</b><span className="block text-xs" style={{color:"var(--dim)"}}>{c.role} · {seriesById(c.seriesId)?.title}</span></span></button>))}
+    </div>
+    <div className="hidden border-t px-3 py-2 text-xs sm:block" style={{borderColor:"var(--border)",color:"var(--faint)"}}>Press Esc to close · Ctrl+K anywhere to search</div>
+   </div></div>}
+  {authOpen&&<div className="modal-backdrop fixed inset-0 z-50 flex items-end justify-center bg-black/70 sm:items-center sm:p-3" onClick={()=>setAuthOpen(false)}>
+   <form className="panel modal-panel max-h-[94dvh] w-full max-w-sm overflow-y-auto !rounded-b-none !rounded-t-[26px] p-5 pb-safe shadow-2xl sm:!rounded-[14px] sm:p-6" onClick={e=>e.stopPropagation()} onSubmit={e=>{e.preventDefault();authMut.mutate();}} role="dialog" aria-label="Account">
+    <div className="mb-1 text-center text-2xl font-black tracking-[0.18em]">{siteName.toUpperCase()}</div>
+    <p className="mb-5 text-center text-sm" style={{color:"var(--dim)"}}>{authMode==="register"?"Create your account. The first account becomes admin.":authMode==="reset"?"Enter the reset code an admin gave you and choose a new password.":"Welcome back, reader."}</p>
+    {authMode!=="reset"&&<Segmented className="mb-4" ariaLabel="Account mode" options={["Sign in","Register"]} value={authMode==="login"?"Sign in":"Register"} onChange={v=>{setAuthMode(v==="Sign in"?"login":"register");setTotpNeeded(false);}}/>}
+    {authMode==="register"&&!site.registrationOpen&&<p className="mb-4 rounded-xl border border-amber-500/50 bg-amber-500/10 p-3 text-sm text-amber-200">Registration is currently closed by the admin. Existing readers can still sign in.</p>}
+    <label className="mb-1 block text-sm font-medium" htmlFor="auth-user">Username</label>
+    <input id="auth-user" aria-label="Username" className="inp mb-3" autoComplete="username" {...FIELDS.auth.username} value={authForm.username} onChange={e=>setAuthForm({...authForm,username:e.target.value})} required/>
+    {authMode==="register"&&<><label className="mb-1 block text-sm font-medium" htmlFor="auth-email">Email</label>
+    <input id="auth-email" aria-label="Email" type="email" className="inp mb-3" autoComplete="email" {...FIELDS.auth.email} value={authForm.email} onChange={e=>setAuthForm({...authForm,email:e.target.value})} required/></>}
+    <label className="mb-1 block text-sm font-medium" htmlFor="auth-pass">{authMode==="reset"?"New password":"Password"}</label>
+    <input id="auth-pass" aria-label="Password" type="password" className="inp mb-4" autoComplete={authMode==="login"?"current-password":"new-password"} {...FIELDS.auth.password} value={authForm.password} onChange={e=>setAuthForm({...authForm,password:e.target.value})} required/>
+    {(totpNeeded||authMode==="reset")&&<><label className="mb-1 block text-sm font-medium" htmlFor="auth-code">{authMode==="reset"?"Reset code from admin":"Authenticator code"}</label>
+    <input id="auth-code" aria-label={authMode==="reset"?"Reset code":"Authenticator code"} className="inp mb-4 font-mono tracking-[0.35em]" inputMode="numeric" autoComplete="one-time-code" {...FIELDS.auth.code} placeholder="6-digit code" value={authForm.code} onChange={e=>setAuthForm({...authForm,code:e.target.value.replace(/\D/g,"")})} required/></>}
+    <button className="btn w-full" disabled={authMut.isPending||(authMode==="register"&&!site.registrationOpen)}>{authMut.isPending?"Please wait…":authMode==="register"?"Create account":authMode==="reset"?"Reset password":totpNeeded?"Verify & sign in":"Sign in"}</button>
+    {authMode==="login"&&<button type="button" className="mt-2 w-full py-1.5 text-sm text-sky-300 hover:underline" onClick={()=>{setAuthMode("reset");setTotpNeeded(false);}}>Forgot password? Use a reset code</button>}
+    {authMode==="reset"&&<button type="button" className="mt-2 w-full py-1.5 text-sm text-sky-300 hover:underline" onClick={()=>setAuthMode("login")}>Back to sign in</button>}
+    <button type="button" className="mt-1 w-full py-2 text-sm" style={{color:"var(--dim)"}} onClick={()=>setAuthOpen(false)}>Cancel</button>
+   </form></div>}
+  {listFor!==null&&<div className="modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-3" onClick={()=>setListFor(null)}>
+   <div className="panel modal-panel w-full max-w-sm p-5 shadow-2xl" onClick={e=>e.stopPropagation()} role="dialog" aria-label="Add to list">
+    <h3 className="mb-3 font-bold">Add to list</h3>
+    {data.lists.filter((l:D)=>me&&l.userId===me.id).map((l:D)=>{const has=data.listItems.some((i:D)=>i.listId===l.id&&i.seriesId===listFor);return(
+     <button key={l.id} className="flex w-full items-center justify-between rounded-lg px-2 py-2 text-left text-sm hover:bg-white/5" onClick={()=>act("toggleListItem",{listId:l.id,seriesId:listFor})}>
+      <span>{l.name}</span>{has&&<span className="text-sky-300"><Icon n="check" size={16}/></span>}</button>);})}
+    {me&&data.lists.filter((l:D)=>l.userId===me.id).length===0&&<p className="text-sm" style={{color:"var(--dim)"}}>You have no lists yet. Create one below.</p>}
+    <form className="mt-3 flex gap-2" onSubmit={e=>{e.preventDefault();if(newListName.trim()){act("createList",{name:newListName.trim(),description:"",isPublic:true,seriesId:listFor});setNewListName("");}}}>
+     <input className="inp" placeholder="New list name" aria-label="New list name" value={newListName} onChange={e=>setNewListName(e.target.value)}/>
+     <button className="btn shrink-0">Create</button></form>
+    <button className="mt-3 w-full py-1 text-sm" style={{color:"var(--dim)"}} onClick={()=>setListFor(null)}>Close</button>
+   </div></div>}
+  {ageConfirmOpen&&<div className="modal-backdrop fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-3" onClick={()=>setAgeConfirmOpen(false)}>
+   <div className="panel modal-panel w-full max-w-sm p-6 shadow-2xl" onClick={e=>e.stopPropagation()} role="alertdialog" aria-modal="true" aria-labelledby="age-confirm-title" aria-describedby="age-confirm-desc">
+    <span className="inline-flex rounded-lg bg-red-600 px-2 py-1 text-sm font-black text-white">18+</span>
+    <h3 id="age-confirm-title" className="mt-3 text-lg font-bold">Are you 18 or older?</h3>
+    <p id="age-confirm-desc" className="mt-1 text-sm leading-relaxed" style={{color:"var(--dim)"}}>18+ mode shows only series tagged 18+ and hides everything else. Please confirm you are at least 18 years old to continue.</p>
+    <div className="mt-5 flex gap-2">
+     <button className="ghost flex-1" onClick={()=>setAgeConfirmOpen(false)}>Cancel</button>
+     <button className="btn flex-1" autoFocus onClick={confirmAdultMode}>Confirm — I am 18+</button>
+    </div>
+   </div></div>}
+  {attestFor&&<div className="modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-3" onClick={()=>setAttestFor("")}>
+   <div className="panel modal-panel w-full max-w-sm p-6 shadow-2xl" onClick={e=>e.stopPropagation()} role="dialog" aria-label="Before you chat">
+    <span className="text-sky-300"><Icon n="shield" size={30}/></span>
+    <h3 className="mt-2 text-lg font-bold">Before you chat</h3>
+    <p className="mt-1 text-sm leading-relaxed" style={{color:"var(--dim)"}}>Direct messages are private between you and {attestFor}. To keep Suica safe, please confirm:</p>
+    <label className="mt-4 flex cursor-pointer items-start gap-2.5 rounded-xl border p-3 text-sm" style={{borderColor:attestChecked?"var(--accent)":"var(--border)"}}>
+     <Checkbox aria-label="I confirm I will use direct messages respectfully" className="mt-0.5 h-5 w-5 shrink-0 accent-sky-500" checked={attestChecked} onChange={e=>setAttestChecked(e.target.checked)}/>
+     <span>I am old enough to use direct messages, I will be respectful, and I understand I can block or report anyone at any time.</span></label>
+    <button className="btn mt-4 w-full" disabled={!attestChecked} style={{opacity:attestChecked?1:.5}}
+     onClick={()=>{act("pref",{key:"dmAttested",value:"1"});setDmUser(attestFor);setDmTab("Chats");setAttestFor("");}}>I understand — start chatting</button>
+    <button className="mt-2 w-full py-1.5 text-sm" style={{color:"var(--dim)"}} onClick={()=>setAttestFor("")}>Not now</button>
+   </div></div>}
+  {burgerOpen&&<div className="modal-backdrop fixed inset-0 z-50 bg-black/60" onClick={()=>setBurgerOpen(false)}>
+   <aside className="drawer-pop absolute bottom-2 right-2 top-2 flex w-[86vw] max-w-[368px] flex-col overflow-hidden rounded-[24px] border shadow-2xl"
+    style={{background:"var(--surface-deep)",borderColor:"var(--border)"}} onClick={e=>e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Menu">
+    <div className="flex shrink-0 items-center justify-between px-5 pb-2 pt-4">
+     <span className="text-lg font-black tracking-[0.14em]">{siteName.toUpperCase()}</span>
+     <button className="!p-1.5" aria-label="Close menu" onClick={()=>setBurgerOpen(false)}><Icon n="x" size={20}/></button></div>
+    <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-6">
+     <div className="mt-1 flex rounded-full p-1" style={{background:"var(--input)"}} role="tablist" aria-label="Content mode">
+      {[["Safe",true],["18+",false]].map(([label,isSafe]:D)=>(
+       <button key={label} role="tab" aria-selected={safeMode===isSafe} className="flex-1 rounded-full py-2 text-[15px] font-semibold transition-all duration-300"
+        style={safeMode===isSafe?{background:"var(--raised)",color:"var(--on-raised)",boxShadow:"0 2px 10px rgba(0,0,0,.4)"}:{color:"var(--dim)"}}
+        onClick={()=>requestSafe(isSafe)}>{label}</button>))}
+     </div>
+     {burgerHead("Preferences")}
+     {burgerRow("Theme","palette",()=>setThemePickerOpen(true),<span className="text-sm" style={{color:"var(--dim)"}}>{themeName}</span>)}
+     {burgerRow("Content","sliders",()=>{setBurgerOpen(false);setContentOpen(true);})}
+     <div className="my-2 border-t" style={{borderColor:"var(--border-soft)"}}/>
+     {burgerHead("Account")}
+     {me?<>
+       <button className="flex w-full items-center gap-3.5 rounded-xl px-2 py-2.5 text-left text-[16px] hover:bg-white/5" onClick={()=>go({name:"profile",section:"Overview"})}>
+        <Avatar u={me} size={30}/><span className="min-w-0 flex-1 truncate font-medium">{me.username}</span>
+        <span className="text-xs" style={{color:"var(--dim)"}}>Lv. {level(me.exp)}</span></button>
+       {burgerRow("Bookmarks","bookmark",()=>go({name:"profile",section:"Bookmarks"}))}
+       {burgerRow("Saved lists","heart",()=>go({name:"profile",section:"Saved lists"}))}
+       {burgerRow("My lists","list",()=>go({name:"profile",section:"My lists"}))}
+       {burgerRow("Public profile","idcard",()=>go({name:"profile",section:"Public profile"}))}
+       {burgerRow("Settings","settings",()=>go({name:"profile",section:"Settings"}))}
+       {burgerRow("Integrations","link",()=>go({name:"profile",section:"Integrations"}))}
+       {burgerRow("Preferences","sliders",()=>go({name:"profile",section:"Preferences"}))}
+       {burgerRow("History","clock",()=>go({name:"profile",section:"History"}))}
+       {burgerRow("Notifications","bell",()=>{setBurgerOpen(false);setNotifTab("All");setNotifShown(8);setNotifOpen(true);},
+         unread>0?<span className="rounded-full px-2 py-0.5 text-[11px] font-bold text-white" style={{background:"var(--accent)"}}>{unread>99?"99+":unread}</span>:undefined)}
+       {burgerRow("My Comments","msg",()=>go({name:"profile",section:"My comments"}))}
+       {burgerRow("My posts","msg",()=>go({name:"profile",section:"My posts"}))}
+       {burgerRow("Upload","upload",()=>go({name:"upload"}))}
+       {me.role==="admin"&&burgerRow("Admin Dashboard","shield",()=>go({name:"admin"}))}
+       {burgerRow("Premium","crown",()=>go({name:"premium"}))}
+       {burgerRow("Sign out","x",()=>{setBurgerOpen(false);signOut();})}
+      </>:<>
+       <button className="btn mb-2 mt-1 w-full" onClick={()=>{setBurgerOpen(false);setAuthMode("register");setAuthOpen(true);}}>Create account</button>
+       <button className="ghost w-full" onClick={()=>{setBurgerOpen(false);setAuthMode("login");setAuthOpen(true);}}>Sign in</button>
+      </>}
+     <div className="my-2 border-t" style={{borderColor:"var(--border-soft)"}}/>
+     {burgerHead("Browse")}
+     {[["Popular Manga",{type:"Manga",sort:"Most Popular"}],["Popular Manhwa",{type:"Manhwa",sort:"Most Popular"}],["Popular Manhua",{type:"Manhua",sort:"Most Popular"}],["Popular Novels",{type:"Novel",sort:"Most Popular"}],["Recently Updated",{sort:"Recently Updated"}],["Recently Added",{sort:"Recently Added"}],["Completed Series",{status:"Completed"}],["Top Rated",{sort:"Highest Rated"}]].map(([label,p]:D)=>burgerRow(label,"book",()=>preset(p)))}
+     <div className="my-2 border-t" style={{borderColor:"var(--border-soft)"}}/>
+     {burgerHead("Social")}
+     {burgerRow("For You","flame",()=>go({name:"foryou"}))}
+     {burgerRow("Browse Lists","list",()=>go({name:"lists"}))}
+     {burgerRow("Groups","users",()=>go({name:"groups"}))}
+     {burgerRow("Leaderboard","trophy",()=>go({name:"leaderboard"}))}
+     {burgerRow("Community","msg",()=>go({name:"community"}))}
+     <div className="my-2 border-t" style={{borderColor:"var(--border-soft)"}}/>
+     {burgerHead("Suica")}
+     {burgerRow("Rules","shield",()=>go({name:"doc",id:"Rules"}))}
+     {burgerRow("Guide","book",()=>go({name:"doc",id:"Guide"}))}
+     {burgerRow("Privacy","lock",()=>go({name:"doc",id:"Privacy"}))}
+     {burgerRow("Changelog","list",()=>go({name:"doc",id:"Changelog"}))}
+     {burgerRow("Install the app","download",()=>go({name:"doc",id:"Install"}))}
+    </div>
+   </aside></div>}
+  {contentOpen&&contentDraft&&sheetShell("Content preferences","Content preferences",()=>setContentOpen(false),<>
+    <h4 className="mb-1 text-[13px] font-bold uppercase tracking-wider" style={{color:"var(--dim)"}}>Types</h4>
+    {[["Manga","🇯🇵"],["Manhwa","🇰🇷"],["Manhua","🇨🇳"],["Novel","🌐"]].map(([t,flag]:D)=>
+     sheetToggle(t,contentDraft.types[t]!==false,()=>setContentDraft({...contentDraft,types:{...contentDraft.types,[t]:contentDraft.types[t]===false}}),
+      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-lg" style={{background:"var(--input)"}} aria-hidden="true">{flag}</span>))}
+    <div className="my-2 border-t" style={{borderColor:"var(--border-soft)"}}/>
+    <h4 className="mb-1 mt-4 text-[13px] font-bold uppercase tracking-wider" style={{color:"var(--dim)"}}>Format</h4>
+    {["Comics","Novels"].map(f=>sheetToggle(f,contentDraft.format[f]!==false,()=>setContentDraft({...contentDraft,format:{...contentDraft.format,[f]:contentDraft.format[f]===false}})))}
+    <div className="my-2 border-t" style={{borderColor:"var(--border-soft)"}}/>
+    <h4 className="mb-1 mt-4 text-[13px] font-bold uppercase tracking-wider" style={{color:"var(--dim)"}}>Content rating</h4>
+    {["Safe","Suggestive","Erotica","Pornographic"].map(r=>sheetToggle(r,!!contentDraft.rating[r],()=>setContentDraft({...contentDraft,rating:{...contentDraft.rating,[r]:!contentDraft.rating[r]}})))}
+    <div className="my-2 border-t" style={{borderColor:"var(--border-soft)"}}/>
+    <h4 className="mb-2 mt-4 text-[13px] font-bold uppercase tracking-wider" style={{color:"var(--dim)"}}>Excluded genres &amp; tags</h4>
+    <div className="flex flex-wrap gap-1.5">
+     {[...allGenres,...allTags.slice(0,12)].map(g=>{const on=(contentDraft.excluded||[]).includes(g);return(
+      <button key={g} className={`chip ${on?"on":""}`} aria-pressed={on} aria-label={`Exclude ${g}`}
+       onClick={()=>setContentDraft({...contentDraft,excluded:on?contentDraft.excluded.filter((x:string)=>x!==g):[...(contentDraft.excluded||[]),g]})}>{g}</button>);})}
+    </div>
+    {(contentDraft.excluded||[]).length>0&&<p className="mt-2 text-xs" style={{color:"var(--dim)"}}>Hidden from home, explore, and search: {contentDraft.excluded.join(", ")}</p>}
+    <div className="my-2 border-t" style={{borderColor:"var(--border-soft)"}}/>
+    <h4 className="mb-2 mt-4 text-[13px] font-bold uppercase tracking-wider" style={{color:"var(--dim)"}}>Sections</h4>
+    <button className="ghost inline-flex items-center gap-2" onClick={()=>{setContentOpen(false);go({name:"home"});window.setTimeout(()=>setCustomizeOpen(true),60);}}>
+     <Icon n="list" size={16}/>Arrange sections</button>
+    <div className="my-2 border-t" style={{borderColor:"var(--border-soft)"}}/>
+    <button className="ghost mt-2 inline-flex items-center gap-2" onClick={()=>setContentDraft({types:{Manga:true,Manhwa:true,Manhua:true,Novel:true},format:{Comics:true,Novels:true},rating:{Safe:true,Suggestive:true,Erotica:false,Pornographic:false},excluded:[]})}>
+     <Icon n="reload" size={16}/>Reset to defaults</button>
+   </>,
+   <div className="flex shrink-0 items-center justify-end gap-2 border-t px-5 py-3 pb-safe" style={{borderColor:"var(--border-soft)"}}>
+    <button className="ghost" onClick={()=>setContentOpen(false)}>Cancel</button>
+    <button className="btn !px-6" onClick={()=>{const next=contentDraft;
+      if(!Object.values(next.types).some(Boolean)){showToast("Keep at least one type on.");return;}
+      saveContentPrefs(next);requestSafe(!(next.rating.Erotica||next.rating.Pornographic));setContentOpen(false);showToast("Content preferences saved.");}}>Save</button>
+   </div>)}
+  {notifOpen&&sheetShell("Notifications","Notifications",()=>setNotifOpen(false),<>
+    <div className="mb-3 flex flex-wrap items-center gap-2">
+     <button className={pushOn?"ghost inline-flex items-center gap-2 text-sm":"btn inline-flex items-center gap-2 text-sm"}
+      onClick={async()=>{if(pushOn){setPushOn(false);localStorage.setItem("suica-push","0");showToast("Push notifications off.");return;}
+       try{const perm=("Notification" in window)?await Notification.requestPermission():"denied";
+        if(perm==="granted"){setPushOn(true);localStorage.setItem("suica-push","1");showToast("Push notifications enabled.");}
+        else showToast("Push permission was not granted in this browser.");}catch{showToast("Push is not available here.");}}}>
+      <Icon n="bell" size={15}/>{pushOn?"In-app alerts on":"Enable in-app alerts"}</button>
+     <button className="ghost text-sm" onClick={()=>{setNotifOpen(false);go({name:"profile",section:"Notifications"});}}>View all</button>
+     {unread>0&&<button className="ml-auto text-sm font-semibold text-sky-300" onClick={()=>act("notifRead",{})}>Mark all read</button>}
+    </div>
+    {(()=>{const catOf=(n:D)=>n.category||(/chapter/i.test(n.text)?"New Chapters":"Social");
+     const filtered=data.notifications.filter((n:D)=>notifTab==="All"
+      ||(notifTab==="Groups"?catOf(n).startsWith("Group"):catOf(n)===notifTab));
+     if(!filtered.length)return emptyState(3,"bell","All caught up",notifTab==="All"?"New chapters, replies, and gifts will land here.":`No ${notifTab.toLowerCase()} notifications yet.`);
+     return <div>
+      {filtered.slice(0,notifShown).map((n:D)=>{const ser=data.series.find((x:D)=>n.text.includes(x.title));
+       return <button key={n.id} className="flex w-full items-start gap-3 border-b py-3.5 text-left" style={{borderColor:"var(--surface-alt)"}}
+        onClick={()=>{act("notifRead",{id:n.id});setNotifOpen(false);if(ser)openSeries(ser.id);else go({name:"profile",section:"Notifications"});}}>
+        <span className="mt-2 h-2 w-2 shrink-0 rounded-full" style={{background:n.isRead?"transparent":"var(--accent)"}} aria-label={n.isRead?"Read":"Unread"}/>
+        <span className="min-w-0 flex-1">
+         <span className={`block text-[15px] leading-snug ${n.isRead?"":"font-semibold"}`}>{n.text}</span>
+         <span className="mt-0.5 block text-sm" style={{color:"var(--dim)"}}>{catOf(n)==="New Chapters"?"A new chapter is now available!":catOf(n)}</span>
+         <span className="mt-1 block text-[13px]" style={{color:"var(--faint)"}}>{ago(n.createdAt)}</span></span>
+        {ser?<span className="w-11 shrink-0 overflow-hidden rounded-lg"><Cover s={ser} small/></span>
+         :<span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-sky-300" style={{background:"var(--surface-alt)"}}><Icon n="bell" size={19}/></span>}
+       </button>;})}
+      {filtered.length>notifShown&&<button className="w-full py-4 text-center text-[15px] font-medium hover:text-sky-300" onClick={()=>setNotifShown(notifShown+8)}>Load more</button>}
+     </div>;})()}
+   </>,
+   <div className="shrink-0 border-t px-4 py-3 pb-safe" style={{borderColor:"var(--border-soft)"}}>
+    <Segmented ariaLabel="Notification filter" options={["All","New Chapters","Upload Reviews","Groups","Social"]} value={notifTab} onChange={v=>{setNotifTab(v);setNotifShown(8);}}/>
+   </div>)}
+  <input ref={artFileRef} type="file" accept="image/jpeg,image/png,image/webp" className="hidden" aria-label="Choose series art image"
+   onChange={e=>{onArtFile(e.target.files?.[0]);e.target.value="";}}/>
+  <input ref={bannerFileRef} type="file" accept="image/jpeg,image/png,image/webp,image/gif" className="hidden" aria-label="Choose a profile banner image"
+   onChange={e=>{const f=e.target.files?.[0];e.target.value="";void onBannerFile(f);}}/>
+  {themePickerOpen&&<div className="modal-backdrop fixed inset-0 z-[80] flex items-end justify-center bg-black/70 p-3 sm:items-center" onClick={()=>setThemePickerOpen(false)}>
+   <div className="panel modal-panel max-h-[88dvh] w-full max-w-lg overflow-y-auto p-5 shadow-2xl" onClick={e=>e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Choose a theme">
+    <div className="flex items-start justify-between gap-3">
+     <div><h3 className="flex items-center gap-2 font-bold"><span className="text-sky-300"><Icon n="palette" size={18}/></span>Theme</h3>
+      <p className="mt-0.5 text-sm" style={{color:"var(--dim)"}}>{me?"Saved to your account and this device.":"Saved on this device. Sign in to keep it on your account."}</p></div>
+     <button className="ghost shrink-0 !p-1.5" aria-label="Close theme picker" onClick={()=>setThemePickerOpen(false)}><Icon n="x" size={16}/></button></div>
+    <div className="mt-4 grid grid-cols-3 gap-3" role="radiogroup" aria-label="Theme">
+     {THEMES.map(themeCard)}
+    </div>
+   </div></div>}
+  {confirmBox&&<div className="modal-backdrop fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-3" onClick={()=>setConfirmBox(null)}>
+   <div className="panel modal-panel w-full max-w-sm p-5 shadow-2xl" onClick={e=>e.stopPropagation()} role="alertdialog" aria-label={confirmBox.title}>
+    <h3 className="font-bold">{confirmBox.title}</h3>
+    <p className="mt-1.5 text-sm leading-relaxed" style={{color:"var(--dim)"}}>{confirmBox.body}</p>
+    <div className="mt-4 flex gap-2">
+     <button className="ghost flex-1" onClick={()=>setConfirmBox(null)}>Cancel</button>
+     <button className="flex-1 rounded-[10px] px-4 py-2 font-semibold text-white" style={{background:"#b91c1c"}}
+      onClick={()=>{const run=confirmBox.run;setConfirmBox(null);run();}}>Confirm</button></div>
+   </div></div>}
+  {reportFor&&<div className="modal-backdrop fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-3" onClick={()=>setReportFor(null)}>
+   <form className="panel modal-panel w-full max-w-sm p-5 shadow-2xl" onClick={e=>e.stopPropagation()} role="dialog" aria-label="Report"
+    onSubmit={e=>{e.preventDefault();act("report",{targetType:reportFor.targetType,targetId:reportFor.targetId,reason:reportReason.trim()});setReportFor(null);}}>
+    <h3 className="flex items-center gap-2 font-bold"><span className="text-sky-300"><Icon n="shield" size={18}/></span>Report {reportFor.label}</h3>
+    <p className="mt-1 text-sm" style={{color:"var(--dim)"}}>An admin will review this in the moderation queue.</p>
+    <label className="mt-3 block text-sm">Reason
+     <textarea className="inp mt-1" rows={3} aria-label="Report reason" placeholder="Spam, harassment, wrong content rating…" value={reportReason} onChange={e=>setReportReason(e.target.value)}/></label>
+    <div className="mt-4 flex gap-2">
+     <button type="button" className="ghost flex-1" onClick={()=>setReportFor(null)}>Cancel</button>
+     <button className="btn flex-1">Send report</button></div>
+   </form></div>}
+  {artCrop&&(()=>{const box=ART_BOX[artCrop.kind as "cover"|"banner"];const sc=artScale(artCrop,artZoom);return(
+   <div className="modal-backdrop fixed inset-0 z-[70] flex items-center justify-center bg-black/80 p-3" onClick={closeArtCrop}>
+    <div className="panel modal-panel max-h-[92dvh] w-full max-w-md overflow-y-auto p-5 shadow-2xl" onClick={e=>e.stopPropagation()} role="dialog" aria-label={`Crop ${artCrop.kind}`}>
+     <h3 className="font-bold">Crop {artCrop.kind} <span className="text-sm font-normal" style={{color:"var(--dim)"}}>({artCrop.kind==="cover"?"2:3 portrait":"wide banner"})</span></h3>
+     <p className="mt-1 text-sm" style={{color:"var(--dim)"}}>Drag to position, use the slider to zoom. It is compressed before upload.</p>
+     <div className="relative mx-auto mt-4 touch-none overflow-hidden rounded-xl" role="img" aria-label={`${artCrop.kind} crop preview`}
+      style={{width:box.w,height:box.h,maxWidth:"100%",background:"#111",cursor:"grab"}}
+      onPointerDown={e=>{artDrag.current={x:e.clientX-artPos.x,y:e.clientY-artPos.y};(e.target as HTMLElement).setPointerCapture(e.pointerId);}}
+      onPointerMove={e=>{if(artDrag.current)setArtPos(clampArt(artCrop,artZoom,{x:e.clientX-artDrag.current.x,y:e.clientY-artDrag.current.y}));}}
+      onPointerUp={()=>{artDrag.current=null;}}>
+      <img src={artCrop.url} alt="" draggable={false} className="absolute left-0 top-0 max-w-none select-none"
+       style={{width:artCrop.w*sc,height:artCrop.h*sc,transform:`translate(${artPos.x}px,${artPos.y}px)`}}/>
+      <span className="pointer-events-none absolute inset-0 rounded-xl border-2 border-sky-400/70"/>
+     </div>
+     <label className="mt-4 block text-sm">Zoom
+      <Slider min={1} max={3} step={0.01} className="range-pill w-full" aria-label="Crop zoom" value={artZoom}
+       onChange={e=>{const z=Number(e.target.value);setArtZoom(z);setArtPos(clampArt(artCrop,z,artPos));}}/></label>
+     {artError&&<p className="mt-2 text-sm text-red-300" role="alert">{artError}</p>}
+     <div className="mt-4 flex gap-2">
+      <button className="ghost flex-1" onClick={closeArtCrop}>Cancel</button>
+      <button className="btn flex-1" disabled={artBusy} onClick={saveArtCrop}>{artBusy?"Saving…":artCrop.forNewSeries?"Use this cover":"Save "+artCrop.kind}</button></div>
+    </div></div>);})()}
+  {bannerCrop&&(()=>{const sc=bannerScale(bannerCrop,bannerZoom);return(
+   <div className="modal-backdrop fixed inset-0 z-[80] flex items-end justify-center p-4 sm:items-center" style={{background:"rgba(0,0,0,.72)"}}
+    role="dialog" aria-modal="true" aria-label="Crop your profile banner">
+    <div className="panel modal-panel w-full max-w-md p-5">
+     <h3 className="text-base font-bold">Crop your profile banner</h3>
+     <p className="mt-1 text-sm" style={{color:"var(--dim)"}}>Drag to position, then zoom. The wide strip is how it will look on your profile.</p>
+     <div className="relative mx-auto mt-4 touch-none overflow-hidden rounded-xl" role="img" aria-label="Profile banner crop preview"
+      style={{width:BANNER_BOX.w,height:BANNER_BOX.h,maxWidth:"100%",background:"#111",cursor:bannerDrag.current?"grabbing":"grab"}}
+      onPointerDown={e=>{bannerDrag.current={id:e.pointerId,sx:e.clientX,sy:e.clientY,px:bannerPos.x,py:bannerPos.y};(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);}}
+      onPointerMove={e=>{const d=bannerDrag.current;if(!d||d.id!==e.pointerId)return;
+       setBannerPos(clampBanner(bannerCrop,bannerZoom,{x:d.px+(e.clientX-d.sx),y:d.py+(e.clientY-d.sy)}));}}
+      onPointerUp={()=>{bannerDrag.current=null;}} onPointerCancel={()=>{bannerDrag.current=null;}}>
+      <img src={bannerCrop.url} alt="Profile banner preview" draggable={false}
+       className="absolute max-w-none select-none"
+       style={{left:bannerPos.x,top:bannerPos.y,width:bannerCrop.w*sc,height:bannerCrop.h*sc}}/>
+      <span className="pointer-events-none absolute inset-0 rounded-xl border-2 border-sky-400/70"/>
+     </div>
+     <label className="mt-4 block text-sm" style={{color:"var(--dim)"}}>Zoom
+      <Slider min={1} max={3} step={0.01} className="mt-1 w-full" aria-label="Profile banner zoom" value={bannerZoom}
+       onChange={e=>{const z=Number(e.target.value);setBannerZoom(z);setBannerPos(p=>clampBanner(bannerCrop,z,p));}}/></label>
+     {bannerError&&<p className="mt-2 text-sm text-red-300" role="alert">{bannerError}</p>}
+     <div className="mt-4 flex gap-2">
+      <button type="button" className="ghost flex-1" disabled={bannerBusy} onClick={closeBannerCrop}>Cancel</button>
+      <button type="button" className="btn flex-1" disabled={bannerBusy} onClick={()=>void saveBannerCrop()}>{bannerBusy?"Uploading…":"Save banner"}</button>
+     </div>
+    </div>
+   </div>);})()}
+  {toast&&<div className="toast-pop fixed bottom-6 left-0 right-0 z-[60] mx-auto w-fit max-w-[92vw] rounded-full px-4 py-2 text-center text-sm font-medium text-white shadow-2xl pb-safe" style={{background:"var(--border)",border:"1px solid var(--accent)"}} role="status">{toast}</div>}
+ </>;
+
+ // ---------- Home / Explore / For You ----------
+ const HOME_SECTIONS:[string,string][]=[["continue","Continue Reading"],["updatesForYou","Updates For You"],["bookmarks","Your Bookmarks"],["hotUpdates","Hot Updates"],["updated","Recently Updated"],["popular","Popular"],["rising","Rising"],["hotArrivals","Hot Arrivals"],["mostBookmarked","Most Bookmarked"],["recommended","Recommended For You"],["because","Because You Read"],["community","From the Community"],["spotlight","Genre Spotlight"],["listsForYou","Lists For You"],["topLists","Top Lists"],["talked","Most Talked About"],["added","Recently Added"],["rated","Top Rated"],["hotLists","Hot Lists"],["hiddenGems","Hidden Gems"],["newLists","New Lists"],["binge","Binge-Worthy"],["oneSitting","Read in One Sitting"],["polarizing","Most Polarizing"]];
+ const homeLayout=():{id:string;on:boolean}[]=>{
+  let saved:D=null; try{saved=JSON.parse(data.prefs.homeLayout||localStorage.getItem("suica-home")||"null");}catch{saved=null;}
+  const base=HOME_SECTIONS.map(([id])=>({id,on:true}));
+  if(!Array.isArray(saved))return base;
+  const known=new Set(base.map(x=>x.id));
+  const rename:Record<string,string>={trending:"popular",lists:"listsForYou"};
+  const migrated=saved.map((x:D)=>({...x,id:rename[x.id]||x.id}));
+  const ordered=migrated.filter((x:D)=>known.has(x.id)).map((x:D)=>({id:x.id,on:x.on!==false})).filter((x:D,i:number,a:D[])=>a.findIndex(y=>y.id===x.id)===i);
+  for(const b of base)if(!ordered.some(x=>x.id===b.id))ordered.push(b);
+  return ordered;};
+ const saveHomeLayout=(layout:{id:string;on:boolean}[])=>{localStorage.setItem("suica-home",JSON.stringify(layout));
+  if(token)actMut.mutate({kind:"pref",payload:{key:"homeLayout",value:JSON.stringify(layout)}});else qc.invalidateQueries({queryKey:["suica"]});};
+ const homePage=()=>{
+  const cont=data.history.map((h:D)=>({h,s:seriesById(h.seriesId),c:data.chapters.find((x:D)=>x.id===h.chapterId)})).filter((x:D)=>x.s&&x.c&&isAdultSeries(x.s)!==safeMode);
+  const myBm=data.bookmarks.map((b:D)=>seriesById(b.seriesId)).filter((s:D)=>s&&isAdultSeries(s)!==safeMode);
+  const myGenres=new Set([...data.bookmarks.flatMap((b:D)=>String(seriesById(b.seriesId)?.genres||"").split(",")),...interests]);
+  const modeEmpty=data.series.length>0&&!data.series.some((s:D)=>isAdultSeries(s)!==safeMode);
+  const periodFactor:Record<string,number>={"1D":0.02,"1W":0.11,"1M":0.38,All:1};
+  const byUpdated=[...allSeries].sort((a:D,b:D)=>new Date(b.updatedAt).getTime()-new Date(a.updatedAt).getTime());
+  const byAdded=[...allSeries].sort((a:D,b:D)=>new Date(b.createdAt).getTime()-new Date(a.createdAt).getTime());
+  const genreScore=(s:D)=>String(s.genres).split(",").filter(g=>myGenres.has(g)).length;
+  const commentCount=(sid:number)=>data.comments.filter((c:D)=>c.seriesId===sid&&!c.chapterId).length;
+  const pubLists=data.lists.filter((l:D)=>l.isPublic);
+  const listRail=(title:string,lists:D[],label:string)=>(
+   <div>{listSectionHead(title)}
+    {lists.length?<Rail ariaLabel={label} mandatory>{lists.slice(0,10).map((l:D,i:number)=><div key={l.id} className="w-[86vw] max-w-[520px] shrink-0 snap-start sm:w-[460px]">{listCard(l,i)}</div>)}</Rail>
+     :emptyState(2,"list","No lists yet","Community lists will appear here once readers start curating.","Browse lists",()=>go({name:"lists"}))}</div>);
+  const seriesRail=(id:string,title:string,list:D[],action?:()=>void)=>(
+   <div key={id}>{sectionHead(title,"book",action)}{list.length?rail(list.slice(0,18)):emptyState(2,"book","Nothing here yet","Series will appear here as the catalog grows.","Explore",()=>go({name:"explore"}))}</div>);
+  const seedSeries=cont[0]?.s||myBm[0]||popular[0];
+  const spotlightGenre=allGenres[Math.floor(Date.now()/86400000)%allGenres.length]!;
+  const layout=homeLayout();
+  const renderSection=(id:string)=>{
+   switch(id){
+    case "continue":return <div key={id}>
+     <div className="mb-3 mt-7 flex items-center gap-2">
+      <button className="group inline-flex min-w-0 items-center gap-1 text-left" onClick={()=>me?go({name:"profile",section:"History"}):setAuthOpen(true)} aria-label="Continue Reading — see all">
+       <h2 className="truncate text-[22px] font-semibold tracking-tight">Continue Reading</h2>
+       <span className="shrink-0 transition-transform duration-300 group-hover:translate-x-1" style={{color:"var(--dim)"}}><Icon n="chev" size={19}/></span></button>
+      <span className="ml-auto flex shrink-0 items-center gap-1">
+       <button className="!p-2" aria-label="Reading history" onClick={()=>me?go({name:"profile",section:"History"}):setAuthOpen(true)}><Icon n="history" size={21}/></button>
+       <button className="!p-2" aria-label="Completed chapters" onClick={()=>me?go({name:"profile",section:"Bookmarks"}):setAuthOpen(true)}><Icon n="squareCheck" size={21}/></button>
+       <button className="!p-2" aria-label="Continue reading settings" onClick={()=>setContentOpen(true)}><Icon n="sliders" size={21}/></button>
+      </span></div>
+     {cont.length?<>
+       <div className="space-y-2 sm:hidden">{cont.slice(0,6).map(({h,s,c}:D)=>{const total=chaptersOf(s.id).length;const lastNum=chaptersOf(s.id)[total-1]?.number??total;return(
+        <button key={h.id} className="flex w-full items-stretch gap-0 overflow-hidden rounded-xl text-left transition-colors active:bg-white/5"
+         style={{background:"var(--surface)"}} onClick={()=>openChapter(s.id,c.id)} aria-label={`Continue ${s.title} chapter ${c.number}`}>
+         <span className="relative block h-[68px] w-[76px] shrink-0 overflow-hidden">
+          <span className="absolute inset-x-0 -top-3 block"><Cover s={s} small/></span></span>
+         <span className="min-w-0 flex-1 px-3.5 py-2.5">
+          <span className="block truncate text-[16px] font-medium">{s.title}</span>
+          <span className="mt-1 block truncate text-[13.5px]" style={{color:"var(--dim)"}}>
+           Chapter {c.number} / {lastNum}{h.progress?` – ${h.progress}%`:""} · {ago(h.updatedAt)}</span>
+         </span></button>);})}
+        {cont.length>6&&<div className="flex justify-end pt-1">
+         <button className="ghost inline-flex items-center gap-1 !py-1.5 text-sm" onClick={()=>go({name:"profile",section:"History"})}>See all <Icon n="chev" size={14}/></button></div>}
+       </div>
+       <div className="hidden sm:block"><Rail ariaLabel="Continue reading">{cont.map(({h,s,c}:D)=>(
+        <div key={h.id} className="panel flex w-[290px] shrink-0 gap-3 p-3">
+         <button className="w-16 shrink-0" onClick={()=>openSeries(s.id)} aria-label={`Open ${s.title}`}><Cover s={s} small/></button>
+         <div className="min-w-0 flex-1"><button className="block truncate text-left font-semibold hover:text-sky-300" onClick={()=>openSeries(s.id)}>{s.title}</button>
+          <div className="text-xs" style={{color:"var(--dim)"}}>Chapter {c.number} / {chaptersOf(s.id).length} · {ago(h.updatedAt)}</div>
+          <div className="my-2 h-1.5 overflow-hidden rounded-full" style={{background:"var(--border)"}}><div className="progress-fill h-full rounded-full" style={{width:Math.max(8,h.progress||8)+"%",background:"linear-gradient(90deg,var(--accent-deep),var(--accent2))"}}/></div>
+          <button className="btn !px-3 !py-1.5 text-sm" onClick={()=>openChapter(s.id,c.id)}>Continue</button></div></div>))}</Rail></div></>
+      :emptyState(2,"clock","Nothing in progress",me?"Open any series and start a chapter — it will appear here.":"Sign in and your reading progress will live here.",me?"Explore series":"Sign in",me?()=>go({name:"explore"}):()=>setAuthOpen(true))}</div>;
+    case "updatesForYou":return seriesRail(id,"Updates For You",
+      [...byUpdated].sort((a:D,b:D)=>(genreScore(b)*1e13+new Date(b.updatedAt).getTime())-(genreScore(a)*1e13+new Date(a.updatedAt).getTime())),
+      ()=>go({name:"foryou"}));
+    case "bookmarks":return <div key={id}>{sectionHead("Your Bookmarks","bookmark",me?()=>go({name:"profile",section:"Bookmarks"}):undefined)}
+     {myBm.length?rail(myBm.slice(0,18)):emptyState(1,"bookmark","Your library is empty",me?"Tap a series and set its reading status to start your library.":"Sign in to build your library.",me?"Browse popular":"Sign in",me?()=>preset({sort:"Most Popular"}):()=>setAuthOpen(true))}</div>;
+    case "hotUpdates":return seriesRail(id,"Hot Updates",
+      [...byUpdated.slice(0,14)].sort((a:D,b:D)=>b.views-a.views),()=>preset({sort:"Recently Updated"}));
+    case "updated":return seriesRail(id,"Recently Updated",byUpdated,()=>preset({sort:"Recently Updated"}));
+    case "popular":return <div key={id}>
+     <div className="mb-3 mt-9 flex flex-wrap items-center justify-between gap-3">
+      <button className="group inline-flex items-center gap-1 text-left" onClick={()=>preset({sort:"Most Popular"})} aria-label="Popular — view all">
+       <h2 className="text-xl font-semibold tracking-tight sm:text-2xl">Popular</h2>
+       <span className="transition-transform duration-300 group-hover:translate-x-1" style={{color:"var(--dim)"}}><Icon n="chev" size={19}/></span></button>
+      <Segmented ariaLabel="Popular period" options={["1D","1W","1M","All"]} value={period} onChange={setPeriod}/></div>
+     {rail([...allSeries].sort((a:D,b:D)=>((b.trendingPin||0)-(a.trendingPin||0))||((b.views*periodFactor[period]!+b.follows)-(a.views*periodFactor[period]!+a.follows))))}</div>;
+    case "rising":return seriesRail(id,"Rising",
+      [...allSeries].sort((a:D,b:D)=>(b.follows/Math.max(1,(Date.now()-new Date(b.createdAt).getTime())/86400000))-(a.follows/Math.max(1,(Date.now()-new Date(a.createdAt).getTime())/86400000))),
+      ()=>preset({sort:"Trending Now"}));
+    case "hotArrivals":return seriesRail(id,"Hot Arrivals",
+      [...byAdded.slice(0,14)].sort((a:D,b:D)=>b.views-a.views),()=>preset({sort:"Recently Added"}));
+    case "mostBookmarked":return seriesRail(id,"Most Bookmarked",
+      [...allSeries].sort((a:D,b:D)=>b.follows-a.follows),()=>preset({sort:"Most Followed"}));
+    case "recommended":return seriesRail(id,"Recommended For You",
+      [...allSeries].sort((a:D,b:D)=>(genreScore(b)*10+b.rating)-(genreScore(a)*10+a.rating)),()=>go({name:"foryou"}));
+    case "because":return seedSeries?seriesRail(id,`Because you read ${seedSeries.title}`,
+      allSeries.filter((s:D)=>s.id!==seedSeries.id&&String(s.genres).split(",").some(g=>String(seedSeries.genres).split(",").includes(g)))
+       .sort((a:D,b:D)=>b.rating-a.rating),()=>openSeries(seedSeries.id)):null;
+    case "community":{const ids=[...new Set([...data.allMoments.map((m:D)=>m.seriesId),...data.comments.map((c:D)=>c.seriesId).filter(Boolean)])];
+     const list=ids.map((sid:D)=>seriesById(sid)).filter((s:D)=>s&&allSeries.some((x:D)=>x.id===s.id));
+     return seriesRail(id,"From the Community",list.length?list:popular,()=>go({name:"community"}));}
+    case "spotlight":return seriesRail(id,`${spotlightGenre} Spotlight`,
+      popular.filter((s:D)=>String(s.genres).split(",").includes(spotlightGenre)),()=>preset({genre:spotlightGenre}));
+    case "listsForYou":{const scored=[...pubLists].map((l:D)=>({l,score:listItemsOf(l.id).reduce((n:number,s:D)=>n+genreScore(s),0)*1000+(l.likes||0)})).sort((a,b)=>b.score-a.score).map(x=>x.l);
+     return <div key={id}>{listRail("Lists For You",scored,"Lists for you")}</div>;}
+    case "topLists":return <div key={id}>{listRail("Top Lists",
+      [...pubLists].sort((a:D,b:D)=>((b.likes||0)*10+(b.views||0)/100)-((a.likes||0)*10+(a.views||0)/100)),"Top lists")}</div>;
+    case "talked":return seriesRail(id,"Most Talked About",
+      [...allSeries].sort((a:D,b:D)=>commentCount(b.id)-commentCount(a.id)||b.views-a.views),()=>go({name:"community"}));
+    case "added":return seriesRail(id,"Recently Added",byAdded,()=>preset({sort:"Recently Added"}));
+    case "rated":return seriesRail(id,"Top Rated",
+      [...allSeries].sort((a:D,b:D)=>b.rating-a.rating),()=>preset({sort:"Highest Rated"}));
+    case "hotLists":return <div key={id}>{listRail("Hot Lists",
+      [...pubLists].sort((a:D,b:D)=>(b.views||0)-(a.views||0)),"Hot lists")}</div>;
+    case "hiddenGems":return <div key={id}>{listRail("Hidden Gems",
+      [...pubLists].sort((a:D,b:D)=>((b.likes||0)/Math.max(1,b.views||0))-((a.likes||0)/Math.max(1,a.views||0))),"Hidden gems")}</div>;
+    case "newLists":return <div key={id}>{listRail("New Lists",
+      [...pubLists].sort((a:D,b:D)=>new Date(b.createdAt).getTime()-new Date(a.createdAt).getTime()),"New lists")}</div>;
+    case "binge":return seriesRail(id,"Binge-Worthy",
+      allSeries.filter((s:D)=>s.status==="Completed").sort((a:D,b:D)=>b.rating-a.rating),()=>preset({status:"Completed"}));
+    case "oneSitting":return seriesRail(id,"Read in One Sitting",
+      [...allSeries].sort((a:D,b:D)=>chaptersOf(a.id).length-chaptersOf(b.id).length||b.rating-a.rating),()=>preset({sort:"Fewest Chapters"}));
+    case "polarizing":return seriesRail(id,"Most Polarizing",
+      [...allSeries].sort((a:D,b:D)=>(commentCount(b.id)*3+Math.abs(8-b.rating)*10)-(commentCount(a.id)*3+Math.abs(8-a.rating)*10)),()=>preset({sort:"Highest Rated"}));
+    default:return null;}};
+  return <main className="mx-auto max-w-[1170px] px-4 pb-4 sm:px-4">
+   {!appBannerGone&&<div className="anim-fade mt-3 flex items-center gap-2.5 rounded-2xl border px-3.5 py-2.5 md:hidden" style={{borderColor:"var(--border)",background:"var(--surface)"}} role="region" aria-label="Android app">
+    <span className="shrink-0" style={{color:"var(--dim)"}}><Icon n="android" size={26}/></span>
+    <p className="min-w-0 flex-1 text-[15px]">Try the Android app</p>
+    <button className="ghost shrink-0 !px-4 !py-2 text-sm font-semibold" onClick={async()=>{
+      if(installEvt){installEvt.prompt();try{await installEvt.userChoice;}catch{/* dismissed */}setInstallEvt(null);}
+      else go({name:"doc",id:"Install"});}}>Install</button>
+    <button className="shrink-0 !p-1.5" aria-label="Dismiss Android app banner" onClick={()=>{setAppBannerGone(true);localStorage.setItem("suica-app-banner","1");}}><Icon n="x" size={18}/></button></div>}
+   {site.announcementOn&&site.announcement&&localStorage.getItem("suica-announce")!==site.announcement&&!announceGone&&<div className="anim-fade mt-4 flex items-center gap-3 rounded-2xl border px-4 py-3" style={{borderColor:"color-mix(in srgb,var(--accent2) 50%,transparent)",background:"linear-gradient(100deg,color-mix(in srgb,var(--accent-deep) 35%,transparent),color-mix(in srgb,var(--accent2) 12%,transparent))"}} role="region" aria-label="Announcement">
+    <span className="shrink-0 text-sky-300"><Icon n="sparkle"/></span>
+    <p className="min-w-0 flex-1 text-sm">{site.announcement}</p>
+    <button className="ghost shrink-0 !p-1.5" aria-label="Dismiss announcement" onClick={()=>{setAnnounceGone(true);localStorage.setItem("suica-announce",site.announcement);}}><Icon n="x" size={15}/></button></div>}
+   {modeEmpty?<div className="panel anim-fade mx-auto mt-8 max-w-lg p-6 text-center" role="status">
+    <span className={`inline-flex rounded-lg px-2 py-1 text-sm font-black text-white ${safeMode?"":"bg-red-600"}`} style={safeMode?{background:"var(--accent)"}:undefined}>{safeMode?"Safe":"18+"}</span>
+    <h2 className="mt-3 text-lg font-bold">{safeMode?"No safe series to show":"No 18+ series yet"}</h2>
+    <p className="mt-1 text-sm leading-relaxed" style={{color:"var(--dim)"}}>{safeMode
+     ?"Every series in the catalog is tagged 18+, so Safe mode hides them all."
+     :"There are no series tagged 18+ in the catalog yet. Series without the 18+ tag stay hidden while 18+ mode is on."}</p>
+    <button className="btn mt-4" onClick={()=>requestSafe(!safeMode)}>{safeMode?"Switch to 18+ mode":"Back to Safe mode"}</button>
+   </div>:<>
+   <div className="hidden md:block"><HeroSlider items={[...new Map([...allSeries.filter((x:D)=>x.featured),...allSeries.filter((x:D)=>x.trendingPin&&!x.featured),...popular].map((x:D)=>[x.id,x])).values()].slice(0,5)} onOpen={openSeries} onExplore={()=>go({name:"explore"})}/></div>
+   {layout.filter(x=>x.on).map(x=>renderSection(x.id))}
+   </>}
+   <div className="mt-10 flex justify-center">
+    <button className="ghost inline-flex items-center gap-2 !px-5 !py-2.5 font-semibold" onClick={()=>setCustomizeOpen(true)}>
+     <Icon n="settings" size={16}/>Customize home</button></div>
+   {customizeOpen&&<div className="modal-backdrop fixed inset-0 z-50 flex items-end justify-center bg-black/70 sm:items-start sm:p-3 sm:py-8" onClick={()=>setCustomizeOpen(false)}>
+    <div className="panel sheet-pop max-h-[92dvh] w-full max-w-md overflow-y-auto !rounded-t-[26px] p-5 shadow-2xl sm:!rounded-[14px]" onClick={e=>e.stopPropagation()} role="dialog" aria-label="Customize home">
+     <div className="mb-1 flex items-center justify-between"><h3 className="text-lg font-bold">Customize home</h3>
+      <button className="ghost !p-1.5" aria-label="Close customize" onClick={()=>setCustomizeOpen(false)}><Icon n="x" size={16}/></button></div>
+     <p className="mb-3 text-sm" style={{color:"var(--dim)"}}>Choose which sections appear and in what order. Saved to your account.</p>
+     <div className="space-y-1.5">{layout.map((item,i)=>{const label=HOME_SECTIONS.find(([id])=>id===item.id)?.[1]||item.id;return(
+      <div key={item.id} className="flex items-center gap-2 rounded-xl border px-3 py-2" style={{borderColor:"var(--border)",background:"var(--surface-alt)",opacity:item.on?1:.55}}>
+       <span className="min-w-0 flex-1 truncate text-sm font-medium">{label}</span>
+       <button className="ghost !px-2 !py-1 text-xs" aria-label={`Move ${label} up`} disabled={i===0} style={{opacity:i===0?.35:1}}
+        onClick={()=>{const next=[...layout];const t=next[i-1]!;next[i-1]=next[i]!;next[i]=t;saveHomeLayout(next);}}>↑</button>
+       <button className="ghost !px-2 !py-1 text-xs" aria-label={`Move ${label} down`} disabled={i===layout.length-1} style={{opacity:i===layout.length-1?.35:1}}
+        onClick={()=>{const next=[...layout];const t=next[i+1]!;next[i+1]=next[i]!;next[i]=t;saveHomeLayout(next);}}>↓</button>
+       <button role="switch" aria-checked={item.on} aria-label={`Show ${label}`} className="relative h-6 w-11 shrink-0 rounded-full" style={{background:item.on?"var(--accent)":"var(--border-strong)"}}
+        onClick={()=>saveHomeLayout(layout.map(x=>x.id===item.id?{...x,on:!x.on}:x))}>
+        <span className="toggle-knob absolute top-0.5 h-5 w-5 rounded-full bg-white" style={{left:item.on?22:2}}/></button>
+      </div>);})}</div>
+     <div className="mt-4 flex gap-2 pb-safe">
+      <button className="ghost flex-1" onClick={()=>saveHomeLayout(HOME_SECTIONS.map(([id])=>({id,on:true})))}>Reset to default</button>
+      <button className="btn flex-1" onClick={()=>setCustomizeOpen(false)}>Done</button></div>
+    </div></div>}
+  </main>;
+ };
+
+ const exploreResults=useMemo(()=>{
+  let list=allSeries.filter((s:D)=>{
+   const t=exQ.trim().toLowerCase();
+   if(t&&!(s.title+" "+s.author+" "+s.artist+" "+s.genres+" "+s.tags).toLowerCase().includes(t))return false;
+   if(exGenres.length&&!exGenres.every(g=>String(s.genres).split(",").includes(g)))return false;
+   if(exTypes.length&&!exTypes.includes(s.type))return false;
+   if(exStatus.length&&!exStatus.includes(s.status))return false;
+   if(exTags.length&&!exTags.every(g=>String(s.tags).split(",").map((x:string)=>x.trim()).includes(g)))return false;
+   if(yearMin&&s.year<Number(yearMin))return false; if(yearMax&&s.year>Number(yearMax))return false;
+   const n=chaptersOf(s.id).length; if(chMin&&n<Number(chMin))return false; if(chMax&&n>Number(chMax))return false;
+   return true;});
+  const by:Record<string,(a:D,b:D)=>number>={"Most Popular":(a,b)=>b.views-a.views,"Trending Now":(a,b)=>b.follows-a.follows,"Highest Rated":(a,b)=>b.rating-a.rating,"Most Followed":(a,b)=>b.follows-a.follows,"Most Viewed":(a,b)=>b.views-a.views,"Recently Updated":(a,b)=>new Date(b.updatedAt).getTime()-new Date(a.updatedAt).getTime(),"Recently Added":(a,b)=>new Date(b.createdAt).getTime()-new Date(a.createdAt).getTime(),"Oldest Added":(a,b)=>new Date(a.createdAt).getTime()-new Date(b.createdAt).getTime(),"Title A–Z":(a,b)=>a.title.localeCompare(b.title),"Title Z–A":(a,b)=>b.title.localeCompare(a.title),"Most Chapters":(a,b)=>chaptersOf(b.id).length-chaptersOf(a.id).length,"Fewest Chapters":(a,b)=>chaptersOf(a.id).length-chaptersOf(b.id).length,"Newest Year":(a,b)=>b.year-a.year,"Oldest Year":(a,b)=>a.year-b.year,"Rating: Low to High":(a,b)=>a.rating-b.rating,"Views: Low to High":(a,b)=>a.views-b.views,"Follows: Low to High":(a,b)=>a.follows-b.follows,"Random":(a,b)=>((a.id*2654435761)%997)-((b.id*2654435761)%997)};
+  return list.sort(by[exSort]||by["Most Popular"]);
+ },[data,exQ,exGenres,exTypes,exTags,exStatus,exSort,yearMin,yearMax,chMin,chMax,safeMode]); // eslint-disable-line
+
+ const filterRow=(label:string,options:string[],sel:string[],set:(x:string[])=>void)=>(
+  <div className="mb-3"><div className="mb-1.5 text-xs font-bold uppercase tracking-wider" style={{color:"var(--dim)"}}>{label}</div>
+   <div className="flex flex-wrap gap-1.5">{options.map(o=><button key={o} className={`chip ${sel.includes(o)?"on":""}`} aria-pressed={sel.includes(o)} onClick={()=>{toggleIn(sel,o,set);setExCount(18);}}>{o}</button>)}</div></div>);
+
+ const explorePage=()=>(
+  <main className="mx-auto max-w-[1170px] px-4 pb-4 sm:px-4">
+   <h1 className="mt-6 flex items-center gap-2 text-2xl font-black"><span className="text-sky-400"><Icon n="compass"/></span>Explore</h1>
+   <div className="panel mt-4 p-3.5 sm:p-4">
+    <div className="flex flex-col gap-2 sm:flex-row">
+     <div className="relative flex-1"><span className="absolute left-3 top-2.5" style={{color:"var(--dim)"}}><Icon n="search" size={16}/></span>
+      <input className="inp !pl-9" placeholder="Search title, author, genre, tag…" aria-label="Explore search" value={exQ} onChange={e=>{setExQ(e.target.value);setExCount(18);}}/></div>
+     <div className="flex gap-2">
+      <label className="sr-only" htmlFor="sort">Sort by</label>
+      <span className="min-w-0 flex-1 sm:flex-none"><Select id="sort" className="inp sm:w-56" value={exSort} onChange={e=>setExSort(e.target.value)}>{SORTS.map(s=><option key={s}>{s}</option>)}</Select></span>
+      <button className="ghost inline-flex shrink-0 items-center gap-2 md:hidden" aria-expanded={exFiltersOpen}
+       onClick={()=>setExFiltersOpen(!exFiltersOpen)}><Icon n="filter" size={16}/>Filters
+       {(exGenres.length+exTypes.length+exStatus.length+exTags.length)>0&&
+        <span className="rounded-full px-1.5 text-[11px] font-bold leading-5 text-white" style={{background:"var(--accent)"}}>{exGenres.length+exTypes.length+exStatus.length+exTags.length}</span>}
+      </button>
+      <button className="ghost hidden shrink-0 items-center gap-2 md:inline-flex" aria-expanded={exAdv} onClick={()=>setExAdv(!exAdv)}><Icon n="filter" size={16}/>Advanced</button>
+     </div>
+    </div>
+    <div className={`${exFiltersOpen?"mt-4 block":"hidden"} md:mt-4 md:block`}>
+     {filterRow("Genres",allGenres,exGenres,setExGenres)}{filterRow("Types",TYPES,exTypes,setExTypes)}{filterRow("Status",STATUSES,exStatus,setExStatus)}{filterRow("Tags",allTags.slice(0,24),exTags,setExTags)}
+     <button className="ghost inline-flex items-center gap-2 md:hidden" aria-expanded={exAdv} onClick={()=>setExAdv(!exAdv)}><Icon n="filter" size={16}/>Advanced filters</button>
+    </div>
+    {exAdv&&<div className={`mt-2 grid grid-cols-2 gap-3 border-t pt-4 sm:grid-cols-4 ${exFiltersOpen?"":"max-md:hidden"}`} style={{borderColor:"var(--border)"}}>
+     {[["Year from",yearMin,setYearMin],["Year to",yearMax,setYearMax],["Min chapters",chMin,setChMin],["Max chapters",chMax,setChMax]].map(([label,val,set]:D)=>(
+      <label key={label} className="text-sm">{label}<input type="number" className="inp mt-1" aria-label={label||""} value={val} onChange={e=>set(e.target.value)}/></label>))}
+     <div className="col-span-2 flex flex-wrap items-end gap-2 sm:col-span-4">
+      <span className="min-w-0 flex-1 text-sm" style={{color:"var(--dim)"}}>Format is the Types filter above. Content mode: {safeMode?"Safe — only non-18+ series":"18+ — only 18+ series"}.</span>
+      <button className="ghost ml-auto shrink-0" onClick={()=>{setExQ("");setExGenres([]);setExTypes([]);setExTags([]);setExStatus([]);setYearMin("");setYearMax("");setChMin("");setChMax("");}}>Clear all filters</button></div>
+    </div>}
+   </div>
+   <p className="my-4 text-sm" style={{color:"var(--dim)"}}>{exploreResults.length} series · sorted by {exSort}</p>
+   {exploreResults.length?grid(exploreResults.slice(0,exCount))
+    :(data.series.length>0&&!data.series.some((s:D)=>isAdultSeries(s)!==safeMode))
+     ?empty(safeMode?"Every series in the catalog is tagged 18+, so Safe mode hides them all.":"No series are tagged 18+ yet, and 18+ mode hides everything else.",
+       safeMode?"Switch to 18+ mode":"Back to Safe mode",()=>requestSafe(!safeMode))
+     :empty("No series match these filters.","Clear filters",()=>{setExQ("");setExGenres([]);setExTypes([]);setExTags([]);setExStatus([]);})}
+   {exCount<exploreResults.length&&<div ref={loadMoreRef} className="mt-8 flex flex-col items-center gap-3 text-center">
+     <span className="spinner" aria-hidden="true"/><span className="text-sm" style={{color:"var(--dim)"}}>Loading more series…</span>
+     <button className="btn" onClick={()=>setExCount(exCount+18)}>Load more ({exploreResults.length-exCount} remaining)</button></div>}
+  </main>);
+
+ const forYouPage=()=>{
+  const myGenres=new Set(data.bookmarks.flatMap((b:D)=>String(seriesById(b.seriesId)?.genres||"").split(",")));
+  const picks=[...allSeries].map((s:D)=>({s,score:String(s.genres).split(",").filter(g=>myGenres.has(g)||interests.includes(g)).length*10+s.rating})).sort((a,b)=>b.score-a.score).slice(0,18).map(x=>x.s);
+  return <main className="mx-auto max-w-[1170px] px-4 pb-4 sm:px-4">
+   <h1 className="mt-6 flex items-center gap-2 text-2xl font-black"><span className="text-sky-400"><Icon n="flame"/></span>For You</h1>
+   <p className="mt-1 text-sm" style={{color:"var(--dim)"}}>{me&&myGenres.size?"Based on the genres in your bookmarks, plus your interests below.":"Pick genres you love and we will tune these picks. Bookmark series to make them smarter."}</p>
+   <div className="my-4 flex flex-wrap gap-1.5">{allGenres.map(g=><button key={g} className={`chip ${interests.includes(g)?"on":""}`} aria-pressed={interests.includes(g)} onClick={()=>toggleIn(interests,g,setInterests)}>{g}</button>)}</div>
+   {grid(picks)}
+  </main>;
+ };
+
+ // ---------- Lists / Groups / Leaderboard ----------
+ const listItemsOf=(listId:number):D[]=>data.listItems.filter((i:D)=>i.listId===listId).map((i:D)=>seriesById(i.seriesId)).filter((s:D)=>s&&isAdultSeries(s)!==safeMode);
+ const listSectionHead=(title:string)=>(
+  <div className="mb-3 mt-9">
+   <button className="group inline-flex items-center gap-1.5 text-left" onClick={()=>go({name:"lists"})} aria-label={`${title} — browse all lists`}>
+    <h2 className="text-xl font-semibold tracking-tight sm:text-2xl">{title}</h2>
+    <span className="transition-transform duration-300 group-hover:translate-x-1" style={{color:"var(--dim)"}}><Icon n="chev" size={20}/></span>
+   </button>
+  </div>);
+ // Wide list card: slanted cover-strip collage, big title overlay, stats footer.
+ const listCard=(l:D,idx=0)=>{
+  const items=listItemsOf(l.id);
+  const strips=(items.length?items:[null,null,null,null,null,null,null,null]).slice(0,8);
+  const owner=userById(l.userId);
+  return <div key={l.id} className="anim-card" style={{animationDelay:Math.min(idx,9)*50+"ms"}}>
+   <button className="group block w-full rounded-[18px] border p-2 text-left transition-all duration-300 hover:-translate-y-1 hover:shadow-[0_18px_40px_rgba(0,0,0,.55)]"
+    style={{background:"var(--surface)",borderColor:"var(--border)"}} onClick={()=>openListPage(l.id)} aria-label={`Open list ${l.name} by ${owner?.username||"reader"}, ${items.length} series`}>
+    <span className="relative block overflow-hidden rounded-xl" style={{aspectRatio:"2.25/1",background:"var(--input)"}}>
+     <span className="absolute inset-0 flex transition-transform duration-500 group-hover:scale-[1.04]" aria-hidden="true">
+      {strips.map((s:D,i:number)=>{const h=s?.hue??(212+i*24);const art=coverSrc(s);return(
+       <span key={i} className="relative block h-full flex-1 overflow-hidden" style={{transform:"skewX(-9deg) scale(1.18)",marginLeft:i?-6:0,background:`linear-gradient(165deg,hsl(${h} 68% 46%),hsl(${(h+70)%360} 72% 20%) 72%)`,boxShadow:"inset -8px 0 14px rgba(0,0,0,.45)"}}>
+        {art
+         ?<img src={art} alt="" loading="lazy" decoding="async" className="absolute inset-0 h-full w-full object-cover" style={{objectPosition:"50% 18%",transform:"skewX(9deg) scale(1.25)"}}/>
+         :<><span className="absolute rounded-full opacity-35" style={{width:"150%",height:"62%",right:"-55%",top:"-14%",background:`radial-gradient(circle,hsl(${(h+45)%360} 92% 78%),transparent 70%)`}}/>
+        <span className="absolute rounded-full border border-white/25" style={{width:"120%",aspectRatio:"1",left:"-45%",bottom:"16%"}}/>
+        {s&&<span className="absolute left-1/2 top-[16%] -translate-x-1/2 font-black tracking-wide text-white/85 drop-shadow" style={{fontSize:15,transform:"translateX(-50%) skewX(9deg)"}}>{initials(s.title)}</span>}</>}
+       </span>);})}
+     </span>
+     <span className="absolute inset-0" style={{background:"linear-gradient(transparent 34%,rgba(0,0,0,.55) 62%,rgba(0,0,0,.88))"}} aria-hidden="true"/>
+     {!l.isPublic&&<span className="absolute right-2.5 top-2.5 rounded-full px-2 py-0.5 text-[11px] font-bold text-white" style={{background:"rgba(0,0,0,.65)"}}>Private</span>}
+     <span className="absolute inset-x-0 bottom-0 block p-3.5 sm:p-4">
+      <span className="block text-[19px] font-extrabold leading-[1.18] tracking-tight text-white line-clamp-2 sm:text-[22px]" style={{textShadow:"0 2px 14px rgba(0,0,0,.7)"}}>{l.name}</span>
+     </span>
+    </span>
+    <span className="flex items-center gap-4 px-1.5 pb-1 pt-2.5 text-[13px]" style={{color:"var(--text-soft)"}}>
+     <span className="inline-flex items-center gap-1.5" title="Views"><Icon n="eye" size={16}/>{(l.views||0).toLocaleString("en-US")}</span>
+     <span className="inline-flex items-center gap-1.5" title="Likes"><Icon n="thumb" size={15}/>{(l.likes||0).toLocaleString("en-US")}</span>
+     <span className="inline-flex items-center gap-1.5" title="Series in this list"><Icon n="book" size={15}/>{items.length}</span>
+     <span className="ml-auto inline-flex min-w-0 items-center gap-1.5 rounded-full py-0.5 pl-0.5 pr-2.5" style={{background:"var(--input)"}}>
+      <Avatar u={owner} size={20}/><span className="max-w-[130px] truncate font-medium text-white">{owner?.username||"reader"}</span>
+     </span>
+    </span>
+   </button>
+  </div>;
+ };
+ const DONUT_COLORS:Record<string,string>={Manga:"#8b7cf6",Manhwa:"var(--accent)",Manhua:"#e07b2a",Novel:"#14b8a6",Other:"var(--dim)"};
+ const listDetailPage=(id:number)=>{
+  const l=data.lists.find((x:D)=>x.id===id);
+  if(!l||(!l.isPublic&&(!me||l.userId!==me.id)))return notFoundPage("list");
+  const owner=userById(l.userId);const mine=!!me&&l.userId===me.id;
+  const items=listItemsOf(id);
+  const liked=(data.prefs.likedLists||"").split(",").includes(String(id));
+  const disliked=(data.prefs.dislikedLists||"").split(",").includes(String(id));
+  const saved=(data.prefs.savedLists||"").split(",").includes(String(id));
+  const typeCounts=["Manga","Manhwa","Manhua","Novel"].map(t=>({t,n:items.filter((s:D)=>s.type===t).length}));
+  const otherN=items.length-typeCounts.reduce((a,c)=>a+c.n,0);
+  const donut=[...typeCounts.filter(c=>c.n>0),...(otherN>0?[{t:"Other",n:otherN}]:[])];
+  const total=Math.max(1,items.length);
+  const R=52,C=2*Math.PI*R;let acc=0;
+  const genreCounts=new Map<string,number>();
+  for(const s of items)for(const g of String(s.genres).split(",").map((x:string)=>x.trim()).filter(Boolean))genreCounts.set(g,(genreCounts.get(g)||0)+1);
+  const genres=[...genreCounts.entries()].sort((a,b)=>b[1]-a[1]);
+  const avgRating=items.length?items.reduce((a:number,s:D)=>a+(Number(s.rating)||0),0)/items.length:0;
+  const created=new Date(l.createdAt);
+  const ordinal=(d:number)=>d+(d%10===1&&d!==11?"st":d%10===2&&d!==12?"nd":d%10===3&&d!==13?"rd":"th");
+  const createdLabel=created.toLocaleDateString("en-US",{month:"long"})+" "+ordinal(created.getDate())+", "+created.getFullYear();
+  let shown=items.filter((s:D)=>!hideBookmarked||!bookmarkOf(s.id));
+  if(listSort==="Title A–Z")shown=[...shown].sort((a:D,b:D)=>a.title.localeCompare(b.title));
+  else if(listSort==="Highest rated")shown=[...shown].sort((a:D,b:D)=>b.rating-a.rating);
+  else if(listSort==="Most viewed")shown=[...shown].sort((a:D,b:D)=>b.views-a.views);
+  else if(listSort==="Recently updated")shown=[...shown].sort((a:D,b:D)=>new Date(b.updatedAt).getTime()-new Date(a.updatedAt).getTime());
+  const listComments=data.comments.filter((c:D)=>c.listId===id&&!c.parentId);
+  const shareList=async()=>{
+   const text=l.name+" — a Suica list by "+(owner?.username||"reader")+" ("+items.length+" series):\n"+items.slice(0,20).map((s:D,i:number)=>(i+1)+". "+s.title).join("\n");
+   try{await navigator.clipboard.writeText(text);showToast("List summary copied — paste it anywhere to share.");}
+   catch{showToast("Could not copy on this device.");}};
+  const actionBtn=(active:boolean)=>({background:active?"linear-gradient(135deg,var(--accent-deep),var(--accent2))":"var(--input)",borderColor:active?"transparent":"var(--border-strong)",color:active?"var(--on-accent)":"var(--text)"});
+  return <main className="mx-auto max-w-[1170px] px-4 pb-4 sm:px-4">
+   <button className="mt-4 inline-flex items-center gap-1 text-sm font-medium hover:text-sky-300" style={{color:"var(--dim)"}} onClick={()=>go({name:"lists"})} aria-label="Back to browse lists">
+    <span style={{transform:"rotate(180deg)",display:"inline-flex"}}><Icon n="chev" size={16}/></span>Lists</button>
+   <div className="mt-3 flex items-center gap-2.5">
+    <Avatar u={owner} size={34}/>
+    <span className="min-w-0"><b className="block truncate">{owner?.username||"reader"}</b>
+     <span className="block text-xs" style={{color:"var(--dim)"}}>Level {level(owner?.exp||0)} · {l.isPublic?"Public list":"Private list"}</span></span>
+    {mine&&<button className="ghost ml-auto shrink-0 text-sm text-red-300" onClick={()=>{act("deleteList",{id});go({name:"lists"});}}>Delete list</button>}
+   </div>
+   <h1 className="mt-3 text-3xl font-black leading-tight tracking-tight sm:text-4xl">{l.name}</h1>
+   {l.description&&<p className="mt-2 max-w-3xl text-sm leading-relaxed sm:text-base" style={{color:"var(--dim)"}}>{l.description}</p>}
+   <section className="panel mt-5 p-4 sm:p-5" aria-label="List statistics">
+    <div className="flex items-center gap-4 sm:gap-8">
+     <div className="relative shrink-0" role="img" aria-label={"Type composition: "+donut.map(c=>c.t+" "+Math.round(c.n/total*100)+"%").join(", ")}>
+      <svg className="h-[118px] w-[118px] sm:h-[132px] sm:w-[132px]" viewBox="0 0 132 132" style={{transform:"rotate(-90deg)"}}>
+       <circle cx="66" cy="66" r={R} fill="none" style={{stroke:"var(--input)"}} strokeWidth="17"/>
+       {donut.map(c=>{const frac=c.n/total;const el=<circle key={c.t} cx="66" cy="66" r={R} fill="none" style={{stroke:DONUT_COLORS[c.t]}} strokeWidth="17"
+         strokeDasharray={`${Math.max(0,frac*C-2)} ${C}`} strokeDashoffset={-acc*C} strokeLinecap="butt"/>;acc+=frac;return el;})}
+      </svg>
+      <span className="absolute inset-0 flex flex-col items-center justify-center"><b className="text-xl leading-none">{items.length}</b>
+       <span className="mt-1 text-[10px] font-bold uppercase tracking-wider" style={{color:"var(--dim)"}}>Series</span></span>
+     </div>
+     <ul className="min-w-0 flex-1 space-y-1.5">
+      {["Manga","Manhwa","Manhua","Other","Novel"].map(t=>{const n=t==="Other"?otherN:(typeCounts.find(c=>c.t===t)?.n||0);return(
+       <li key={t} className="flex items-center gap-2.5 text-sm">
+        <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{background:DONUT_COLORS[t],opacity:n?1:.3}}/>
+        <span style={{color:n?"var(--text)":"var(--faint)"}}>{t}</span>
+        <b className="ml-auto" style={{color:n?"var(--on-raised)":"var(--faint)"}}>{items.length?Math.round(n/total*100):0}%</b>
+       </li>);})}
+     </ul>
+    </div>
+    <div className="mt-5 grid grid-cols-2 gap-x-4 gap-y-4 border-t pt-4 sm:grid-cols-3 lg:grid-cols-6" style={{borderColor:"var(--border)"}}>
+     {[["Views",fmt(l.views||0)],["Upvotes",(l.likes||0).toLocaleString("en-US")],["Series",String(items.length)],["Avg. rating",items.length?avgRating.toFixed(1):"—"],["Bookmarks",(l.saves||0).toLocaleString("en-US")],["Created",createdLabel]].map(([label,value])=>(
+      <div key={label}><div className="text-[11px] font-bold uppercase tracking-wider" style={{color:"var(--dim)"}}>{label}</div>
+       <div className="mt-0.5 text-[15px] font-semibold sm:text-base">{value}</div></div>))}
+    </div>
+   </section>
+   {genres.length>0&&<div className="rail mt-4 flex gap-2 overflow-x-auto pb-1 no-scrollbar" aria-label="Genres in this list">
+    {genres.map(([g,n])=><button key={g} className="chip shrink-0 !px-3.5 !py-1.5 !text-sm" onClick={()=>preset({genre:g})} aria-label={`Explore ${g} series`}>{g} <span style={{color:"var(--dim)"}}>· {n}</span></button>)}
+   </div>}
+   <div className="mt-4 flex flex-wrap gap-2">
+    <button className="inline-flex items-center gap-2 rounded-[10px] border px-4 py-2 text-sm font-semibold transition-transform active:scale-95" style={actionBtn(liked)} aria-pressed={liked} onClick={()=>act("likeList",{id})}><Icon n="thumb" size={16}/>Like</button>
+    <button className="inline-flex items-center rounded-[10px] border px-3 py-2 transition-transform active:scale-95" style={actionBtn(disliked)} aria-pressed={disliked} aria-label="Dislike this list" onClick={()=>act("dislikeList",{id})}><Icon n="thumbDown" size={16}/></button>
+    <button className="inline-flex items-center gap-2 rounded-[10px] border px-4 py-2 text-sm font-semibold transition-transform active:scale-95" style={actionBtn(saved)} aria-pressed={saved} onClick={()=>act("saveList",{id})}><Icon n="heart" size={16}/>{saved?"Saved":"Save"}</button>
+    <button className="ghost inline-flex items-center gap-2 text-sm font-semibold" onClick={shareList}><Icon n="share" size={16}/>Share</button>
+    {!mine&&<button className="ghost inline-flex items-center gap-2 text-sm font-semibold" onClick={()=>act("forkList",{id})}><Icon n="fork" size={16}/>Fork</button>}
+   </div>
+   <div className="mt-6 inline-flex rounded-xl p-1" style={{background:"var(--surface-alt)"}} role="tablist" aria-label="List content">
+    {[["Series","list"],["Comments","msg"]].map(([t="",icon=""])=>(
+     <button key={t} role="tab" aria-selected={listTab===t} className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition-colors"
+      style={listTab===t?{background:"var(--border-strong)",color:"var(--on-raised)"}:{color:"var(--dim)"}} onClick={()=>setListTab(t||"Series")}>
+      <Icon n={icon||"list"} size={15}/>{t}{t==="Comments"&&listComments.length?" ("+listComments.length+")":""}</button>))}
+   </div>
+   {listTab==="Series"?<>
+    <div className="mt-4 flex flex-wrap items-center gap-2">
+     <label className="inline-flex cursor-pointer items-center gap-2 rounded-[10px] border px-3.5 py-2 text-sm font-medium" style={{background:"var(--input)",borderColor:hideBookmarked?"var(--accent)":"var(--border-strong)"}}>
+      <Checkbox className="h-4 w-4 accent-sky-500" checked={hideBookmarked} onChange={e=>setHideBookmarked(e.target.checked)}/>Hide bookmarked</label>
+     <label className="sr-only" htmlFor="list-sort">Sort series</label>
+     <Select id="list-sort" className="inp !w-auto !py-2 text-sm font-medium" value={listSort} onChange={e=>setListSort(e.target.value)}>
+      {["Author's order","Title A–Z","Highest rated","Most viewed","Recently updated"].map(o=><option key={o}>{o}</option>)}
+     </Select>
+     <span className="ml-auto text-sm" style={{color:"var(--dim)"}}>{shown.length} of {items.length} series</span>
+    </div>
+    {shown.length?<div className="mt-4 grid grid-cols-3 gap-x-3 gap-y-5 sm:grid-cols-4 md:grid-cols-6">
+     {shown.map((s:D,i:number)=>{const bm=bookmarkOf(s.id);return(
+      <div key={s.id} className="group anim-card relative min-w-0" style={{animationDelay:Math.min(i,11)*40+"ms"}}>
+       <button className="relative block w-full text-left" onClick={()=>openSeries(s.id)} aria-label={`Open ${s.title}`}>
+        <Cover s={s}/>
+        {bm&&<span className="absolute left-1.5 top-8 rounded px-1.5 py-0.5 text-[10px] font-bold text-white shadow" style={{background:"var(--accent-deep)"}}>{bm.status}</span>}
+        <span className="absolute bottom-1.5 left-1.5 flex gap-1">
+         <span className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[11px] font-bold text-white shadow" style={{background:"rgba(146,104,0,.92)"}}><Icon n="star" size={11}/>{s.rating?Number(s.rating).toFixed(1):"—"}</span>
+         <span className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[11px] font-bold text-white shadow" style={{background:"color-mix(in srgb,var(--accent-deep) 92%,transparent)"}}><Icon n="eye" size={11}/>{fmt(s.views||0)}</span>
+        </span>
+       </button>
+       {mine&&<button className="absolute right-1.5 top-8 flex h-7 w-7 items-center justify-center rounded-full text-white shadow transition-transform active:scale-90" style={{background:"rgba(0,0,0,.72)"}}
+         aria-label={`Remove ${s.title} from this list`} onClick={()=>act("toggleListItem",{listId:id,seriesId:s.id})}><Icon n="x" size={14}/></button>}
+       <button className="mt-2 block w-full text-left text-sm font-semibold leading-snug line-clamp-2 hover:text-sky-300" onClick={()=>openSeries(s.id)}>{s.title}</button>
+      </div>);})}
+    </div>:emptyState(2,"book",items.length?"Everything here is bookmarked":"This list is empty",
+      items.length?"Turn off Hide bookmarked to see the full list.":mine?"Add series from any series page with Add to list.":"The curator has not added any series yet.",
+      items.length?"Show all":undefined,items.length?()=>setHideBookmarked(false):undefined)}
+   </>:<div className="mt-4 space-y-3">
+    {commentForm(null,null,"listcomment",id)}
+    {listComments.length?listComments.map((c:D)=>commentBlock(c)):empty("No comments yet. Tell the curator what you think.")}
+   </div>}
+  </main>;
+ };
+ const listsPage=()=>(
+  <main className="mx-auto max-w-[1170px] px-4 pb-4 sm:px-4">
+   <h1 className="mt-6 flex items-center gap-2 text-2xl font-black"><span className="text-sky-400"><Icon n="list"/></span>Browse Lists</h1>
+   {me&&<form className="panel mt-4 flex flex-col gap-2 p-4 sm:flex-row" onSubmit={e=>{e.preventDefault();if(listForm.name.trim()){act("createList",listForm);setListForm({name:"",description:"",isPublic:true});}}}>
+    <input className="inp sm:max-w-xs" placeholder="List name" aria-label="List name" value={listForm.name} onChange={e=>setListForm({...listForm,name:e.target.value})} required/>
+    <input className="inp flex-1" placeholder="Description (optional)" aria-label="List description" value={listForm.description} onChange={e=>setListForm({...listForm,description:e.target.value})}/>
+    <label className="flex items-center gap-2 text-sm"><Checkbox checked={listForm.isPublic} onChange={e=>setListForm({...listForm,isPublic:e.target.checked})}/>Public</label>
+    <button className="btn shrink-0">Create list</button></form>}
+   <div className="mt-5 grid gap-4 md:grid-cols-2">{[...data.lists.filter((l:D)=>l.isPublic||(me&&l.userId===me.id))].sort((a:D,b:D)=>((b.likes||0)*10+(b.views||0)/100)-((a.likes||0)*10+(a.views||0)/100)).map((l:D,i:number)=>listCard(l,i))}</div>
+  </main>);
+
+ // ---------- Groups (directory + detail) ----------
+ const openGroup=(id:number,tab="Forum")=>{setGroupTab(tab);setGroupTabQ("");setForumSort("Hot");setForumCat("All");
+  setWallSort("Relevant");setChatSearchOpen(false);setChatPinOpen(false);setForumOpen(false);go({name:"group",id});};
+ const groupBanner=(g:D)=>{const art=groupArt(g);return(<div className="relative overflow-hidden" style={{aspectRatio:"4/1",background:`linear-gradient(115deg,hsl(${g.hue} 65% 40%),hsl(${(g.hue+70)%360} 70% 20%) 70%)`}} aria-hidden="true">
+  {art?.banner
+   ?<img src={art.banner} alt="" loading="lazy" decoding="async" className="absolute inset-0 h-full w-full object-cover"/>
+   :<><div className="absolute rounded-full opacity-35" style={{width:"55%",aspectRatio:"1",right:"-12%",top:"-95%",background:`radial-gradient(circle,hsl(${(g.hue+50)%360} 90% 72%),transparent 70%)`}}/>
+  <div className="absolute rounded-full border border-white/20" style={{width:"34%",aspectRatio:"1",left:"16%",bottom:"-125%"}}/>
+  <div className="absolute rounded-full border border-white/15" style={{width:"22%",aspectRatio:"1",right:"18%",bottom:"-90%"}}/></>}
+  <div className="absolute inset-x-0 bottom-0 h-1/2" style={{background:"linear-gradient(to top,rgba(0,0,0,.35),transparent)"}}/></div>);};
+ const groupIcon=(g:D,size=56)=>(<GroupIcon g={g} size={size}/>);
+ const groupCard=(g:D)=>{const leader=userById(g.ownerId);return(
+  <button key={g.id} className="panel block w-full overflow-hidden text-left transition duration-300 hover:-translate-y-0.5" onClick={()=>openGroup(g.id)} aria-label={`Open group ${g.name}`}>
+   {groupBanner(g)}
+   <div className="px-4 pb-4">
+    <div className="flex items-end justify-between gap-2">
+     <span className="relative z-10 -mt-7 block">{groupIcon(g,56)}</span>
+     <span className="flex items-center gap-3 pb-1 text-[13px] font-semibold" style={{color:"var(--dim)"}}>
+      <span className="inline-flex items-center gap-1" title="Reputation"><Icon n="trophy" size={14}/>{fmt(g.rep||0)}</span>
+      <span className="inline-flex items-center gap-1" title="Members"><Icon n="users" size={14}/>{fmt(g.members)}</span></span></div>
+    <h3 className="mt-2 flex items-center gap-1.5 truncate text-[17px] font-bold">{g.name}
+     {!!g.verified&&<span className="shrink-0 text-sky-400" title="Verified scanlator/uploader group"><Icon n="check2" size={15}/></span>}</h3>
+    <span className="mt-1.5 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium" style={{background:"var(--surface-alt)",color:"var(--dim)"}}><Icon n="tag" size={11}/>{g.tag||g.type||"Friends"}</span>
+    {["Uploader","Scanlator"].includes(g.type)&&<span className="ml-1.5 mt-1.5 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium" style={{background:"color-mix(in srgb,var(--accent) 16%,transparent)",color:"var(--accent-soft)"}}>
+     <Icon n="upload" size={11}/>{fmt(g.releases||0)} releases · {fmt(g.points||0)} pts</span>}
+    <div className="mt-2.5 flex items-center gap-2 text-sm">
+     {leader?<Avatar u={leader} size={22}/>:<GroupIcon g={g} size={22} round/>}
+     <span className="truncate font-medium text-sky-300">{leader?.username||"Suica"}</span>
+     {leader&&<span className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-bold" style={{background:"color-mix(in srgb,var(--accent) 22%,transparent)",color:"var(--accent-soft)"}}>{fmt(leader.exp)} EXP</span>}
+    </div>
+   </div></button>);};
+ const createGroupForm=(onDone?:()=>void)=>(
+  <form className="panel mt-4 grid gap-2 p-4 sm:grid-cols-2" onSubmit={e=>{e.preventDefault();
+    if(groupForm.name.trim()){act("createGroup",{...groupForm,type:me?.role==="admin"?groupForm.type:"Friends",hue:Math.floor(Math.random()*360)});setGroupForm({name:"",description:"",type:"Friends",tag:"",link:""});onDone?.();}}}>
+   <input className="inp" placeholder="Group name" aria-label="Group name" value={groupForm.name} onChange={e=>setGroupForm({...groupForm,name:e.target.value})} required/>
+   <Select className="inp" aria-label="Group type" value={me?.role==="admin"?groupForm.type:"Friends"}
+    onChange={e=>setGroupForm({...groupForm,type:e.target.value})}>
+    {(me?.role==="admin"?["Friends","Scanlator","Uploader"]:["Friends"]).map(t=><option key={t} value={t}>{t}</option>)}</Select>
+   <input className="inp" placeholder="Tag (e.g. Manhwa, Recs, Releases)" aria-label="Group tag" maxLength={24} value={groupForm.tag} onChange={e=>setGroupForm({...groupForm,tag:e.target.value})}/>
+   <input className="inp" placeholder="What is this group about?" aria-label="Group description" value={groupForm.description} onChange={e=>setGroupForm({...groupForm,description:e.target.value})}/>
+   <input className="inp" placeholder="External link (optional, e.g. Discord invite)" aria-label="Group external link" value={groupForm.link} onChange={e=>setGroupForm({...groupForm,link:e.target.value})}/>
+   <button className="btn sm:col-span-2" disabled={!groupForm.name.trim()}>Create group</button>
+   {me?.role!=="admin"&&<p className="text-sm leading-relaxed sm:col-span-2" style={{color:"var(--dim)"}}>
+    Uploader and scanlator groups are verified production teams: they need admin approval, and only members with the Uploader role or higher can publish under them.
+    <button type="button" className="ml-1 font-semibold text-sky-300 hover:underline"
+     onClick={()=>{setNewGroupOpen(false);go({name:"upload"});}}>Start an uploader group from Upload</button></p>}
+  </form>);
+ const pendingInvitesPanel=()=>{
+  if(!me)return null;
+  const mine=(data.groupInvites||[]).filter((i:D)=>i.toUserId===me.id);
+  if(!mine.length)return null;
+  return <section className="panel mt-4 rounded-2xl p-4" aria-label="Group invites"
+   style={{borderColor:"color-mix(in srgb,var(--accent2) 45%,transparent)"}}>
+   <h2 className="flex items-center gap-2 font-bold"><span className="text-sky-300"><Icon n="mail" size={17}/></span>
+    Group invites ({mine.length})</h2>
+   <div className="mt-3 space-y-2">{mine.map((i:D)=>{
+    const g=data.groups.find((x:D)=>x.id===i.groupId);
+    const from=userById(i.fromUserId);
+    if(!g)return null;
+    return <div key={i.id} className="flex flex-wrap items-center gap-3 rounded-xl border p-3" style={{borderColor:"var(--border-soft)"}}>
+     {groupIcon(g,40)}
+     <span className="min-w-0 flex-1">
+      <b className="block truncate text-sm">{g.name}</b>
+      <span className="block text-xs" style={{color:"var(--dim)"}}>
+       {from?.username||"A group admin"} invited you as <b style={{color:"var(--accent-soft)"}}>{normGroupRole(i.role)}</b>
+       {["Uploader","Scanlator"].includes(g.type)&&normGroupRole(i.role)!=="Member"?" — you will be able to upload under this group":""}
+       {" · "}{ago(i.createdAt)}</span>
+     </span>
+     <span className="flex shrink-0 gap-1.5">
+      <button className="btn !py-1.5 text-sm" onClick={()=>act("groupInviteRespond",{id:i.id,accept:true})}>Accept</button>
+      <button className="ghost !py-1.5 text-sm" onClick={()=>act("groupInviteRespond",{id:i.id,accept:false})}>Decline</button>
+     </span>
+    </div>;})}
+   </div>
+   <p className="mt-2 text-xs" style={{color:"var(--dim)"}}>
+    Turn invites off anytime with Allow group invites in Profile → Preferences.</p>
+  </section>;};
+ const groupsPage=()=>{
+  const q=groupQ.trim().toLowerCase();
+  const rows=data.groups.filter((g:D)=>(groupType==="All"||g.type===groupType)
+   &&(!q||(g.name+" "+(g.tag||"")+" "+(g.type||"")+" "+g.description+" "+(userById(g.ownerId)?.username||"")).toLowerCase().includes(q)))
+   .sort((a:D,b:D)=>groupSort==="Most members"?b.members-a.members
+    :groupSort==="Most followers"?(b.followers||0)-(a.followers||0)
+    :groupSort==="Newest"?new Date(b.createdAt).getTime()-new Date(a.createdAt).getTime()
+    :(b.rep||0)-(a.rep||0));
+  return <main className="mx-auto max-w-[1170px] px-4 pb-4 sm:px-4">
+   <div className="mt-6 flex flex-col gap-3 lg:flex-row lg:items-center">
+    <h1 className="text-2xl font-black">Groups</h1>
+    <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center lg:ml-auto">
+     <span className="relative block sm:w-56">
+      <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2" style={{color:"var(--dim)"}}><Icon n="search" size={16}/></span>
+      <input className="inp !pl-9" placeholder="Search groups…" aria-label="Search groups" value={groupQ} onChange={e=>setGroupQ(e.target.value)}/></span>
+     <Segmented ariaLabel="Group type" options={["All","Scanlator","Uploader","Friends"]} value={groupType} onChange={setGroupType}/>
+     <Select className="inp !w-auto font-medium" aria-label="Sort groups" value={groupSort} onChange={e=>setGroupSort(e.target.value)}>
+      {["Most rep","Most members","Most followers","Newest"].map(o=><option key={o} value={o}>{o}</option>)}</Select>
+     <button className="btn inline-flex items-center justify-center gap-1.5" aria-expanded={newGroupOpen}
+      onClick={()=>me?setNewGroupOpen(!newGroupOpen):setAuthOpen(true)}><Icon n="plus" size={15}/>New group</button>
+    </div></div>
+   {pendingInvitesPanel()}
+   {me&&<p className="mt-3 text-sm" style={{color:"var(--dim)"}}>
+    You are in <b style={{color:"var(--text)"}}>{data.groupIds.length}</b> of 50 groups.
+    Following a group is separate from joining it — follow for release pings, join to post and chat.</p>}
+   {newGroupOpen&&me&&(data.prefs.emailVerified!=="1"
+    ?<div className="panel mt-4 flex flex-wrap items-center gap-3 border p-4" style={{borderColor:"color-mix(in srgb,var(--accent2) 50%,transparent)"}}>
+      <span className="text-sky-300"><Icon n="mail"/></span>
+      <p className="min-w-0 flex-1 text-sm"><b>Creating a group needs a verified email.</b> <span style={{color:"var(--dim)"}}>Joining and following are open to everyone.</span></p>
+      <button className="btn shrink-0" onClick={()=>go({name:"profile",section:"Developers"})}>Verify email</button></div>
+    :createGroupForm(()=>setNewGroupOpen(false)))}
+   {rows.length
+    ?<div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{rows.map((g:D)=>groupCard(g))}</div>
+    :<div className="panel mt-5 px-5 py-12 text-center">
+      <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-full text-sky-300" style={{background:"color-mix(in srgb,var(--accent) 14%,transparent)"}}><Icon n="users" size={22}/></span>
+      <h3 className="mt-3 font-bold">No groups match</h3>
+      <p className="mx-auto mt-1 max-w-xs text-sm" style={{color:"var(--dim)"}}>Try a different search or type — or start the group yourself.</p>
+      <button className="ghost mt-4" onClick={()=>{setGroupQ("");setGroupType("All");}}>Clear filters</button></div>}
+  </main>;
+ };
+ // ---------- Group detail (info header + Forum / Wall / Chat / Members) ----------
+ const GROUP_EMOJIS=["🔥","💙","😂","😭","🥹","😴","🤔","👀","💀","🫡","🎉","⭐","🌙","📚","🍜","🐱","🦊","🌸","⚡","💎","👑","🏆","🎨","🖤","🤍","💜","🫶","🙏"];
+ const FORUM_CATS:[string,string][]=[["All",""],["Announcement","megaphone"],["Media","image"],["Question","info"],["Recommendations","star"],["Discussion","msg"],["Memes","sparkle"]];
+ const userBadges=(u:D)=>{if(!u)return null;const b:[string,string,string][]=[];
+  if(u.role==="admin")b.push(["shield","#f87171","Admin"]);
+  if(isGroupLeader(u.id))b.push(["crown","var(--accent2)","Scanlator group leader"]);
+  const tier=uploaderTier(u.uploaderPoints||0);
+  if(tier)b.push(["upload",tier.color,tier.label+" · "+fmt(tier.points)+" finished reads"]);
+  if(u.exp>=25000)b.push(["trophy","#fbbf24","Top reader"]);
+  else if(u.exp>=15000)b.push(["flame","#fb923c","On fire"]);
+  else if(u.exp>=8000)b.push(["star","var(--accent2)","Star reader"]);
+  if(level(u.exp)>=12)b.push(["zap","#facc15","Level "+level(u.exp)]);
+  return b.slice(0,4).map(([icon,color,label])=><span key={label} title={label} className="inline-flex shrink-0" style={{color}}><Icon n={icon} size={13}/></span>);};
+ const repPill=(u:D)=>u?<span className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-bold" title="Reputation"
+   style={{background:"color-mix(in srgb,var(--accent) 20%,transparent)",color:"var(--accent-soft)"}}><Icon n="zap" size={11}/>{fmt(u.exp||0)}</span>:null;
+ const authorName=(u:D,colored=false)=>(<span className="inline-flex min-w-0 flex-wrap items-center gap-1.5">
+   <b className="truncate text-sm" style={colored&&u?{color:`hsl(${u.hue??212} 85% 74%)`}:{}}>{u?.username||"reader"}</b>{userBadges(u)}{repPill(u)}</span>);
+ const richText=(body:string)=>String(body||"").split(/(\*\*[^*]+\*\*|\*[^*\n]+\*|@[A-Za-z0-9_.-]+)/g).map((part,i)=>
+  part.startsWith("**")&&part.endsWith("**")&&part.length>4?<b key={i}>{part.slice(2,-2)}</b>
+  :part.startsWith("*")&&part.endsWith("*")&&part.length>2?<i key={i}>{part.slice(1,-1)}</i>
+  :part.startsWith("@")?<span key={i} className="font-semibold text-sky-300">{part}</span>
+  :<span key={i}>{part}</span>);
+ const likedCommentIds=(data.prefs.likedComments||"").split(",").filter(Boolean);
+ const dislikedCommentIds=(data.prefs.dislikedComments||"").split(",").filter(Boolean);
+ const sortComments=(rows:D[],sort:string)=>[...rows].sort((a:D,b:D)=>
+  sort==="Newest"?new Date(b.createdAt).getTime()-new Date(a.createdAt).getTime()
+  :sort==="Oldest"?new Date(a.createdAt).getTime()-new Date(b.createdAt).getTime()
+  :sort==="Most liked"?b.likes-a.likes
+  :(b.likes-a.likes)||(new Date(b.createdAt).getTime()-new Date(a.createdAt).getTime()));
+ const commentSortRow=(sort:string,set:(v:string)=>void,label:string)=>(<div className="mt-4 flex items-center gap-2">
+   <Select className="inp !w-auto !rounded-xl font-medium" aria-label={label} value={sort} onChange={e=>set(e.target.value)}>
+    {["Relevant","Newest","Oldest","Most liked"].map(o=><option key={o} value={o}>{o}</option>)}</Select>
+   <button className="ghost !rounded-xl !px-3" aria-pressed={showReplies}
+    aria-label={showReplies?"Hide replies":"Show replies"} title={showReplies?"Hide replies":"Show replies"}
+    style={showReplies?{borderColor:"var(--accent)",color:"var(--accent-soft)"}:{}}
+    onClick={()=>setShowReplies(!showReplies)}><Icon n="sliders" size={17}/></button></div>);
+ const composer=(o:{id:string;value:string;set:(v:string)=>void;placeholder:string;onSubmit:()=>void;allowImage?:boolean})=>{
+  const insert=(t:string)=>o.set(o.value+t);
+  const toolBtn="flex h-9 w-9 items-center justify-center rounded-lg text-sm font-bold transition hover:bg-white/5";
+  return <form className="panel rounded-2xl p-3" onSubmit={e=>{e.preventDefault();o.onSubmit();}}>
+   <label className="sr-only" htmlFor={o.id}>{o.placeholder}</label>
+   <textarea id={o.id} rows={3} className="w-full resize-none bg-transparent px-1 py-1 text-[15px] outline-none"
+    placeholder={o.placeholder} value={o.value} onChange={e=>o.set(e.target.value)}/>
+   {o.allowImage&&commentImage&&<div className="relative mt-1 w-fit max-w-full">
+    <img src={commentImage.url} alt={`Attached image ${commentImage.name}`}
+     className="block max-h-52 w-auto max-w-full rounded-xl border object-contain" style={{borderColor:"var(--border)"}}/>
+    <button type="button" className="absolute -right-2 -top-2 flex h-7 w-7 items-center justify-center rounded-full text-white shadow"
+     style={{background:"var(--accent)"}} aria-label="Remove attached image" onClick={clearCommentImage}><Icon n="x" size={14}/></button>
+    <span className="mt-1 block max-w-full truncate text-xs" style={{color:"var(--dim)"}}>{commentImage.name}</span></div>}
+   {o.allowImage&&commentImageError&&<p className="mt-2 text-sm text-red-300" role="alert">{commentImageError}</p>}
+   {emojiBarFor===o.id&&<div className="mt-2 flex flex-wrap gap-1 rounded-xl p-2" style={{background:"var(--input)"}} role="group" aria-label="Insert emoji">
+    {GROUP_EMOJIS.map(e=><button key={e} type="button" className="flex h-9 w-9 items-center justify-center rounded-lg text-xl transition hover:bg-white/10"
+     aria-label={`Insert emoji ${e}`} onClick={()=>insert(e)}>{e}</button>)}</div>}
+   <div className="mt-1 flex items-center justify-end gap-0.5" style={{color:"var(--dim)"}}>
+    <button type="button" className={toolBtn} aria-label="Bold" title="Bold" onClick={()=>insert("**bold**")}>B</button>
+    <button type="button" className={toolBtn+" italic"} aria-label="Italic" title="Italic" onClick={()=>insert("*italic*")}>I</button>
+    <button type="button" className={toolBtn} aria-label="Mention" title="Mention" onClick={()=>insert("@")}>@</button>
+    <button type="button" className={toolBtn} aria-label="Emoji" title="Emoji" aria-expanded={emojiBarFor===o.id}
+     style={emojiBarFor===o.id?{color:"var(--accent2)"}:{}} onClick={()=>setEmojiBarFor(emojiBarFor===o.id?"":o.id)}><Icon n="smile" size={18}/></button>
+    {o.allowImage&&<label className={toolBtn+" cursor-pointer"} title="Attach image" aria-label="Attach image">
+     {commentImageBusy?<span className="spinner" style={{width:15,height:15,borderWidth:2}}/>:<Icon n="paperclip" size={18}/>}
+     <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" className="sr-only" aria-label="Attach image file"
+      onChange={e=>{pickCommentImage(e.target.files?.[0]);e.target.value="";}}/></label>}
+    <button className="btn ml-1 flex !h-9 !w-10 items-center justify-center !rounded-lg !px-0" aria-label="Send"
+     disabled={(!o.value.trim()&&!(o.allowImage&&commentImage))||commentImageBusy}><Icon n="arrowUp" size={18}/></button>
+   </div></form>;};
+ const commentThread=(c:D,depth:number,ctx:{groupId:number;postId?:number;canReply:boolean})=>{const u=userById(c.userId);
+  const replies=showReplies?data.comments.filter((x:D)=>x.parentId===c.id)
+   .sort((a:D,b:D)=>new Date(a.createdAt).getTime()-new Date(b.createdAt).getTime()):[];
+  const liked=likedCommentIds.includes(String(c.id));const disliked=dislikedCommentIds.includes(String(c.id));
+  return <div key={c.id} className={depth?"relative ml-5 mt-4 pl-4 sm:ml-7":"mt-5"}>
+   {depth>0&&<span className="absolute bottom-1 left-0 top-1 w-px" style={{background:"var(--border-strong)"}} aria-hidden="true"/>}
+   <div className="flex items-center gap-2.5"><Avatar u={u} size={depth?28:34}/>
+    <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">{authorName(u)}
+     <span className="text-xs" style={{color:"var(--dim)"}}>· {ago(c.createdAt)}</span></span></div>
+   <div className="mt-1.5" style={{marginLeft:depth?38:44}}>
+    <p className="whitespace-pre-wrap text-[15px] leading-relaxed">{richText(c.body)}</p>
+    {c.imageUrl&&<img src={c.imageUrl} alt="Comment attachment"
+     className="mt-2 max-h-72 w-auto max-w-full rounded-xl border object-contain" style={{borderColor:"var(--border)"}}/>}
+    <div className="mt-1.5 flex flex-wrap items-center gap-4 text-[13px]" style={{color:"var(--dim)"}}>
+     <span className="inline-flex items-center gap-1">
+      <button aria-label="Upvote comment" aria-pressed={liked} style={liked?{color:"var(--accent2)"}:{}}
+       onClick={()=>act("likeComment",{id:c.id})}><Icon n="arrowUp" size={15}/></button>
+      <b style={{color:"var(--text-soft)"}}>{fmt(c.likes)}</b>
+      <button aria-label="Downvote comment" aria-pressed={disliked} style={disliked?{color:"#f87171"}:{}}
+       onClick={()=>act("dislikeComment",{id:c.id})}><Icon n="arrowDown" size={15}/></button></span>
+     <button className="inline-flex items-center gap-1 font-medium hover:text-sky-300"
+      onClick={()=>{if(!me){setAuthOpen(true);return;}
+       if(!ctx.canReply){showToast("Join the group to reply. Uploader groups are invite-only.");return;}
+       setWallReplyTo(wallReplyTo===c.id?null:c.id);setWallReplyBody("");}}><Icon n="msg" size={14}/>Reply</button>
+     {me&&(c.userId===me.id||me.role==="admin")&&<button className="text-red-300"
+      onClick={()=>askConfirm("Delete comment?","This comment will be removed.",()=>act("deleteComment",{id:c.id}))}>Delete</button>}
+     {me&&c.userId!==me.id&&<button className="hover:text-sky-300"
+      onClick={()=>openReport("comment",c.id,"comment by "+(u?.username||"reader"))}>Report</button>}
+    </div>
+    {wallReplyTo===c.id&&<form className="mt-3 flex gap-1.5" onSubmit={e=>{e.preventDefault();
+      if(!wallReplyBody.trim())return;
+      act("comment",ctx.postId?{groupPostId:ctx.postId,parentId:c.id,kind:"forumpost",body:wallReplyBody.trim()}
+       :{groupId:ctx.groupId,parentId:c.id,kind:"wall",body:wallReplyBody.trim()});
+      setWallReplyBody("");setWallReplyTo(null);}}>
+     <input className="inp !rounded-xl" placeholder={`Reply to ${u?.username||"reader"}…`} aria-label="Reply"
+      value={wallReplyBody} onChange={e=>setWallReplyBody(e.target.value)} autoFocus/>
+     <button className="btn shrink-0 !rounded-xl !px-3" disabled={!wallReplyBody.trim()}>Reply</button></form>}
+    {replies.map((r:D)=>commentThread(r,depth+1,ctx))}
+   </div></div>;};
+ const groupDetailPage=(id:number)=>{
+  const g=data.groups.find((x:D)=>x.id===id);
+  if(!g)return <main className="mx-auto max-w-[760px] px-4 pb-4"><div className="panel mt-6 px-5 py-12 text-center">
+   <h1 className="text-xl font-black">Group not found</h1>
+   <p className="mt-1 text-sm" style={{color:"var(--dim)"}}>It may have been deleted by its leader or an admin.</p>
+   <button className="btn mt-4" onClick={()=>go({name:"groups"})}>Browse groups</button></div></main>;
+  const leader=userById(g.ownerId);
+  const joined=!!me&&(data.groupIds.includes(g.id)||g.ownerId===me.id);
+  const following=(data.groupFollowIds||[]).includes(g.id);
+  const canPost=joined||me?.role==="admin";
+  const isUploadGroup=["Uploader","Scanlator"].includes(g.type);
+  const inviteOnly=isUploadGroup&&!joined&&me?.role!=="admin";
+  const q=groupTabQ.trim().toLowerCase();
+  const switchTab=(t:string)=>{setGroupTab(t);setGroupTabQ("");setMemberRole("All roles");setChatSearchOpen(false);};
+  const joinPrompt=(what:string)=>(<div className="panel mt-4 flex flex-wrap items-center gap-3 rounded-2xl p-4">
+    <span className="text-sky-300"><Icon n="users"/></span>
+    <p className="min-w-0 flex-1 text-sm">{!me?<><b>Sign in</b> <span style={{color:"var(--dim)"}}>to {what}.</span></>
+      :inviteOnly?<><b>{g.name} is invite-only.</b> <span style={{color:"var(--dim)"}}>It is a verified production team: only members with the Uploader role (or higher) can publish under it, so the leader or an administrator invites members. Follow the group for releases, or start your own uploader group from Upload.</span></>
+      :<><b>Join {g.name}</b> <span style={{color:"var(--dim)"}}>to {what}.</span></>}</p>
+    {!me?<button className="btn shrink-0" onClick={()=>setAuthOpen(true)}>Sign in</button>
+      :inviteOnly?<button className="btn shrink-0" onClick={()=>go({name:"upload"})}>Start an uploader group</button>
+      :<button className="btn shrink-0" onClick={()=>act("joinGroup",{id:g.id})}>Join group</button>}</div>);
+  const replyCount=(postId:number)=>data.comments.filter((c:D)=>c.groupPostId===postId).length;
+  const hotScore=(x:D)=>x.likes/Math.pow(Math.max(1,(Date.now()-new Date(x.createdAt).getTime())/3600000),0.6);
+  const forumPosts=data.groupPosts.filter((x:D)=>x.groupId===g.id
+    &&(forumCat==="All"||x.category===forumCat)
+    &&(!q||(x.title+" "+x.body+" "+x.category+" "+(userById(x.userId)?.username||"")).toLowerCase().includes(q)))
+   .sort((a:D,b:D)=>(b.pinned-a.pinned)||(forumSort==="New"?new Date(b.createdAt).getTime()-new Date(a.createdAt).getTime()
+    :forumSort==="Old"?new Date(a.createdAt).getTime()-new Date(b.createdAt).getTime()
+    :forumSort==="Top"?b.likes-a.likes
+    :hotScore(b)-hotScore(a)));
+  const wallTop=sortComments(data.comments.filter((c:D)=>c.groupId===g.id&&!c.parentId),wallSort);
+  const chatMsgs=data.posts.filter((x:D)=>x.channel==="group:"+g.id
+    &&(!q||(x.body+" "+(userById(x.userId)?.username||"")).toLowerCase().includes(q)))
+   .sort((a:D,b:D)=>new Date(a.createdAt).getTime()-new Date(b.createdAt).getTime());
+  const pinnedPost=data.groupPosts.filter((x:D)=>x.groupId===g.id&&x.pinned===1)[0];
+  const roleRank=(r:string)=>-(GROUP_ROLE_RANK[r]||0);
+  const memberRoleOf=(uid:number)=>{const r=data.groupMembers.find((m:D)=>m.groupId===g.id&&m.userId===uid)?.role;
+   return r?normGroupRole(r):undefined;};
+  const myRole=myGroupRole(g);
+  const canModerate=(GROUP_ROLE_RANK[myRole]||0)>=3;
+  const isLeader=!!me&&(g.ownerId===me.id||me.role==="admin");
+  const releases=data.chapters.filter((c:D)=>c.groupId===g.id&&(!c.status||c.status==="published")
+   &&(()=>{const ser=seriesById(c.seriesId);return !!ser&&isAdultSeries(ser)!==safeMode;})())
+   .sort((a:D,b:D)=>new Date(b.createdAt).getTime()-new Date(a.createdAt).getTime());
+  const releaseSeries=new Set(releases.map((c:D)=>c.seriesId)).size;
+  const pendingInvites=(data.groupInvites||[]).filter((i:D)=>i.groupId===g.id);
+  const memberRows=data.groupMembers.filter((m:D)=>m.groupId===g.id)
+   .map((m:D)=>({...m,user:userById(m.userId)}))
+   .filter((m:D)=>m.user&&(memberRole==="All roles"||m.role===memberRole)
+    &&(!q||(m.user.username+" "+m.role).toLowerCase().includes(q)))
+   .sort((a:D,b:D)=>roleRank(a.role)-roleRank(b.role)||b.user.exp-a.user.exp);
+  const createdLabel=new Date(g.createdAt).toLocaleDateString(undefined,{month:"long",day:"numeric",year:"numeric"});
+  const linkHost=(()=>{try{return g.link?new URL(g.link).hostname.replace(/^www\./,""):"";}catch{return "";}})();
+  const linkLabel=linkHost.includes("discord")?"Discord":linkHost||"Website";
+  const insertGroupEmoji=(e:string)=>{
+   if(groupTab==="Chat"){setChatBody(chatBody+e);}
+   else{switchTab("Wall");setWallBody(wallBody+e);}
+   showToast("Emoji added to your message.");};
+  return <main className="mx-auto max-w-[760px] px-4 pb-4">
+   <button className="mt-5 hidden items-center gap-1 text-sm font-medium text-sky-300 md:inline-flex" onClick={()=>go({name:"groups"})}>
+    <span className="inline-flex" style={{transform:"rotate(180deg)"}}><Icon n="chev" size={16}/></span>Groups</button>
+   <div className="mt-3 overflow-hidden rounded-2xl">{groupBanner(g)}</div>
+   <div className="mt-4 flex items-start gap-3.5">
+    {groupIcon(g,72)}
+    <div className="min-w-0 flex-1 pt-0.5">
+     <h1 className="flex items-center gap-2 text-[26px] font-extrabold leading-tight">{g.name}
+      {!!g.verified&&<span className="shrink-0 text-sky-400" title="Verified scanlator/uploader group"><Icon n="check2" size={20}/></span>}</h1>
+     <div className="mt-2 flex flex-wrap gap-1.5">
+      {g.tag&&<span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[13px] font-medium"
+       style={{background:"var(--surface-alt)",color:"var(--text-soft)"}}><Icon n="tag" size={12}/>{g.tag}</span>}
+      <span className="inline-flex items-center rounded-full px-2.5 py-1 text-[13px] font-medium"
+       style={{background:"var(--surface-alt)",color:"var(--text-soft)"}}>{g.type||"Friends"}{g.verified?" · Verified":""}</span>
+      {joined&&myRole&&<span className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[13px] font-bold"
+       style={{background:"color-mix(in srgb,var(--accent) 20%,transparent)",color:"var(--accent-soft)"}}>
+       <Icon n={myRole==="Leader"?"crown":myRole==="Uploader"?"upload":"users"} size={12}/>You: {myRole}</span>}
+     </div>
+    </div>
+   </div>
+   <div className="mt-4 flex flex-wrap items-center gap-2">
+    <button className="ghost inline-flex items-center gap-1.5 !rounded-lg" aria-pressed={following}
+     style={following?{borderColor:"var(--accent)",color:"var(--accent-soft)"}:{}}
+     onClick={()=>act("followGroup",{id:g.id})}><Icon n="bell" size={15}/>{following?"Following":"Follow"}</button>
+    <button className="ghost inline-flex items-center gap-1.5 !rounded-lg" onClick={()=>switchTab("Chat")}><Icon n="msg" size={15}/>Chat</button>
+    {isLeader&&<button className="ghost inline-flex items-center gap-1.5 !rounded-lg" aria-expanded={pingOpen}
+     title="Ping all members and followers (leader only)" onClick={()=>setPingOpen(!pingOpen)}>
+     <Icon n="megaphone" size={15}/>Ping group</button>}
+    {inviteOnly
+     ?<span className="ghost inline-flex items-center gap-1.5 !rounded-lg" aria-label="Uploader group membership is invite-only">
+       <Icon n="lock" size={15}/>Invite only</span>
+     :<button className={(joined?"ghost":"btn")+" inline-flex items-center gap-1.5 !rounded-lg"} aria-pressed={joined}
+       onClick={()=>act("joinGroup",{id:g.id})}><Icon n="users" size={15}/>{joined?"Joined — leave":"Join group"}</button>}
+    <span className="text-sm" style={{color:"var(--dim)"}}><b style={{color:"var(--text)"}}>{fmt(g.members)}</b> members</span>
+    <span className="text-sm" style={{color:"var(--dim)"}}><b style={{color:"var(--text)"}}>{fmt(g.followers||0)}</b> followers</span>
+   </div>
+   {pingOpen&&isLeader&&<form className="panel mt-3 flex flex-col gap-2 rounded-2xl p-4 sm:flex-row"
+     onSubmit={e=>{e.preventDefault();if(pingBody.trim()){
+      act("groupPing",{groupId:g.id,body:pingBody.trim()});setPingBody("");setPingOpen(false);}}}>
+     <label className="min-w-0 flex-1 text-sm font-medium">Ping members &amp; followers
+      <input className="inp mt-1 !rounded-xl" placeholder="e.g. New chapter is out — Ch. 42 just dropped!"
+       aria-label="Group ping message" maxLength={300} autoFocus
+       value={pingBody} onChange={e=>setPingBody(e.target.value)}/></label>
+     <button className="btn shrink-0 self-end" disabled={!pingBody.trim()}>Send ping</button>
+     <p className="text-xs leading-relaxed sm:basis-full" style={{color:"var(--dim)"}}>
+      Leader only. Everyone in the group and everyone following it gets a notification.</p>
+    </form>}
+   <p className="mt-3 text-sm" style={{color:"var(--dim)"}}>{fmt(g.rep||0)} rep · Created {createdLabel}
+    {isUploadGroup&&<> · <b style={{color:"var(--text)"}}>{fmt(g.releases??releases.length)}</b> releases
+     · <b style={{color:"var(--text)"}}>{fmt(g.points||0)}</b> uploader points from finished reads</>}</p>
+   {isUploadGroup&&g.translates&&<p className="mt-2 text-sm leading-relaxed" style={{color:"var(--text-soft)"}}>
+    <b>Translates:</b> {g.translates}</p>}
+   {(g.link||leader?.links?.discord)&&<div className="mt-3 flex flex-wrap gap-1.5">
+    {g.link&&<a className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] font-medium transition hover:border-sky-400"
+     style={{background:"var(--surface-alt)",color:"var(--text-soft)",border:"1px solid var(--border)"}}
+     href={g.link} target="_blank" rel="noreferrer"><Icon n={linkLabel==="Discord"?"discord":"globe"} size={14}/>{linkLabel}</a>}
+    {!g.link&&leader?.links?.discord&&<button className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] font-medium"
+     style={{background:"var(--surface-alt)",color:"var(--text-soft)",border:"1px solid var(--border)"}}
+     onClick={()=>{navigator.clipboard?.writeText(String(leader.links.discord)).catch(()=>undefined);
+      showToast("Leader's Discord handle copied: "+leader.links.discord);}}><Icon n="discord" size={14}/>Discord</button>}
+   </div>}
+   {leader&&<div className="mt-3 flex items-center gap-2 text-sm" style={{color:"var(--dim)"}}>
+    <Avatar u={leader} size={22}/><span>Led by <b className="text-sky-300">{leader.username}</b></span></div>}
+   {g.description&&<p className="mt-3 whitespace-pre-wrap text-[15px] leading-relaxed" style={{color:"var(--text-soft)"}}>{g.description}</p>}
+   <h2 className="mt-5 text-sm font-semibold" style={{color:"var(--text-soft)"}}>Emojis from this group</h2>
+   <div className="mt-2 flex flex-wrap gap-0.5" role="group" aria-label="Emojis from this group">
+    {GROUP_EMOJIS.map(e=><button key={e} className="flex h-8 w-8 items-center justify-center rounded-lg text-[19px] transition hover:bg-white/10"
+     aria-label={`Use emoji ${e}`} title="Add to your message" onClick={()=>insertGroupEmoji(e)}>{e}</button>)}
+   </div>
+   <div className="sticky z-30 -mx-4 px-4 py-2" style={{top:"calc(3.5rem + env(safe-area-inset-top,0px))",background:"var(--bg)"}}>
+    <Segmented ariaLabel="Group sections"
+     options={isUploadGroup?["Forum","Releases","Wall","Chat","Members"]:["Forum","Wall","Chat","Members"]}
+     className="[&_button]:!px-1.5 [&_button]:text-[13px] sm:[&_button]:!px-3 sm:[&_button]:text-sm"
+     value={groupTab} onChange={switchTab}/>
+   </div>
+   {groupTab==="Forum"&&<section className="mt-2" aria-label="Group forum">
+    <div className="flex flex-wrap items-center gap-2">
+     <div className="flex rounded-xl p-1" style={{background:"var(--input)"}} role="tablist" aria-label="Sort forum posts">
+      {["Hot","Top","New","Old"].map(o=><button key={o} role="tab" aria-selected={forumSort===o}
+       className="rounded-lg px-2.5 py-1.5 text-sm font-medium transition"
+       style={forumSort===o?{background:"var(--raised)",color:"var(--text)"}:{color:"var(--dim)"}}
+       onClick={()=>setForumSort(o)}>{o}</button>)}
+     </div>
+     <span className="relative block min-w-[118px] flex-1">
+      <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2" style={{color:"var(--dim)"}}><Icon n="search" size={16}/></span>
+      <input className="inp !rounded-xl !pl-9" placeholder="Search posts" aria-label="Search posts"
+       value={groupTabQ} onChange={e=>setGroupTabQ(e.target.value)}/></span>
+    </div>
+    <div className="mt-3 flex justify-end">
+     {canPost
+      ?<button className="ghost inline-flex items-center gap-1.5 !rounded-lg" aria-expanded={forumOpen}
+        onClick={()=>setForumOpen(!forumOpen)}><Icon n="plus" size={15}/>New post</button>
+      :<button className="ghost inline-flex items-center gap-1.5 !rounded-lg"
+        onClick={()=>{if(!me)setAuthOpen(true);
+         else if(inviteOnly)showToast(g.name+" is invite-only. Ask its leader to add you.");
+         else act("joinGroup",{id:g.id});}}><Icon n="plus" size={15}/>New post</button>}
+    </div>
+    {forumOpen&&canPost&&<form className="panel mt-3 grid gap-2 rounded-2xl p-4" onSubmit={e=>{e.preventDefault();
+      if(forumForm.title.trim()){act("groupPost",{groupId:g.id,...forumForm});
+       setForumForm({category:"Discussion",title:"",body:""});setForumOpen(false);}}}>
+     <div className="grid gap-2 sm:grid-cols-[190px_1fr]">
+      <Select className="inp" aria-label="Forum category" value={forumForm.category}
+       onChange={e=>setForumForm({...forumForm,category:e.target.value})}>
+       {FORUM_CATS.slice(1).map(([c])=><option key={c} value={c}>{c}</option>)}</Select>
+      <input className="inp" placeholder="Post title" aria-label="Forum post title"
+       value={forumForm.title} onChange={e=>setForumForm({...forumForm,title:e.target.value})} required/></div>
+     <textarea className="inp" rows={4} placeholder="Write your post…" aria-label="Forum post body"
+      value={forumForm.body} onChange={e=>setForumForm({...forumForm,body:e.target.value})}/>
+     <div className="flex gap-2"><button className="btn" disabled={!forumForm.title.trim()}>Publish post</button>
+      <button type="button" className="ghost" onClick={()=>setForumOpen(false)}>Cancel</button></div></form>}
+    <div className="mt-3 flex flex-wrap gap-1.5" role="group" aria-label="Forum categories">
+     {FORUM_CATS.map(([c,icon])=><button key={c} aria-pressed={forumCat===c}
+      className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] font-medium transition"
+      style={forumCat===c?{background:"var(--accent)",color:"var(--on-accent)"}
+       :{background:"var(--surface-alt)",color:"var(--text-soft)",border:"1px solid var(--border)"}}
+      onClick={()=>setForumCat(c)}>{icon&&<Icon n={icon} size={13}/>}{c}</button>)}
+    </div>
+    <div className="mt-4 space-y-3">
+     {forumPosts.length?forumPosts.map((x:D)=>{const u=userById(x.userId);return(
+      <article key={x.id} className="panel cursor-pointer rounded-2xl p-4 transition hover:border-sky-500/50"
+       onClick={()=>{setPostSort("Relevant");setPostMenuOpen(false);go({name:"groupPost",id:x.id,groupId:g.id});}}
+       aria-label={`Open post ${x.title}`}>
+       <div className="flex items-start gap-3">
+        <Avatar u={u} size={38}/>
+        <div className="min-w-0 flex-1">
+         <h3 className="text-[16px] font-bold leading-snug">{x.title}</h3>
+         <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px]" style={{color:"var(--dim)"}}>
+          {authorName(u)}
+          {x.pinned===1&&<span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold"
+           style={{background:"color-mix(in srgb,var(--accent) 20%,transparent)",color:"var(--accent-soft)"}}><Icon n="thumbtack" size={11}/>Pinned</span>}
+          <span className="rounded-full px-2 py-0.5 text-[11px] font-medium" style={{background:"var(--surface-alt)"}}>{x.category}</span>
+          {x.tag&&<span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold"
+           style={{background:"color-mix(in srgb,var(--accent) 18%,transparent)",color:"var(--accent-soft)"}}><Icon n="tag" size={10}/>{x.tag}</span>}
+          {!!x.closed&&<span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold"
+           style={{background:"rgba(248,113,113,.14)",color:"var(--danger-soft)"}}><Icon n="lock" size={10}/>Closed</span>}
+         </div>
+         <div className="mt-1.5 flex items-center gap-3 text-[13px]" style={{color:"var(--dim)"}}>
+          <span>{ago(x.createdAt)}</span>
+          <span className="inline-flex items-center gap-1"><Icon n="arrowUp" size={13}/>{fmt(x.likes)}</span>
+          <span className="inline-flex items-center gap-1"><Icon n="msg" size={13}/>{replyCount(x.id)}</span>
+         </div>
+        </div>
+        {canModerate&&<span className="flex shrink-0 flex-wrap justify-end gap-1" onClick={e=>e.stopPropagation()}>
+         <button className="ghost !rounded-lg !px-2 !py-1.5" aria-label={x.pinned?"Unpin thread":"Pin thread"} title={x.pinned?"Unpin":"Pin"}
+          onClick={()=>act("groupPostPin",{id:x.id})}><Icon n="thumbtack" size={14}/></button>
+         <Select className="inp !w-auto !rounded-lg !px-2 !py-1.5 text-xs font-medium" aria-label={`Tag for thread ${x.title}`}
+          value={x.tag||""} onChange={e=>act("groupPostTag",{id:x.id,tag:e.target.value})}>
+          <option value="">Tag…</option>
+          {["Release","Recruiting","Announcement","Spoiler","Solved","Important"].map(tag=><option key={tag} value={tag}>{tag}</option>)}
+         </Select>
+         <button className="ghost !rounded-lg !px-2 !py-1.5" aria-label={x.closed?"Reopen thread":"Close thread"} title={x.closed?"Reopen":"Close"}
+          onClick={()=>act("groupPostClose",{id:x.id})}><Icon n="lock" size={14}/></button>
+         <button className="ghost !rounded-lg !px-2 !py-1.5 text-red-300" aria-label="Delete post" title="Delete"
+          onClick={()=>askConfirm("Delete post?","“"+x.title+"” and its comments will be removed.",()=>act("groupPostDelete",{id:x.id}))}><Icon n="trash" size={14}/></button>
+        </span>}
+       </div>
+      </article>);})
+     :<p className="panel rounded-2xl p-5 text-center text-sm" style={{color:"var(--dim)"}}>
+       {q||forumCat!=="All"?"No forum posts match. Try another search or category.":"No forum posts yet. Start the first thread."}</p>}
+    </div></section>}
+   {groupTab==="Releases"&&isUploadGroup&&<section className="mt-2" aria-label="Group releases">
+    <div className="panel rounded-2xl p-4">
+     <div className="flex flex-wrap items-center gap-2">
+      <h2 className="text-lg font-bold">Releases</h2>
+      <span className="relative block min-w-[110px] flex-1 basis-0">
+       <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2" style={{color:"var(--dim)"}}><Icon n="search" size={16}/></span>
+       <input className="inp !rounded-xl !pl-9" placeholder="Search releases" aria-label="Search releases"
+        value={groupTabQ} onChange={e=>setGroupTabQ(e.target.value)}/></span>
+     </div>
+     <div className="mt-3 grid grid-cols-3 gap-2 text-center">
+      {[[fmt(releases.length),"chapters released"],[fmt(releaseSeries),"series"],
+        [fmt(g.points||0),"finished-read points"]].map(([n,label])=>(
+       <div key={label} className="rounded-xl px-2 py-3" style={{background:"var(--surface-alt)"}}>
+        <b className="block text-lg leading-none">{n}</b>
+        <span className="mt-1 block text-[11px] font-medium" style={{color:"var(--dim)"}}>{label}</span>
+       </div>))}
+     </div>
+     <p className="mt-3 text-xs leading-relaxed" style={{color:"var(--dim)"}}>
+      Chapters published under {g.name}. Points grow by one every time a reader finishes a chapter.</p>
+    </div>
+    <div className="mt-3 space-y-2">
+     {releases.filter((c:D)=>{const ser=seriesById(c.seriesId);
+       return !q||((ser?.title||"")+" "+c.number+" "+c.title).toLowerCase().includes(q);})
+      .slice(0,60).map((c:D)=>{const ser=seriesById(c.seriesId);const up=userById(c.uploaderId);return(
+      <div key={c.id} className="panel flex items-center gap-3 rounded-2xl px-3.5 py-3">
+       {ser&&<button className="w-10 shrink-0" onClick={()=>openSeries(ser.id)} aria-label={`Open ${ser.title}`}><Cover s={ser} small/></button>}
+       <button className="min-w-0 flex-1 text-left" onClick={()=>ser&&openChapter(ser.id,c.id)}
+        aria-label={`Read ${ser?.title||"series"} chapter ${c.number}`}>
+        <b className="block truncate text-sm">{ser?.title||"Series"} — Ch. {c.number}{c.title?" · "+c.title:""}</b>
+        <span className="mt-0.5 block text-xs" style={{color:"var(--dim)"}}>
+         {ago(c.createdAt)} · {c.pages} {ser?.type==="Novel"?"paragraphs":"pages"} · {fmt(c.views)} views
+         {up?" · uploaded by "+up.username:""}</span>
+       </button>
+       <span className="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold"
+        style={{background:"color-mix(in srgb,var(--accent) 20%,transparent)",color:"var(--accent-soft)"}}>{g.name}</span>
+      </div>);})}
+     {!releases.length&&<p className="panel rounded-2xl p-5 text-center text-sm" style={{color:"var(--dim)"}}>
+      No releases yet. Members with the Uploader role publish chapters under {g.name} from Upload.</p>}
+    </div>
+   </section>}
+   {groupTab==="Wall"&&<section className="mt-2" aria-label="Group wall">
+    {composer({id:"group-wall",value:wallBody,set:setWallBody,placeholder:"Share your thoughts…",allowImage:true,
+       onSubmit:()=>{if(!me){setAuthOpen(true);showToast("Sign in to write on the wall.");return;}
+        if(!canPost){showToast(inviteOnly?g.name+" is invite-only. Ask its leader to add you.":"Join "+g.name+" to write on its wall.");return;}
+        if(wallBody.trim()||commentImage){act("comment",{groupId:g.id,kind:"wall",body:wallBody.trim(),
+        ...(commentImage?{imageBase64:commentImage.dataBase64,imageMimeType:commentImage.mimeType}:{})});
+        setWallBody("");clearCommentImage();setEmojiBarFor("");}}})}
+    {commentSortRow(wallSort,setWallSort,"Sort wall posts")}
+    <div className="mt-1">
+     {wallTop.length?wallTop.map((c:D)=>commentThread(c,0,{groupId:g.id,canReply:canPost}))
+      :<p className="panel mt-4 rounded-2xl p-5 text-center text-sm" style={{color:"var(--dim)"}}>The wall is quiet. Leave the first message.</p>}
+    </div></section>}
+   {groupTab==="Chat"&&<section className="mt-2" aria-label="Group chat">
+    <div className="panel relative overflow-hidden rounded-2xl">
+     <div className="flex items-center justify-end gap-1 border-b px-3 py-2" style={{borderColor:"var(--border-soft)"}}>
+      <button className="flex h-9 w-9 items-center justify-center rounded-lg transition hover:bg-white/5" aria-pressed={following}
+       aria-label={following?"Mute group notifications":"Get group notifications"} title="Notifications"
+       style={{color:following?"var(--accent2)":"var(--dim)"}} onClick={()=>act("followGroup",{id:g.id})}><Icon n="bell" size={18}/></button>
+      <button className="flex h-9 w-9 items-center justify-center rounded-lg transition hover:bg-white/5" aria-pressed={chatPinOpen}
+       aria-label="Pinned post" title="Pinned post" style={{color:chatPinOpen?"var(--accent2)":"var(--dim)"}}
+       onClick={()=>setChatPinOpen(!chatPinOpen)}><Icon n="thumbtack" size={18}/></button>
+      <button className="flex h-9 w-9 items-center justify-center rounded-lg transition hover:bg-white/5" aria-pressed={chatSearchOpen}
+       aria-label="Search chat" title="Search chat" style={{color:chatSearchOpen?"var(--accent2)":"var(--dim)"}}
+       onClick={()=>{setChatSearchOpen(!chatSearchOpen);if(chatSearchOpen)setGroupTabQ("");}}><Icon n="search" size={18}/></button>
+     </div>
+     {chatPinOpen&&(pinnedPost
+      ?<button className="flex w-full items-center gap-2 border-b px-4 py-2.5 text-left text-sm" style={{borderColor:"var(--border-soft)",background:"color-mix(in srgb,var(--accent) 10%,transparent)"}}
+        onClick={()=>go({name:"groupPost",id:pinnedPost.id,groupId:g.id})}>
+        <span className="text-sky-300"><Icon n="thumbtack" size={15}/></span>
+        <span className="min-w-0 flex-1 truncate"><b>Pinned:</b> {pinnedPost.title}</span>
+        <Icon n="chev" size={15}/></button>
+      :<p className="border-b px-4 py-2.5 text-sm" style={{borderColor:"var(--border-soft)",color:"var(--dim)"}}>No pinned post in this group yet.</p>)}
+     {chatSearchOpen&&<div className="border-b px-3 py-2" style={{borderColor:"var(--border-soft)"}}>
+      <span className="relative block">
+       <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2" style={{color:"var(--dim)"}}><Icon n="search" size={16}/></span>
+       <input className="inp !rounded-xl !pl-9" placeholder="Search messages" aria-label="Search messages" autoFocus
+        value={groupTabQ} onChange={e=>setGroupTabQ(e.target.value)}/></span></div>}
+     <div ref={chatScrollRef} className="max-h-[52dvh] space-y-4 overflow-y-auto px-4 py-4"
+      onScroll={e=>{const el=e.currentTarget;setChatAtBottom(el.scrollHeight-el.scrollTop-el.clientHeight<60);}}>
+      {chatMsgs.length?chatMsgs.map((x:D)=>{const u=userById(x.userId);const role=memberRoleOf(x.userId)||"Guest";return(
+       <div key={x.id} className="flex items-start gap-3">
+        <Avatar u={u} size={38}/>
+        <div className="min-w-0 flex-1">
+         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+          <b className="truncate text-sm" style={{color:`hsl(${u?.hue??212} 85% 74%)`}}>{u?.username||"reader"}</b>
+          <span className="rounded-full px-2 py-0.5 text-[11px] font-semibold"
+           style={role==="Leader"?{background:"color-mix(in srgb,var(--accent) 24%,transparent)",color:"var(--accent-soft)"}
+            :role==="Administrator"||role==="Uploader"?{background:"color-mix(in srgb,var(--accent) 14%,transparent)",color:"var(--accent-soft)"}
+            :{background:"var(--surface-alt)",color:"var(--dim)"}}>{role}</span>
+          <span className="text-xs" style={{color:"var(--dim)"}}>
+           {new Date(x.createdAt).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"})}</span>
+         </div>
+         <p className="mt-0.5 whitespace-pre-wrap text-[15px] leading-relaxed">{richText(x.body)}</p>
+        </div>
+       </div>);})
+      :<p className="py-8 text-center text-sm" style={{color:"var(--dim)"}}>
+        {q?"No messages match your search.":"No messages yet. Say hello to the group."}</p>}
+     </div>
+     {!chatAtBottom&&<button className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full px-4 py-2 text-sm font-semibold text-white shadow-xl"
+      style={{background:"var(--accent)"}}
+      onClick={()=>{const el=chatScrollRef.current;if(el){el.scrollTo({top:el.scrollHeight,behavior:"smooth"});setChatAtBottom(true);}}}>
+      Jump to present</button>}
+    </div>
+    {!me||(me.exp||0)<=10
+     ?<div className="panel mt-3 flex flex-wrap items-center justify-center gap-2 rounded-2xl px-4 py-3.5 text-center text-sm" style={{color:"var(--text-soft)"}}>
+       <span>You need more than 10 reputation to chat here</span>
+       {!me&&<button className="font-semibold text-sky-300" onClick={()=>setAuthOpen(true)}>Sign in</button>}</div>
+     :canPost
+      ?<form className="mt-3 flex gap-1.5" onSubmit={e=>{e.preventDefault();
+        if(chatBody.trim()){act("post",{channel:"group:"+g.id,body:chatBody.trim()});setChatBody("");}}}>
+        <input className="inp !rounded-xl" placeholder={`Message ${g.name}…`} aria-label="Group chat message"
+         value={chatBody} onChange={e=>setChatBody(e.target.value)}/>
+        <button className="btn flex shrink-0 items-center gap-1.5 !rounded-xl" disabled={!chatBody.trim()}>
+         <Icon n="send" size={15}/>Send</button></form>
+      :joinPrompt("chat with members")}
+   </section>}
+   {groupTab==="Members"&&<section className="mt-2" aria-label="Group members">
+    <div className="panel rounded-2xl p-4">
+     <div className="flex flex-wrap items-center gap-2">
+      <h2 className="text-lg font-bold">Members</h2>
+      <span className="relative block min-w-[110px] flex-1 basis-0">
+       <input className="inp !rounded-xl" placeholder="Find a member" aria-label="Find a member"
+        value={groupTabQ} onChange={e=>setGroupTabQ(e.target.value)}/></span>
+      <Select className="inp !w-auto !rounded-xl font-medium" aria-label="Filter members by role" value={memberRole}
+       onChange={e=>setMemberRole(e.target.value)}>
+       {["All roles","Leader","Administrator","Uploader","Member"].map(o=><option key={o} value={o}>{o==="All roles"?"Role":o}</option>)}</Select>
+     </div>
+    </div>
+    {canModerate&&<form className="panel mt-3 rounded-2xl p-4"
+      onSubmit={e=>{e.preventDefault();if(groupMemberName.trim()){
+       act("groupInvite",{groupId:g.id,username:groupMemberName.trim(),role:groupInviteRole});setGroupMemberName("");}}}>
+      <div className="flex flex-col gap-2 sm:flex-row">
+       <label className="min-w-0 flex-1 text-sm font-medium">Invite by username
+        <input className="inp mt-1 !rounded-xl" placeholder="e.g. sakura_reads" aria-label="Username to invite"
+         value={groupMemberName} onChange={e=>setGroupMemberName(e.target.value)}/></label>
+       <label className="text-sm font-medium">Role
+        <Select className="inp mt-1 !rounded-xl" aria-label="Invite role" value={groupInviteRole}
+         onChange={e=>setGroupInviteRole(e.target.value)}>
+         {(isLeader?["Member","Uploader","Administrator"]:["Member","Uploader"]).map(r=><option key={r} value={r}>{r}</option>)}
+        </Select></label>
+       <button className="btn shrink-0 self-end" disabled={!groupMemberName.trim()}>Send invite</button>
+      </div>
+      <p className="mt-2 text-xs leading-relaxed" style={{color:"var(--dim)"}}>
+       {isUploadGroup
+        ?"Only Uploader and above can publish under "+g.name+"; Members can post and chat. "
+        :""}
+       Invites respect the other reader's Allow group invites setting, and they join once they accept.</p>
+      {pendingInvites.length>0&&<div className="mt-3 space-y-1.5" aria-label="Pending invites">
+       <h3 className="text-xs font-bold uppercase tracking-wide" style={{color:"var(--dim)"}}>Pending invites</h3>
+       {pendingInvites.map((i:D)=>{const to=userById(i.toUserId);return(
+        <div key={i.id} className="flex items-center gap-2 rounded-xl border px-3 py-2 text-sm" style={{borderColor:"var(--border-soft)"}}>
+         <span className="min-w-0 flex-1 truncate"><b>{to?.username||"reader"}</b>
+          <span style={{color:"var(--dim)"}}> · invited as {normGroupRole(i.role)} · {ago(i.createdAt)}</span></span>
+         <button className="ghost shrink-0 !py-1 text-xs" aria-label={`Cancel invite to ${to?.username||"reader"}`}
+          onClick={()=>act("groupInviteRespond",{id:i.id,accept:false})}>Cancel</button>
+        </div>);})}
+      </div>}
+     </form>}
+    <div className="mt-3 space-y-3">
+     {memberRows.length?memberRows.map((m:D)=>(
+      <div key={m.id} className="panel flex items-center gap-3 rounded-2xl px-4 py-3.5">
+       <Avatar u={m.user} size={46}/>
+       <span className="min-w-0 flex-1">
+        <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+         <b className="truncate" style={{color:`hsl(${m.user.hue??212} 85% 74%)`}}>{m.user.username}{me&&m.user.id===me.id?" (you)":""}</b>
+         {userBadges(m.user)}{repPill(m.user)}
+        </span>
+        <span className="mt-0.5 block text-[13px]" style={{color:"var(--dim)"}}>{normGroupRole(m.role)}
+         {isUploadGroup&&normGroupRole(m.role)!=="Member"?" · can publish under this group":""}
+         {(m.user.uploaderPoints||0)>0?" · "+fmt(m.user.uploaderPoints)+" uploader pts":""}</span>
+       </span>
+       {canModerate&&m.user.id!==g.ownerId&&(GROUP_ROLE_RANK[normGroupRole(m.role)]||0)<(GROUP_ROLE_RANK[myRole]||0)
+        &&<span className="flex shrink-0 flex-wrap justify-end gap-1.5">
+        <Select className="inp !w-auto !rounded-xl !py-1.5 text-sm font-medium" aria-label={`Role for ${m.user.username}`}
+         value={normGroupRole(m.role)} onChange={e=>act("groupRole",{groupId:g.id,userId:m.user.id,role:e.target.value})}>
+         {(isLeader?["Administrator","Uploader","Member"]:["Uploader","Member"]).map(r=><option key={r} value={r}>{r}</option>)}</Select>
+        <button className="ghost !rounded-xl !py-1.5 text-sm text-red-300"
+         aria-label={`Kick ${m.user.username} from ${g.name}`}
+         onClick={()=>askConfirm("Kick "+m.user.username+"?",m.user.username+" will lose access to "+g.name+(isUploadGroup?", including uploading under this group.":".")+" They can only come back with a new invite.",
+          ()=>act("groupRemoveMember",{groupId:g.id,userId:m.user.id}))}>Kick</button>
+       </span>}
+      </div>))
+     :<p className="panel rounded-2xl p-5 text-center text-sm" style={{color:"var(--dim)"}}>
+       {q||memberRole!=="All roles"?"No members match your filters.":"No members yet."}</p>}
+    </div>
+    <p className="mt-2 text-xs" style={{color:"var(--dim)"}}>Showing {memberRows.length} of {fmt(g.members)} members with a Suica account.</p>
+   </section>}
+  </main>;
+ };
+ const groupPostPage=(postId:number)=>{
+  const x=data.groupPosts.find((p:D)=>p.id===postId);
+  if(!x)return <main className="mx-auto max-w-[760px] px-4 pb-4"><div className="panel mt-6 px-5 py-12 text-center">
+   <h1 className="text-xl font-black">Post not found</h1>
+   <p className="mt-1 text-sm" style={{color:"var(--dim)"}}>It may have been deleted by its author or a moderator.</p>
+   <button className="btn mt-4" onClick={()=>go({name:"groups"})}>Browse groups</button></div></main>;
+  const g=data.groups.find((gr:D)=>gr.id===x.groupId);
+  const u=userById(x.userId);
+  const joined=!!me&&g&&(data.groupIds.includes(g.id)||g.ownerId===me.id);
+  const canPost=joined||me?.role==="admin";
+  const comments=sortComments(data.comments.filter((c:D)=>c.groupPostId===x.id&&!c.parentId),postSort);
+  const likedPosts=(data.prefs.likedGroupPosts||"").split(",").filter(Boolean);
+  const dislikedPosts=(data.prefs.dislikedGroupPosts||"").split(",").filter(Boolean);
+  const savedPosts=(data.prefs.savedGroupPosts||"").split(",").filter(Boolean);
+  const liked=likedPosts.includes(String(x.id));const disliked=dislikedPosts.includes(String(x.id));
+  const saved=savedPosts.includes(String(x.id));
+  const canModerate=!!me&&g&&(GROUP_ROLE_RANK[myGroupRole(g)]||0)>=3;
+  return <main className="mx-auto max-w-[760px] px-4 pb-4">
+   <button className="mt-5 inline-flex items-center gap-1 text-sm font-medium text-sky-300"
+    onClick={()=>g?openGroup(g.id,"Forum"):go({name:"groups"})}>
+    <span className="inline-flex" style={{transform:"rotate(180deg)"}}><Icon n="chev" size={16}/></span>Back</button>
+   <article className="panel mt-3 rounded-2xl p-4 sm:p-5">
+    <div className="flex items-start gap-3">
+     <Avatar u={u} size={42}/>
+     <div className="min-w-0 flex-1">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">{authorName(u)}</div>
+      {g&&<button className="mt-1 inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] font-medium"
+       style={{background:"var(--surface-alt)",color:"var(--text-soft)"}} onClick={()=>openGroup(g.id)}>
+       <Icon n="users" size={12}/>{g.name}</button>}
+     </div>
+     <span className="flex shrink-0 flex-wrap justify-end gap-1.5">
+      <span className="rounded-full px-2.5 py-1 text-[12px] font-bold"
+       style={{background:"color-mix(in srgb,var(--accent) 20%,transparent)",color:"var(--accent-soft)"}}>{x.category}</span>
+      {x.tag&&<span className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[12px] font-bold"
+       style={{background:"color-mix(in srgb,var(--accent) 18%,transparent)",color:"var(--accent-soft)"}}><Icon n="tag" size={11}/>{x.tag}</span>}
+      {!!x.closed&&<span className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[12px] font-bold"
+       style={{background:"rgba(248,113,113,.14)",color:"var(--danger-soft)"}}><Icon n="lock" size={11}/>Closed</span>}
+     </span>
+    </div>
+    <h1 className="mt-4 text-[24px] font-extrabold leading-tight">{x.title}</h1>
+    {x.body&&<p className="mt-3 whitespace-pre-wrap text-[15px] leading-relaxed" style={{color:"var(--text-soft)"}}>{richText(x.body)}</p>}
+    <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm" style={{color:"var(--dim)"}}>
+     <span className="inline-flex items-center gap-1.5">
+      <button aria-label="Upvote post" aria-pressed={liked} style={liked?{color:"var(--accent2)"}:{}}
+       onClick={()=>act("groupPostLike",{id:x.id})}><Icon n="arrowUp" size={17}/></button>
+      <b style={{color:"var(--text)"}}>{fmt(x.likes)}</b>
+      <button aria-label="Downvote post" aria-pressed={disliked} style={disliked?{color:"#f87171"}:{}}
+       onClick={()=>act("groupPostDislike",{id:x.id})}><Icon n="arrowDown" size={17}/></button></span>
+     <span>{ago(x.createdAt)}</span>
+     <span className="inline-flex items-center gap-1.5"><Icon n="eye" size={16}/>{fmt(x.views||0)}</span>
+     <span className="ml-auto inline-flex items-center gap-1">
+      <button className="flex h-9 w-9 items-center justify-center rounded-lg transition hover:bg-white/5"
+       aria-label={saved?"Remove from saved posts":"Save post"} aria-pressed={saved} title={saved?"Saved":"Save"}
+       style={saved?{color:"var(--accent2)"}:{}} onClick={()=>act("groupPostSave",{id:x.id})}><Icon n="bookmark" size={17}/></button>
+      <span className="relative">
+       <button className="flex h-9 w-9 items-center justify-center rounded-lg transition hover:bg-white/5"
+        aria-label="Post actions" aria-expanded={postMenuOpen} onClick={()=>setPostMenuOpen(!postMenuOpen)}>
+        <span className="flex gap-[3px]" aria-hidden="true">{[0,1,2].map(i=><span key={i} className="h-1 w-1 rounded-full bg-current"/>)}</span></button>
+       {postMenuOpen&&<span className="panel dropdown-pop absolute right-0 top-10 z-40 block w-48 p-1.5 shadow-2xl">
+        {canModerate&&<button className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm hover:bg-white/5"
+         onClick={()=>{setPostMenuOpen(false);act("groupPostPin",{id:x.id});}}>
+         <Icon n="thumbtack" size={15}/>{x.pinned?"Unpin thread":"Pin thread"}</button>}
+        {canModerate&&<label className="block px-2.5 py-1.5 text-sm">Tag thread
+         <Select className="inp mt-1 !py-1.5 text-sm" aria-label="Tag this thread" value={x.tag||""}
+          onChange={e=>{setPostMenuOpen(false);act("groupPostTag",{id:x.id,tag:e.target.value});}}>
+          <option value="">No tag</option>
+          {["Release","Recruiting","Announcement","Spoiler","Solved","Important"].map(tag=><option key={tag} value={tag}>{tag}</option>)}
+         </Select></label>}
+        {canModerate&&<button className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm hover:bg-white/5"
+         onClick={()=>{setPostMenuOpen(false);act("groupPostClose",{id:x.id});}}>
+         <Icon n="lock" size={15}/>{x.closed?"Reopen thread":"Close thread"}</button>}
+        {me&&x.userId!==me.id&&<button className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm hover:bg-white/5"
+         onClick={()=>{setPostMenuOpen(false);openReport("post",x.id,"forum post “"+x.title+"”");}}>
+         <Icon n="shield" size={15}/>Report post</button>}
+        {me&&(x.userId===me.id||canModerate)&&<button className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm text-red-300 hover:bg-white/5"
+         onClick={()=>{setPostMenuOpen(false);
+          askConfirm("Delete post?","“"+x.title+"” and its comments will be removed.",
+           ()=>{act("groupPostDelete",{id:x.id});if(g)openGroup(g.id,"Forum");});}}>
+         <Icon n="trash" size={15}/>Delete post</button>}
+        {!me&&<button className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm hover:bg-white/5"
+         onClick={()=>{setPostMenuOpen(false);setAuthOpen(true);}}><Icon n="user" size={15}/>Sign in</button>}
+       </span>}
+      </span>
+     </span>
+    </div>
+   </article>
+   <h2 className="mt-6 text-lg font-bold">Comments</h2>
+   <div className="mt-3">
+    {x.closed&&!canModerate
+     ?<div className="panel flex items-center gap-2.5 rounded-2xl p-4 text-sm" style={{color:"var(--dim)"}}>
+       <span className="text-sky-300"><Icon n="lock" size={16}/></span>
+       This thread is closed by the group moderators. You can still read the replies.</div>
+     :composer({id:"post-comment",value:postReply,set:setPostReply,placeholder:"Your comment here…",allowImage:true,
+       onSubmit:()=>{if(!me){setAuthOpen(true);showToast("Sign in to comment.");return;}
+        if(!canPost){showToast("Join "+(g?.name||"the group")+" to comment on this post.");return;}
+        if(postReply.trim()||commentImage){act("comment",{groupPostId:x.id,kind:"forumpost",body:postReply.trim(),
+        ...(commentImage?{imageBase64:commentImage.dataBase64,imageMimeType:commentImage.mimeType}:{})});
+        setPostReply("");clearCommentImage();setEmojiBarFor("");}}})}
+   </div>
+   {commentSortRow(postSort,setPostSort,"Sort comments")}
+   <div className="mt-1 pb-2">
+    {comments.length?comments.map((c:D)=>commentThread(c,0,{groupId:x.groupId,postId:x.id,canReply:canPost&&(!x.closed||canModerate)}))
+     :<p className="panel mt-4 rounded-2xl p-5 text-center text-sm" style={{color:"var(--dim)"}}>No comments yet. Start the discussion.</p>}
+   </div>
+  </main>;
+ };
+ const leaderboardPage=()=>{
+  const factor:Record<string,number>={"This Week":0.06,"This Month":0.24,"All Time":1,"Uploaders":0.5,"Commenters":0.35};
+  const ranked=[...data.users].map((u:D)=>({...u,score:lbTab==="Uploaders"?(u.uploaderPoints||0)
+   :Math.round(u.exp*(factor[lbTab]||1))+(lbTab==="Commenters"?data.comments.filter((c:D)=>c.userId===u.id).length*300:0)}))
+   .sort((a:D,b:D)=>b.score-a.score);
+  const myRank=me?ranked.findIndex((u:D)=>u.id===me.id):-1;
+  const row=(u:D,i:number,sticky=false)=>(
+   <div key={u.id} className="flex items-center gap-3 rounded-xl px-3 py-2.5" style={{background:me&&u.id===me.id?"color-mix(in srgb,var(--accent) 18%,transparent)":"transparent",border:sticky?"1px solid var(--accent)":"1px solid transparent"}}>
+    <span className="w-8 text-center font-black" style={{color:i===0?"#fbbf24":i===1?"var(--text-soft)":i===2?"#d97706":"var(--dim)"}}>{i+1}</span>
+    <Avatar u={u}/><span className="min-w-0 flex-1"><b className="block truncate">{u.username}{me&&u.id===me.id?" (you)":""}</b>
+    <span className="text-xs" style={{color:"var(--dim)"}}>Level {level(u.exp)}{u.role==="admin"?" · Admin":""}</span></span>
+    <b className="font-mono">{fmt(u.score)} <span className="text-xs font-normal" style={{color:"var(--dim)"}}>{lbTab==="Uploaders"?"pts":"EXP"}</span></b></div>);
+  return <main className="mx-auto max-w-[1170px] px-4 pb-4 sm:px-4">
+   <h1 className="mt-6 flex items-center gap-2 text-2xl font-black"><span className="text-sky-400"><Icon n="trophy"/></span>Leaderboard</h1>
+   <div className="mt-4 grid gap-4 md:grid-cols-[200px_1fr]">
+    <nav className="mobile-sticky-nav panel flex gap-1 overflow-x-auto p-2 no-scrollbar md:flex-col" aria-label="Leaderboard categories">
+     {Object.keys(factor).map(t=><button key={t} className="nav-btn whitespace-nowrap rounded-lg px-3 py-2 text-left text-sm font-medium" style={lbTab===t?{background:"var(--accent)",color:"var(--on-accent)"}:{color:"var(--dim)"}} onClick={()=>setLbTab(t)}>{t}</button>)}
+    </nav>
+    <div className="panel p-2">{ranked.map((u:D,i:number)=>row(u,i))}
+     {me&&myRank>=0&&<div className="sticky bottom-3 mt-2 rounded-xl" style={{background:"var(--surface-alt)"}}>{row(ranked[myRank],myRank,true)}</div>}
+     {!me&&<p className="p-3 text-sm" style={{color:"var(--dim)"}}>Sign in to see your own rank pinned here. <button className="text-sky-300 underline" onClick={()=>setAuthOpen(true)}>Sign in</button></p>}
+    </div></div></main>;
+ };
+
+ // ---------- Series detail ----------
+ const commentBlock=(c:D,showSeries=false)=>{const u=userById(c.userId);const replies=data.comments.filter((x:D)=>x.parentId===c.id);return(
+  <div key={c.id} className="panel p-3">
+   <div className="flex items-center gap-2"><Avatar u={u} size={32}/>
+    <span className="min-w-0 flex-1"><b className="text-sm">{u?.username||"reader"}</b>{u?.role==="admin"&&<span className="ml-1 rounded bg-red-500/20 px-1 text-[10px] font-bold text-red-300">ADMIN</span>}
+    <span className="block text-xs" style={{color:"var(--dim)"}}>{ago(c.createdAt)}{showSeries&&c.seriesId?" · "+(seriesById(c.seriesId)?.title||""):""}{showSeries&&c.chapterId?" · Chapter "+(data.chapters.find((x:D)=>x.id===c.chapterId)?.number??""):""}{c.kind==="review"?" · Review":""}</span></span></div>
+   {c.body&&<p className="mt-2 whitespace-pre-wrap text-sm">{/^¶\d+ /.test(c.body)?<><span className="mr-1.5 rounded bg-sky-500/20 px-1.5 py-0.5 text-[11px] font-bold text-sky-200">{c.body.split(" ")[0]}</span>{c.body.replace(/^¶\d+ /,"")}</>:c.body}</p>}
+   {c.imageUrl&&<img src={c.imageUrl} alt={`Image attached to ${u?.username||"reader"}'s comment`} loading="lazy"
+     className="mt-2.5 block max-h-[420px] w-auto max-w-full rounded-xl border object-contain" style={{borderColor:"var(--border)"}}/>}
+   <div className="mt-2 flex gap-3 text-xs" style={{color:"var(--dim)"}}>
+    <button className="hover:text-sky-300" onClick={()=>act("likeComment",{id:c.id})}>♥ {c.likes}</button>
+    <button className="hover:text-sky-300" aria-pressed={(data.prefs.savedComments||"").split(",").includes(String(c.id))}
+     onClick={()=>{const cur=(data.prefs.savedComments||"").split(",").filter(Boolean);const has=cur.includes(String(c.id));
+      act("pref",{key:"savedComments",value:(has?cur.filter((x:string)=>x!==String(c.id)):[...cur,String(c.id)]).join(",")});}}>
+     {(data.prefs.savedComments||"").split(",").includes(String(c.id))?"Saved":"Save"}</button>
+    <button className="hover:text-sky-300" onClick={()=>{if(!me){setAuthOpen(true);return;}setReplyTo(c.id);}}>Reply</button>
+    {me&&c.userId!==me.id&&<button className="hover:text-red-300" onClick={()=>openReport("comment",c.id,"comment by "+(u?.username||"reader"))}>Report</button>}
+    {me&&(c.userId===me.id||me.role==="admin")&&<button className="text-red-300" onClick={()=>act("deleteComment",{id:c.id})}>Delete</button>}
+   </div>
+   {replies.map((r:D)=>{const ru=userById(r.userId);return <div key={r.id} className="ml-8 mt-3 border-l pl-3" style={{borderColor:"var(--border)"}}>
+     <div className="flex items-center gap-2"><Avatar u={ru} size={24}/><b className="text-sm">{ru?.username||"reader"}</b><span className="text-xs" style={{color:"var(--dim)"}}>{ago(r.createdAt)}</span></div>
+     {r.body&&<p className="mt-1 text-sm">{r.body}</p>}
+     {r.imageUrl&&<img src={r.imageUrl} alt={`Image attached to ${ru?.username||"reader"}'s reply`} loading="lazy"
+       className="mt-2 block max-h-[300px] w-auto max-w-full rounded-xl border object-contain" style={{borderColor:"var(--border)"}}/>}</div>;})}
+  </div>);};
+ const commentForm=(seriesId:number|null,chapterId:number|null,kind="comment",listId:number|null=null)=>(
+  !site.commentsOpen&&me?.role!=="admin"
+   ?<div className="panel flex items-center gap-2.5 p-3.5 text-sm" style={{color:"var(--dim)"}}><span className="text-sky-300"><Icon n="lock" size={16}/></span>Comments are currently turned off by the admin.</div>
+  :me?<form className="panel p-3" onSubmit={e=>{e.preventDefault();
+    if(commentBody.trim()||commentImage){act("comment",{seriesId,chapterId,listId,parentId:replyTo,kind,body:commentBody.trim(),
+     ...(commentImage?{imageBase64:commentImage.dataBase64,imageMimeType:commentImage.mimeType}:{})});
+     setCommentBody("");setReplyTo(null);clearCommentImage();}}}>
+   {replyTo&&<div className="mb-2 text-xs text-sky-300">Replying to a comment <button type="button" className="underline" onClick={()=>setReplyTo(null)}>cancel</button></div>}
+   <label className="sr-only" htmlFor={`cb-${kind}-${seriesId}-${chapterId}-${listId}`}>{kind==="review"?"Write a review":"Write a comment"}</label>
+   <textarea id={`cb-${kind}-${seriesId}-${chapterId}-${listId}`} className="inp" rows={3} placeholder={kind==="review"?"Share your review…":kind==="listcomment"?"What do you think of this list?":"Your comment here…"} value={commentBody} onChange={e=>setCommentBody(e.target.value)}/>
+   {commentImage&&<div className="relative mt-2.5 w-fit max-w-full">
+     <img src={commentImage.url} alt={`Attached image ${commentImage.name}`} className="block max-h-52 w-auto max-w-full rounded-xl border object-contain" style={{borderColor:"var(--border)"}}/>
+     <button type="button" className="absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-full text-white shadow-lg transition-transform active:scale-90"
+      style={{background:"rgba(0,0,0,.72)"}} aria-label="Remove attached image" onClick={clearCommentImage}><Icon n="x" size={15}/></button>
+     <span className="mt-1 block max-w-full truncate text-xs" style={{color:"var(--dim)"}}>{commentImage.name}</span></div>}
+   {commentImageError&&<p className="mt-2 text-sm text-red-300" role="alert">{commentImageError}</p>}
+   <input ref={commentImageRef} type="file" accept="image/jpeg,image/png,image/webp,image/gif" className="sr-only"
+    aria-label="Attach an image to your comment" onChange={e=>{pickCommentImage(e.target.files?.[0]);e.target.value="";}}/>
+   <div className="mt-2 flex items-center gap-2">
+    <button type="button" className="ghost inline-flex items-center gap-1.5 text-sm" disabled={commentImageBusy}
+     onClick={()=>commentImageRef.current?.click()} aria-label="Attach image">
+     {commentImageBusy?<span className="spinner" style={{width:15,height:15,borderWidth:2}}/>:<Icon n="image" size={16}/>}
+     {commentImageBusy?"Preparing…":commentImage?"Replace image":"Add image"}</button>
+    <span className="flex-1"/>
+    <button className="btn" disabled={(!commentBody.trim()&&!commentImage)||commentImageBusy}>Post {kind==="review"?"review":"comment"}</button></div></form>
+  :needLogin(kind==="review"?"write a review":"comment"));
+
+ const seriesPage=(id:number)=>{
+  const s=seriesById(id); if(!s)return notFoundPage("series");
+  const chs=chaptersOf(id); const bm=bookmarkOf(id); const myRating=ratingOf(id);
+  const uploader=userById(s.uploaderId);
+  const seriesGroup=data.groups.find((g:D)=>g.id===s.groupId);
+  const uploaderName=seriesGroup?.name||uploader?.username||"Suica team";
+  const chapterGroupName=(c:D)=>sourceOf(c).label;
+  const seriesSources=sourcesOf(id);
+  const chapterUploaders:string[]=seriesSources.map((src:D)=>src.label);
+  const canManage=!!me&&(me.role==="admin"
+   ||(canUploadNow()&&(s.uploaderId===me.id||myUploadGroups().some((g:D)=>g.id===s.groupId))));
+  const readSet=new Set<number>([...readChapters,
+   ...data.history.filter((h:D)=>h.seriesId===id).map((h:D)=>h.chapterId)]);
+  const readCount=chs.filter((c:D)=>readSet.has(c.id)).length;
+  const allRead=chs.length>0&&readCount===chs.length;
+  const saveReadChapters=(next:number[])=>{setReadChapters(next);
+   localStorage.setItem("suica-read-chapters",JSON.stringify(next));};
+  const toggleReadChapter=(cid:number)=>saveReadChapters(
+   readChapters.includes(cid)?readChapters.filter(x=>x!==cid):[...readChapters,cid]);
+  const toggleAllRead=()=>{const ids=chs.map((c:D)=>c.id);
+   saveReadChapters(allRead?readChapters.filter(x=>!ids.includes(x))
+    :[...new Set([...readChapters,...ids])]);
+   showToast(allRead?"Chapters marked as unread.":"All chapters marked as read.");};
+  const genres=String(s.genres||"").split(",").map((g:string)=>g.trim()).filter(Boolean);
+  const tags=String(s.tags||"").split(",").map((t:string)=>t.trim()).filter(Boolean);
+  const altNames=String(s.altTitles||"").split(",").map((t:string)=>t.trim()).filter(Boolean);
+  const totalPages=chs.reduce((a:number,c:D)=>a+(c.pages||0),0);
+  const readMins=Math.round(totalPages*(s.type==="Novel"?1.6:0.75));
+  const readTime=readMins>=60?`~${Math.floor(readMins/60)}h ${readMins%60}m read time`
+   :`~${Math.max(1,readMins)}m read time`;
+  const contHist=data.history.find((h:D)=>h.seriesId===id);
+  const contChapter=contHist?chs.find((c:D)=>c.id===contHist.chapterId):undefined;
+  const startChapter=contChapter||chs[0];
+  const reviews=data.comments.filter((c:D)=>c.seriesId===id&&!c.chapterId&&c.kind==="review"&&!c.parentId);
+  const comments=data.comments.filter((c:D)=>c.seriesId===id&&!c.chapterId&&c.kind==="comment"&&!c.parentId);
+  const sortedComments=[...comments].sort((a:D,b:D)=>commentSort==="Newest"
+   ?new Date(b.createdAt).getTime()-new Date(a.createdAt).getTime()
+   :commentSort==="Oldest"?new Date(a.createdAt).getTime()-new Date(b.createdAt).getTime()
+   :b.likes-a.likes);
+  const topReviews=[...reviews].sort((a:D,b:D)=>b.likes-a.likes).slice(0,3);
+  const chars=data.characters.filter((c:D)=>c.seriesId===id);
+  const seriesMoments=data.allMoments.filter((m:D)=>m.seriesId===id);
+  const posterCounts=new Map<number,number>();
+  [...comments,...reviews,...seriesMoments].forEach((x:D)=>
+   posterCounts.set(x.userId,(posterCounts.get(x.userId)||0)+1));
+  const topPosters=[...posterCounts.entries()].sort((a,b)=>b[1]-a[1]).slice(0,5)
+   .map(([uid,n])=>({u:userById(uid),n})).filter(x=>x.u);
+  const relations=allSeries.filter((x:D)=>x.id!==id
+   &&((s.author&&x.author===s.author)||(s.artist&&x.artist===s.artist))).slice(0,4);
+  const similar=allSeries.filter((x:D)=>x.id!==id)
+   .map((x:D)=>({x,score:String(x.genres).split(",").filter(g=>genres.includes(g.trim())).length}))
+   .filter(o=>o.score>0).sort((a,b)=>b.score-a.score||b.x.rating-a.x.rating)
+   .slice(0,12).map(o=>o.x);
+  const featuredIn=data.lists.filter((l:D)=>
+   data.listItems.some((i:D)=>i.listId===l.id&&i.seriesId===id)).slice(0,4);
+  // ----- chapters: search + Overview/All/Read/Unread + uploader filter + sort,
+  // grouped by chapter number like the reference (CH. n card, one row per upload)
+  const chQuery=chQ.trim().toLowerCase();
+  let chRows=chs.filter((c:D)=>!chQuery
+   ||(String(c.number)+" "+c.title+" "+chapterGroupName(c)).toLowerCase().includes(chQuery));
+  if(chFilter==="Read")chRows=chRows.filter((c:D)=>readSet.has(c.id));
+  if(chFilter==="Unread")chRows=chRows.filter((c:D)=>!readSet.has(c.id));
+  if(chUploader==="Liked")chRows=chRows.filter((c:D)=>data.likedChapterIds.includes(c.id));
+  else if(chUploader!=="All")chRows=chRows.filter((c:D)=>chapterGroupName(c)===chUploader);
+  const groupsMap=new Map<number,D[]>();
+  chRows.forEach((c:D)=>{const arr=groupsMap.get(c.number)||[];arr.push(c);groupsMap.set(c.number,arr);});
+  const chGroups=[...groupsMap.entries()].sort((a,b)=>chSortAsc?a[0]-b[0]:b[0]-a[0]);
+  const overviewLimit=8;
+  const shownGroups=chFilter==="Overview"&&!chQuery?chGroups.slice(0,overviewLimit):chGroups;
+  const scrollToDiscussion=(tab:string)=>{setSeriesTab(tab);setSeriesSection("Comments");
+   window.setTimeout(()=>document.getElementById(viewportW<768?"series-mobile-comments":"series-discussion")
+    ?.scrollIntoView({behavior:viewportW<768?"auto":"smooth",block:"start"}),60);};
+  const scrollToSeriesSection=(name:string)=>{
+   setSeriesSection(name);
+   if(name==="Comments")setSeriesTab("Comments");
+   window.setTimeout(()=>document.getElementById("series-mobile-"+name.toLowerCase())
+    ?.scrollIntoView({behavior:"auto",block:"start"}),30);};
+  const goUploadChapter=()=>{if(!me){setAuthOpen(true);showToast("Sign in to upload chapters.");return;}
+   if(!canUploadNow()){go({name:"upload"});return;}
+   openChapterUpload(id);};
+  const goEditVolumes=()=>{if(me?.role==="admin"){setChapterSeriesId(id);setAdminTab("Chapters");go({name:"admin"});}
+   else go({name:"upload"});};
+  const coverArt=(
+   <div className="relative w-full overflow-hidden rounded-xl" style={{aspectRatio:"2/3",
+     background:coverSrc(s)?"var(--surface-alt)"
+      :`linear-gradient(160deg,hsl(${s.hue} 65% 42%),hsl(${(s.hue+70)%360} 70% 18%) 70%)`}}
+    role="img" aria-label={`Cover of ${s.title}`}>
+    {coverSrc(s)
+     ?<img src={coverSrc(s)} alt="" decoding="async" className="absolute inset-0 h-full w-full object-cover"/>
+     :<><div className="absolute rounded-full opacity-30" aria-hidden="true"
+        style={{width:"85%",height:"55%",right:"-30%",top:"-12%",
+         background:`radial-gradient(circle,hsl(${(s.hue+40)%360} 90% 75%),transparent 70%)`}}/>
+       <div className="absolute inset-x-0 bottom-0 p-3" aria-hidden="true"
+        style={{background:"linear-gradient(transparent,rgba(0,0,0,.82))"}}>
+        <div className="text-sm font-bold leading-tight text-white line-clamp-3 break-words">{s.title}</div>
+        <div className="mt-0.5 truncate text-[11px] text-white/70">{s.author}</div></div></>}
+    {s.adult===1&&<span className="absolute right-1.5 top-1.5 rounded bg-red-600 px-1.5 py-0.5 text-[10px] font-bold text-white">18+</span>}
+    {s.approved===0&&<span className="absolute bottom-1.5 left-1.5 rounded bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold text-black">Pending approval</span>}
+   </div>);
+  const mobileCover=(
+   <div className="relative w-[112px] shrink-0 min-[400px]:w-[120px]" aria-label={`Cover of ${s.title}`}>
+    <Cover s={s} small/>
+    <span className="absolute right-1.5 top-1.5 rounded-full px-1.5 py-0.5 text-xs font-semibold text-white"
+     style={{background:"rgba(0,0,0,.62)",backdropFilter:"blur(4px)"}}>1/1</span>
+    {s.approved===0&&<span className="absolute bottom-1.5 left-1.5 rounded bg-amber-500 px-1.5 py-0.5 text-xs font-bold text-black">Pending</span>}
+   </div>);
+  const statusSelect=(selectId:string,emptyLabel="Add to library",floating=false)=>(
+   <Select id={selectId}
+    className={floating?"inp !px-3.5 text-base font-medium":"inp !px-3.5 text-base font-semibold"}
+    aria-label="Reading status"
+    style={floating
+     ?{background:"color-mix(in srgb,var(--accent-deep) 52%,var(--surface))",
+       borderColor:"color-mix(in srgb,var(--accent2) 65%,transparent)",color:"var(--on-accent)"}
+     :{background:"color-mix(in srgb,var(--accent) 24%,var(--input))",
+       borderColor:"color-mix(in srgb,var(--accent) 55%,transparent)"}}
+    value={bm?.status||""} onChange={e=>act("bookmark",{seriesId:id,status:e.target.value})}>
+    <option value="">{emptyLabel}</option>
+    {READ_STATUSES.map(x=><option key={x}>{x}</option>)}
+   </Select>);
+  const ratingStars=(
+   <div className="flex flex-wrap items-center gap-0.5" role="radiogroup" aria-label="Rate this series from 0 to 10">
+    {[1,2,3,4,5,6,7,8,9,10].map(n=>(
+     <button key={n} role="radio" aria-checked={myRating===n}
+      aria-label={`Rate ${n} out of 10`} className="flex h-9 w-7 min-w-0 shrink-0 items-center justify-center px-0 text-xl leading-none transition-transform hover:scale-125"
+      style={{color:myRating&&n<=myRating?"#fbbf24":"var(--muted)"}}
+      onClick={()=>act("rate",{seriesId:id,score:n})}>★</button>))}
+    {myRating
+     ?<span className="ml-1.5 text-xs" style={{color:"var(--dim)"}}>You rated {myRating}/10</span>
+     :<span className="ml-1.5 text-xs" style={{color:"var(--dim)"}}>Tap a star</span>}
+   </div>);
+  const sideBtn=(label:string,icon:string,onClick:()=>void,extra?:ReactNode,active=false)=>(
+   <button key={label} className="ghost flex w-full items-center gap-1.5 !px-2.5 py-2.5 text-left text-xs font-medium leading-tight md:gap-2 md:!px-3.5 md:text-sm"
+    style={active?{borderColor:"var(--accent)",color:"var(--accent-soft)"}:undefined}
+    aria-label={label} onClick={onClick}>
+    <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{label}</span>{extra}
+    <span className="hidden shrink-0 md:inline-flex" style={{color:"var(--dim)"}}><Icon n={icon} size={16}/></span>
+   </button>);
+  const posterAvatars=topPosters.length?(
+   <span className="flex shrink-0 -space-x-2" aria-hidden="true">
+    {topPosters.map(({u}:D,i:number)=><span key={u.id} className={`rounded-full ring-2 ${i>=3?"hidden md:block":""}`} style={{["--tw-ring-color" as string]:"var(--surface)"}}>
+     <Avatar u={u} size={24}/></span>)}
+   </span>):undefined;
+  const discussionTabs:[string,string,number][]=[
+   ["Comments","msg",comments.length],["Reviews","star",reviews.length],
+   ["Characters","users",chars.length],["Moments","crop",seriesMoments.length],
+   ["Uploaders","upload",chapterUploaders.length||1]];
+  const chapterSection=(<section id="series-mobile-chapters" className="series-mobile-section">
+      {/* ---- chapters ---- */}
+      <h2 className="mb-3 mt-8 text-[22px] font-bold tracking-tight">Chapters</h2>
+      <div className="flex flex-wrap items-center gap-2">
+       <button className="ghost shrink-0 !p-2.5" aria-label="Search chapters" aria-expanded={chSearchOpen}
+        style={chSearchOpen||chQ?{borderColor:"var(--accent)",color:"var(--accent-soft)"}:undefined}
+        onClick={()=>{setChSearchOpen(!chSearchOpen);if(chSearchOpen)setChQ("");}}>
+        <Icon n="search" size={17}/></button>
+       <div className="flex min-w-0 flex-1 items-center gap-0.5 rounded-xl p-1 md:flex-none"
+        style={{background:"var(--input)"}} role="tablist" aria-label="Chapter filter">
+        {["Overview","All","Read","Unread"].map(t=>(
+         <button key={t} role="tab" aria-selected={chFilter===t}
+          className="min-w-0 flex-1 whitespace-nowrap rounded-lg px-1.5 py-2 text-[13px] font-medium transition-colors min-[400px]:px-2.5 sm:text-sm md:flex-none md:px-3.5"
+          style={chFilter===t
+           ?{background:"linear-gradient(135deg,var(--accent-deep),var(--accent2))",color:"var(--on-accent)"}
+           :{color:"var(--dim)"}}
+          onClick={()=>setChFilter(t)}>{t}</button>))}
+       </div>
+      </div>
+      {chSearchOpen&&<div className="anim-fade relative mt-2">
+       <input autoFocus className="inp pr-10" placeholder="Search chapters by number or title…"
+        aria-label="Search chapters" value={chQ} onChange={e=>setChQ(e.target.value)}/>
+       {chQ&&<button className="absolute right-2 top-1/2 -translate-y-1/2 !p-1.5" aria-label="Clear chapter search"
+        onClick={()=>setChQ("")}><Icon n="x" size={15}/></button>}
+      </div>}
+      <div className="mt-2 flex items-center gap-2">
+       <div className="w-40 max-w-[46vw] shrink-0 md:w-44">
+        <Select className="inp !py-2 text-sm" aria-label="Filter chapters by source"
+         value={chUploader} onChange={e=>setChUploader(e.target.value)}>
+         <option value="All">All sources</option>
+         {chapterUploaders.map((name:string)=><option key={name} value={name}>{name}</option>)}
+         <option value="Liked">Liked chapters</option>
+        </Select>
+       </div>
+       <div className="flex shrink-0 items-center gap-0.5 rounded-xl p-1"
+        style={{background:"var(--input)"}} role="group" aria-label="Chapter order">
+        <button className="rounded-lg px-2.5 py-1.5 text-sm font-bold" aria-label="Oldest chapters first"
+         aria-pressed={chSortAsc}
+         style={chSortAsc?{background:"var(--surface-deep)",color:"var(--text)"}:{color:"var(--dim)"}}
+         onClick={()=>setChSortAsc(true)}>↑</button>
+        <button className="rounded-lg px-2.5 py-1.5 text-sm font-bold" aria-label="Newest chapters first"
+         aria-pressed={!chSortAsc}
+         style={!chSortAsc?{background:"var(--surface-deep)",color:"var(--text)"}:{color:"var(--dim)"}}
+         onClick={()=>setChSortAsc(false)}>↓</button>
+       </div>
+       <span className="ml-auto whitespace-nowrap text-xs" style={{color:"var(--dim)"}}>
+        {readCount}/{chs.length} read</span>
+      </div>
+      <div className="mt-3 space-y-2.5">
+       {shownGroups.length?shownGroups.map(([num,rows]:D)=>(
+        <div key={num} className="w-full rounded-xl px-3.5 py-1.5 sm:px-4 sm:py-2.5" style={{background:"var(--surface)"}}>
+         <div className="hidden pb-1 pt-0.5 text-xs font-bold uppercase tracking-[0.1em] sm:block"
+          style={{color:"var(--dim)"}}>CH. {num}</div>
+         {rows.map((c:D)=>{const isRead=readSet.has(c.id);
+          const liked=data.likedChapterIds.includes(c.id);return(
+          <div key={c.id} className="group flex min-h-[54px] items-center gap-2.5 py-1 sm:min-h-[52px]">
+           <button className="flex min-h-[54px] min-w-0 flex-1 flex-col justify-center text-left sm:min-h-[52px]" onClick={()=>openChapter(id,c.id)}
+            aria-label={`Read chapter ${c.number}${c.title?": "+c.title:""}`}>
+            <span className="flex min-w-0 items-center gap-1.5 text-[15px]">
+             <span className="shrink-0 font-medium" style={{color:isRead?"var(--dim)":"var(--text)"}}>
+              Chapter {c.number}</span>
+             <span className="shrink-0" style={{color:"var(--faint)"}}>|</span>
+             <span className="shrink-0 rounded px-1.5 py-px text-[10px] font-bold uppercase tracking-wide"
+              style={{background:"color-mix(in srgb,var(--accent) 18%,transparent)",color:"var(--accent-soft)"}}>
+              {sourceOf(c).type==="group"?"Group":sourceOf(c).type==="official"?"Official":sourceOf(c).type==="credit"?"Credit":"Uploader"}</span>
+             <span className="min-w-0 truncate" style={{color:"var(--dim)"}}>{chapterGroupName(c)}</span>
+            </span>
+            <span className="block truncate text-xs" style={{color:"var(--faint)"}}>
+             {c.title?c.title+" · ":""}{c.edition&&c.edition!=="Standard"?c.edition+" · ":""}{c.volume!=null?"Vol. "+c.volume+" · ":""}{c.pages} {s.type==="Novel"?"paragraphs":"pages"} · {fmt(c.views)} views{isRead?" · Read":""}</span>
+           </button>
+           <span className="shrink-0 text-xs" style={{color:"var(--dim)"}}>{ago(c.createdAt)}</span>
+           <button className="hover-reveal hidden shrink-0 !p-1.5 sm:block" aria-label={`Like chapter ${c.number}`}
+            aria-pressed={liked} style={liked?{color:"#f472b6"}:{color:"var(--dim)"}}
+            onClick={()=>act("likeChapter",{id:c.id})}><Icon n="heart" size={16}/></button>
+           <Checkbox className="!h-6 !w-6 shrink-0" checked={isRead} aria-label={`Mark chapter ${c.number} as ${isRead?"unread":"read"}`}
+            onChange={()=>toggleReadChapter(c.id)}/>
+          </div>);})}
+        </div>))
+       :<div className="panel p-6 text-center text-sm" style={{color:"var(--dim)"}}>
+         {chs.length===0?"No chapters yet. Upload the first chapter to get started."
+          :chFilter==="Read"?"You have not marked any chapters as read yet."
+          :chFilter==="Unread"?"Every chapter is read. Nice work."
+          :"No chapters match your search."}
+         {chs.length===0&&<div><button className="btn mt-3" onClick={goUploadChapter}>Upload chapter</button></div>}
+        </div>}
+      </div>
+      {chFilter==="Overview"&&!chQuery&&chGroups.length>overviewLimit&&(
+       <button className="ghost mt-3 w-full py-2.5 text-sm font-semibold"
+        onClick={()=>setChFilter("All")}>
+        Show all chapters ({chs.length})</button>)}
+  </section>);
+  const reviewsSection=(<>
+      {/* ---- top reviews ---- */}
+      <h2 className="mb-3 mt-9 text-[22px] font-bold tracking-tight">Top Reviews</h2>
+      {topReviews.length?<>
+       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        {topReviews.map((r:D,i:number)=>{const u=userById(r.userId);return(
+         <button key={r.id} className={`panel p-4 text-left transition-all hover:-translate-y-0.5 ${i>0?"hidden sm:block":""}`}
+          onClick={()=>scrollToDiscussion("Reviews")}
+          aria-label={`Review by ${u?.username||"reader"}: ${String(r.body).slice(0,60)}`}>
+          <span className="flex items-baseline gap-2">
+           <b className="text-sky-300">♥ {r.likes}</b>
+           <b className="min-w-0 flex-1 truncate">{String(r.body).split(".")[0]||"Review"}</b></span>
+          <span className="mt-1.5 block text-sm leading-relaxed line-clamp-3" style={{color:"var(--dim)"}}>{r.body}</span>
+          {r.imageUrl&&<img src={r.imageUrl} alt="" loading="lazy"
+           className="mt-2 block max-h-36 w-auto max-w-full rounded-lg object-contain"/>}
+          <span className="mt-3 flex items-center gap-2 text-xs" style={{color:"var(--dim)"}}>
+           <Avatar u={u} size={22}/><b style={{color:"var(--text-soft)"}}>{u?.username||"reader"}</b>
+           <span>{ago(r.createdAt)}</span></span>
+         </button>);})}
+       </div>
+       <div className="mt-2.5 text-right">
+        <button className="ghost inline-flex items-center gap-1 !py-1.5 text-sm"
+         onClick={()=>scrollToDiscussion("Reviews")}>See all<Icon n="chev" size={14}/></button>
+       </div></>
+      :<div className="panel flex flex-wrap items-center gap-3 p-4 text-sm" style={{color:"var(--dim)"}}>
+        <span className="min-w-0 flex-1">No reviews yet. Be the first to tell readers what you think.</span>
+        <button className="btn !py-2 text-sm" onClick={()=>scrollToDiscussion("Reviews")}>Write a review</button>
+       </div>}
+  </>);
+  const similarSection=(<>
+      {/* ---- relations / similar / featured ---- */}
+      {relations.length>0&&<>
+       <h2 className="mb-3 mt-9 text-[22px] font-bold tracking-tight">Relations</h2>
+       <div className="grid grid-cols-3 gap-3 md:grid-cols-4">
+        {relations.map((x:D)=>(
+         <div key={x.id} className="group min-w-0">
+          <button className="relative block w-full text-left" onClick={()=>openSeries(x.id)}
+           aria-label={`Open ${x.title}`}>
+           <Cover s={x} small/>
+           <span className="absolute bottom-1.5 left-1.5 rounded px-1.5 py-0.5 text-[10px] font-bold text-white"
+            style={{background:"var(--accent-deep)"}}>
+            {x.author===s.author?"Same author":"Same artist"}</span>
+          </button>
+          <button className="mt-1.5 block w-full text-left text-sm font-medium leading-snug line-clamp-2 hover:text-sky-300"
+           onClick={()=>openSeries(x.id)}>{x.title}</button>
+         </div>))}
+       </div></>}
+      {similar.length>0&&<>
+       <h2 className="mb-3 mt-9 text-[22px] font-bold tracking-tight">Similar {s.type}</h2>
+       {viewportW<768
+        ?<div className="grid grid-cols-3 gap-x-3 gap-y-5">
+          {similar.slice(0,9).map((x:D,i:number)=><SeriesCard key={x.id} s={x} idx={i}/>)}
+         </div>
+        :rail(similar)}</>}
+      {featuredIn.length>0&&<>
+       <h2 className="mb-3 mt-9 text-[22px] font-bold tracking-tight">Featured in</h2>
+       <div className="grid gap-3 sm:grid-cols-2">
+        {featuredIn.map((l:D,i:number)=>listCard(l,i))}
+       </div></>}
+  </>);
+  const discussionSection=(<>
+      {/* ---- discussion tabs ---- */}
+      <div id="series-discussion" className="mt-10 scroll-mt-20">
+       <div className="flex gap-1 overflow-x-auto border-b no-scrollbar"
+        style={{borderColor:"var(--border)"}} role="tablist" aria-label="Series discussion">
+        {discussionTabs.map(([t,icon,n])=>(
+         <button key={t} role="tab" aria-selected={seriesTab===t}
+          className="tab-btn inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap px-3 py-2.5 text-sm font-semibold"
+          style={{color:seriesTab===t?"var(--text)":"var(--dim)"}}
+          onClick={()=>setSeriesTab(t)}>
+          <Icon n={icon} size={15}/>{t}
+          {t!=="Uploaders"&&<span className="text-xs" style={{color:"var(--faint)"}}>{n}</span>}
+         </button>))}
+       </div>
+       <div className="mt-4">
+        {seriesTab==="Comments"&&<div className="space-y-3">
+         {commentForm(id,null)}
+         <div className="flex items-center gap-2">
+          <div className="w-40">
+           <Select className="inp !py-2 text-sm" aria-label="Sort comments"
+            value={commentSort} onChange={e=>setCommentSort(e.target.value)}>
+            {["Relevant","Newest","Oldest"].map(x=><option key={x}>{x}</option>)}
+           </Select>
+          </div>
+          <span className="text-xs" style={{color:"var(--dim)"}}>{comments.length} comments</span>
+         </div>
+         {sortedComments.length?sortedComments.map((c:D)=>commentBlock(c))
+          :empty("No comments yet. Start the discussion.")}
+        </div>}
+        {seriesTab==="Reviews"&&<div className="space-y-3">
+         {commentForm(id,null,"review")}
+         {reviews.length?[...reviews].sort((a:D,b:D)=>b.likes-a.likes).map((c:D)=>commentBlock(c))
+          :empty("No reviews yet. Be the first to review this series.")}
+        </div>}
+        {seriesTab==="Characters"&&<>
+         {chars.length?<div className="grid grid-cols-3 gap-3 sm:grid-cols-4">
+          {chars.map((c:D,ci:number)=>{const fav=data.favCharIds.includes(c.id);const portrait=charPortrait(c,s.title);const art=portrait||coverSrc(s);return(
+           <div key={c.id} className="min-w-0">
+            <div className="relative flex w-full items-center justify-center overflow-hidden rounded-xl"
+             style={{aspectRatio:"3/4",
+              background:`linear-gradient(165deg,hsl(${c.hue} 62% 44%),hsl(${(c.hue+70)%360} 68% 18%) 72%)`}}
+             role="img" aria-label={c.name}>
+             {art
+              ?<img src={art} alt="" loading="lazy" decoding="async" className="absolute inset-0 h-full w-full object-cover"
+                 style={portrait?{objectPosition:"50% 18%"}:{objectPosition:["50% 12%","28% 30%","72% 34%","50% 55%"][ci%4],transform:"scale(1.35)"}}/>
+              :<><span className="absolute rounded-full opacity-30" aria-hidden="true"
+              style={{width:"90%",height:"55%",right:"-30%",top:"-12%",
+               background:`radial-gradient(circle,hsl(${(c.hue+40)%360} 90% 78%),transparent 70%)`}}/>
+             <span className="relative text-3xl font-black tracking-wide text-white drop-shadow">
+              {initials(c.name)}</span></>}
+             <button className="absolute right-1.5 top-1.5 flex h-8 w-8 items-center justify-center rounded-full text-white shadow transition-transform active:scale-90"
+              style={{background:"rgba(0,0,0,.55)",color:fav?"#f472b6":"#fff"}}
+              aria-label={`Favorite ${c.name}`} aria-pressed={fav}
+              onClick={()=>act("favChar",{id:c.id})}><Icon n="heart" size={15}/></button>
+            </div>
+            <b className="mt-1.5 block truncate text-sm">{c.name}</b>
+            <span className="text-xs" style={{color:"var(--dim)"}}>{c.role}</span>
+           </div>);})}
+         </div>:empty("No characters listed yet.")}
+        </>}
+        {seriesTab==="Moments"&&<div className="space-y-3">
+         {!momentsShown
+          ?<div className="panel mx-auto max-w-md p-6 text-center">
+            <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-full text-amber-300"
+             style={{background:"color-mix(in srgb,#f59e0b 18%,transparent)"}}>
+             <Icon n="shield" size={22}/></span>
+            <h3 className="mt-3 font-bold">Moments contain spoilers</h3>
+            <p className="mx-auto mt-1 max-w-xs text-sm" style={{color:"var(--dim)"}}>
+             Panels captured from any chapter of this series, including ones you have not read.</p>
+            <div className="mt-4 flex justify-center gap-2">
+             <button className="ghost" onClick={()=>setSeriesTab("Comments")}>Cancel</button>
+             <button className="btn" onClick={()=>setMomentsShown(true)}>Show me</button>
+            </div>
+           </div>
+          :<>
+           <div className="flex flex-wrap items-center gap-2">
+            <span className="text-sm" style={{color:"var(--dim)"}}>
+             {seriesMoments.length} saved moment{seriesMoments.length===1?"":"s"} from readers</span>
+            <span className="flex-1"/>
+            <button className="ghost inline-flex items-center gap-1.5 text-sm"
+             onClick={()=>act("moment",{seriesId:id,note:"Saved from series page"})}>
+             <Icon n="crop" size={15}/>Save a moment</button>
+           </div>
+           {seriesMoments.length?seriesMoments.map((m:D)=>{const u=userById(m.userId);
+             const ch=m.chapterId?chs.find((c:D)=>c.id===m.chapterId):undefined;return(
+            <div key={m.id} className="panel p-3.5">
+             <div className="flex items-center gap-2">
+              <Avatar u={u} size={28}/>
+              <b className="text-sm">{u?.username||"reader"}</b>
+              <span className="text-xs" style={{color:"var(--dim)"}}>{ago(m.createdAt)}</span>
+              {ch&&<button className="ml-auto text-xs font-semibold text-sky-300 hover:underline"
+               onClick={()=>openChapter(id,ch.id)}>Chapter {ch.number}</button>}
+             </div>
+             {coverSrc(s)&&<div className="relative mt-2.5 overflow-hidden rounded-lg" style={{aspectRatio:"16/9"}} aria-hidden="true">
+              <img src={coverSrc(s)} alt="" loading="lazy" decoding="async" className="absolute inset-0 h-full w-full object-cover"
+               style={{objectPosition:["50% 18%","30% 42%","70% 55%","50% 72%"][m.id%4]}}/>
+             </div>}
+             <p className="mt-2 text-sm" style={{color:"var(--text-soft)"}}>{m.note}</p>
+            </div>);})
+            :empty(me?"No moments yet. Save one from the reader and it will appear here."
+              :"Sign in to save moments from this series.",
+              me?undefined:"Sign in",()=>setAuthOpen(true))}
+          </>}
+        </div>}
+        {seriesTab==="Uploaders"&&<div className="space-y-3">
+         <div className="panel flex flex-wrap items-center gap-3 p-4">
+          {seriesGroup
+           ?<button className="shrink-0" onClick={()=>openGroup(seriesGroup.id)} aria-label={`Open uploader group ${seriesGroup.name}`}>
+             {groupIcon(seriesGroup,52)}</button>
+           :<Avatar u={uploader} size={52}/>}
+          <div className="min-w-0 flex-1">
+           {seriesGroup
+            ?<button className="block max-w-full truncate text-left font-bold hover:text-sky-300"
+              onClick={()=>openGroup(seriesGroup.id)}>{seriesGroup.name}</button>
+            :<b className="block truncate">{uploaderName}</b>}
+           <p className="text-sm" style={{color:"var(--dim)"}}>
+            {seriesGroup?seriesGroup.type+" group · ":""}Uploaded this series · {seriesGroup
+             ?data.series.filter((x:D)=>x.groupId===seriesGroup.id).length
+             :data.series.filter((x:D)=>x.uploaderId===s.uploaderId).length} series · {chs.length} chapters here
+            {uploader&&seriesGroup?" · by "+uploader.username:""}</p>
+           <p className="mt-1 text-xs" style={{color:"var(--dim)"}}>
+            {seriesSources.length} translation source{seriesSources.length===1?"":"s"} on this series — groups, individual uploaders, Official, and translator credits can all release the same chapter number.</p>
+          </div>
+          <button className="btn !py-2 text-sm" onClick={goUploadChapter}>Upload chapters</button>
+         </div>
+         {seriesSources.map((src:D)=>{
+          const grp=src.groupId?data.groups.find((g:D)=>g.id===src.groupId):null;
+          const usr=src.userId?userById(src.userId):null;
+          const pct=src.totalVotes?Math.round(src.votes/src.totalVotes*100):0;
+          return <div key={src.key} className="panel p-4">
+           <div className="flex flex-wrap items-center gap-3">
+            {grp?<button className="shrink-0" onClick={()=>openGroup(grp.id,"Releases")}
+              aria-label={`Open group ${grp.name} releases`}>{groupIcon(grp,46)}</button>
+             :<Avatar u={usr||{username:src.label,hue:212}} img={usr?undefined:groupArt({name:src.label})?.icon} size={46}/>}
+            <div className="min-w-0 flex-1">
+             <b className="flex flex-wrap items-center gap-1.5">
+              {grp?<button className="max-w-full truncate text-left hover:text-sky-300"
+                onClick={()=>openGroup(grp.id,"Releases")}>{src.label}</button>:<span className="truncate">{src.label}</span>}
+              {!!grp?.verified&&<span className="shrink-0 text-sky-400" title="Verified scanlator/uploader group"><Icon n="check2" size={14}/></span>}
+              <span className="rounded px-1.5 py-px text-[10px] font-bold uppercase tracking-wide"
+               style={{background:"color-mix(in srgb,var(--accent) 18%,transparent)",color:"var(--accent-soft)"}}>
+               {SOURCE_TYPE_LABEL[src.type]||src.type}</span>
+             </b>
+             <p className="mt-0.5 text-[13px]" style={{color:"var(--dim)"}}>
+              {src.chapters.length} chapter{src.chapters.length===1?"":"s"} · {src.range}
+              {" · "}covers {src.nums.length} of {src.totalNumbers} chapter numbers ({src.coverage}%)
+              {" · "}latest {ago(src.latest)}
+              {grp?" · "+fmt(grp.points||0)+" group points":""}
+              {usr&&(usr.uploaderPoints||0)>0?" · "+fmt(usr.uploaderPoints)+" uploader pts":""}
+             </p>
+             <div className="mt-2 h-1.5 overflow-hidden rounded-full" style={{background:"var(--border)"}}
+              role="progressbar" aria-label={`Coverage of ${src.label}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={src.coverage}>
+              <div className="progress-fill h-full rounded-full" style={{width:src.coverage+"%",
+               background:"linear-gradient(90deg,var(--accent-deep),var(--accent2))"}}/>
+             </div>
+            </div>
+            <div className="flex shrink-0 flex-col items-end gap-1.5">
+             <button className={(src.voted?"btn":"ghost")+" inline-flex items-center gap-1.5 !py-1.5 text-sm"}
+              aria-pressed={src.voted} aria-label={`Vote for ${src.label} translation`}
+              onClick={()=>me?act("sourceVote",{seriesId:id,sourceKey:src.key}):setAuthOpen(true)}>
+              <Icon n="thumb" size={14}/>{src.voted?"Voted":"Vote"} · {fmt(src.votes)}{src.totalVotes?" ("+pct+"%)":""}
+             </button>
+             <button className="text-xs font-semibold text-sky-300 hover:underline"
+              onClick={()=>{setChUploader(src.label);setChFilter("All");scrollToSeriesSection("Chapters");}}>
+              Show only this source</button>
+            </div>
+           </div>
+          </div>;})}
+         {!seriesSources.length&&<p className="panel p-5 text-center text-sm" style={{color:"var(--dim)"}}>
+          No chapters yet, so no translation sources. Upload the first chapter to become one.</p>}
+         <p className="text-xs leading-relaxed" style={{color:"var(--dim)"}}>
+          One vote per reader per series — voting for another source moves your vote.
+          In the reader, the source button switches translation without losing your chapter.</p>
+         {topPosters.length>0&&<div className="panel p-4">
+          <h3 className="mb-2 text-sm font-bold">Top posters</h3>
+          <div className="space-y-2">
+           {topPosters.map(({u,n}:D)=>(
+            <div key={u.id} className="flex items-center gap-2.5">
+             <Avatar u={u} size={32}/>
+             <b className="min-w-0 flex-1 truncate text-sm">{u.username}</b>
+             <span className="text-xs" style={{color:"var(--dim)"}}>
+              {n} post{n===1?"":"s"} on this series</span>
+            </div>))}
+          </div>
+         </div>}
+        </div>}
+       </div>
+      </div>
+  </>);
+  const desktopPage=(<main className="relative pb-10">
+   {(s.bannerUrl||coverSrc(s))&&<div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-64"
+     style={{backgroundImage:`url(${s.bannerUrl||coverSrc(s)})`,backgroundSize:"cover",backgroundPosition:"center 22%",
+      opacity:0.32,filter:s.bannerUrl?undefined:"blur(10px) saturate(1.25)",transform:s.bannerUrl?undefined:"scale(1.08)",
+      maskImage:"linear-gradient(black,transparent)",
+      WebkitMaskImage:"linear-gradient(black,transparent)"}}/>}
+   <div className="relative mx-auto max-w-[1170px] px-4 pt-6">
+    <h1 className="text-[34px] font-extrabold leading-tight tracking-tight">{s.title}</h1>
+    <div className="mt-5 grid grid-cols-[228px_minmax(0,1fr)] gap-5 lg:gap-7">
+     {/* ---- left column (desktop): sticky cover + actions ---- */}
+     <aside className="no-scrollbar sticky top-[72px] max-h-[calc(100dvh-88px)] self-start overflow-y-auto pb-1">
+      <div className="space-y-2">
+       {coverArt}
+       <button className="btn flex w-full items-center justify-between gap-1 px-4 py-3 text-left text-base leading-tight"
+        disabled={!startChapter}
+        aria-label={startChapter?(contChapter?`Continue reading chapter ${startChapter.number}`:`Start reading chapter ${startChapter.number}`):"No chapters yet"}
+        onClick={()=>startChapter&&openChapter(id,startChapter.id)}>
+        <span className="min-w-0">
+         <span className="block font-semibold leading-tight">
+          {startChapter?`Chapter ${startChapter.number}`:"No chapters yet"}</span>
+         {contChapter&&<span className="block text-xs leading-tight opacity-80">Continue reading</span>}
+        </span>
+        <span className="shrink-0"><Icon n="book" size={18}/></span>
+       </button>
+       <div className="flex gap-2">
+        <div className="min-w-0 flex-1">{statusSelect("read-status","Add to library")}</div>
+        <button className="ghost shrink-0 !px-3" aria-label="Save a moment from this series"
+         onClick={()=>act("moment",{seriesId:id,note:"Saved from series page"})}>
+         <Icon n="pencil" size={16}/></button>
+       </div>
+       <div className="flex gap-2">
+        <button className="ghost min-w-0 flex-1 !px-3.5 py-2.5 text-left text-sm font-medium leading-tight"
+         onClick={()=>{if(!me){setAuthOpen(true);return;}setListFor(id);}}>Add to list</button>
+        <div className="flex gap-2">
+        <button className="ghost shrink-0 !px-3" aria-label="Favorite this series"
+         aria-pressed={bm?.status==="Favorite"}
+         style={bm?.status==="Favorite"?{color:"#f472b6",borderColor:"#f472b6"}:undefined}
+         onClick={()=>act("bookmark",{seriesId:id,status:bm?.status==="Favorite"?"Reading":"Favorite"})}>
+         <Icon n="heart" size={16}/></button>
+        <button className="ghost shrink-0 !px-3" aria-label="Plan to read this series"
+         aria-pressed={bm?.status==="Plan to Read"}
+         style={bm?.status==="Plan to Read"?{color:"var(--accent-soft)",borderColor:"var(--accent)"}:undefined}
+         onClick={()=>act("bookmark",{seriesId:id,status:bm?.status==="Plan to Read"?"Reading":"Plan to Read"})}>
+         <Icon n="clock" size={16}/></button>
+        </div>
+       </div>
+       {sideBtn(myRating?`Rate · ${myRating}/10`:"Rate","star",()=>setRateOpen(!rateOpen))}
+       {rateOpen&&<div className="panel anim-fade p-3">{ratingStars}</div>}
+       {sideBtn(allRead?"Mark as unread":"Mark as read","check",toggleAllRead,
+        chs.length?<span className="shrink-0 text-xs" style={{color:"var(--dim)"}}>{readCount}/{chs.length}</span>:undefined,allRead)}
+       {sideBtn("Top posters","users",()=>scrollToDiscussion("Uploaders"),posterAvatars)}
+       {sideBtn("Moments","crop",()=>scrollToDiscussion("Moments"),
+        seriesMoments.length?<span className="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold"
+         style={{background:"color-mix(in srgb,var(--accent) 24%,transparent)",color:"var(--accent-soft)"}}>
+         {seriesMoments.length}</span>:undefined)}
+       <div className="grid grid-cols-4 gap-2" aria-label="Integrations">
+        {LINK_PROVIDERS.map(([key,label])=>(
+         <button key={key} className="panel flex aspect-square items-center justify-center transition-all hover:-translate-y-0.5"
+          aria-label={`${label} integration`}
+          onClick={()=>me?go({name:"profile",section:"Integrations"}):setAuthOpen(true)}>
+          <ProviderLogo provider={key} size={30}/></button>))}
+       </div>
+       {(!me||s.uploaderId!==me.id)&&sideBtn("Report issue","shield",
+        ()=>openReport("series",id,"series “"+s.title+"”"))}
+       {sideBtn("Upload chapters","upload",goUploadChapter)}
+       {canManage&&sideBtn("Edit volumes","list",goEditVolumes)}
+       {canManage&&<div className="grid grid-cols-2 gap-2">
+        <button className="ghost inline-flex items-center justify-center gap-1.5 text-sm" onClick={()=>pickArt(id,"cover")}><Icon n="image" size={15}/>Cover</button>
+        <button className="ghost inline-flex items-center justify-center gap-1.5 text-sm" onClick={()=>pickArt(id,"banner")}><Icon n="image" size={15}/>Banner</button>
+        {s.coverUrl&&<button className="ghost text-sm" onClick={()=>act("coverRemove",{seriesId:id})}>Remove cover</button>}
+        {s.bannerUrl&&<button className="ghost text-sm" onClick={()=>act("bannerRemove",{seriesId:id})}>Remove banner</button>}
+       </div>}
+       {canManage&&<button className="ghost w-full text-sm text-red-300"
+        onClick={()=>askConfirm("Delete series?","“"+s.title+"” and all its chapters and comments will be deleted.",
+         ()=>{act("deleteSeries",{id});go({name:"home"});})}>Delete series</button>}
+      </div>
+     </aside>
+     {/* ---- right column ---- */}
+     <section className="min-w-0">
+      {/* genres: text links on desktop, chips on mobile */}
+      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[15px]">
+       {genres.map((g:string,i:number)=>(
+        <span key={g} className="inline-flex items-center gap-1.5">
+         {i>0&&<span aria-hidden="true" style={{color:"var(--faint)"}}>·</span>}
+         <button className="font-medium hover:text-sky-300" onClick={()=>preset({genre:g})}>{g}</button>
+        </span>))}
+       {s.adult===1&&<span className="ml-1 rounded bg-red-600 px-2 py-0.5 text-[11px] font-bold text-white">18+</span>}
+      </div>
+      {tags.length>0&&<div className="mt-2.5 flex flex-wrap gap-1.5">
+       {(tagsOpen?tags:tags.slice(0,8)).map((t:string)=>(
+        <button key={t} className="chip text-[13px]" style={{color:"var(--text-soft)"}}
+         onClick={()=>{setExTags([t]);preset({});setExTags([t]);}}>{t}</button>))}
+       {tags.length>8&&<button className="chip inline-flex items-center gap-1 text-[13px] font-semibold"
+        aria-expanded={tagsOpen} onClick={()=>setTagsOpen(!tagsOpen)}>
+        {tagsOpen?"Show less":"All tags"}<Icon n="chev" size={13}/></button>}
+      </div>}
+      <div className="mt-3.5 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-sm" style={{color:"var(--text-soft)"}}>
+       <span className="inline-flex items-center gap-1.5">
+        <Icon n="star" size={16}/><b style={{color:"var(--text)"}}>{s.rating?Number(s.rating).toFixed(1):"—"}/10</b>
+        <span className="hidden sm:inline">average rating</span></span>
+       <span aria-hidden="true" style={{color:"var(--faint)"}}>·</span>
+       <span className="inline-flex items-center gap-1.5"><Icon n="eye" size={16}/>
+        <b style={{color:"var(--text)"}}>{fmt(s.views)}</b> views</span>
+       <span aria-hidden="true" style={{color:"var(--faint)"}}>·</span>
+       <span className="inline-flex items-center gap-1.5"><Icon n="book" size={15}/>
+        <b style={{color:"var(--text)"}}>{chs.length}</b> chapters</span>
+       <span aria-hidden="true" style={{color:"var(--faint)"}}>·</span>
+       <span className="inline-flex items-center gap-1.5"><Icon n="clock" size={15}/>{readTime}</span>
+       <button className="chip inline-flex items-center gap-1.5 font-medium" aria-expanded={statsOpen}
+        onClick={()=>setStatsOpen(!statsOpen)}><Icon n="chart" size={14}/>Your stats</button>
+      </div>
+      {statsOpen&&<div className="panel anim-fade mt-3 grid grid-cols-2 gap-3 p-4 text-sm sm:grid-cols-4">
+       {[[`${readCount} / ${chs.length}`,"Chapters read"],
+         [chs.length?Math.round((readCount/chs.length)*100)+"%":"—","Progress"],
+         [myRating?myRating+" / 10":"Not rated","Your rating"],
+         [bm?.status||"Not in library","Your status"],
+         [fmt(s.follows),"Followers"],[fmt(s.views),"Views"],
+         [String(comments.length+reviews.length),"Comments & reviews"],
+         [ago(s.updatedAt),"Last updated"]].map(([v,l])=>(
+        <div key={l}><div className="font-bold">{v}</div>
+         <div className="text-xs" style={{color:"var(--dim)"}}>{l}</div></div>))}
+      </div>}
+      <dl className="mt-5 grid grid-cols-2 gap-x-4 gap-y-3 border-t pt-4 sm:grid-cols-3 lg:grid-cols-5"
+       style={{borderColor:"var(--border-soft)"}}>
+       {[["Type",s.type],["Status",s.status],["Year",String(s.year)],
+         ["Authors",s.author||"—"]].map(([k,v])=>(
+        <div key={k} className="min-w-0">
+         <dt className="text-[11px] font-bold uppercase tracking-[0.12em]" style={{color:"var(--dim)"}}>{k}</dt>
+         <dd className="mt-0.5 truncate font-medium" title={v}>{v}</dd></div>))}
+       {altNames.length>0
+        ?<div className="min-w-0">
+          <dt className="text-[11px] font-bold uppercase tracking-[0.12em]" style={{color:"var(--dim)"}}>Other names</dt>
+          <dd className="mt-0.5"><button className="inline-flex items-center gap-1 font-medium hover:text-sky-300"
+           aria-expanded={altOpen} onClick={()=>setAltOpen(!altOpen)}>
+           {altOpen?"Show less":"Show all"}
+           <span className="inline-flex transition-transform" style={{transform:altOpen?"rotate(-90deg)":"rotate(90deg)"}}>
+            <Icon n="chev" size={14}/></span></button></dd></div>
+        :<div className="min-w-0">
+          <dt className="text-[11px] font-bold uppercase tracking-[0.12em]" style={{color:"var(--dim)"}}>Artist</dt>
+          <dd className="mt-0.5 truncate font-medium" title={s.artist||"—"}>{s.artist||"—"}</dd></div>}
+      </dl>
+      {altOpen&&altNames.length>0&&<ul className="anim-fade mt-2 space-y-1 text-sm" style={{color:"var(--text-soft)"}}>
+       {altNames.map((n:string)=><li key={n}>{n}</li>)}</ul>}
+      <div className="mt-4">
+       <p className="leading-relaxed"
+        style={{color:"var(--text-soft)"}}>{s.synopsis}</p>
+       <p className="mt-2 text-sm" style={{color:"var(--dim)"}}>
+        (Uploaded by {uploaderName} · Updated {ago(s.updatedAt)})</p>
+      </div>
+      {s.approved===0&&<div className="mt-3 rounded-xl border border-amber-500/50 bg-amber-500/10 p-3 text-sm text-amber-200">
+       Pending approval — only you and admins can see this series until an admin approves it.</div>}
+      {chapterSection}
+      {reviewsSection}
+      {similarSection}
+      {discussionSection}
+     </section>
+    </div>
+   </div>
+  </main>);
+  const overflowSheet=seriesOverflowOpen&&(
+   <div className="modal-backdrop fixed inset-0 z-[70] bg-black/70" onClick={()=>setSeriesOverflowOpen(false)}>
+    <div className="sheet-pop absolute inset-x-0 bottom-0 mx-auto max-h-[88dvh] w-full max-w-[640px] overflow-y-auto rounded-t-[26px] border-t px-4 pb-safe pt-2 shadow-2xl"
+     style={{background:"var(--surface)",borderColor:"var(--border-strong)"}}
+     onClick={e=>e.stopPropagation()} role="dialog" aria-modal="true" aria-label="More series actions">
+     <div className="mx-auto mb-2 h-1.5 w-11 rounded-full" style={{background:"var(--border-strong)"}} aria-hidden="true"/>
+     <div className="flex items-center gap-3 pb-2">
+      <div className="min-w-0 flex-1">
+       <h2 className="truncate text-lg font-bold">{s.title}</h2>
+       <p className="text-sm" style={{color:"var(--dim)"}}>{s.type} · {s.status} · {chs.length} chapters</p>
+      </div>
+      <button className="ghost shrink-0 !p-2" aria-label="Close series actions"
+       onClick={()=>setSeriesOverflowOpen(false)}><Icon n="x" size={18}/></button>
+     </div>
+     <div className="panel p-3.5">
+      <div className="mb-2 flex items-center gap-2 text-[15px] font-semibold">
+       <Icon n="star" size={18}/>Your rating
+       <span className="ml-auto text-sm font-medium" style={{color:"var(--dim)"}}>
+        {myRating?myRating+"/10":"Not rated"}</span>
+      </div>
+      {ratingStars}
+     </div>
+     <div className="mt-3 space-y-2">
+      <button className="series-overflow-row" onClick={()=>{setSeriesOverflowOpen(false);
+        if(!me){setAuthOpen(true);return;}setListFor(id);}}>
+       <Icon n="list" size={19}/><span className="min-w-0 flex-1">Add to list</span><Icon n="chev" size={16}/></button>
+      <div className="grid grid-cols-2 gap-2">
+       <button className="series-overflow-row justify-center" aria-pressed={bm?.status==="Favorite"}
+        style={bm?.status==="Favorite"?{color:"#f472b6",border:"1px solid #f472b6"}:undefined}
+        onClick={()=>act("bookmark",{seriesId:id,status:bm?.status==="Favorite"?"Reading":"Favorite"})}>
+        <Icon n="heart" size={18}/>Favorite</button>
+       <button className="series-overflow-row justify-center" aria-pressed={bm?.status==="Plan to Read"}
+        style={bm?.status==="Plan to Read"?{color:"var(--accent-soft)",border:"1px solid var(--accent)"}:undefined}
+        onClick={()=>act("bookmark",{seriesId:id,status:bm?.status==="Plan to Read"?"Reading":"Plan to Read"})}>
+        <Icon n="clock" size={18}/>Plan to read</button>
+      </div>
+      <button className="series-overflow-row" aria-pressed={allRead} onClick={toggleAllRead}>
+       <Icon n="check" size={19}/>
+       <span className="min-w-0 flex-1">{allRead?"Mark as unread":"Mark as read"}</span>
+       <span className="text-sm" style={{color:"var(--dim)"}}>{readCount}/{chs.length}</span></button>
+      <button className="series-overflow-row" onClick={()=>{setSeriesOverflowOpen(false);scrollToDiscussion("Uploaders");}}>
+       <Icon n="users" size={19}/><span className="min-w-0 flex-1">Top posters</span>{posterAvatars}</button>
+      <button className="series-overflow-row" onClick={()=>{setSeriesOverflowOpen(false);scrollToDiscussion("Moments");}}>
+       <Icon n="crop" size={19}/><span className="min-w-0 flex-1">Moments</span>
+       <span className="rounded-full px-2 py-0.5 text-xs font-bold"
+        style={{background:"color-mix(in srgb,var(--accent) 24%,transparent)",color:"var(--accent-soft)"}}>
+        {seriesMoments.length}</span></button>
+      <button className="series-overflow-row" onClick={()=>act("moment",{seriesId:id,note:"Saved from series page"})}>
+       <Icon n="pencil" size={19}/><span className="min-w-0 flex-1">Save a moment</span></button>
+      <button className="series-overflow-row" onClick={()=>{setSeriesOverflowOpen(false);goUploadChapter();}}>
+       <Icon n="upload" size={19}/><span className="min-w-0 flex-1">Upload chapters</span><Icon n="chev" size={16}/></button>
+      {canManage&&<button className="series-overflow-row" onClick={()=>{setSeriesOverflowOpen(false);goEditVolumes();}}>
+       <Icon n="list" size={19}/><span className="min-w-0 flex-1">Edit volumes</span><Icon n="chev" size={16}/></button>}
+      {canManage&&<div className="grid grid-cols-2 gap-2">
+       <button className="series-overflow-row justify-center" onClick={()=>{setSeriesOverflowOpen(false);pickArt(id,"cover");}}>
+        <Icon n="image" size={17}/>Cover</button>
+       <button className="series-overflow-row justify-center" onClick={()=>{setSeriesOverflowOpen(false);pickArt(id,"banner");}}>
+        <Icon n="image" size={17}/>Banner</button>
+       {s.coverUrl&&<button className="series-overflow-row justify-center"
+        onClick={()=>act("coverRemove",{seriesId:id})}>Remove cover</button>}
+       {s.bannerUrl&&<button className="series-overflow-row justify-center"
+        onClick={()=>act("bannerRemove",{seriesId:id})}>Remove banner</button>}
+      </div>}
+      {(!me||s.uploaderId!==me.id)&&<button className="series-overflow-row"
+       onClick={()=>{setSeriesOverflowOpen(false);openReport("series",id,"series “"+s.title+"”");}}>
+       <Icon n="shield" size={19}/><span className="min-w-0 flex-1">Report issue</span><Icon n="chev" size={16}/></button>}
+      {canManage&&<button className="series-overflow-row text-red-300"
+       onClick={()=>{setSeriesOverflowOpen(false);
+        askConfirm("Delete series?","“"+s.title+"” and all its chapters and comments will be deleted.",
+         ()=>{act("deleteSeries",{id});go({name:"home"});});}}>
+       <Icon n="trash" size={19}/><span className="min-w-0 flex-1">Delete series</span></button>}
+     </div>
+     {topPosters.length>0&&<section className="mt-5" aria-label="Top posters">
+      <h3 className="mb-2 text-sm font-bold">Top posters</h3>
+      <div className="space-y-2">
+       {topPosters.map(({u,n}:D)=>(
+        <div key={u.id} className="flex min-h-[44px] items-center gap-2.5">
+         <Avatar u={u} size={34}/>
+         <b className="min-w-0 flex-1 truncate text-sm">{u.username}</b>
+         <span className="text-xs" style={{color:"var(--dim)"}}>{n} post{n===1?"":"s"}</span>
+        </div>))}
+      </div>
+     </section>}
+     <section className="mb-3 mt-5" aria-label="Integrations">
+      <h3 className="mb-2 text-sm font-bold">Integrations</h3>
+      <div className="grid grid-cols-5 gap-2">
+       {LINK_PROVIDERS.map(([key,label])=>(
+        <button key={key} className="panel flex aspect-square items-center justify-center"
+         aria-label={`${label} integration`}
+         onClick={()=>{setSeriesOverflowOpen(false);
+          if(me)go({name:"profile",section:"Integrations"});else setAuthOpen(true);}}>
+         <ProviderLogo provider={key} size={30}/></button>))}
+      </div>
+     </section>
+    </div>
+   </div>);
+
+  const mobilePage=(<main className="relative pb-44">
+   {(s.bannerUrl||coverSrc(s))&&<div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-64"
+     style={{backgroundImage:`url(${s.bannerUrl||coverSrc(s)})`,backgroundSize:"cover",backgroundPosition:"center 22%",
+      opacity:0.16,filter:s.bannerUrl?undefined:"blur(10px) saturate(1.25)",transform:s.bannerUrl?undefined:"scale(1.08)",
+      maskImage:"linear-gradient(black,transparent)",
+      WebkitMaskImage:"linear-gradient(black,transparent)"}}/>}
+   <div className="relative mx-auto w-full max-w-[760px] px-4 pt-5">
+    <section id="series-mobile-overview" className="series-mobile-section" aria-label="Series overview">
+     <div className="flex items-center gap-4">
+      {mobileCover}
+      <h1 className="min-w-0 flex-1 text-[clamp(28px,8.6vw,34px)] font-extrabold leading-[1.08] tracking-[-0.02em] [overflow-wrap:anywhere]">
+       {s.title}</h1>
+     </div>
+
+     <div className="mt-5 flex flex-wrap gap-2" aria-label="Genres">
+      {(genresOpen?genres:genres.slice(0,7)).map((g:string)=>(
+       <button key={g} className="series-genre-chip" onClick={()=>preset({genre:g})}>{g}</button>))}
+      {s.adult===1&&<span className="series-genre-chip font-bold text-white" style={{background:"#dc2626"}}>18+</span>}
+      {genres.length>7&&<button className="series-genre-chip" aria-expanded={genresOpen}
+       onClick={()=>setGenresOpen(!genresOpen)}>
+       {genresOpen?"Show less":"+"+(genres.length-7)}</button>}
+     </div>
+     {tags.length>0&&<div className="mt-2 flex flex-wrap gap-2" aria-label="Tags">
+      {(tagsOpen?tags:tags.slice(0,7)).map((t:string)=>(
+       <button key={t} className="series-tag-chip"
+        onClick={()=>{setExTags([t]);preset({});setExTags([t]);}}>{t}</button>))}
+      {tags.length>7&&<button className="series-tag-chip font-semibold" aria-expanded={tagsOpen}
+       onClick={()=>setTagsOpen(!tagsOpen)}>
+       {tagsOpen?"Show less":"All tags"}<Icon n="chev" size={14}/></button>}
+     </div>}
+
+     <div className="mt-5 flex flex-wrap items-center gap-x-2.5 gap-y-2 text-[15px]" style={{color:"var(--text-soft)"}}>
+      <span className="inline-flex items-center gap-1.5">
+       <Icon n="star" size={18}/><b style={{color:"var(--text)"}}>{s.rating?Number(s.rating).toFixed(1):"—"}</b>/10</span>
+      <span aria-hidden="true" style={{color:"var(--faint)"}}>·</span>
+      <span className="inline-flex items-center gap-1.5"><Icon n="eye" size={18}/>
+       <b style={{color:"var(--text)"}}>{fmt(s.views)}</b> views</span>
+      <span aria-hidden="true" style={{color:"var(--faint)"}}>·</span>
+      <span className="inline-flex items-center gap-1.5"><Icon n="book" size={17}/>
+       <b style={{color:"var(--text)"}}>{chs.length}</b> chapters</span>
+      <span aria-hidden="true" className="hidden min-[430px]:inline" style={{color:"var(--faint)"}}>·</span>
+      <span className="inline-flex items-center gap-1.5"><Icon n="clock" size={17}/>
+       <b style={{color:"var(--text)"}}>{readTime.replace(" read time","")}</b> read time</span>
+      <button className="chip inline-flex min-h-9 items-center gap-1.5 !px-3.5 font-medium"
+       aria-expanded={statsOpen} onClick={()=>setStatsOpen(!statsOpen)}>
+       <Icon n="chart" size={15}/>Your stats</button>
+     </div>
+     {statsOpen&&<div className="panel anim-fade mt-3 grid grid-cols-2 gap-3 p-4 text-sm">
+      {[[`${readCount} / ${chs.length}`,"Chapters read"],
+        [chs.length?Math.round((readCount/chs.length)*100)+"%":"—","Progress"],
+        [myRating?myRating+" / 10":"Not rated","Your rating"],
+        [bm?.status||"Not in library","Your status"],
+        [fmt(s.follows),"Followers"],[fmt(s.views),"Views"],
+        [String(comments.length+reviews.length),"Comments & reviews"],
+        [ago(s.updatedAt),"Last updated"]].map(([v,l])=>(
+       <div key={l}><div className="font-bold">{v}</div>
+        <div className="text-xs" style={{color:"var(--dim)"}}>{l}</div></div>))}
+     </div>}
+
+     <dl className="mt-5 grid grid-cols-[0.82fr_1fr_0.68fr_1.5fr] gap-x-3 gap-y-3">
+      {[["Type",s.type],["Status",s.status],["Year",String(s.year)],["Authors",s.author||"—"]].map(([k,v])=>(
+       <div key={k} className="min-w-0">
+        <dt className="text-xs font-bold uppercase tracking-[0.08em]" style={{color:"var(--dim)"}}>{k}</dt>
+        <dd className="mt-1 text-[15px] font-medium leading-snug [overflow-wrap:anywhere]">{v}</dd>
+       </div>))}
+     </dl>
+
+     <div className="mt-4">
+      <div className="text-xs font-bold uppercase tracking-[0.08em]" style={{color:"var(--dim)"}}>
+       {altNames.length?"Other names":"Artist"}</div>
+      {altNames.length
+       ?<button className="flex min-h-11 w-full items-center gap-3 text-left" aria-expanded={altOpen}
+         onClick={()=>setAltOpen(!altOpen)}>
+         <span className="min-w-0 flex-1 truncate text-[15px]">{altNames.join(", ")}</span>
+         <span className="shrink-0 transition-transform" style={{transform:altOpen?"rotate(90deg)":"none"}}>
+          <Icon n="chev" size={18}/></span>
+        </button>
+       :<p className="flex min-h-11 items-center truncate text-[15px]">{s.artist||"—"}</p>}
+      {altOpen&&altNames.length>0&&<ul className="anim-fade space-y-1 pb-1 text-sm" style={{color:"var(--text-soft)"}}>
+       {altNames.map((n:string)=><li key={n}>{n}</li>)}</ul>}
+     </div>
+
+     <div className="mt-2 flex flex-wrap items-center gap-3">
+      <span className="inline-flex items-center gap-2 text-[15px]">
+       <Icon n="star" size={18}/>Your rating</span>
+      <button className="ghost min-h-11 rounded-lg !px-4 text-[15px]" aria-expanded={rateOpen}
+       style={{color:myRating?"var(--text)":"var(--dim)"}}
+       onClick={()=>setRateOpen(!rateOpen)}>
+       {myRating?myRating+" / 10":"Rate 0-10"}</button>
+     </div>
+     {rateOpen&&<div className="panel anim-fade mt-3 p-3.5">{ratingStars}</div>}
+
+     <div className="mt-4">
+      <p className={`text-[15px] leading-relaxed ${synOpen?"":"line-clamp-4"}`}
+       style={{color:"var(--text-soft)"}}>{s.synopsis}</p>
+      {String(s.synopsis||"").length>180&&<button className="mt-1 min-h-9 text-sm font-semibold text-sky-300"
+       aria-expanded={synOpen} onClick={()=>setSynOpen(!synOpen)}>
+       {synOpen?"Show less":"Show more"}</button>}
+      <p className="mt-1 text-sm" style={{color:"var(--dim)"}}>
+       Uploaded by {uploaderName} · Updated {ago(s.updatedAt)}</p>
+     </div>
+     {s.approved===0&&<div className="mt-3 rounded-xl border border-amber-500/50 bg-amber-500/10 p-3 text-sm text-amber-200">
+      Pending approval — only you and admins can see this series until an admin approves it.</div>}
+    </section>
+
+    <nav className="series-mobile-tabs sticky z-30 -mx-4 mt-7 border-y px-4"
+     style={{background:"color-mix(in srgb,var(--bg) 96%,transparent)",borderColor:"var(--border)",
+      backdropFilter:"blur(12px)"}} aria-label="Series sections">
+     <div className="flex overflow-x-auto no-scrollbar" role="tablist" aria-label="Series sections">
+      {["Overview","Chapters","Similar","Comments"].map(name=>{
+       const disabled=name==="Similar"&&similar.length===0&&relations.length===0;
+       return <button key={name} role="tab" aria-selected={seriesSection===name} disabled={disabled}
+        className="tab-btn min-h-12 flex-1 whitespace-nowrap px-2 text-sm font-semibold disabled:opacity-40"
+        style={{color:seriesSection===name?"var(--text)":"var(--dim)"}}
+        onClick={()=>scrollToSeriesSection(name)}>{name}</button>;})}
+     </div>
+    </nav>
+
+    {chapterSection}
+    {reviewsSection}
+    <section id="series-mobile-similar" className="series-mobile-section" aria-label="Similar series">
+     {similarSection}
+    </section>
+    <section id="series-mobile-comments" className="series-mobile-section" aria-label="Series comments">
+     {discussionSection}
+    </section>
+   </div>
+
+   <div className="fixed inset-x-3 bottom-safe-offset-20 z-40 min-[400px]:inset-x-4">
+    <div className="series-floating mx-auto flex max-w-[560px] items-stretch gap-2">
+     <div className="select-up w-[33%] min-w-[108px] max-w-[168px] shrink-0 min-[400px]:min-w-[124px]">
+      {statusSelect("read-status-mobile","Library",true)}
+     </div>
+     <button className="flex w-12 shrink-0 items-center justify-center rounded-xl border shadow-xl transition-transform active:scale-95 min-[400px]:w-[52px]"
+      style={{background:"var(--surface-alt)",borderColor:"var(--border-strong)",color:"var(--text)"}}
+      aria-label="More series actions" aria-expanded={seriesOverflowOpen}
+      onClick={()=>setSeriesOverflowOpen(true)}>
+      <Icon n="menu" size={21}/></button>
+     <button className="btn inline-flex min-h-[52px] min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl px-2.5 text-[15px]"
+      disabled={!startChapter}
+      aria-label={startChapter?(contChapter?`Continue reading chapter ${startChapter.number}`:`Start reading chapter ${startChapter.number}`):"No chapters yet"}
+      onClick={()=>startChapter&&openChapter(id,startChapter.id)}>
+      <Icon n="book" size={18}/>
+      <span className="truncate">{startChapter?(contChapter?"Continue reading":"Start reading"):"No chapters yet"}</span>
+     </button>
+    </div>
+   </div>
+   {overflowSheet}
+  </main>);
+
+  return viewportW<768?mobilePage:desktopPage;
+ };
+ // ---------- Reader ----------
+ const readerPage=(seriesId:number,chapterId:number)=>{
+  const s=seriesById(seriesId); const chs=chaptersOf(seriesId); const idx=chs.findIndex((c:D)=>c.id===chapterId); const c=chs[idx];
+  if(!s||!c)return notFoundPage("chapter");
+  // Multi-source: prev/next move by chapter number and stay on the same
+  // translation source when that source has the neighboring chapter.
+  const curSource=sourceOf(c);
+  const chapterNumbers:number[]=[...new Set<number>(chs.map((x:D)=>x.number))].sort((a,b)=>a-b);
+  const numIdx=chapterNumbers.indexOf(c.number);
+  const pickForNumber=(num:number)=>{const rows=chs.filter((x:D)=>x.number===num);
+   return rows.find((x:D)=>sourceOf(x).key===curSource.key)||rows[0];};
+  const prev=numIdx>0?pickForNumber(chapterNumbers[numIdx-1]!):undefined;
+  const next=numIdx<chapterNumbers.length-1?pickForNumber(chapterNumbers[numIdx+1]!):undefined;
+  const readerSources=sourcesOf(seriesId);
+  const switchSource=(src:D)=>{
+   const target=src.chapters.find((x:D)=>x.number===c.number)
+    ||[...src.chapters].sort((a:D,b:D)=>Math.abs(a.number-c.number)-Math.abs(b.number-c.number)||a.number-b.number)[0];
+   if(target&&target.id!==c.id)openChapter(seriesId,target.id);
+   else setReaderDrawer("");};
+  const lines=String(c.content||"The story continues.").split("\n").filter(Boolean);
+  const chapterComments=data.comments.filter((x:D)=>x.chapterId===chapterId&&!x.parentId);
+  const chapterCommentTotal=data.comments.filter((x:D)=>x.chapterId===chapterId).length;
+  const isNovel=s.type==="Novel";
+  const paged=!isNovel&&rp.direction!=="Vertical";
+  const rtl=rp.direction==="RTL";
+  const step=rp.pageSpan==="Spread"?2:1;
+  const W=Math.max(280,viewportW);
+  const maxPage=Math.max(0,c.pages-1);
+  const curPage=Math.min(pageIdx,maxPage);
+  const haptic=()=>{if(rp.ui.haptic)try{navigator.vibrate?.(10);}catch{/* unsupported */}};
+  const flashIndicator=()=>{setIndicatorOn(true);window.clearTimeout(indicatorTimerRef.current);
+   indicatorTimerRef.current=window.setTimeout(()=>setIndicatorOn(false),1400);};
+  const saveProgress=(page:number)=>{if(!token)return;
+   api.act({token,kind:"history",payload:JSON.stringify({seriesId,chapterId,progress:Math.round(((page+1)/c.pages)*100)})}).catch(()=>{});};
+  const goPage=(n:number)=>{
+   if(n>maxPage){if(next){haptic();openChapter(seriesId,next.id,0);}else{setTrackAnim(true);setDragX(0);showToast("Last page of this chapter.");}return;}
+   if(n<0){if(prev){haptic();openChapter(seriesId,prev.id,Math.max(0,prev.pages-step));}else{setTrackAnim(true);setDragX(0);}return;}
+   const target=Math.min(maxPage,Math.floor(n/step)*step);
+   setTrackAnim(true);setDragX(0);setPageIdx(target);setZoom({scale:1,x:0,y:0});
+   setReaderProgress(((target+1)/c.pages)*100);flashIndicator();haptic();saveProgress(target);};
+  const pageStep=(dir:number)=>goPage(curPage+dir*step);
+  const panel=(i:number,spread=false)=>{
+   const pageUrl=(c.pageUrls||[])[i];
+   if(pageUrl)return (
+   <div key={i} className="relative select-none" role="img" aria-label={`Page ${i+1} of ${c.pages}`}
+    style={paged?{width:spread?`min(49vw,72dvh)`:`min(100vw,75dvh)`,maxWidth:spread?560:820,height:"100dvh"}
+     :{width:"100%"}}>
+    <img src={pageUrl} alt={`${s.title} chapter ${c.number}, page ${i+1}`} draggable={false}
+     className={paged?"h-full w-full object-contain":"block h-auto w-full"}
+     loading={i<3?"eager":"lazy"}/>
+    <div className="absolute bottom-3 right-3 rounded bg-black/60 px-2 py-0.5 font-mono text-xs text-white">{i+1} / {c.pages}</div>
+   </div>);
+   const art=coverSrc(s);
+   return (
+   <div key={i} className="relative overflow-hidden rounded-md select-none" role="img" aria-label={`Page ${i+1} of ${c.pages}`}
+    style={{width:spread?`min(49vw,72dvh)`:`min(100vw,75dvh)`,maxWidth:spread?560:820,aspectRatio:"3/4",
+     background:`linear-gradient(${150+i*35}deg,hsl(${(s.hue+i*28)%360} 55% ${26+(i%3)*7}%),hsl(${(s.hue+80+i*20)%360} 60% 12%))`}}>
+    {art
+     ?<><img src={art} alt="" draggable={false} loading={i<3?"eager":"lazy"} decoding="async"
+        className="absolute inset-0 h-full w-full object-cover"
+        style={{objectPosition:["50% 16%","26% 38%","74% 52%","50% 74%","20% 24%","80% 30%"][i%6],
+         transform:`scale(${[1.12,1.45,1.4,1.3,1.55,1.5][i%6]})`}}/>
+       <div className="absolute inset-x-0 bottom-0 h-28" aria-hidden="true"
+        style={{background:"linear-gradient(transparent,rgba(0,0,0,.55))"}}/></>
+     :<><div className="absolute rounded-full opacity-40" style={{width:"70%",aspectRatio:"1",right:"-20%",top:"-15%",background:`radial-gradient(circle,hsl(${(s.hue+50)%360} 90% 78%),transparent 70%)`}}/>
+    <div className="absolute rounded-full border border-white/20" style={{width:"55%",aspectRatio:"1",left:"-18%",bottom:"12%"}}/></>}
+    <div className="absolute left-[17%] top-[10%] max-w-[68%] rounded-2xl rounded-bl-sm bg-white px-3 py-2 text-sm font-medium text-black shadow sm:left-[8%] sm:max-w-[75%]">{lines[i%lines.length]}</div>
+    <div className="absolute bottom-3 right-3 rounded bg-black/60 px-2 py-0.5 font-mono text-xs text-white">{i+1} / {c.pages}</div>
+    <div className="absolute bottom-3 left-3 max-w-[60%] truncate text-xs font-bold uppercase tracking-widest text-white/60">{s.title}</div>
+   </div>);};
+  const graphicsFilter=`brightness(${rp.brightness}%) contrast(${rp.contrast}%)${rp.grayscale?" grayscale(1)":""}`;
+  // ----- gestures: swipe / pinch / double-tap / tap zones / long press -----
+  const onPointerDown=(e:D)=>{
+   if(readerDrawer)return;
+   (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+   const g=gestureRef.current||{pointers:new Map()};
+   g.pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+   if(g.pointers.size===2){const pts=[...g.pointers.values()];
+    g.pinch={dist:Math.hypot(pts[0].x-pts[1].x,pts[0].y-pts[1].y),scale:zoom.scale,cx:(pts[0].x+pts[1].x)/2,cy:(pts[0].y+pts[1].y)/2,zx:zoom.x,zy:zoom.y};
+    g.moved=true;window.clearTimeout(longPressRef.current);}
+   else{g.startX=e.clientX;g.startY=e.clientY;g.lastX=e.clientX;g.lastT=performance.now();g.vel=0;g.moved=false;g.pinch=null;
+    if(rp.ui.longPress)longPressRef.current=window.setTimeout(()=>{if(gestureRef.current&&!gestureRef.current.moved){
+     haptic();act("moment",{seriesId,chapterId,note:`Captured Ch. ${c.number} page ${curPage+1}`});}},650);}
+   gestureRef.current=g;
+   window.cancelAnimationFrame(momentumRef.current||0);};
+  const onPointerMove=(e:D)=>{
+   const g=gestureRef.current;if(!g||!g.pointers.has(e.pointerId))return;
+   g.pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+   if(g.pinch&&g.pointers.size>=2){const pts=[...g.pointers.values()];
+    const dist=Math.hypot(pts[0].x-pts[1].x,pts[0].y-pts[1].y);
+    const scale=Math.min(4,Math.max(1,g.pinch.scale*(dist/Math.max(1,g.pinch.dist))));
+    setZoom({scale,x:g.pinch.zx+((pts[0].x+pts[1].x)/2-g.pinch.cx),y:g.pinch.zy+((pts[0].y+pts[1].y)/2-g.pinch.cy)});return;}
+   const dx=e.clientX-g.startX,dy=e.clientY-g.startY;
+   if(Math.abs(dx)>7||Math.abs(dy)>7){g.moved=true;window.clearTimeout(longPressRef.current);}
+   const now=performance.now();const dt=Math.max(1,now-g.lastT);
+   g.vel=0.75*g.vel+0.25*((e.clientX-g.lastX)/dt);g.lastX=e.clientX;g.lastT=now;
+   if(!g.moved)return;
+   if(zoom.scale>1){setZoom(z=>({...z,x:z.x+(e.movementX||0),y:z.y+(e.movementY||0)}));return;}
+   if(paged){setReaderChrome(false);flashIndicator();setTrackAnim(false);setDragX(Math.max(-W,Math.min(W,dx)));}};
+  const settleSwipe=(dx:number,vel:number)=>{
+   const dirSign=rtl?1:-1; // LTR: swipe left (dx<0) = next. RTL: swipe right (dx>0) = next.
+   if(rp.swipeMode==="Free"&&Math.abs(vel)>0.25){
+    let offset=dx;let v=vel;
+    const tick=()=>{offset+=v*16;v*=0.94;
+     if(Math.abs(offset)>W*0.94||Math.abs(v)<0.04){
+      const pagesFloat=(dirSign*offset)/W;
+      const target=curPage+Math.round(pagesFloat)*step;
+      if(Math.abs(pagesFloat)<0.18){setTrackAnim(true);setDragX(0);}
+      else goPage(target);
+      return;}
+     setDragX(Math.max(-W,Math.min(W,offset)));
+     momentumRef.current=window.requestAnimationFrame(tick);};
+    momentumRef.current=window.requestAnimationFrame(tick);return;}
+   const threshold=rp.swipeMode==="Snap"?56:84;
+   if(dirSign*dx>threshold||dirSign*vel>0.45)pageStep(1);
+   else if(dirSign*dx<-threshold||dirSign*vel<-0.45)pageStep(-1);
+   else{setTrackAnim(true);setDragX(0);}};
+  const tapAction=(clientX:number)=>{
+   const ratio=clientX/Math.max(1,viewportW);
+   if(!paged||zoom.scale>1){setReaderChrome(v=>!v);return;}
+   if(ratio<0.3)pageStep(rtl?1:-1);
+   else if(ratio>0.7)pageStep(rtl?-1:1);
+   else setReaderChrome(v=>!v);};
+  const onPointerUp=(e:D)=>{
+   const g=gestureRef.current;window.clearTimeout(longPressRef.current);
+   if(!g)return;
+   g.pointers.delete(e.pointerId);
+   if(g.pinch){if(g.pointers.size===0){gestureRef.current=null;
+     if(zoom.scale<1.08)setZoom({scale:1,x:0,y:0});}return;}
+   const dx=e.clientX-g.startX;
+   gestureRef.current=null;
+   if(g.moved){if(paged&&zoom.scale<=1)settleSwipe(dx,g.vel);return;}
+   // tap (with double-tap zoom)
+   const now=performance.now();
+   if(rp.ui.doubleTap&&paged&&now-lastTapRef.current<300){
+    window.clearTimeout(tapTimerRef.current);lastTapRef.current=0;haptic();
+    setZoom(z=>z.scale>1?{scale:1,x:0,y:0}:{scale:2.2,x:(viewportW/2-e.clientX)*0.9,y:(window.innerHeight/2-e.clientY)*0.9});
+    return;}
+   lastTapRef.current=now;
+   if(rp.ui.doubleTap&&paged){tapTimerRef.current=window.setTimeout(()=>tapAction(e.clientX),270);}
+   else tapAction(e.clientX);};
+  const onVerticalScroll=(e:D)=>{
+   const el=e.currentTarget as HTMLElement;
+   const max=el.scrollHeight-el.clientHeight;
+   setReaderProgress(max>0?Math.min(100,(el.scrollTop/max)*100):0);
+   if(!isNovel){const pageH=Math.min(el.clientWidth,820)*4/3+readerGap;
+    const est=Math.max(0,Math.min(maxPage,Math.round(el.scrollTop/Math.max(1,pageH))));
+    if(est!==pageIdx){setPageIdx(est);flashIndicator();}}
+   if(el.scrollTop<80||el.scrollTop<lastScrollY.current-8)setReaderChrome(true);
+   else if(el.scrollTop>lastScrollY.current+14&&el.scrollTop>240&&!readerDrawer)setReaderChrome(false);
+   lastScrollY.current=el.scrollTop;};
+  // ----- chrome pieces -----
+  const squareBtn=(icon:string,label:string,onClick:()=>void,extra?:ReactNode,rotate=false)=>(
+   <button key={label} className="relative flex h-11 w-11 items-center justify-center rounded-xl border text-white shadow-lg transition-transform active:scale-90"
+    style={{background:"rgba(28,28,28,.88)",borderColor:"rgba(255,255,255,.09)",backdropFilter:"blur(8px)"}}
+    aria-label={label} onClick={onClick}><span style={rotate?{transform:"rotate(180deg)",display:"inline-flex"}:undefined}><Icon n={icon} size={19}/></span>{extra}</button>);
+  const toggleFullscreen=async()=>{
+   try{if(document.fullscreenElement)await document.exitFullscreen();
+    else await document.documentElement.requestFullscreen();}
+   catch{showToast("Fullscreen is not available here.");}};
+  const capturePage=()=>{haptic();act("moment",{seriesId,chapterId,note:`Captured Ch. ${c.number} page ${curPage+1}`});};
+  const chrome=(
+   <>
+    {rp.ui.progressBar&&<div className="fixed inset-x-0 top-0 z-[60] h-[3px]" style={{background:"rgba(255,255,255,.10)"}} aria-hidden="true">
+     <div className="reader-progress h-full" style={{width:(paged?((curPage+1)/c.pages)*100:readerProgress)+"%",background:"linear-gradient(90deg,var(--accent-deep),var(--accent2))",boxShadow:"0 0 12px color-mix(in srgb,var(--accent2) 80%,transparent)"}}/></div>}
+    <div className={`reader-fade fixed inset-x-0 top-0 z-40 pt-safe ${readerChrome?"":"chrome-off"}`}>
+     <div className="relative flex items-start px-3 pt-3">
+      <div className="flex flex-col gap-2">
+       {squareBtn("chev","Back to series",()=>openSeries(seriesId),undefined,true)}
+       {rp.ui.home&&squareBtn("home","Home",()=>go({name:"home"}))}
+       {rp.ui.notification&&squareBtn("bell","Notifications",()=>me?go({name:"profile",section:"Notifications"}):setAuthOpen(true),
+        unread>0?<span className="absolute -right-1.5 -top-1.5 rounded-full bg-sky-500 px-1.5 py-px text-[10px] font-bold text-white">{unread>99?"99+":unread}</span>:undefined)}
+       {rp.ui.commentsBtn&&squareBtn("msg",`Chapter comments (${chapterCommentTotal})`,()=>setReaderDrawer("comments"),
+        chapterCommentTotal>0?<span className="absolute -right-1.5 -top-1.5 rounded-full bg-sky-500 px-1.5 py-px text-[10px] font-bold text-white" aria-hidden="true">{chapterCommentTotal>99?"99+":chapterCommentTotal}</span>:undefined)}
+       {squareBtn("users",`Translation source: ${curSource.label}. Switch source`,()=>setReaderDrawer("source"))}
+       {rp.ui.reload&&squareBtn("reload","Reload chapter",()=>{q.refetch();showToast("Chapter reloaded.");})}
+       {rp.ui.fullscreen&&squareBtn("maximize","Toggle fullscreen",toggleFullscreen)}
+      </div>
+      <button className="absolute left-1/2 top-3 max-w-[58vw] -translate-x-1/2 truncate rounded-lg px-3 py-2.5 text-sm font-medium text-white shadow-lg sm:max-w-md sm:px-4"
+       style={{background:"rgba(28,28,28,.88)",backdropFilter:"blur(8px)"}} onClick={()=>openSeries(seriesId)} aria-label={`Series: ${s.title}`}>{s.title}</button>
+      {(rp.ui.clock||rp.ui.battery)&&<div className="ml-auto hidden items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-white/90 sm:flex" style={{background:"rgba(28,28,28,.72)"}}>
+       {rp.ui.clock&&clockNow&&<span>{clockNow}</span>}
+       {rp.ui.battery&&batteryPct!==null&&<span className="inline-flex items-center gap-1"><Icon n="battery" size={15}/>{batteryPct}%</span>}
+      </div>}
+     </div>
+    </div>
+    <div className={`reader-fade-b fixed inset-x-0 bottom-0 z-40 pb-safe ${readerChrome?"":"chrome-off"}`}>
+     <div className="flex items-center gap-1.5 px-2 pb-3 min-[400px]:gap-2 min-[400px]:px-3">
+      {rp.ui.capture
+       ?squareBtn("crop","Capture page",capturePage)
+       :<span className="h-11 w-11 shrink-0" aria-hidden="true"/>}
+      <div className="mx-auto flex min-w-0 items-center gap-1.5 min-[400px]:gap-2">
+       <button className="flex h-11 w-11 items-center justify-center rounded-xl border text-white shadow-lg transition-transform active:scale-90 disabled:opacity-35"
+        style={{background:"rgba(28,28,28,.88)",borderColor:"rgba(255,255,255,.09)"}} aria-label="Previous chapter" disabled={!prev}
+        onClick={()=>prev&&openChapter(seriesId,prev.id)}><span style={{transform:"rotate(180deg)",display:"inline-flex"}}><Icon n="chev" size={19}/></span></button>
+       {rp.ui.chapterProgress
+        ?<button className="h-11 min-w-[104px] truncate rounded-xl border px-2 text-sm font-semibold text-white shadow-lg transition-transform active:scale-95 min-[400px]:min-w-[132px] min-[400px]:px-4"
+          style={{background:"rgba(28,28,28,.88)",borderColor:"rgba(255,255,255,.09)"}} onClick={()=>setReaderDrawer("chapters")}
+          aria-label={`Chapter ${c.number} of ${chapterNumbers[chapterNumbers.length-1]} from ${curSource.label}. Open chapter list`}>Chapter {c.number} / {chapterNumbers[chapterNumbers.length-1]}</button>
+        :<span className="min-w-[104px] min-[400px]:min-w-[132px]" aria-hidden="true"/>}
+       <button className="flex h-11 w-11 items-center justify-center rounded-xl border text-white shadow-lg transition-transform active:scale-90 disabled:opacity-35"
+        style={{background:"rgba(28,28,28,.88)",borderColor:"rgba(255,255,255,.09)"}} aria-label="Next chapter" disabled={!next}
+        onClick={()=>next&&openChapter(seriesId,next.id)}><Icon n="chev" size={19}/></button>
+      </div>
+      {squareBtn("sliders","Reader settings",()=>setReaderDrawer("settings"))}
+     </div>
+    </div>
+    {rp.ui.pageProgress&&<div className="page-indicator pointer-events-none fixed bottom-20 left-1/2 z-40 -translate-x-1/2 rounded-md px-2.5 py-1 font-mono text-xs font-semibold text-white"
+     style={{background:"rgba(28,28,28,.85)",opacity:indicatorOn?1:0}} aria-hidden={!indicatorOn}>
+     {curPage+1} / {c.pages} · {c.number} / {chapterNumbers[chapterNumbers.length-1]} · {curSource.label}</div>}
+   </>);
+  // ----- settings sheets -----
+  const segBtn=(active:boolean)=>({background:active?"color-mix(in srgb,var(--accent) 28%,transparent)":"var(--input)",borderColor:active?"var(--accent)":"transparent",color:"var(--on-raised)"});
+  const directionRow=(
+   <div>
+    <div className="mb-2 text-[11px] font-bold uppercase tracking-[0.14em]" style={{color:"var(--dim)"}}>Reading Direction</div>
+    <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Reading direction">
+     {[["RTL","Right to left"],["Vertical","Vertical scroll"],["LTR","Left to right"]].map(([v,label])=>(
+      <button key={v} role="radio" aria-checked={rp.direction===v} aria-label={label}
+       className="flex flex-col items-center gap-1.5 rounded-xl border px-2 py-3 text-xs font-semibold transition-all active:scale-95" style={segBtn(rp.direction===v)}
+       onClick={()=>{setReaderPref({direction:v});setDragX(0);setZoom({scale:1,x:0,y:0});haptic();}}>
+       <span className="flex items-end gap-1" aria-hidden="true">
+        {[0,1,2].map(i=><span key={i} className="block w-2.5 rounded-sm border" style={{height:v==="Vertical"?10+i*5:16,borderColor:"currentColor",opacity:v==="RTL"?1-i*0.3:v==="LTR"?0.4+i*0.3:0.55+i*0.2}}/>)}
+       </span>{v}</button>))}
+    </div>
+   </div>);
+  const swipeRow=(
+   <div>
+    <div className="mb-2 text-[11px] font-bold uppercase tracking-[0.14em]" style={{color:"var(--dim)"}}>Swipe Mode</div>
+    <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Swipe mode">
+     {[["Snap","Pages snap into place"],["Free","Free swipe with momentum"]].map(([v,label])=>(
+      <button key={v} role="radio" aria-checked={rp.swipeMode===v} aria-label={label}
+       className="flex items-center justify-center gap-2 rounded-xl border px-3 py-3 text-sm font-semibold transition-all active:scale-95" style={segBtn(rp.swipeMode===v)}
+       onClick={()=>{setReaderPref({swipeMode:v});haptic();}}>
+       <Icon n={v==="Snap"?"squareCheck":"share"} size={16}/>{v}</button>))}
+    </div>
+   </div>);
+  const menuRow=(icon:string,label:string,sheet:string)=>(
+   <button key={sheet} className="flex w-full items-center gap-3.5 border-b py-3.5 text-left text-[15px] font-medium transition-colors hover:text-sky-300" style={{borderColor:"var(--border-soft)"}}
+    onClick={()=>setReaderDrawer(sheet)} aria-label={`Open ${label} settings`}>
+    <span style={{color:"var(--text-soft)"}}><Icon n={icon} size={20}/></span><span className="flex-1">{label}</span>
+    <span style={{color:"var(--faint)"}}><Icon n="chev" size={17}/></span></button>);
+  const toggleRow=(icon:string,label:string,key:string)=>(
+   <div key={key} className="flex items-center gap-3.5 border-b py-3" style={{borderColor:"var(--border-soft)"}}>
+    <span style={{color:"var(--text-soft)"}}><Icon n={icon} size={20}/></span>
+    <span className="flex-1 text-[15px] font-medium">{label}</span>
+    <button role="switch" aria-checked={!!rp.ui[key]} aria-label={label} className="relative h-7 w-12 shrink-0 rounded-full transition-colors"
+     style={{background:rp.ui[key]?"var(--accent)":"var(--border-strong)"}}
+     onClick={()=>{setReaderPref({ui:{[key]:!rp.ui[key]}});haptic();}}>
+     <span className="toggle-knob absolute top-1 h-5 w-5 rounded-full bg-white shadow" style={{left:rp.ui[key]?24:4}}/></button>
+   </div>);
+  const radioRow=(label:string,group:string,value:string)=>(
+   <button key={value} role="radio" aria-checked={rp[group]===value} className="flex w-full items-center gap-3 border-b py-3 text-left text-[15px] font-medium" style={{borderColor:"var(--border-soft)"}}
+    onClick={()=>{setReaderPref({[group]:value});haptic();}}>
+    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2" style={{borderColor:rp[group]===value?"var(--accent2)":"var(--muted)"}}>
+     {rp[group]===value&&<span className="h-2.5 w-2.5 rounded-full" style={{background:"var(--accent2)"}}/>}</span>
+    <span className="flex-1">{label}</span></button>);
+  const sheetTitle=(title:string,back:boolean)=>(
+   <div className="mb-2 flex items-center gap-2">
+    {back&&<button className="flex h-9 w-9 items-center justify-center rounded-full transition-transform active:scale-90" style={{background:"var(--input)"}}
+      aria-label="Back to settings" onClick={()=>setReaderDrawer("settings")}><span style={{transform:"rotate(180deg)",display:"inline-flex"}}><Icon n="chev" size={17}/></span></button>}
+    <h2 className="flex-1 text-xl font-bold">{title}</h2>
+    <button className="flex h-9 w-9 items-center justify-center rounded-full transition-transform active:scale-90" style={{background:"var(--input)"}}
+     aria-label="Close settings" onClick={()=>setReaderDrawer("")}><Icon n="x" size={16}/></button>
+   </div>);
+  const sheetContent=()=>{
+   switch(readerDrawer){
+    case "settings":return <div>{sheetTitle("Settings",false)}
+     <div className="space-y-5">{directionRow}{swipeRow}</div>
+     <nav className="mt-2" aria-label="Reader settings sections">
+      {menuRow("book","Reader","reader")}{menuRow("contrast","Graphics","graphics")}{menuRow("sliders","Interface","interface")}
+      {menuRow("msg","Comments","comments")}{menuRow("gauge","Performance","performance")}{menuRow("list","Chapters","chapters")}
+      {menuRow("users","Translation source — "+curSource.label,"source")}
+     </nav></div>;
+    case "reader":return <div>{sheetTitle("Reader",true)}
+     <div className="space-y-5">{directionRow}{swipeRow}
+      <div>
+       <div className="mb-2 flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.14em]" style={{color:"var(--dim)"}}>
+        Tap Layout <span className="flex gap-1" aria-hidden="true">{[0,1,2,3,4,5].map(i=><span key={i} className="h-1.5 w-1.5 rounded-full" style={{background:i===0?"var(--accent2)":"var(--border-strong)"}}/>)}</span></div>
+       <div className="flex overflow-hidden rounded-xl border text-sm font-semibold" style={{borderColor:"var(--border)",background:"var(--surface-alt)"}} aria-label="Tap zones: left previous, center menu, right next">
+        <span className="flex-1 py-3 text-center">←&nbsp; PREV</span>
+        <span className="flex-1 border-x py-3 text-center" style={{borderColor:"var(--border)"}}>▤&nbsp; MENU</span>
+        <span className="flex-1 py-3 text-center">NEXT&nbsp; →</span>
+       </div>
+       <p className="mt-1.5 text-xs" style={{color:"var(--faint)"}}>{rtl?"Right-to-left: the left zone goes to the next page.":"Tap the sides to turn pages, the center to show or hide controls. Double-tap or pinch to zoom."}</p>
+      </div>
+      <div>
+       <div className="mb-2 text-[11px] font-bold uppercase tracking-[0.14em]" style={{color:"var(--dim)"}}>Page Span</div>
+       <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Page span">
+        {["Single","Spread"].map(v=>(
+         <button key={v} role="radio" aria-checked={rp.pageSpan===v} className="flex items-center justify-center gap-2 rounded-xl border px-3 py-3 text-sm font-semibold transition-all active:scale-95"
+          style={segBtn(rp.pageSpan===v)} onClick={()=>{setReaderPref({pageSpan:v});setPageIdx(p=>Math.floor(p/(v==="Spread"?2:1))*(v==="Spread"?2:1));haptic();}}>
+          <Icon n="book" size={16}/>{v}</button>))}
+       </div>
+      </div>
+      <button className="flex w-full items-center gap-3.5 py-2 text-left text-[15px] font-medium hover:text-sky-300"
+       onClick={async()=>{try{await navigator.clipboard.writeText(`${s.title} — Chapter ${c.number} (page ${curPage+1}/${c.pages}) on Suica`);showToast("Chapter reference copied.");}catch{showToast("Could not copy on this device.");}}}>
+       <Icon n="link" size={19}/>Copy permalink</button>
+      <div className="border-t pt-3" style={{borderColor:"var(--border-soft)"}}>
+       <div className="mb-2 text-[11px] font-bold uppercase tracking-[0.14em]" style={{color:"var(--dim)"}}>Tools</div>
+       <div className="flex flex-wrap gap-2">
+        <button className="ghost inline-flex items-center gap-2 text-sm" onClick={()=>setReaderDrawer("find")}><Icon n="search" size={15}/>Find</button>
+        <button className="ghost inline-flex items-center gap-2 text-sm" onClick={()=>setReaderDrawer("passages")}><Icon n="quote" size={15}/>Saved passages</button>
+        <button className="ghost inline-flex items-center gap-2 text-sm" aria-pressed={data.likedChapterIds.includes(chapterId)} onClick={()=>act("likeChapter",{id:chapterId})}><Icon n="heart" size={15}/>{data.likedChapterIds.includes(chapterId)?"Liked":"Like chapter"}</button>
+        <button className="ghost inline-flex items-center gap-2 text-sm" onClick={()=>act("bookmark",{seriesId,status:bookmarkOf(seriesId)?.status||"Reading"})}><Icon n="bookmark" size={15}/>Bookmark</button>
+        <button className="ghost inline-flex items-center gap-2 text-sm" onClick={capturePage}><Icon n="star" size={15}/>Save moment</button>
+        {isNovel&&<button className="ghost inline-flex items-center gap-2 text-sm" aria-pressed={ttsOn} onClick={()=>speak(lines.join(". "))}><Icon n={ttsOn?"pause":"headphones"} size={15}/>{ttsOn?"Stop listening":"Listen"}</button>}
+       </div>
+       {!paged&&<div className="mt-4"><div className="mb-1.5 text-sm">Auto-scroll</div>
+        <div className="flex gap-1.5">{[[0,"Off"],[1,"Slow"],[2,"Medium"],[4,"Fast"]].map(([v,l]:D)=><button key={l} className={`chip ${autoScroll===v?"on":""}`} aria-pressed={autoScroll===v} onClick={()=>setAutoScroll(v)}>{l}</button>)}</div></div>}
+       <button className="ghost mt-4 w-full" onClick={()=>act("pref",{key:"reader",value:JSON.stringify({direction:rp.direction,swipeMode:rp.swipeMode,pageSpan:rp.pageSpan,readerWidth,readerGap,novelTheme,novelFont,novelSize,novelLine})})}>Save reader settings to account</button>
+      </div>
+     </div></div>;
+    case "graphics":return <div>{sheetTitle("Graphics",true)}
+     <div className="space-y-5">
+      <label className="block text-sm font-medium">Brightness — {rp.brightness}%
+       <Slider min={40} max={130} step={5} className="range-pill mt-1 w-full" aria-label="Brightness" value={rp.brightness} onChange={e=>setReaderPref({brightness:Number(e.target.value)})}/></label>
+      <label className="block text-sm font-medium">Contrast — {rp.contrast}%
+       <Slider min={60} max={140} step={5} className="range-pill mt-1 w-full" aria-label="Contrast" value={rp.contrast} onChange={e=>setReaderPref({contrast:Number(e.target.value)})}/></label>
+      <div className="flex items-center gap-3.5">
+       <span style={{color:"var(--text-soft)"}}><Icon n="contrast" size={20}/></span>
+       <span className="flex-1 text-[15px] font-medium">Grayscale pages</span>
+       <button role="switch" aria-checked={!!rp.grayscale} aria-label="Grayscale pages" className="relative h-7 w-12 shrink-0 rounded-full transition-colors"
+        style={{background:rp.grayscale?"var(--accent)":"var(--border-strong)"}} onClick={()=>setReaderPref({grayscale:!rp.grayscale})}>
+        <span className="toggle-knob absolute top-1 h-5 w-5 rounded-full bg-white shadow" style={{left:rp.grayscale?24:4}}/></button>
+      </div>
+      {!paged&&<>
+       <label className="block text-sm font-medium">Page width — {readerWidth}px
+        <Slider min={420} max={1100} step={20} className="range-pill mt-1 w-full" aria-label="Page width" value={readerWidth} onChange={e=>setReaderWidth(Number(e.target.value))}/></label>
+       <label className="block text-sm font-medium">Page gap — {readerGap}px
+        <Slider min={0} max={64} step={4} className="range-pill mt-1 w-full" aria-label="Page gap" value={readerGap} onChange={e=>setReaderGap(Number(e.target.value))}/></label>
+      </>}
+      {isNovel&&<>
+       <div><div className="mb-2 text-sm font-medium">Theme</div>
+        <div className="flex gap-2">{[["Midnight","#111418"],["Black","#000"],["Sepia","#f3e9d2"],["Paper","#fafafa"]].map(([name,bg])=>(
+         <button key={name} aria-label={`${name} theme`} aria-pressed={novelTheme===name} data-tip={name} data-tip-pos="bottom"
+          className="h-10 w-10 rounded-full border-2 transition-transform hover:scale-110" style={{background:bg,borderColor:novelTheme===name?"var(--accent2)":"var(--border-strong)"}}
+          onClick={()=>setNovelTheme(name||"Midnight")}/>))}</div>
+        <div className="mt-1 text-xs" style={{color:"var(--dim)"}}>{novelTheme}</div></div>
+       <div><div className="mb-1.5 text-sm font-medium">Font</div>
+        <div className="flex flex-wrap gap-1.5">{["Serif","Sans","Mono","Rounded"].map(f=>(
+         <button key={f} className={`chip ${novelFont===f?"on":""}`} aria-pressed={novelFont===f}
+          style={{fontFamily:f==="Serif"?"Georgia,serif":f==="Mono"?"ui-monospace,monospace":"inherit"}} onClick={()=>setNovelFont(f)}>{f}</button>))}</div></div>
+       <label className="block text-sm font-medium">Text size — {novelSize}px
+        <Slider min={14} max={26} step={1} className="range-pill mt-1 w-full" aria-label="Text size" value={novelSize} onChange={e=>setNovelSize(Number(e.target.value))}/></label>
+       <label className="block text-sm font-medium">Line height — {novelLine.toFixed(1)}
+        <Slider min={1.4} max={2.4} step={0.1} className="range-pill mt-1 w-full" aria-label="Line height" value={novelLine} onChange={e=>setNovelLine(Number(e.target.value))}/></label>
+      </>}
+     </div></div>;
+    case "interface":return <div>{sheetTitle("Interface",true)}
+     <div>
+      {toggleRow("clock","Clock","clock")}{toggleRow("battery","Battery","battery")}{toggleRow("scrollbar","Scrollbar","scrollbar")}
+      {toggleRow("sparkle","UI Animation","uiAnimation")}{toggleRow("vibrate","Haptic feedback","haptic")}{toggleRow("tap","Double tap","doubleTap")}
+      {toggleRow("image","Image long press","longPress")}{toggleRow("crop","Capture button","capture")}{toggleRow("maximize","Fullscreen","fullscreen")}
+      {toggleRow("home","Home Button","home")}{toggleRow("bell","Notification button","notification")}{toggleRow("reload","Reload button","reload")}
+      {toggleRow("msg","Comments button","commentsBtn")}{toggleRow("gauge","Progress bar","progressBar")}{toggleRow("hash","Page progress","pageProgress")}
+      {toggleRow("book","Chapter progress","chapterProgress")}
+     </div></div>;
+    case "performance":return <div>{sheetTitle("Performance",true)}
+     <div className="mb-1 text-[11px] font-bold uppercase tracking-[0.14em]" style={{color:"var(--dim)"}}>Preload pages</div>
+     <div role="radiogroup" aria-label="Preload pages">
+      {["Off","Next page","Next 3 pages","All pages"].map(v=>radioRow(v,"preload",v))}
+     </div>
+     <div className="mb-1 mt-5 text-[11px] font-bold uppercase tracking-[0.14em]" style={{color:"var(--dim)"}}>Image loading</div>
+     <div role="radiogroup" aria-label="Image loading">
+      {["Progressive","Full page first"].map(v=>radioRow(v,"loading",v))}
+     </div>
+     <p className="mt-4 text-xs leading-relaxed" style={{color:"var(--faint)"}}>Preloading keeps upcoming pages ready so swipes stay smooth. Progressive loading shows pages as they arrive; full page first waits for the complete page.</p>
+    </div>;
+    case "source":return <div>{sheetTitle("Translation source",true)}
+     <p className="mb-3 text-sm leading-relaxed" style={{color:"var(--dim)"}}>
+      You are reading <b style={{color:"var(--text)"}}>{curSource.label}</b> ({SOURCE_TYPE_LABEL[curSource.type]||curSource.type}).
+      Switching keeps you on chapter {c.number} when that source has it.</p>
+     <div className="space-y-2">
+      {readerSources.map((src:D)=>{
+       const active=src.key===curSource.key;
+       const hasThis=src.nums.includes(c.number);
+       const pct=src.totalVotes?Math.round(src.votes/src.totalVotes*100):0;
+       return <div key={src.key} className="rounded-2xl border p-3.5"
+        style={{borderColor:active?"var(--accent)":"var(--border-soft)",
+         background:active?"color-mix(in srgb,var(--accent) 12%,transparent)":"transparent"}}>
+        <div className="flex items-center gap-2">
+         <b className="min-w-0 flex-1 truncate">{src.label}</b>
+         <span className="shrink-0 rounded px-1.5 py-px text-[10px] font-bold uppercase tracking-wide"
+          style={{background:"color-mix(in srgb,var(--accent) 18%,transparent)",color:"var(--accent-soft)"}}>
+          {SOURCE_TYPE_LABEL[src.type]||src.type}</span>
+         {active&&<span className="shrink-0 text-xs font-bold text-sky-300">Reading</span>}
+        </div>
+        <p className="mt-1 text-[13px]" style={{color:"var(--dim)"}}>
+         {src.range} · covers {src.nums.length} of {src.totalNumbers} chapter numbers ({src.coverage}%)
+         {hasThis?" · has Ch. "+c.number:" · no Ch. "+c.number+" yet"}</p>
+        <div className="mt-2 h-1.5 overflow-hidden rounded-full" style={{background:"var(--border)"}}
+         role="progressbar" aria-label={`Coverage of ${src.label}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={src.coverage}>
+         <div className="progress-fill h-full rounded-full" style={{width:src.coverage+"%",
+          background:"linear-gradient(90deg,var(--accent-deep),var(--accent2))"}}/>
+        </div>
+        <div className="mt-2.5 flex flex-wrap gap-1.5">
+         {!active&&<button className="btn !py-1.5 text-sm" onClick={()=>switchSource(src)}>
+          Switch to {src.label}</button>}
+         <button className={(src.voted?"btn":"ghost")+" inline-flex items-center gap-1.5 !py-1.5 text-sm"}
+          aria-pressed={src.voted} aria-label={`Vote for ${src.label} translation`}
+          onClick={()=>me?act("sourceVote",{seriesId,sourceKey:src.key}):setAuthOpen(true)}>
+          <Icon n="thumb" size={14}/>{src.voted?"Voted":"Vote"} · {fmt(src.votes)}{src.totalVotes?" ("+pct+"%)":""}
+         </button>
+        </div>
+       </div>;})}
+     </div>
+     <p className="mt-3 text-xs leading-relaxed" style={{color:"var(--dim)"}}>
+      One vote per reader per series. Prev/next chapter stays on your source when it has that chapter.</p>
+    </div>;
+    case "chapters":{const groups:D[]=[];
+     for(let i=0;i<chs.length;i+=10)groups.push(chs.slice(i,i+10));
+     const toggleRead=(id:number)=>{const next=readChapters.includes(id)?readChapters.filter(x=>x!==id):[...readChapters,id];
+      setReadChapters(next);localStorage.setItem("suica-read-chapters",JSON.stringify(next));};
+     return <div>{sheetTitle("Chapters",true)}
+      {groups.map((grp:D,gi:number)=>(
+       <div key={gi} className="mb-3">
+        <div className="sticky top-0 z-10 py-1.5 text-[11px] font-bold uppercase tracking-[0.14em]" style={{color:"var(--dim)",background:"var(--surface-deep)"}}>
+         Chapters {grp[0].number} – {grp[grp.length-1].number}</div>
+        {[...grp].reverse().map((x:D)=>{const active=x.id===chapterId;const read=readChapters.includes(x.id)||data.history.some((h:D)=>h.chapterId===x.id);return(
+         <div key={x.id} className="flex items-center gap-3 rounded-xl px-2.5 py-2.5 transition-colors" style={active?{background:"color-mix(in srgb,var(--accent) 18%,transparent)",boxShadow:"inset 3px 0 0 var(--accent2)"}:{}}>
+          <button role="checkbox" aria-checked={read} aria-label={`Mark chapter ${x.number} as ${read?"unread":"read"}`}
+           className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border-2 transition-all active:scale-90"
+           style={{borderColor:read?"var(--accent)":"var(--muted)",background:read?"var(--accent)":"transparent",color:read?"var(--on-accent)":"var(--dim)"}} onClick={()=>toggleRead(x.id)}>
+           {read&&<Icon n="check" size={14}/>}</button>
+          <button className="min-w-0 flex-1 text-left" onClick={()=>openChapter(seriesId,x.id)} aria-current={active?"true":undefined}>
+           <span className="block truncate text-[15px] font-medium" style={{color:active?"var(--accent-soft)":read?"var(--dim)":"#fff"}}>
+            Chapter {x.number}{x.title?" — "+x.title:""}</span>
+           <span className="block text-xs" style={{color:"var(--faint)"}}>{x.pages} pages · {sourceOf(x).label}</span>
+          </button>
+          <span className="shrink-0 text-xs" style={{color:"var(--faint)"}}>{ago(x.createdAt)}</span>
+         </div>);})}
+       </div>))}
+     </div>;}
+    case "comments":return <div>{sheetTitle(`Chapter comments (${chapterCommentTotal})`,true)}
+     <div className="space-y-3">{commentForm(seriesId,chapterId)}
+      {chapterComments.length?chapterComments.map((x:D)=>commentBlock(x)):emptyState(3,"msg","No comments yet","Be the first to react to this chapter.")}</div></div>;
+    case "find":return <div>{sheetTitle("Find in chapter",true)}
+     <div className="space-y-3">
+      <label className="block text-sm font-medium">Find in this chapter
+       <input autoFocus className="inp mt-1" placeholder="Search text…" aria-label="Find in chapter" value={findQ} onChange={e=>setFindQ(e.target.value)}/></label>
+      {findQ.trim()&&<p className="text-sm" style={{color:"var(--dim)"}}>
+       {lines.join(" ").toLowerCase().split(findQ.trim().toLowerCase()).length-1} match(es) highlighted in the text.</p>}
+      {findQ.trim()&&<button className="ghost w-full" onClick={()=>setFindQ("")}>Clear search</button>}
+      <p className="text-xs leading-relaxed" style={{color:"var(--faint)"}}>Matches light up blue in the chapter. Works best in the novel reader; panel dialogue is searched too.</p>
+     </div></div>;
+    case "passages":return <div>{sheetTitle("Saved passages",true)}
+     <div className="space-y-3">
+      {data.moments.filter((m:D)=>m.seriesId===seriesId).length
+       ?data.moments.filter((m:D)=>m.seriesId===seriesId).map((m:D)=>(
+        <figure key={m.id} className="panel p-3">
+         <blockquote className="border-l-2 pl-3 font-serif text-sm leading-relaxed" style={{borderColor:"var(--accent)"}}>“{m.note}”</blockquote>
+         <figcaption className="mt-1.5 text-xs" style={{color:"var(--dim)"}}>{ago(m.createdAt)}</figcaption></figure>))
+       :emptyState(3,"quote","No passages saved","Long-press a page or hover a paragraph in the novel reader to keep it here.")}
+     </div></div>;
+    case "paragraph":return <div>{sheetTitle(`Paragraph ${paraIdx+1}`,false)}
+     <div className="space-y-3">
+      <p className="rounded-xl border p-3 font-serif text-sm leading-relaxed" style={{borderColor:"var(--border)",background:"var(--surface)"}}>
+       <span className="mr-1.5 rounded bg-sky-500/20 px-1.5 py-0.5 font-sans text-[11px] font-bold text-sky-200">¶{paraIdx+1}</span>
+       {lines[paraIdx]||"Paragraph"}</p>
+      {me?<form className="panel p-3" onSubmit={e=>{e.preventDefault();if(paraBody.trim()){act("comment",{seriesId,chapterId,kind:"comment",body:"¶"+(paraIdx+1)+" "+paraBody.trim()});setParaBody("");}}}>
+        <label className="sr-only" htmlFor="para-comment">Comment on paragraph {paraIdx+1}</label>
+        <textarea id="para-comment" className="inp" rows={3} placeholder={`Comment on paragraph ${paraIdx+1}…`} value={paraBody} onChange={e=>setParaBody(e.target.value)}/>
+        <div className="mt-2 text-right"><button className="btn" disabled={!paraBody.trim()}>Post</button></div></form>
+       :needLogin("comment on paragraphs")}
+      {data.comments.filter((x:D)=>x.chapterId===chapterId&&String(x.body).startsWith("¶"+(paraIdx+1)+" ")).length
+       ?data.comments.filter((x:D)=>x.chapterId===chapterId&&String(x.body).startsWith("¶"+(paraIdx+1)+" ")).map((x:D)=>commentBlock(x))
+       :emptyState(3,"msg","No paragraph comments","Start the conversation on this exact paragraph.")}
+     </div></div>;
+    default:return null;
+   }};
+  const novelArticle=()=>{
+   const themes:Record<string,{bg:string;fg:string;dim:string}>={Midnight:{bg:"#111418",fg:"#e8e8e8",dim:"#9aa3ad"},Black:{bg:"#000",fg:"#f5f5f5",dim:"#a3a3a3"},Sepia:{bg:"#f3e9d2",fg:"#3d2f1e",dim:"#7a6a52"},Paper:{bg:"#fafafa",fg:"#1a1a1a",dim:"#666"}};
+   const th=themes[novelTheme]||themes.Midnight!;
+   const fonts:Record<string,string>={Serif:"Georgia,'Times New Roman',serif",Sans:"Inter,system-ui,sans-serif",Mono:"ui-monospace,Menlo,monospace",Rounded:"'Segoe UI',system-ui,sans-serif"};
+   const paras=[...lines,
+    "The road ahead was uncertain, but turning back was no longer an option. Whatever waited beyond the next door, it would be faced together, one careful step at a time.",
+    "Somewhere below, a bell rang twice. Nobody in the room moved. Even the dust seemed to hold its breath, waiting to learn what the sound would mean.",
+    "\"We leave at dawn,\" she said at last, and the words settled over them like the first snow of a long winter — quiet, and impossible to take back."];
+   const paraComments=(i:number)=>data.comments.filter((x:D)=>x.chapterId===chapterId&&String(x.body).startsWith("¶"+(i+1)+" "));
+   const highlight=(text:string)=>{const q=findQ.trim();if(!q)return text;
+    const parts=text.split(new RegExp("("+q.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")+")","ig"));
+    return parts.map((part:string,i:number)=>part.toLowerCase()===q.toLowerCase()?<mark key={i} className="find-hit">{part}</mark>:part);};
+   return <article className="novel-article mx-auto rounded-2xl px-5 py-8 transition-colors duration-300 sm:px-10" style={{maxWidth:Math.min(readerWidth,720),background:th.bg,color:th.fg,fontFamily:fonts[novelFont],fontSize:novelSize,lineHeight:novelLine}}>
+    <p className="mb-1 text-center text-xs font-bold uppercase tracking-[0.25em]" style={{color:th.dim}}>{s.title}</p>
+    <h1 className="mb-8 text-center text-2xl font-black">Chapter {c.number}{c.title?" — "+c.title:""}</h1>
+    {paras.map((l:string,i:number)=>{const pc=paraComments(i);return(
+     <div key={i} className="group relative">
+      <p className="mb-6 cursor-pointer rounded-lg px-2 py-1 transition-colors hover:bg-sky-500/10" onClick={()=>setParaIdx(i)}>{highlight(l)}</p>
+      <div className={`para-actions absolute -right-1 top-0 flex gap-1 sm:-right-3 ${paraIdx===i?"show":""}`}>
+       <button className="ghost !p-1.5" data-tip="Listen" aria-label={`Listen to paragraph ${i+1}`} onClick={()=>speak(l)}><Icon n="headphones" size={15}/></button>
+       <button className="ghost !p-1.5" data-tip="Save passage" aria-label={`Save paragraph ${i+1} as a passage`} onClick={()=>act("moment",{seriesId,chapterId,note:l.slice(0,280)})}><Icon n="bookmark" size={15}/></button>
+       <button className="ghost relative !p-1.5" data-tip="Paragraph comments" aria-label={`Comments on paragraph ${i+1}`} onClick={()=>{setParaIdx(i);setReaderDrawer("paragraph");}}>
+        <Icon n="msg" size={15}/>{pc.length>0&&<span className="absolute -right-1.5 -top-1.5 rounded-full bg-sky-500 px-1 text-[9px] font-bold text-white">{pc.length}</span>}</button>
+      </div></div>);})}
+    <p className="mt-2 text-center text-sm" style={{color:th.dim}}>— End of chapter {c.number} —</p>
+   </article>;};
+  const screens=Array.from({length:Math.ceil(c.pages/step)},(_,i)=>i*step);
+  const baseX=rtl?(curPage/step)*W:-(curPage/step)*W;
+  readerKeyRef.current=(e:KeyboardEvent)=>{if(readerDrawer){if(e.key==="Escape")setReaderDrawer("");return;}
+   if(e.key==="ArrowRight")paged?pageStep(rtl?-1:1):next&&openChapter(seriesId,next.id);
+   else if(e.key==="ArrowLeft")paged?pageStep(rtl?1:-1):prev&&openChapter(seriesId,prev.id);
+   else if(e.key==="Escape")setReaderChrome(v=>!v);};
+  return <main className={`fixed inset-0 overflow-hidden ${rp.ui.uiAnimation?"":"no-anim"}`} style={{background:"#000"}}
+   aria-label={`Reading ${s.title} chapter ${c.number}`}>
+   {paged
+    ?<div ref={viewportRef} className="absolute inset-0 overflow-hidden" style={{touchAction:"none"}}
+      onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}>
+      <div className="absolute inset-0" style={{transform:`scale(${zoom.scale}) translate(${zoom.x/Math.max(1,zoom.scale)}px,${zoom.y/Math.max(1,zoom.scale)}px)`,transition:gestureRef.current?"none":"transform .38s cubic-bezier(.22,1,.36,1)",filter:graphicsFilter}}>
+       <div className={`page-track absolute top-0 flex h-full ${rtl?"right-0 flex-row-reverse":"left-0"}`}
+        style={{transform:`translateX(${baseX+dragX}px)`,transition:trackAnim?"transform .48s cubic-bezier(.22,1,.36,1)":"none"}}
+        onTransitionEnd={()=>setTrackAnim(false)}>
+        {screens.map(first=>(
+         <div key={first} className="flex h-full shrink-0 items-center justify-center gap-1" style={{width:W}}>
+          {panel(first,step===2)}
+          {step===2&&first+1<c.pages&&panel(first+1,true)}
+         </div>))}
+       </div>
+      </div>
+     </div>
+    :<div ref={scrollRef} className={`reader-scroll absolute inset-0 overflow-y-auto px-2 pb-28 pt-24 ${rp.ui.scrollbar?"":"hide-scrollbar"}`}
+      onScroll={onVerticalScroll}
+      onClick={e=>{if(!(e.target as HTMLElement).closest("button,a,input,select,textarea,label"))setReaderChrome(v=>!v);}}>
+      <div style={{filter:isNovel?"none":graphicsFilter}}>
+       {isNovel?novelArticle()
+        :<div>{Array.from({length:c.pages},(_,i)=>(
+          <div key={i} className="mx-auto w-full" style={{maxWidth:readerWidth,marginBottom:readerGap}}>{panel(i)}</div>))}</div>}
+      </div>
+      <div className="mx-auto mt-6 flex max-w-xl flex-col gap-2 px-2">
+       {next?<button className="btn py-3" onClick={()=>openChapter(seriesId,next.id)}>Next chapter — Ch. {next.number}</button>
+        :<button className="btn py-3" onClick={()=>openSeries(seriesId)}>You are all caught up — back to series</button>}
+       <button className="ghost py-2.5" onClick={()=>setReaderDrawer("comments")}>Chapter comments ({chapterCommentTotal})</button>
+      </div>
+     </div>}
+   {chrome}
+   {readerDrawer&&<>
+    <div className="modal-backdrop fixed inset-0 z-50 bg-black/55" onClick={()=>setReaderDrawer("")}/>
+    <div className="sheet-pop fixed inset-x-0 bottom-0 z-50 mx-auto flex max-h-[88dvh] w-full max-w-[560px] flex-col rounded-t-[28px] border-t shadow-2xl pb-safe"
+     style={{background:"var(--surface-deep)",borderColor:"var(--border)"}} role="dialog" aria-modal="true" aria-label={`Reader ${readerDrawer}`}>
+     <div className="flex justify-center pb-1 pt-2.5" aria-hidden="true"><span className="h-1.5 w-11 rounded-full" style={{background:"var(--border-strong)"}}/></div>
+     <div key={readerDrawer} className={`${readerDrawer==="settings"?"":"subsheet-pop"} min-h-0 overflow-y-auto px-5 pb-6 pt-1`}>
+      {sheetContent()}
+     </div>
+    </div>
+   </>}
+  </main>;
+ };
+ // ---------- Community / Upload / Premium / Docs ----------
+ const communityPage=()=>{
+  const channels=[["general","General"],["recommendations","Recommendations"],["spoilers","Spoilers"],["announcements","Announcements"],["off-topic","Off Topic"]];
+  const feed=data.posts.filter((p:D)=>p.channel===channel&&!(me&&data.blocked.includes(userById(p.userId)?.username)));
+  const dmPosts=dmUser?data.posts.filter((p:D)=>p.channel==="dm:"+[me?.username,dmUser].sort().join(":")):[];
+  const acceptedDms=(data.prefs.dmAccepted||"").split(",").filter(Boolean);
+  const dmRequests=me?[...new Set(data.posts.filter((p:D)=>p.channel.startsWith("dm:")&&p.channel.split(":").slice(1).includes(me.username)&&p.userId!==me.id)
+   .map((p:D)=>userById(p.userId)?.username).filter((n:D)=>n&&!acceptedDms.includes(n)&&!data.blocked.includes(n)))] as string[]:[];
+  const openDm=(name:string)=>{if(!me){setAuthOpen(true);return;}
+   if(data.prefs.dmAttested!=="1"){setAttestFor(name);setAttestChecked(false);return;}
+   setDmUser(name);setDmTab("Chats");};
+  return <main className="mx-auto max-w-[1170px] px-4 pb-4 sm:px-4">
+   <h1 className="mt-6 flex items-center gap-2 text-2xl font-black"><span className="text-sky-400"><Icon n="msg"/></span>Community</h1>
+   <div className="mt-4 grid gap-4 lg:grid-cols-[210px_1fr_280px]">
+    <nav className="mobile-sticky-nav panel flex gap-1 overflow-x-auto p-2 no-scrollbar lg:flex-col" aria-label="Channels">
+     {channels.map(([id,label])=><button key={id} className="nav-btn whitespace-nowrap rounded-lg px-3 py-2 text-left text-sm font-medium" style={channel===id?{background:"var(--accent)",color:"var(--on-accent)"}:{color:"var(--dim)"}} onClick={()=>setChannel(id||"general")}>#{label}</button>)}
+     <div className="hidden border-t pt-3 lg:block" style={{borderColor:"var(--border)"}}>
+      <h3 className="px-2 text-xs font-bold uppercase tracking-wider" style={{color:"var(--dim)"}}>Your groups</h3>
+      {data.groups.filter((g:D)=>data.groupIds.includes(g.id)).map((g:D)=><button key={g.id} className="block w-full rounded-lg px-2 py-1.5 text-left text-sm hover:bg-white/5" onClick={()=>openGroup(g.id)}>{g.name}</button>)}
+      {data.groupIds.length===0&&<p className="px-2 py-1 text-sm" style={{color:"var(--dim)"}}>No groups joined yet.</p>}
+     </div></nav>
+    <section className="min-w-0">
+     {me?<form className="panel mb-3 p-3" onSubmit={e=>{e.preventDefault();if(postBody.trim()){act("post",{channel,body:postBody.trim()});setPostBody("");}}}>
+       <label className="sr-only" htmlFor="post-body">Post to #{channel}</label>
+       <textarea id="post-body" className="inp" rows={3} placeholder={`Share something in #${channel}…`} value={postBody} onChange={e=>setPostBody(e.target.value)}/>
+       <div className="mt-2 text-right"><button className="btn" disabled={!postBody.trim()}>Post</button></div></form>
+      :<div className="mb-3">{needLogin("post in the community")}</div>}
+     <div className="space-y-3">{feed.length?feed.map((p:D)=>{const u=userById(p.userId);return(
+       <article key={p.id} className="panel p-4"><div className="flex items-center gap-2"><Avatar u={u} size={36}/>
+        <span><b className="text-sm">{u?.username||"reader"}</b><span className="block text-xs" style={{color:"var(--dim)"}}>#{p.channel} · {ago(p.createdAt)}</span></span></div>
+        <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed">{p.body}</p>
+        <div className="mt-2 flex gap-3 text-xs" style={{color:"var(--dim)"}}>
+         <button className="hover:text-pink-300" onClick={()=>act("likePost",{id:p.id})}>♥ {p.likes}</button>
+         <button className="hover:text-sky-300" aria-pressed={(data.prefs.savedPosts||"").split(",").includes(String(p.id))}
+          onClick={()=>{const cur=(data.prefs.savedPosts||"").split(",").filter(Boolean);const has=cur.includes(String(p.id));
+           act("pref",{key:"savedPosts",value:(has?cur.filter((x:string)=>x!==String(p.id)):[...cur,String(p.id)]).join(",")});}}>
+          {(data.prefs.savedPosts||"").split(",").includes(String(p.id))?"Saved":"Save"}</button>
+         {me&&u&&u.id!==me.id&&<button className="hover:text-sky-300" onClick={()=>openDm(u.username)}>Message</button>}
+         {me&&u&&u.id!==me.id&&<button className="hover:text-red-300" onClick={()=>act("block",{name:u.username})}>Block</button>}
+         {me&&u&&u.id!==me.id&&<button className="hover:text-red-300" onClick={()=>openReport("post",p.id,"post by "+u.username)}>Report</button>}
+        </div></article>);}):empty("Nothing here yet. Start the conversation.")}</div>
+    </section>
+    <aside className="panel h-fit p-3 lg:sticky lg:top-20" aria-label="Direct messages">
+     <h3 className="mb-2 flex items-center gap-2 font-bold"><span className="text-sky-400"><Icon n="msg" size={17}/></span>Direct messages</h3>
+     {me?<>
+      <Segmented className="mb-2" ariaLabel="Message folders" options={["Chats","Requests"]} value={dmTab} onChange={setDmTab}/>
+      {dmTab==="Requests"&&<div className="space-y-2">
+       {dmRequests.length?dmRequests.map((name:string)=>{const u=data.users.find((x:D)=>x.username===name);const first=data.posts.filter((x:D)=>x.channel==="dm:"+[me.username,name].sort().join(":")&&x.userId!==me.id).slice(-1)[0];return(
+        <div key={name} className="rounded-xl border p-3" style={{borderColor:"var(--border)"}}>
+         <div className="flex items-center gap-2"><Avatar u={u} size={32}/><b className="min-w-0 flex-1 truncate text-sm">{name}</b></div>
+         {first&&<p className="mt-1.5 line-clamp-2 text-sm" style={{color:"var(--dim)"}}>“{first.body}”</p>}
+         <div className="mt-2 flex gap-2">
+          <button className="btn flex-1 !py-1.5 text-sm" onClick={()=>{act("pref",{key:"dmAccepted",value:[...acceptedDms,name].join(",")});openDm(name);}}>Accept</button>
+          <button className="ghost flex-1 text-sm" onClick={()=>act("block",{name})}>Block</button></div></div>);})
+        :emptyState(3,"msg","No message requests","When a reader messages you for the first time, their request lands here.")}
+      </div>}
+      {dmTab==="Chats"&&<>
+      <div className="space-y-1">{data.users.filter((u:D)=>u.id!==me.id).slice(0,8).map((u:D)=>(
+       <button key={u.id} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-white/5" style={dmUser===u.username?{background:"color-mix(in srgb,var(--accent) 18%,transparent)"}:{}} onClick={()=>openDm(u.username)}>
+        <Avatar u={u} size={28}/><span className="min-w-0 flex-1 truncate">{u.username}</span>
+        {dmRequests.includes(u.username)&&<span className="rounded-full bg-sky-500 px-1.5 text-[10px] font-bold text-white">new</span>}</button>))}</div>
+      {dmUser&&<div className="mt-3 border-t pt-3" style={{borderColor:"var(--border)"}}>
+       <div className="mb-2 text-sm font-semibold">Chat with {dmUser}</div>
+       <div className="max-h-56 space-y-2 overflow-y-auto">
+        {dmPosts.length?[...dmPosts].reverse().map((p:D)=>(<div key={p.id} className={`max-w-[85%] rounded-2xl px-3 py-2 text-sm ${p.userId===me.id?"ml-auto text-white":""}`} style={{background:p.userId===me.id?"var(--accent)":"var(--input)"}}>{p.body}</div>))
+         :<p className="text-sm" style={{color:"var(--dim)"}}>No messages yet. Say hello.</p>}</div>
+       <form className="mt-2 flex gap-1.5" onSubmit={e=>{e.preventDefault();if(dmBody.trim()){act("post",{channel:"dm:"+[me.username,dmUser].sort().join(":"),body:dmBody.trim()});setDmBody("");}}}>
+        <input className="inp" placeholder="Message…" aria-label={`Message ${dmUser}`} value={dmBody} onChange={e=>setDmBody(e.target.value)}/>
+        <button className="btn shrink-0 !px-3">Send</button></form></div>}
+      </>}
+     </>:needLogin("use direct messages")}
+    </aside>
+   </div></main>;
+ };
+
+ const uploadPage=()=>{
+  const uploadGroups=myUploadGroups();
+  const canUpload=!!me&&(me.role==="admin"||uploadGroups.length>0);
+  const mySeries=me?data.series.filter((s:D)=>me.role==="admin"||s.uploaderId===me.id
+   ||uploadGroups.some((g:D)=>g.id===s.groupId)):[];
+  const myQueue=me?data.chapters.filter((c:D)=>c.status&&c.status!=="published"
+   &&(me.role==="admin"||c.uploaderId===me.id||uploadGroups.some((g:D)=>g.id===c.groupId)))
+   .sort((a:D,b:D)=>new Date(b.createdAt).getTime()-new Date(a.createdAt).getTime()):[];
+  const readyCount=myQueue.filter((c:D)=>c.status==="ready"&&c.uploaderId===me?.id).length;
+  const stats=data.uploadStats||{trusted:false,submittedToday:0,cap:5};
+  const latestApplication=(data.uploaderApplications||[])[0];
+  // Source picker: publish under a group (Uploader role+), as yourself,
+  // as Official (admin), or with a translator credit. The same chapter
+  // number can exist once per source; readers switch and vote per source.
+  const sourceSelect=(form:D,setForm:(f:D)=>void,label:string,disabled=false)=>(
+   <div className="text-sm"><span className="font-medium">{label}</span>
+    <Select className="inp mt-1" aria-label={label} disabled={disabled}
+     value={form.sourceType==="group"?"group:"+selectedUploadGroupId(form.groupId):form.sourceType}
+     onChange={e=>{const v=e.target.value;
+      if(v.startsWith("group:"))setForm({...form,sourceType:"group",groupId:Number(v.slice(6))});
+      else setForm({...form,sourceType:v});}}>
+     {uploadGroups.map((g:D)=><option key={g.id} value={"group:"+g.id}>
+      {g.name} ({g.type} group · {myGroupRole(g)})</option>)}
+     <option value="user">Myself ({me?.username})</option>
+     {me?.role==="admin"&&<option value="official">Official</option>}
+     <option value="credit">Translator credit…</option>
+    </Select>
+    {form.sourceType==="credit"&&<input className="inp mt-2" aria-label="Translator credit name"
+     placeholder="Translator / team name, e.g. Moonlight Scans" maxLength={60} disabled={disabled}
+     value={form.sourceName} onChange={e=>setForm({...form,sourceName:e.target.value})}/>}
+    <span className="mt-1 block text-xs leading-relaxed" style={{color:"var(--dim)"}}>
+     {form.sourceType==="group"?"Published under the group; its Releases tab and points grow as readers finish chapters."
+      :form.sourceType==="official"?"Marked as the Official release on the series."
+      :form.sourceType==="credit"?"Credited to that translator/team as its own source."
+      :"Published under your own name as an individual uploader."}
+     {" "}The same chapter number can exist once per source.</span>
+   </div>);
+  const pendingApplication=(data.uploaderApplications||[]).find((a:D)=>a.status==="pending");
+  const startGroupSheet=startGroupOpen&&(
+   <div className="modal-backdrop fixed inset-0 z-50 flex items-end justify-center bg-black/70 sm:items-center sm:p-4"
+    onClick={()=>{if(!startGroupBusy)setStartGroupOpen(false);}}>
+    <form className="sheet-pop panel w-full max-w-xl rounded-b-none rounded-t-3xl p-5 pb-safe shadow-2xl sm:rounded-3xl"
+     role="dialog" aria-modal="true" aria-label="Start an uploader group"
+     onClick={e=>e.stopPropagation()}
+     onSubmit={e=>{e.preventDefault();void submitStartGroup();}}>
+     <div className="mx-auto mb-3 h-1.5 w-12 rounded-full sm:hidden" style={{background:"var(--border-strong)"}} aria-hidden="true"/>
+     <div className="mb-4 flex items-center justify-between gap-3">
+      <h2 className="text-lg font-bold">Start an uploader group</h2>
+      <button type="button" className="ghost !rounded-full !p-1.5" aria-label="Close"
+       disabled={startGroupBusy} onClick={()=>setStartGroupOpen(false)}><Icon n="x" size={16}/></button>
+     </div>
+     <div className="grid gap-2.5">
+      <label className="sr-only" htmlFor="start-group-name">Group name</label>
+      <input id="start-group-name" className="inp !rounded-lg" placeholder="Group name" autoFocus
+       value={startGroupForm.name} disabled={startGroupBusy} maxLength={80}
+       onChange={e=>{setStartGroupForm({...startGroupForm,name:e.target.value});setStartGroupError("");}} required/>
+      <label className="sr-only" htmlFor="start-group-link">Your group's site, Discord or X</label>
+      <input id="start-group-link" className="inp !rounded-lg" placeholder="Your group's site, Discord or X"
+       value={startGroupForm.link} disabled={startGroupBusy} maxLength={300}
+       onChange={e=>{setStartGroupForm({...startGroupForm,link:e.target.value});setStartGroupError("");}}/>
+      <label className="sr-only" htmlFor="start-group-desc">What your group translates or uploads</label>
+      <textarea id="start-group-desc" className="inp !rounded-lg" rows={3}
+       placeholder="What your group translates or uploads"
+       value={startGroupForm.description} disabled={startGroupBusy} maxLength={1000}
+       onChange={e=>{setStartGroupForm({...startGroupForm,description:e.target.value});setStartGroupError("");}} required/>
+     </div>
+     {startGroupError&&<p className="mt-3 rounded-xl border border-red-500/50 bg-red-500/10 px-3 py-2.5 text-sm text-red-200" role="alert">{startGroupError}</p>}
+     <p className="mt-3 text-xs leading-relaxed" style={{color:"var(--dim)"}}>
+      This sends an application to the admin. Once approved, your group becomes a verified scanlator/uploader team and you become its Leader. Membership is invite-only, and only members with the Uploader role or higher can publish under the group.</p>
+     <button className="btn mt-4 !rounded-lg !px-4 !py-2 text-sm" disabled={startGroupBusy}>
+      {startGroupBusy?"Sending…":"Send"}</button>
+    </form>
+   </div>);
+  const backBtn=(label:string,onClick:()=>void)=>(
+   <button className="mb-4 inline-flex items-center gap-1 text-sm font-medium text-sky-300" onClick={onClick}>
+    <span className="inline-flex" style={{transform:"rotate(180deg)"}}><Icon n="chev" size={16}/></span>{label}</button>);
+  const statusPill=(status:string)=>(
+   <span className="shrink-0 rounded-full px-2.5 py-1 text-xs font-bold"
+    style={status==="published"||status==="Added"
+     ?{background:"rgba(52,211,153,.16)",color:"#6ee7b7"}
+     :status==="rejected"||status==="Can't add"||status==="Duplicate"
+      ?{background:"rgba(248,113,113,.14)",color:"#fca5a5"}
+      :{background:"color-mix(in srgb,var(--accent) 20%,transparent)",color:"var(--accent-soft)"}}>
+    {UPLOAD_STATUS_LABEL[status]||status}</span>);
+  const queueSection=myQueue.length>0&&(
+   <section className="panel mt-4 p-4" aria-label="Your upload queue">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+     <h2 className="font-bold">Your upload queue</h2>
+     {readyCount>0&&<button className="btn !py-2 text-sm" disabled={chapterBusy}
+      onClick={()=>act("publishReady",{groupId:selectedUploadGroupId(chapterForm.groupId)})}>
+      Publish {readyCount} ready chapter{readyCount>1?"s":""}</button>}
+    </div>
+    <p className="mt-1 text-sm" style={{color:"var(--dim)"}}>
+     Drafts and ready chapters stay private. {stats.trusted
+      ?"As a trusted uploader, publishing skips admin review."
+      :"Publishing sends chapters to admin review (new uploader cap: "+stats.submittedToday+"/"+stats.cap+" submitted today)."}</p>
+    <div className="mt-3 space-y-2">{myQueue.slice(0,30).map((c:D)=>{
+     const ser=data.series.find((s:D)=>s.id===c.seriesId);
+     return <div key={c.id} className="rounded-xl border p-3" style={{borderColor:"var(--border-soft)"}}>
+      <div className="flex flex-wrap items-center gap-2">
+       <span className="min-w-0 flex-1">
+        <b className="block truncate text-sm">{ser?.title||"Series"} — Ch. {c.number}{c.title?" · "+c.title:""}</b>
+        <span className="block text-xs" style={{color:"var(--dim)"}}>
+         {c.edition||"Standard"}{c.volume!=null?" · Vol. "+c.volume:""} · {c.pages} {ser?.type==="Novel"?"paragraphs":"pages"}
+         {c.scheduledAt?" · releases "+new Date(c.scheduledAt).toLocaleString():""}
+         {c.reviewNote?" · reviewer: "+c.reviewNote:""}</span>
+       </span>
+       {statusPill(c.status)}
+      </div>
+      {c.status!=="review"&&<div className="mt-2 flex flex-wrap gap-1.5">
+       {c.status!=="ready"&&<button className="ghost !py-1.5 text-sm"
+        onClick={()=>act("updateUploadChapter",{id:c.id,intent:"ready",groupId:selectedUploadGroupId(chapterForm.groupId)})}>Move to Ready</button>}
+       {c.status==="ready"&&<button className="ghost !py-1.5 text-sm"
+        onClick={()=>act("updateUploadChapter",{id:c.id,intent:"draft",groupId:selectedUploadGroupId(chapterForm.groupId)})}>Back to Draft</button>}
+       <button className="btn !py-1.5 text-sm"
+        onClick={()=>act("updateUploadChapter",{id:c.id,intent:"publish",groupId:selectedUploadGroupId(chapterForm.groupId)})}>
+        {stats.trusted?"Publish now":"Submit for review"}</button>
+       <button className="ghost !py-1.5 text-sm text-red-300"
+        onClick={()=>askConfirm("Delete this upload?","The queued chapter and its pages will be deleted.",
+         ()=>act("deleteUploadChapter",{id:c.id}))}>Delete</button>
+      </div>}
+     </div>;})}
+    </div>
+   </section>);
+  if(!me)return <main className="mx-auto max-w-[900px] px-4 pb-4 pt-6">
+   <h1 className="flex items-center gap-2 text-2xl font-black"><span className="text-sky-400"><Icon n="upload"/></span>Upload</h1>
+   <div className="mt-4">{needLogin("upload series and chapters")}</div></main>;
+  // ---- Non-uploader hub: request a series or start a group ----
+  if(!canUpload)return <main className="mx-auto max-w-[900px] px-4 pb-4 pt-6">
+   <div className="flex flex-col items-start gap-2.5">
+    <button className="btn !rounded-lg !px-3 !py-2 text-sm font-semibold"
+     onClick={()=>{setSeriesRequestError("");go({name:"seriesRequest"});}}>＋ New series</button>
+    <button className="ghost !rounded-lg !px-3 !py-2 text-sm font-medium"
+     disabled={!!pendingApplication}
+     onClick={()=>{setStartGroupError("");setStartGroupOpen(true);}}>Start an uploader group</button>
+    {pendingApplication
+     ?<p className="mt-2 max-w-md text-sm leading-relaxed" style={{color:"var(--dim)"}} role="status">
+       Your application for <b style={{color:"var(--text)"}}>{pendingApplication.name}</b> is waiting for admin approval.
+       Once approved, you become its leader and can upload series and chapters.</p>
+     :latestApplication?.status==="rejected"
+      ?<p className="mt-2 max-w-md text-sm leading-relaxed" style={{color:"var(--dim)"}} role="status">
+        Your last uploader group application ({latestApplication.name}) was not approved.
+        You can send a new one with more detail about your group.</p>
+      :<p className="mt-2 max-w-md text-sm leading-relaxed" style={{color:"var(--dim)"}}>
+        Only uploaders can publish: you need the Uploader role (or higher) in a scanlator/uploader group.
+        Request a series, ask a group leader for an invite, or start your own uploader group for admin approval.</p>}
+   </div>
+   {(data.seriesRequests||[]).length>0&&<section className="mt-6" aria-label="Your series requests">
+    <h2 className="mb-2 font-bold">Your series requests</h2>
+    <div className="space-y-2">{(data.seriesRequests||[]).map((r:D)=>(
+     <div key={r.id} className="panel flex flex-wrap items-center gap-3 p-3.5">
+      <span className="min-w-0 flex-1"><b className="block truncate text-sm">{r.title}</b>
+       <span className="block text-xs" style={{color:"var(--dim)"}}>{r.type} · requested {ago(r.createdAt)}
+        {r.adminNote?" · "+r.adminNote:""}</span></span>
+      {statusPill(r.status)}
+     </div>))}</div>
+   </section>}
+   {startGroupSheet}
+  </main>;
+  // ---- Step: duplicate-check search before creating a series ----
+  if(uploadStep==="search"){
+   const q=dupQ.trim().toLowerCase();
+   const onSuica=q.length>=2?data.series.filter((s:D)=>
+    (s.title+" "+(s.altTitles||"")+" "+s.author).toLowerCase().includes(q)
+    ||q.split(/\s+/).filter(w=>w.length>2).every(w=>(s.title+" "+(s.altTitles||"")).toLowerCase().includes(w))).slice(0,10):[];
+   const fresh=candidates.filter((c:D)=>!data.series.some((s:D)=>s.title.toLowerCase()===String(c.title).toLowerCase()));
+   return <main className="mx-auto max-w-[760px] px-4 pb-4 pt-6">
+    {backBtn("Uploads",()=>setUploadStep("hub"))}
+    <h1 className="text-xl font-black">New series</h1>
+    <p className="mt-1 text-sm leading-relaxed" style={{color:"var(--dim)"}}>
+     Search first so the same series is not added twice. If it is already on Suica,
+     upload chapters to the existing series instead.</p>
+    <form className="mt-4 flex gap-2" onSubmit={e=>{e.preventDefault();void searchDuplicates();}}>
+     <label className="sr-only" htmlFor="dup-search">Search for a series</label>
+     <input id="dup-search" className="inp !rounded-lg" placeholder="Search for a series" autoFocus
+      value={dupQ} maxLength={160} disabled={dupBusy}
+      onChange={e=>{setDupQ(e.target.value);setDupError("");}}/>
+     <button className="btn shrink-0 !rounded-lg" disabled={dupBusy||dupQ.trim().length<2}>
+      {dupBusy?"Searching…":"Search"}</button>
+    </form>
+    {dupError&&<p className="mt-3 rounded-xl border border-red-500/50 bg-red-500/10 px-3 py-2.5 text-sm text-red-200" role="alert">{dupError}</p>}
+    {q.length>=2&&onSuica.length>0&&<section className="panel mt-4 overflow-hidden" aria-label="Already on Suica">
+     <h2 className="border-b px-4 py-3 text-sm font-bold" style={{borderColor:"var(--border-soft)"}}>Already on Suica</h2>
+     <div>{onSuica.map((s:D)=>(
+      <div key={s.id} className="flex items-center gap-3 px-4 py-2.5">
+       <button className="w-9 shrink-0" onClick={()=>openSeries(s.id)} aria-label={`Open ${s.title}`}><Cover s={s} small/></button>
+       <span className="min-w-0 flex-1">
+        <b className="block truncate text-sm">{s.title}</b>
+        <span className="block truncate text-xs" style={{color:"var(--dim)"}}>
+         {s.type} · {chaptersOf(s.id).length} chapters · {s.status}{!s.approved?" · in review":""}</span>
+       </span>
+       <button className="btn shrink-0 !py-1.5 text-sm" onClick={()=>openChapterUpload(s.id)}>Upload chapter</button>
+      </div>))}</div>
+    </section>}
+    {dupSearchedFor&&dupSearchedFor===dupQ.trim()&&fresh.length>0&&
+     <section className="panel mt-4 overflow-hidden" aria-label="New on Suica candidates">
+      <h2 className="border-b px-4 py-3 text-sm font-bold" style={{borderColor:"var(--border-soft)"}}>
+       New on Suica <span className="font-normal" style={{color:"var(--dim)"}}>— found in external catalogs</span></h2>
+      <div>{fresh.map((c:D,i:number)=>(
+       <div key={c.source+"-"+c.externalId+"-"+i} className="flex items-center gap-3 px-4 py-2.5">
+        <span className="flex h-12 w-9 shrink-0 items-center justify-center rounded-md text-sky-300"
+         style={{background:"color-mix(in srgb,var(--accent) 16%,transparent)"}}><Icon n="book" size={18}/></span>
+        <span className="min-w-0 flex-1">
+         <b className="block truncate text-sm">{c.title}</b>
+         <span className="block truncate text-xs" style={{color:"var(--dim)"}}>
+          {c.type} · {c.year}{c.author?" · "+c.author:""} · via {c.source}</span>
+        </span>
+        <span className="hidden shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold sm:block"
+         style={{background:"color-mix(in srgb,var(--accent) 20%,transparent)",color:"var(--accent-soft)"}}>New on Suica</span>
+        <button className="btn shrink-0 !py-1.5 text-sm" disabled={!!candidateBusy}
+        onClick={()=>void useCandidate(c)}>{candidateBusy===c.source+"-"+c.externalId?"Creating…":"Use this"}</button>
+       </div>))}</div>
+     </section>}
+    {dupSearchedFor&&dupSearchedFor===dupQ.trim()&&!dupBusy&&
+     <div className="panel mt-4 p-4">
+      <p className="text-sm leading-relaxed" style={{color:"var(--dim)"}}>
+       {onSuica.length||fresh.length
+        ?"None of these is the series you want to upload?"
+        :"No matches on Suica or in external catalogs for “"+dupQ.trim()+"”."}</p>
+      <button className="btn mt-3 !rounded-lg" onClick={cantFindIt}>Can't find it — add manually</button>
+     </div>}
+    {!dupSearchedFor&&<p className="mt-4 text-sm" style={{color:"var(--dim)"}}>
+     Search checks the Suica catalog plus MangaDex (comics) and Open Library (novels).</p>}
+    {startGroupSheet}
+   </main>;
+  }
+  // ---- Step: manual new-series form ----
+  if(uploadStep==="manual"){
+   const genreList=uploadForm.genres.split(",").map(g=>g.trim()).filter(Boolean);
+   const toggleGenre=(g:string)=>{
+    const next=genreList.includes(g)?genreList.filter(x=>x!==g):[...genreList,g];
+    setUploadForm({...uploadForm,genres:next.join(",")});};
+   return <main className="mx-auto max-w-[760px] px-4 pb-4 pt-6">
+    {backBtn("Back to search",()=>setUploadStep("search"))}
+    <h1 className="text-xl font-black">New series</h1>
+    {uploadForm.externalSource&&<p className="mt-1 text-sm" style={{color:"var(--dim)"}}>
+     Metadata from {uploadForm.externalSource} — check it, then create the series on Suica.
+     {uploadForm.candidateCoverUrl&&!newCover?" The candidate cover will be saved with the series.":""}</p>}
+    <form className="panel mt-4 p-4 sm:p-5" onSubmit={e=>{e.preventDefault();void submitNewSeries();}}>
+     <div className="flex items-start gap-4">
+      <div className="w-24 shrink-0 sm:w-28">
+       {newCover
+        ?<button type="button" className="block w-full text-left" aria-label="Change cover image" onClick={pickNewCover}>
+          <Cover s={{...uploadForm,coverUrl:newCover.url,title:uploadForm.title||"Your Title",author:uploadForm.author||"Author",adult:uploadForm.adult?1:0}}/></button>
+        :<button type="button" aria-label="Upload cover image" onClick={pickNewCover}
+          className="flex w-full flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed px-2 text-center transition-colors hover:border-sky-400"
+          style={{aspectRatio:"2/3",borderColor:"var(--border-strong)",background:"var(--surface-alt)",color:"var(--dim)"}}>
+          <span className="text-sky-400"><Icon n="image" size={26}/></span>
+          <span className="text-xs font-semibold leading-tight">{uploadForm.candidateCoverUrl?"Candidate cover":"Upload cover"}</span>
+          <span className="text-[10px] leading-tight" style={{color:"var(--faint)"}}>2:3 portrait</span>
+         </button>}
+       <div className="mt-2 flex flex-wrap gap-1.5">
+        <button type="button" className="ghost !px-2 !py-1 text-xs" onClick={pickNewCover}>{newCover?"Change":"Upload"}</button>
+        {newCover&&<button type="button" className="ghost !px-2 !py-1 text-xs text-red-300" onClick={clearNewCover}>Remove</button>}
+       </div>
+      </div>
+      <div className="min-w-0 flex-1">
+       <label className="block text-sm">Title<input className="inp mt-1" aria-label="Series title"
+        value={uploadForm.title} maxLength={120} required minLength={2}
+        onChange={e=>setUploadForm({...uploadForm,title:e.target.value})}/></label>
+       <label className="mt-3 block text-sm">Other names (comma separated)
+        <input className="inp mt-1" aria-label="Other names" placeholder="Alternative titles, original title…"
+         value={uploadForm.altTitles} maxLength={300}
+         onChange={e=>setUploadForm({...uploadForm,altTitles:e.target.value})}/></label>
+       <div className="mt-3">
+        <span className="block text-sm">Format</span>
+        <div className="mt-1"><Segmented ariaLabel="Series format" options={["Comic","Novel"]}
+         value={uploadForm.format}
+         onChange={v=>setUploadForm({...uploadForm,format:v,type:v==="Novel"?"Novel":(uploadForm.type==="Novel"?"Manga":uploadForm.type)})}/></div>
+       </div>
+      </div>
+     </div>
+     <div className="mt-4 grid gap-3 sm:grid-cols-2">
+      {uploadForm.format==="Comic"&&<label className="text-sm">Comic type
+       <Select className="inp mt-1" aria-label="Comic type" value={uploadForm.type}
+        onChange={e=>setUploadForm({...uploadForm,type:e.target.value})}>
+        {["Manga","Manhwa","Manhua"].map(t=><option key={t}>{t}</option>)}</Select></label>}
+      <label className="text-sm">Status<Select className="inp mt-1" aria-label="Series status"
+       value={uploadForm.status} onChange={e=>setUploadForm({...uploadForm,status:e.target.value})}>
+       {STATUSES.map(t=><option key={t}>{t}</option>)}</Select></label>
+      <label className="text-sm">Author<input className="inp mt-1" aria-label="Author" maxLength={80}
+       value={uploadForm.author} onChange={e=>setUploadForm({...uploadForm,author:e.target.value})}/></label>
+      {uploadForm.format==="Comic"&&<label className="text-sm">Artist<input className="inp mt-1" aria-label="Artist" maxLength={80}
+       value={uploadForm.artist} onChange={e=>setUploadForm({...uploadForm,artist:e.target.value})}/></label>}
+      <label className="text-sm">Year<input type="number" className="inp mt-1" aria-label="Year"
+       min={1900} max={2100} value={uploadForm.year}
+       onChange={e=>setUploadForm({...uploadForm,year:Number(e.target.value)})}/></label>
+      {sourceSelect(uploadForm,setUploadForm,"Series source")}
+      {uploadForm.format==="Novel"&&<label className="text-sm">AI assistance
+       <Select className="inp mt-1" aria-label="AI assistance" value={uploadForm.aiAssistance}
+        onChange={e=>setUploadForm({...uploadForm,aiAssistance:e.target.value})}>
+        <option value="">None</option>
+        {["AI-assisted translation","AI-assisted editing","Fully AI-generated"].map(t=><option key={t}>{t}</option>)}
+       </Select></label>}
+      <label className="flex items-end pb-1 text-sm"><span className="flex items-center gap-2">
+       <Checkbox aria-label="18+ adult content" checked={uploadForm.adult}
+        onChange={e=>setUploadForm({...uploadForm,adult:e.target.checked})}/>18+ adult content</span></label>
+     </div>
+     <div className="mt-4">
+      <span className="block text-sm font-medium">Genres</span>
+      <div className="mt-1.5 flex flex-wrap gap-1.5">
+       {allGenres.map(g=>(
+        <button type="button" key={g} aria-pressed={genreList.includes(g)}
+         className={"chip"+(genreList.includes(g)?" on":"")} onClick={()=>toggleGenre(g)}>{g}</button>))}
+      </div>
+     </div>
+     <label className="mt-3 block text-sm">Tags (comma separated)
+      <input className="inp mt-1" aria-label="Tags" value={uploadForm.tags} maxLength={200}
+       onChange={e=>setUploadForm({...uploadForm,tags:e.target.value})}/></label>
+     <label className="mt-3 block text-sm">Synopsis
+      <textarea className="inp mt-1" rows={4} aria-label="Synopsis" value={uploadForm.synopsis} maxLength={2000}
+       onChange={e=>setUploadForm({...uploadForm,synopsis:e.target.value})}/></label>
+     {newSeriesError&&<p className="mt-3 rounded-xl border border-red-500/50 bg-red-500/10 px-3 py-2.5 text-sm text-red-200" role="alert">{newSeriesError}</p>}
+     <p className="mt-3 text-xs leading-relaxed" style={{color:"var(--dim)"}}>
+      {stats.trusted?"Trusted uploader: this series publishes immediately."
+       :"New uploader: this series goes to admin review first. You can add draft chapters right away."}</p>
+     <button className="btn mt-3 w-full !rounded-lg" disabled={newSeriesBusy}>
+      {newSeriesBusy?"Creating…":stats.trusted?"Publish series":"Submit series for review"}</button>
+    </form>
+    {startGroupSheet}
+   </main>;
+  }
+  // ---- Step: chapter upload for one series ----
+  if(uploadStep==="chapter"){
+   const ser=data.series.find((s:D)=>s.id===chapterForm.seriesId)
+    ||(pendingUploadSeries?.id===chapterForm.seriesId?pendingUploadSeries:null);
+   if(!ser)return <main className="mx-auto max-w-[900px] px-4 pb-4 pt-6">
+    {backBtn("Uploads",()=>setUploadStep("hub"))}
+    <p className="text-sm" style={{color:"var(--dim)"}}>That series no longer exists.</p></main>;
+   const isNovel=ser.type==="Novel";
+   const editionChapters=data.chapters.filter((c:D)=>c.seriesId===ser.id
+    &&(c.edition||"Standard")===chapterForm.edition&&(!c.status||c.status==="published"));
+   const present=new Set(editionChapters.map((c:D)=>c.number));
+   const maxNum=editionChapters.length?Math.max(...editionChapters.map((c:D)=>c.number)):0;
+   const missing:number[]=[];
+   for(let n=1;n<=Math.floor(maxNum);n++)if(!present.has(n))missing.push(n);
+   const coverage=maxNum>0?Math.round(present.size/Math.max(1,Math.floor(maxNum))*100):0;
+   const dupWarning=(b:D)=>data.chapters.some((c:D)=>c.seriesId===ser.id&&c.number===Number(b.number)
+    &&(c.edition||"Standard")===b.edition&&(!c.status||c.status==="published"))
+    ||chapterBatches.some((x:D)=>x.id!==b.id&&Number(x.number)===Number(b.number)&&x.edition===b.edition);
+   return <main className="mx-auto max-w-[900px] px-4 pb-4 pt-6">
+    {backBtn("Uploads",()=>setUploadStep("hub"))}
+    <div className="flex items-center gap-3">
+     <span className="w-12 shrink-0"><Cover s={ser} small/></span>
+     <div className="min-w-0 flex-1">
+      <h1 className="truncate text-xl font-black">{ser.title}</h1>
+      <p className="text-sm" style={{color:"var(--dim)"}}>{ser.type} · {chaptersOf(ser.id).length} chapters on Suica
+       {!ser.approved?" · series in admin review":""}</p>
+     </div>
+     {!ser.approved&&statusPill("review")}
+    </div>
+    <div className="mt-4">
+     <Segmented ariaLabel="Chapter edition" options={EDITIONS} value={chapterForm.edition}
+      onChange={v=>setChapterForm(f=>({...f,edition:v}))}/>
+    </div>
+    <div className="panel mt-3 p-4" aria-label="Edition coverage">
+     <div className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
+      <b>{chapterForm.edition} edition</b>
+      <span style={{color:"var(--dim)"}}>{present.size} on Suica{maxNum?" · up to Ch. "+maxNum:""}
+       {missing.length?" · "+missing.length+" missing":""}</span>
+     </div>
+     <div className="mt-2 h-2.5 overflow-hidden rounded-full" style={{background:"var(--input)"}}
+      role="progressbar" aria-label="Chapters on Suica" aria-valuemin={0} aria-valuemax={100} aria-valuenow={coverage}>
+      <div className="progress-fill h-full rounded-full" style={{width:coverage+"%",
+       background:"linear-gradient(90deg,var(--accent-deep),var(--accent2))"}}/></div>
+     <p className="mt-2 text-xs leading-relaxed" style={{color:"var(--dim)"}}>
+      {maxNum===0?"No "+chapterForm.edition+" chapters yet — yours will be the first."
+       :missing.length?"Missing: "+missing.slice(0,30).map(n=>"Ch. "+n).join(", ")+(missing.length>30?"…":"")
+       :"Complete run with no gaps in this edition."}</p>
+    </div>
+    <div className="panel mt-4 p-4">
+     <div className="grid gap-3 sm:grid-cols-2">
+      {sourceSelect(chapterForm,setChapterForm,"Chapter source",chapterBusy)}
+      <label className="text-sm">Scheduled release (optional)
+       <input type="datetime-local" className="inp mt-1" aria-label="Scheduled release time"
+        value={chapterForm.scheduledAt} disabled={chapterBusy}
+        onChange={e=>setChapterForm({...chapterForm,scheduledAt:e.target.value})}/></label>
+     </div>
+     <p className="mt-2 text-xs" style={{color:"var(--dim)"}} aria-live="polite">
+      {draftSavedAt?"Draft autosaved on this device at "+draftSavedAt+". ":"Drafts autosave on this device as you type. "}
+      {stats.trusted?"Trusted uploader — publish skips review."
+       :"New uploader — publish goes to admin review, cap "+stats.submittedToday+"/"+stats.cap+" today."}</p>
+     {isNovel?<>
+      <div className="mt-3 grid gap-3 sm:grid-cols-3">
+       <label className="text-sm">Chapter number<input type="number" step="0.5" min={0} className="inp mt-1"
+        aria-label="Chapter number" value={chapterForm.number} disabled={chapterBusy}
+        onChange={e=>setChapterForm({...chapterForm,number:Number(e.target.value)})}/></label>
+       <label className="text-sm">Volume<input type="number" step="0.5" min={0} className="inp mt-1"
+        aria-label="Volume" value={chapterForm.volume} disabled={chapterBusy} placeholder="—"
+        onChange={e=>setChapterForm({...chapterForm,volume:e.target.value})}/></label>
+       <label className="text-sm">Chapter title<input className="inp mt-1" aria-label="Chapter title"
+        value={chapterForm.title} disabled={chapterBusy} placeholder="e.g. The Turning Point"
+        onChange={e=>setChapterForm({...chapterForm,title:e.target.value})}/></label>
+      </div>
+      <label className="mt-3 block text-sm">Chapter text (paragraphs separated by a blank line)
+       <textarea className="inp mt-1" rows={10} aria-label="Chapter content" value={chapterForm.content}
+        disabled={chapterBusy} onChange={e=>setChapterForm({...chapterForm,content:e.target.value})}
+        placeholder={"The door creaked open.\n\n“You came back,” she whispered."}/></label>
+      <p className="mt-1 text-xs" style={{color:"var(--dim)"}}>
+       {chapterForm.content.split(/\n\s*\n/).filter((x:string)=>x.trim()).length} paragraphs (auto)</p>
+     </>:<>
+      <input ref={chapterFileRef} type="file" className="hidden" aria-label="Choose .cbz, .zip, or page images"
+       accept="image/jpeg,image/png,image/webp,image/gif,.zip,.cbz,application/zip" multiple
+       onChange={e=>{if(e.target.files)void addChapterFiles(e.target.files);e.target.value="";}}/>
+      <input ref={chapterFolderRef} type="file" className="hidden" aria-label="Choose a folder of page images"
+       // @ts-expect-error webkitdirectory is supported in Chromium/WebKit browsers
+       webkitdirectory="" multiple
+       onChange={e=>{if(e.target.files)void addChapterFiles(e.target.files);e.target.value="";}}/>
+      <div role="button" tabIndex={0} aria-label="Drop .cbz, .zip, folders, or page images here, or press Enter to choose files"
+       className="mt-3 rounded-2xl border-2 border-dashed p-5 text-center transition-colors"
+       style={{borderColor:chapterDrag?"var(--accent)":"var(--border-strong)",
+        background:chapterDrag?"color-mix(in srgb,var(--accent) 12%,transparent)":"var(--surface-deep)"}}
+       onClick={()=>{if(!chapterBusy)chapterFileRef.current?.click();}}
+       onKeyDown={e=>{if((e.key==="Enter"||e.key===" ")&&!chapterBusy){e.preventDefault();chapterFileRef.current?.click();}}}
+       onDragOver={e=>{e.preventDefault();if(!chapterBusy)setChapterDrag(true);}}
+       onDragLeave={()=>setChapterDrag(false)}
+       onDrop={e=>{e.preventDefault();setChapterDrag(false);if(!chapterBusy)void addChapterFiles(e.dataTransfer.files);}}>
+       <span className="mx-auto mb-1.5 flex h-11 w-11 items-center justify-center rounded-full text-sky-400"
+        style={{background:"color-mix(in srgb,var(--accent) 16%,transparent)"}}><Icon n="upload" size={22}/></span>
+       <p className="text-sm font-semibold">{chapterExtracting||(chapterDrag?"Drop to add these chapters":"Drop .cbz / .zip archives, folders, or images")}</p>
+       <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed" style={{color:"var(--dim)"}}>
+        Each archive or folder becomes one queued chapter. Chapter and volume numbers are read
+        from file names like “Vol 3 Ch 042.cbz” — edit them below before publishing.
+        Max {PAGE_MAX_COUNT} pages per chapter, 25 MB per image.</p>
+       <span className="mt-3 flex flex-wrap justify-center gap-2">
+        <button type="button" className="btn !py-2 text-sm" disabled={chapterBusy||!!chapterExtracting}
+         onClick={e=>{e.stopPropagation();chapterFileRef.current?.click();}}>Choose archives / images</button>
+        <button type="button" className="ghost !py-2 text-sm" disabled={chapterBusy||!!chapterExtracting}
+         onClick={e=>{e.stopPropagation();chapterFolderRef.current?.click();}}>Choose folder</button>
+       </span>
+      </div>
+      {chapterBatches.length>0&&<div className="mt-4 space-y-3" aria-label="Chapters ready to check">
+       {chapterBatches.map((b:D)=>(
+        <div key={b.id} className="rounded-xl border p-3" style={{borderColor:"var(--border-soft)"}}>
+         <div className="flex flex-wrap items-center gap-2">
+          <b className="min-w-0 flex-1 truncate text-sm" title={b.name}>{b.name}</b>
+          <span className="text-xs" style={{color:"var(--dim)"}}>{b.pages.length} pages · {fmtBytes(b.pages.reduce((a:number,x:D)=>a+x.size,0))}</span>
+          <button type="button" className="ghost !px-2 !py-1 text-xs" aria-expanded={!!b.expanded}
+           onClick={()=>updateBatch(b.id,{expanded:!b.expanded})}>{b.expanded?"Hide pages":"Pages"}</button>
+          <button type="button" className="ghost !px-2 !py-1 text-xs text-red-300" disabled={chapterBusy}
+           aria-label={"Remove "+b.name+" from queue"} onClick={()=>removeBatch(b.id)}>Remove</button>
+         </div>
+         <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <label className="text-xs">Chapter<input type="number" step="0.5" min={0} className="inp mt-1 !py-1.5"
+           aria-label={"Chapter number for "+b.name} value={b.number} disabled={chapterBusy}
+           onChange={e=>updateBatch(b.id,{number:Number(e.target.value)})}/></label>
+          <label className="text-xs">Volume<input type="number" step="0.5" min={0} className="inp mt-1 !py-1.5"
+           aria-label={"Volume for "+b.name} value={b.volume} disabled={chapterBusy} placeholder="—"
+           onChange={e=>updateBatch(b.id,{volume:e.target.value})}/></label>
+          <label className="text-xs">Edition<Select className="inp mt-1 !py-1.5" aria-label={"Edition for "+b.name}
+           value={b.edition} disabled={chapterBusy} onChange={e=>updateBatch(b.id,{edition:e.target.value})}>
+           {EDITIONS.map(x=><option key={x}>{x}</option>)}</Select></label>
+          <label className="text-xs">Title<input className="inp mt-1 !py-1.5" aria-label={"Title for "+b.name}
+           value={b.title} disabled={chapterBusy} placeholder="Optional"
+           onChange={e=>updateBatch(b.id,{title:e.target.value})}/></label>
+         </div>
+         {dupWarning(b)&&<p className="mt-2 rounded-lg border border-amber-500/50 bg-amber-500/10 px-2.5 py-2 text-xs text-amber-200" role="alert">
+          Duplicate warning: {b.edition} Ch. {b.number} already exists on this series or in this queue.
+          Change the number or edition if this is a different release.</p>}
+         {b.expanded&&<ol className="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-5" aria-label={"Pages of "+b.name}>
+          {b.pages.map((pg:D,i:number)=>(
+           <li key={pg.id} className="relative overflow-hidden rounded-xl border"
+            style={{borderColor:pg.status==="error"?"#f87171":"var(--border)",background:"var(--surface-deep)"}}>
+            <img src={pg.url} alt={"Page "+(i+1)+" — "+pg.name} className="h-24 w-full object-cover" draggable={false}/>
+            <span className="absolute left-1.5 top-1.5 rounded-md bg-black/70 px-1.5 py-0.5 text-[11px] font-bold text-white">{i+1}</span>
+            <button type="button" aria-label={"Remove page "+(i+1)+" ("+pg.name+")"} disabled={chapterBusy}
+             className="absolute right-1.5 top-1.5 flex h-7 w-7 items-center justify-center rounded-full bg-black/70 text-white disabled:opacity-40"
+             onClick={()=>removeBatchPage(b.id,pg.id)}><Icon n="x" size={14}/></button>
+            <div className="p-1.5">
+             <p className="truncate text-[11px]" title={pg.name}>{pg.name}</p>
+             <p className="text-[11px]" style={{color:pg.status==="error"?"#f87171":"var(--dim)"}}>
+              {fmtBytes(pg.size)}{pg.status==="compressing"?" · preparing…":pg.status==="uploading"?" · uploading…"
+               :pg.status==="done"?" · uploaded ✓":pg.status==="error"?" · failed":""}</p>
+             <div className="mt-1 flex gap-1">
+              <button type="button" className="ghost flex-1 !px-1 !py-0.5 text-[11px]" disabled={chapterBusy||i===0}
+               aria-label={"Move page "+(i+1)+" earlier"} onClick={()=>moveBatchPage(b.id,pg.id,-1)}>◀</button>
+              <button type="button" className="ghost flex-1 !px-1 !py-0.5 text-[11px]" disabled={chapterBusy||i===b.pages.length-1}
+               aria-label={"Move page "+(i+1)+" later"} onClick={()=>moveBatchPage(b.id,pg.id,1)}>▶</button>
+             </div>
+            </div>
+           </li>))}
+         </ol>}
+        </div>))}
+      </div>}
+     </>}
+     {chapterError&&<p role="alert" className="mt-3 rounded-xl border border-red-500/50 bg-red-500/10 p-3 text-sm text-red-200">{chapterError}</p>}
+     {chapterProgress&&<div className="mt-3" aria-live="polite">
+       <div className="mb-1 flex items-baseline justify-between gap-3 text-sm">
+        <span className="min-w-0 truncate">{chapterProgress.status}</span>
+        <b className="shrink-0 tabular-nums">{chapterProgress.percent}%</b></div>
+       <div role="progressbar" aria-label="Chapter upload progress" aria-valuemin={0} aria-valuemax={100}
+        aria-valuenow={chapterProgress.percent} className="h-2.5 overflow-hidden rounded-full" style={{background:"var(--input)"}}>
+        <div className="progress-fill h-full rounded-full" style={{width:chapterProgress.percent+"%",
+         background:"linear-gradient(90deg,var(--accent-deep),var(--accent2))"}}/></div>
+      </div>}
+     <div className="mt-4 flex flex-wrap gap-2">
+      <button className="ghost" disabled={chapterBusy||!!chapterExtracting}
+       onClick={()=>void submitBatches("draft")}>Save draft</button>
+      <button className="ghost" disabled={chapterBusy||!!chapterExtracting}
+       onClick={()=>void submitBatches("ready")}>Add to Ready queue</button>
+      <button className="btn" disabled={chapterBusy||!!chapterExtracting}
+       onClick={()=>void submitBatches("publish")}>
+       {chapterBusy?"Working…":chapterExtracting?"Extracting…"
+        :chapterForm.scheduledAt?"Schedule release"
+        :stats.trusted?"Publish":"Submit for review"}</button>
+     </div>
+     <p className="mt-2 text-xs" style={{color:"var(--dim)"}}>
+      Readers who bookmarked the series get a New Chapters notification when a chapter publishes.</p>
+    </div>
+    {queueSection}
+    {startGroupSheet}
+   </main>;
+  }
+  // ---- Hub ----
+  return <main className="mx-auto max-w-[900px] px-4 pb-4 pt-6">
+   <div className="flex flex-col items-start gap-2.5">
+    <button className="btn !rounded-lg !px-3 !py-2 text-sm font-semibold"
+     onClick={()=>{setDupError("");setUploadStep("search");}}>＋ New series</button>
+    <button className="ghost !rounded-lg !px-3 !py-2 text-sm font-medium"
+     onClick={()=>showToast("You already belong to "+(uploadGroups[0]?.name||"an uploader group")+", so you can upload. Ask its leader to add more members from the group page.")}>
+     Start an uploader group</button>
+    <p className="mt-1 max-w-md text-sm leading-relaxed" style={{color:"var(--dim)"}}>
+     Uploading as {me.role==="admin"?"Admin":uploadGroups.map((g:D)=>g.name+" ("+myGroupRole(g)+")").join(", ")}.
+     Choose the source per series/chapter: your group, yourself, or a translator credit.
+     {stats.trusted?" Trusted uploader: publishes skip admin review."
+      :" New uploader: publishes go to admin review, cap "+stats.submittedToday+"/"+stats.cap+" chapters today."}</p>
+   </div>
+   <section className="mt-6" aria-label="Your uploads">
+    <h2 className="mb-2 font-bold">Your uploads</h2>
+    {mySeries.length?<div className="space-y-1">{mySeries.slice(0,30).map((s:D)=>(
+      <div key={s.id} className="rounded-lg p-1.5 hover:bg-white/5 sm:flex sm:items-center sm:gap-3">
+       <div className="flex min-w-0 items-center gap-3 sm:flex-1">
+        <button className="w-9 shrink-0" onClick={()=>openSeries(s.id)} aria-label={`Open ${s.title}`}><Cover s={s} small/></button>
+        <button className="min-w-0 flex-1 text-left" onClick={()=>openSeries(s.id)}>
+         <b className="block truncate text-sm">{s.title}</b>
+         <span className="block truncate text-xs" style={{color:"var(--dim)"}}>
+          {s.type} · {chaptersOf(s.id).length} chapters · {fmt(s.views)} views
+          {data.groups.find((g:D)=>g.id===s.groupId)?" · "+data.groups.find((g:D)=>g.id===s.groupId).name:""}
+          {!s.approved?" · in admin review":""}</span></button>
+       </div>
+       <div className="mt-2 flex flex-wrap gap-1.5 pl-12 sm:mt-0 sm:shrink-0 sm:flex-nowrap sm:pl-0">
+        <button className="ghost shrink-0 !py-1.5 text-sm" onClick={()=>pickArt(s.id,"cover")}>Cover</button>
+        <button className="ghost shrink-0 !py-1.5 text-sm" onClick={()=>pickArt(s.id,"banner")}>Banner</button>
+        <button className="btn shrink-0 !py-1.5 text-sm" onClick={()=>openChapterUpload(s.id)}>Upload chapter</button>
+       </div>
+      </div>))}</div>
+     :<p className="text-sm" style={{color:"var(--dim)"}}>No uploads yet. Start with New series — search first to avoid duplicates.</p>}
+   </section>
+   {queueSection}
+   {startGroupSheet}
+  </main>;
+ };
+
+ const seriesRequestPage=()=>{
+  const q=seriesRequestQ.trim().toLowerCase();
+  const results=q?data.series.filter((s:D)=>
+   (s.title+" "+(s.altTitles||"")+" "+s.author+" "+s.type).toLowerCase().includes(q)).slice(0,12):[];
+  const exact=data.series.find((s:D)=>s.title.toLowerCase()===q
+   ||String(s.altTitles||"").split(",").some((a:string)=>a.trim().toLowerCase()===q));
+  const myRequests=data.seriesRequests||[];
+  const reqPill=(status:string)=>(
+   <span className="shrink-0 rounded-full px-2.5 py-1 text-xs font-bold"
+    style={status==="Added"?{background:"rgba(52,211,153,.16)",color:"#6ee7b7"}
+     :status==="Can't add"||status==="Duplicate"?{background:"rgba(248,113,113,.14)",color:"#fca5a5"}
+     :{background:"color-mix(in srgb,var(--accent) 20%,transparent)",color:"var(--accent-soft)"}}>{status}</span>);
+  return <main className="mx-auto max-w-[760px] px-4 pb-4 pt-6 sm:px-4">
+   <button className="mb-4 inline-flex items-center gap-1 text-sm font-medium text-sky-300"
+    onClick={()=>go({name:"upload"})}>
+    <span className="inline-flex" style={{transform:"rotate(180deg)"}}><Icon n="chev" size={16}/></span>Uploads</button>
+   <h1 className="text-xl font-black">Request a series</h1>
+   <p className="mt-1 text-sm leading-relaxed" style={{color:"var(--dim)"}}>
+    Search first to check it is not already on Suica. Requests move through
+    Open → Looking into it → Queued → Added (or Can't add / Duplicate).</p>
+   <label className="sr-only" htmlFor="series-request-search">Search for a series</label>
+   <input id="series-request-search" className="inp mt-4 !rounded-lg" placeholder="Search for a series" autoFocus
+    value={seriesRequestQ} maxLength={160}
+    onChange={e=>{setSeriesRequestQ(e.target.value);setSeriesRequestError("");}}/>
+   {!me&&<div className="mt-4">{needLogin("request a series")}</div>}
+   {me&&q.length>=2&&results.length>0&&<section className="panel mt-4 overflow-hidden" aria-label="Series already on Suica">
+    <h2 className="border-b px-4 py-3 text-sm font-bold" style={{borderColor:"var(--border-soft)"}}>
+     Already on Suica</h2>
+    <div>{results.map((s:D)=>(
+     <button key={s.id} className="flex w-full items-center gap-3 px-4 py-2.5 text-left transition hover:bg-white/5"
+      onClick={()=>openSeries(s.id)} aria-label={`Open ${s.title}`}>
+      <span className="w-9 shrink-0"><Cover s={s} small/></span>
+      <span className="min-w-0 flex-1">
+       <b className="block truncate text-sm">{s.title}</b>
+       <span className="block truncate text-xs" style={{color:"var(--dim)"}}>
+        {s.type} · {chaptersOf(s.id).length} chapters · {s.status}</span>
+      </span>
+      <Icon n="chev" size={16}/>
+     </button>))}</div>
+   </section>}
+   {me&&q.length>=2&&exact&&<p className="mt-4 rounded-xl border px-4 py-3 text-sm leading-relaxed"
+    style={{borderColor:"color-mix(in srgb,var(--accent2) 45%,transparent)",color:"var(--text-soft)"}} role="status">
+    “{exact.title}” is already on Suica, so it does not need a request. Open it above to read or follow it.</p>}
+   {me&&q.length>=2&&!exact&&<form className="panel mt-4 p-4"
+    onSubmit={e=>{e.preventDefault();void submitSeriesRequest();}}>
+    <h2 className="font-bold">Request “{seriesRequestQ.trim()}”</h2>
+    <p className="mt-1 text-sm leading-relaxed" style={{color:"var(--dim)"}}>
+     Add what you know so an admin or uploader group can find the right series.
+     Uploading itself is for uploader group members.</p>
+    <div className="mt-3">
+     <span className="block text-sm">Format</span>
+     <div className="mt-1"><Segmented ariaLabel="Requested format" options={["Comic","Novel"]}
+      value={seriesRequestForm.format}
+      onChange={v=>setSeriesRequestForm({...seriesRequestForm,format:v})}/></div>
+    </div>
+    <div className="mt-3 grid gap-3 sm:grid-cols-2">
+     {seriesRequestForm.format==="Comic"&&<label className="text-sm">Comic type
+      <Select className="inp mt-1" aria-label="Requested comic type"
+       value={seriesRequestForm.type} disabled={seriesRequestBusy}
+       onChange={e=>setSeriesRequestForm({...seriesRequestForm,type:e.target.value})}>
+       {["Manga","Manhwa","Manhua"].map(x=><option key={x} value={x}>{x}</option>)}</Select></label>}
+     <label className="text-sm">Author (optional)<input className="inp mt-1" aria-label="Requested series author"
+      value={seriesRequestForm.author} disabled={seriesRequestBusy} maxLength={80}
+      onChange={e=>setSeriesRequestForm({...seriesRequestForm,author:e.target.value})}/></label>
+     <label className="text-sm">Other names (optional)<input className="inp mt-1" aria-label="Requested series other names"
+      placeholder="Original title, alternate romanization…"
+      value={seriesRequestForm.altTitles} disabled={seriesRequestBusy} maxLength={300}
+      onChange={e=>setSeriesRequestForm({...seriesRequestForm,altTitles:e.target.value})}/></label>
+     <label className="text-sm">Year (optional)<input type="number" className="inp mt-1" aria-label="Requested series year"
+      min={1900} max={2100} value={seriesRequestForm.year} disabled={seriesRequestBusy}
+      onChange={e=>setSeriesRequestForm({...seriesRequestForm,year:e.target.value})}/></label>
+     <label className="text-sm">Genres (optional)<input className="inp mt-1" aria-label="Requested series genres"
+      placeholder="Action, Fantasy" value={seriesRequestForm.genres} disabled={seriesRequestBusy} maxLength={200}
+      onChange={e=>setSeriesRequestForm({...seriesRequestForm,genres:e.target.value})}/></label>
+     <label className="text-sm">Source link (optional)<input className="inp mt-1" aria-label="Requested series link"
+      placeholder="https://…" value={seriesRequestForm.link} disabled={seriesRequestBusy} maxLength={500}
+      onChange={e=>{setSeriesRequestForm({...seriesRequestForm,link:e.target.value});setSeriesRequestError("");}}/></label>
+    </div>
+    <label className="mt-3 block text-sm">Note (optional)
+     <textarea className="inp mt-1" rows={3} aria-label="Series request note"
+      placeholder="Why you want this series, where chapters are available…"
+      value={seriesRequestForm.note} disabled={seriesRequestBusy} maxLength={1000}
+      onChange={e=>setSeriesRequestForm({...seriesRequestForm,note:e.target.value})}/></label>
+    {seriesRequestError&&<p className="mt-3 rounded-xl border border-red-500/50 bg-red-500/10 px-3 py-2.5 text-sm text-red-200" role="alert">{seriesRequestError}</p>}
+    <button className="btn mt-4 !rounded-lg" disabled={seriesRequestBusy}>
+     {seriesRequestBusy?"Sending…":"Send request"}</button>
+   </form>}
+   {me&&q.length<2&&<p className="mt-4 text-sm leading-relaxed" style={{color:"var(--dim)"}}>
+    Search first to check the series is not already here. If it is missing, you can request it.</p>}
+   {me&&myRequests.length>0&&<section className="mt-6" aria-label="Your series requests">
+    <h2 className="mb-2 font-bold">Your requests</h2>
+    <div className="space-y-2">{myRequests.map((r:D)=>(
+     <div key={r.id} className="panel flex flex-wrap items-center gap-3 p-3.5">
+      <span className="min-w-0 flex-1">
+       <b className="block truncate text-sm">{r.title}</b>
+       <span className="block text-xs" style={{color:"var(--dim)"}}>
+        {r.type}{r.author?" · "+r.author:""}{r.year?" · "+r.year:""} · requested {ago(r.createdAt)}
+        {r.adminNote?" · admin: "+r.adminNote:""}</span>
+      </span>
+      {reqPill(r.status)}
+     </div>))}</div>
+   </section>}
+  </main>;
+ };
+
+ const premiumPage=()=>{
+  const perks:[string,string,string][]=[["ban","No ads, ever","A clean reader from first panel to last."],["zap","Early chapters","Read new chapters before everyone else."],["crown","Premium badge","Stand out in comments and the leaderboard."],["download","Offline library","Download chapters and read anywhere."],["sparkle","Priority requests","Your series requests jump the queue."],["moon","Exclusive reader themes","Novel themes and fonts only for Premium."],["image","Saved media vault","A bigger vault for moments and passages."],["headphones","Listen mode","Text-to-speech for novel chapters, hands-free."]];
+  const faqs:[string,string][]=[["Can I cancel anytime?","Yes. Premium stays active until the end of your billing period, and your library is always yours."],["Does Premium unlock 18+ content?","No. Adult content is controlled separately by the Safe / 18+ toggle in the menu."],["Is my library kept if I cancel?","Absolutely. Bookmarks, lists, history, moments, and ratings remain on your account."],["Can I gift Premium?","Yes — enter any reader's username below and their Premium activates instantly with a notification from you."],["Which devices are supported?","Premium follows your account on phone, tablet, and desktop, including the installed PWA."]];
+  return <main className="min-h-screen" style={{background:"radial-gradient(1000px 560px at 50% -12%,color-mix(in srgb,var(--accent2) 40%,transparent),transparent),radial-gradient(700px 420px at 85% 30%,color-mix(in srgb,var(--accent-deep) 18%,transparent),transparent),#101418"}}>
+   <div className="mx-auto max-w-[900px] px-4 pb-16 pt-safe">
+    <button className="ghost mt-4 text-sm" onClick={()=>go({name:"home"})}>← Back to Suica</button>
+    <div className="py-14 text-center">
+     <span className="chip on font-bold">{siteName.toUpperCase()} PREMIUM</span>
+     <h1 className="mx-auto mt-5 max-w-2xl text-4xl font-black leading-[1.08] sm:text-6xl">Read without limits.<br/><span style={{background:"linear-gradient(90deg,var(--accent2),var(--accent))",WebkitBackgroundClip:"text",color:"transparent"}}>Support the stories you love.</span></h1>
+     <p className="mx-auto mt-4 max-w-xl" style={{color:"var(--dim)"}}>Ad-free reading, early chapters, offline downloads, and listen mode — while keeping your whole library in sync everywhere.</p>
+     {data.prefs.premium&&<p className="mt-5 inline-block rounded-full border border-sky-400 px-4 py-1.5 text-sm text-sky-200">Premium ({data.prefs.premium}) is active on your account</p>}
+    {!site.paymentConfigured&&<p className="mx-auto mt-4 max-w-md rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-sm text-amber-200">
+     Payment gateway is not connected yet, so checkout below activates Premium manually — no card is charged. An admin can also grant Premium from the dashboard.</p>}
+    </div>
+    <div className="grid gap-4 sm:grid-cols-3">
+     {[["Monthly","Flexible, month to month"],["Yearly","Best value for daily readers"],["Lifetime","Premium forever, one decision"]].map(([plan,note],i)=>(
+      <div key={plan} className="panel p-5 text-center" style={i===1?{borderColor:"var(--accent2)",boxShadow:"0 0 44px color-mix(in srgb,var(--accent2) 28%,transparent)"}:{}}>
+       {i===1&&<span className="chip on text-xs font-bold">Most popular</span>}
+       <h3 className="mt-2 text-lg font-black">{plan}</h3>
+       <p className="mt-1 text-sm" style={{color:"var(--dim)"}}>{note}</p>
+       <button className={i===1?"btn mt-4 w-full":"ghost mt-4 w-full"} onClick={()=>me?act("premium",{plan}):setAuthOpen(true)}>{me?"Activate "+plan:"Sign in to subscribe"}</button></div>))}
+    </div>
+    <h2 className="mb-3 mt-12 text-xl font-bold">Everything Premium unlocks</h2>
+    <ul className="grid gap-3 sm:grid-cols-2">
+     {perks.map(([icon,t,d])=>(
+      <li key={t} className="panel flex gap-3 p-4">
+       <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-sky-300" style={{background:"color-mix(in srgb,var(--accent) 16%,transparent)"}}><Icon n={icon}/></span>
+       <span><b>{t}</b><span className="block text-sm" style={{color:"var(--dim)"}}>{d}</span></span></li>))}
+    </ul>
+    <section className="panel mt-10 p-5" aria-label="Gift Premium">
+     <h2 className="flex items-center gap-2 text-lg font-bold"><span className="text-sky-300"><Icon n="gift"/></span>Gift Premium to a reader</h2>
+     <p className="mt-1 text-sm" style={{color:"var(--dim)"}}>Enter their username and their Premium activates right away.</p>
+     {me?<form className="mt-3 flex flex-col gap-2 sm:flex-row" onSubmit={e=>{e.preventDefault();if(giftUser.trim()){act("giftPremium",{username:giftUser.trim(),plan:giftPlan});setGiftUser("");}}}>
+       <input className="inp flex-1" placeholder="Reader username, e.g. sakura_reads" aria-label="Gift recipient username" value={giftUser} onChange={e=>setGiftUser(e.target.value)} required/>
+       <label className="sr-only" htmlFor="gift-plan">Gift plan</label>
+       <Select id="gift-plan" className="inp sm:w-36" value={giftPlan} onChange={e=>setGiftPlan(e.target.value)}>{["Monthly","Yearly","Lifetime"].map(x=><option key={x}>{x}</option>)}</Select>
+       <button className="btn shrink-0">Send gift</button></form>
+      :<button className="btn mt-3" onClick={()=>setAuthOpen(true)}>Sign in to send a gift</button>}
+    </section>
+    <h2 className="mb-3 mt-12 text-xl font-bold">Questions</h2>
+    <div className="space-y-2">{faqs.map(([q,a],i)=>(
+     <div key={q} className="panel overflow-hidden">
+      <button className="flex w-full items-center justify-between gap-3 p-4 text-left font-semibold" aria-expanded={faqOpen===i} onClick={()=>setFaqOpen(faqOpen===i?-1:i)}>
+       {q}<span className={`acc-chev shrink-0 text-sky-300 ${faqOpen===i?"open":""}`}><Icon n="chev" size={18}/></span></button>
+      <div className={`acc ${faqOpen===i?"open":""}`}><div><p className="px-4 pb-4 text-sm leading-relaxed" style={{color:"var(--dim)"}}>{a}</p></div></div>
+     </div>))}</div>
+   </div></main>;};
+
+
+ const DOCS:Record<string,[string,string][]>={
+  Rules:[["Be kind","Treat readers, uploaders, and translators with respect. Harassment, hate speech, and targeted abuse are removed and can lead to a ban."],["No spam","Repeated posts, scam links, and self-promotion outside designated channels are removed."],["Spoilers","Use the #spoilers channel or spoiler warnings. Unmarked major spoilers in general areas will be removed."],["Uploads","Uploading is limited to members with the Uploader role or higher in a verified uploader/scanlator group, and admins. Only upload series and chapters you have the right to share. Duplicate series should be merged — check the duplicate warning before publishing."],["Adult content","Mark 18+ series correctly. Unmarked adult content is hidden and repeat offenses lose upload access."],["Enforcement","Warnings, content removal, temporary restrictions, and permanent bans are applied based on severity and history. Check Account standing in your profile."]],
+  Guide:[["Finding something to read","Use Explore to filter by genre, type, tag, and status, or press Ctrl+K to search series, users, groups, lists, and characters."],["Tracking your library","Set a reading status on any series page — Reading, Plan to Read, Completed, On Hold, Dropped, or Favorite — and it appears under Your Bookmarks."],["The reader","Open a chapter and use the floating toolbar for settings (width, gap, mode, auto-scroll), the chapter list, comments, likes, bookmarks, and saved moments."],["Lists and groups","Build public or private lists from any series page, browse community lists, and join groups to meet readers with your taste."],["Uploading","Only members with the Uploader role or higher in a verified uploader or scanlator group (and admins) can upload. Every chapter carries a translation source — your group, yourself, Official, or a translator credit — and the same chapter number can exist once per source. New series starts with a duplicate-check search (Suica catalog plus external candidates); if it is already here, upload chapters to the existing series. Chapters can be dropped as .cbz/.zip archives or folders — numbers come from file names — then saved as drafts, queued as Ready, scheduled, or published with one button. New uploaders go through admin review with a daily cap; trusted uploaders publish directly. Not in a group yet? Request a series or start an uploader group from Upload."],["Scanlator groups & sources","Scanlator groups are verified teams approved by an admin (name, external link, what they translate). Roles run Leader, Administrator, Uploader, Member; only Uploader and above publish under the group. Following a group gets release notifications, joining is by invite, and you can turn invites off in Profile, Preferences. On a series, filter chapters by source, check each source coverage in the Uploaders tab, vote for your preferred translation, and switch source inside the reader without losing your chapter. Uploader points grow when readers finish chapters."],["Leveling up","Reading, rating, commenting, and uploading earn EXP. Your level and rank appear on the Leaderboard."]],
+  Privacy:[["What we store","Your username, email, profile, bookmarks, ratings, lists, comments, posts, reading history, and preferences — only what the site needs to work."],["What we never do","We do not sell your data. Your email is never shown publicly."],["Safe mode","Safe mode shows only non-18+ series. 18+ mode shows only series tagged 18+, after an age confirmation. The choice is stored on your account and device."],["Direct messages","Messages are visible only to you and the person you are chatting with."],["Deleting data","Delete your comments, lists, and bookmarks anytime from your profile. Contact an admin to remove your account entirely."]],
+  Changelog:[["December 18, 2026 — Scanlator groups & translation sources","Verified scanlator/uploader groups with Leader, Administrator, Uploader, and Member roles; invite-only membership with an Allow group invites toggle and a 50-group cap; per-chapter sources (group, individual, Official, translator credit) with multi-source chapter numbers, source filtering, coverage, translation votes, and a reader source switcher; group Releases tabs, leader pings, thread pin/tag/close moderation, role-labeled profile chips, and uploader points from finished reads."],["December 18, 2026 — Reader & home refresh","The novel reader gained serif columns, themes, font choices, paragraph comments, listen mode, find-in-chapter, and saved passages. Home became customizable: reorder or hide any rail, and dismiss the announcement banner for good. Premium was rebuilt with gifting, and direct messages gained requests with a safety attestation."],["December 17, 2026 — Blue tone & motion","Suica's accent moved to blue across sliders, toggles, progress bars, and charts. Rails gained hover arrows, the hero became a swipeable carousel, modals and drawers animate in, and the reader chrome auto-hides while you scroll."],["December 16, 2026 — Community update","Browse Lists arrived with cover collages, alongside Groups, the Leaderboard, and a three-column Community with channels and direct messages. Uploads gained duplicate detection and follower notifications."],["December 15, 2026 — Account update","The full profile shell landed: statistics with charts and a reading heatmap, a notification preferences matrix, badges, moments, history, liked chapters, favorite characters, and blocked users."],["December 13, 2026 — Suica 1.0 launch","Home with Continue Reading, bookmarks, and trending; Explore with full filters and 18 sort orders; series pages with chapters, reviews, characters, and similar titles; and a black reader with settings, chapters, and comments drawers."]],
+  Install:[["Add to home screen","Open Suica in your mobile browser, tap the browser menu, and choose Add to Home Screen / Install app. Suica then opens full-screen like a native app."],["Desktop","In Chrome or Edge, use the install icon in the address bar, or menu → Install Suica."],["Offline reading","Premium members can download chapters for offline reading from the reader toolbar."],["Trouble installing?","Make sure you are on the latest browser version and that JavaScript is enabled, then reload and try again."]]};
+ const docPage=(id:string)=>{
+  if(!DOCS[id])return notFoundPage("page");
+  const sections=DOCS[id]!;
+  if(id==="Privacy")return <main className="mx-auto max-w-[720px] px-4 pb-4">
+   <p className="mt-8 text-xs font-bold uppercase tracking-[0.2em] text-sky-300">Suica</p>
+   <h1 className="mt-1 text-4xl font-black">Privacy Policy</h1>
+   <p className="mt-2 text-sm" style={{color:"var(--dim)"}}>Last updated December 18, 2026. Written plainly, because privacy policies should be readable.</p>
+   <article className="mt-6">{sections.map(([h,body])=>(
+    <section key={h} className="border-t py-5" style={{borderColor:"var(--border-soft)"}}>
+     <h2 className="mb-1.5 text-lg font-bold">{h}</h2>
+     <p className="leading-7" style={{color:"var(--text-soft)"}}>{body}</p></section>))}</article>
+   <button className="ghost mt-2" onClick={()=>go({name:"home"})}>← Back home</button></main>;
+  if(id==="Install"){
+   const steps:Record<string,string[]>={
+    Android:["Open Suica in Chrome on your phone.","Tap the ⋮ menu in the top-right corner.","Choose “Install app” or “Add to Home screen”.","Confirm — Suica now opens full-screen from your home screen."],
+    iOS:["Open Suica in Safari.","Tap the Share button in the toolbar.","Choose “Add to Home Screen”.","Tap Add — Suica appears alongside your other apps."],
+    Desktop:["Open Suica in Chrome or Edge.","Click the install icon in the address bar.","Confirm “Install”.","Suica opens in its own window, pinned like a native app."]};
+   return <main className="mx-auto max-w-[900px] px-4 pb-4 sm:px-4">
+    <h1 className="mt-6 flex items-center gap-2 text-3xl font-black"><span className="text-sky-400"><Icon n="download"/></span>Install Suica</h1>
+    <p className="mt-2 max-w-xl text-sm leading-relaxed" style={{color:"var(--dim)"}}>Install Suica as an app (PWA) for full-screen reading, a home-screen icon, and faster launches — no app store needed.</p>
+    <div className="panel mt-5 flex flex-wrap items-center gap-4 p-5">
+     <span className="flex h-16 w-16 items-center justify-center rounded-2xl text-xl font-black tracking-widest text-white" style={{background:"linear-gradient(135deg,var(--accent-deep),var(--accent2))"}}>S</span>
+     <div className="min-w-0 flex-1"><b className="text-lg">Suica</b>
+      <p className="text-sm" style={{color:"var(--dim)"}}>{installEvt?"Your browser is ready to install Suica.":"If the install button is unavailable, follow the steps for your device below."}</p></div>
+     <button className="btn shrink-0" disabled={!installEvt} style={{opacity:installEvt?1:.5}}
+      onClick={async()=>{if(!installEvt)return;installEvt.prompt();const r=await installEvt.userChoice;showToast(r?.outcome==="accepted"?"Suica installed. Happy reading!":"Install dismissed — you can try again anytime.");setInstallEvt(null);}}>
+      {installEvt?"Install Suica":"Install unavailable here"}</button></div>
+    <div className="mt-5"><Segmented ariaLabel="Install platform" options={["Android","iOS","Desktop"]} value={installTab} onChange={setInstallTab}/></div>
+    <ol className="mt-4 space-y-2">{(steps[installTab]||[]).map((step,i)=>(
+     <li key={step} className="panel flex items-start gap-3 p-4">
+      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-sm font-black text-white" style={{background:"var(--accent)"}}>{i+1}</span>
+      <span className="text-sm leading-relaxed">{step}</span></li>))}</ol>
+    {sections.map(([h,body])=>(<section key={h} className="panel mt-3 p-5"><h2 className="mb-1.5 font-bold">{h}</h2><p className="text-sm leading-relaxed" style={{color:"var(--text-soft)"}}>{body}</p></section>))}
+   </main>;}
+  if(id==="Guide"){
+   const dir=data.prefs.readingDirection||"LTR";
+   return <main className="mx-auto max-w-[1170px] px-4 pb-4 sm:px-4">
+    <h1 className="mt-6 text-3xl font-black">Guide</h1>
+    <div className="mt-4 grid gap-6 md:grid-cols-[240px_1fr]">
+     <nav className="panel h-fit p-2 md:sticky md:top-20" aria-label="Guide articles">
+      <h2 className="px-3 pb-1 pt-2 text-xs font-bold uppercase tracking-wider" style={{color:"var(--dim)"}}>Articles</h2>
+      {sections.map(([h])=><a key={h} href={`#doc-${h.replace(/\W+/g,"-")}`} className="nav-btn block rounded-lg px-3 py-2 text-sm font-medium" style={{color:"var(--text-soft)"}}>{h}</a>)}
+      <div className="mt-2 border-t p-3" style={{borderColor:"var(--border)"}}>
+       <h3 className="text-xs font-bold uppercase tracking-wider" style={{color:"var(--dim)"}}>Reading direction</h3>
+       <p className="mb-2 mt-1 text-xs" style={{color:"var(--dim)"}}>Manga is usually right-to-left; manhwa and novels left-to-right.</p>
+       <Segmented ariaLabel="Reading direction" options={["LTR","RTL"]} value={dir}
+        onChange={v=>{if(me)act("pref",{key:"readingDirection",value:v});else showToast("Sign in to save your reading direction.");}}/>
+       <div className="mt-3 flex gap-1.5" aria-hidden="true">
+        {(dir==="RTL"?[3,2,1]:[1,2,3]).map(n=>(
+         <span key={n} className="flex h-14 flex-1 items-center justify-center rounded-lg font-black" style={{background:"linear-gradient(160deg,color-mix(in srgb,var(--accent2) 35%,transparent),color-mix(in srgb,var(--accent-deep) 12%,transparent))",border:"1px solid color-mix(in srgb,var(--accent2) 40%,transparent)"}}>{n}</span>))}
+       </div>
+       <p className="mt-1.5 text-center text-[11px]" style={{color:"var(--faint)"}}>Panels read {dir==="RTL"?"right to left":"left to right"}</p>
+      </div>
+      <div className="border-t pt-2" style={{borderColor:"var(--border)"}}>
+       {Object.keys(DOCS).filter(d=>d!=="Guide").map(d=><button key={d} className="block w-full rounded-lg px-3 py-1.5 text-left text-sm hover:bg-white/5" style={{color:"var(--dim)"}} onClick={()=>go({name:"doc",id:d})}>{d}</button>)}
+      </div></nav>
+     <article className="min-w-0">{sections.map(([h,body])=>(
+      <section key={h} id={`doc-${h.replace(/\W+/g,"-")}`} className="panel mb-3 scroll-mt-20 p-5">
+       <h2 className="mb-2 text-lg font-bold">{h}</h2><p className="leading-relaxed" style={{color:"var(--text-soft)"}}>{body}</p></section>))}
+     </article></div></main>;}
+  return <main className="mx-auto max-w-[1170px] px-4 pb-4 sm:px-4">
+   <h1 className="mt-6 text-3xl font-black">{id}</h1>
+   <div className="mt-4 grid gap-6 md:grid-cols-[220px_1fr]">
+    <nav className="panel h-fit p-2 md:sticky md:top-20" aria-label={`${id} contents`}>
+     {Object.keys(DOCS).map(d=><button key={d} className="nav-btn block w-full rounded-lg px-3 py-2 text-left text-sm font-semibold" style={d===id?{background:"var(--accent)",color:"var(--on-accent)"}:{color:"var(--dim)"}} onClick={()=>go({name:"doc",id:d})}>{d}</button>)}
+     <div className="mt-2 border-t pt-2" style={{borderColor:"var(--border)"}}>
+      {sections.map(([h])=><a key={h} href={`#doc-${h.replace(/\W+/g,"-")}`} className="block rounded-lg px-3 py-1.5 text-sm hover:bg-white/5" style={{color:"var(--dim)"}}>{h}</a>)}</div>
+    </nav>
+    <article className="min-w-0">{sections.map(([h,body])=>(
+     <section key={h} id={`doc-${h.replace(/\W+/g,"-")}`} className="panel mb-3 scroll-mt-20 p-5">
+      <h2 className="mb-2 text-lg font-bold">{h}</h2><p className="leading-relaxed" style={{color:"var(--text-soft)"}}>{body}</p></section>))}
+    </article></div></main>;
+ };
+
+ // ---------- Profile shell ----------
+ const PROFILE_SECTIONS:[string,string][]=[["Overview","user"],["Statistics","chart"],["Public profile","idcard"],["Settings","settings"],["Integrations","link"],["Developers","code"],["Account standing","shield"],["Premium","crown"],["Preferences","sliders"],["Experiments","sparkle"],["Badges","trophy"],["Bookmarks","bookmark"],["My lists","list"],["My groups","users"],["Saved lists","heart"],["Saved","bookmark"],["Moments","camera"],["Saved media","star"],["History","clock"],["Liked chapters","arrowUp"],["Favorite characters","users"],["Notifications","bell"],["My comments","msg"],["My posts","msg"],["Blocked users","ban"],["Sign out","logout"]];
+ const GENRE_COLORS=["#e5484d","var(--accent)","#a3d635","#e93d82","#f59e0b","#14b8a6","#8b7cf6","var(--accent2)","#fb7185","#84cc16","#f97316","#06b6d4","#c084fc","#facc15","#34d399","#f472b6"];
+ const prefBool=(key:string,def=false)=>data.prefs[key]!==undefined?data.prefs[key]==="1":def;
+ const switchBtn=(on:boolean,label:string,onClick:()=>void)=>(
+  <button role="switch" aria-checked={on} aria-label={label} onClick={onClick}
+   className="relative h-6 w-11 shrink-0 rounded-full transition-colors" style={{background:on?"var(--accent)":"var(--raised)",minHeight:24}}>
+   <span className="toggle-knob absolute top-0.5 h-5 w-5 rounded-full bg-white shadow" style={{left:on?22:2}}/></button>);
+ const prefToggle=(key:string,label:string,desc:string,def=false)=>{
+  const on=prefBool(key,def);
+  return <div key={key} className="flex items-center justify-between gap-3 border-b py-3" style={{borderColor:"var(--border-soft)"}}>
+   <span><b className="text-sm">{label}</b><span className="block text-xs" style={{color:"var(--dim)"}}>{desc}</span></span>
+   {switchBtn(on,label,()=>act("pref",{key,value:on?"0":"1"}))}</div>;
+ };
+ // ---------- Admin Dashboard ----------
+ const adminPage=()=>{
+  if(!me)return <main className="mx-auto max-w-[1170px] px-4 py-10 sm:px-4">{needLogin("open the Admin Dashboard")}</main>;
+  if(me.role!=="admin")return <main className="mx-auto max-w-[1170px] px-4 py-14 text-center sm:px-4">
+   <span className="mx-auto flex h-16 w-16 items-center justify-center rounded-full text-red-300" style={{background:"rgba(248,113,113,.14)"}}><Icon n="lock" size={30}/></span>
+   <h1 className="mt-4 text-2xl font-black">Admin access only</h1>
+   <p className="mx-auto mt-2 max-w-md text-sm" style={{color:"var(--dim)"}}>This dashboard is for site admins. The server rejects admin actions from regular accounts, so there is nothing to unlock here.</p>
+   <button className="btn mt-6" onClick={()=>go({name:"home"})}>Back home</button></main>;
+  const tabs:[string,string][]=[["Overview","chart"],["Site settings","settings"],["Series","book"],["Chapters","list"],
+   ["Users","users"],["Moderation","shield"],["Uploader groups","upload"],["Groups","users"],["Genres & tags","hash"],["Premium","crown"],
+   ["Email & payment","mail"],["Audit log","history"]];
+  const badge=(n:number)=>n>0?<span className="ml-1.5 rounded-full bg-sky-500 px-1.5 py-0.5 text-[10px] font-bold text-white">{n}</span>:null;
+  const toggle=(label:string,desc:string,on:boolean,fn:(v:boolean)=>void)=>(
+   <div className="flex items-center gap-3 py-3">
+    <span className="min-w-0 flex-1"><b className="block text-sm">{label}</b>
+     <span className="block text-xs leading-relaxed" style={{color:"var(--dim)"}}>{desc}</span></span>
+    <button role="switch" aria-checked={on} aria-label={label} className="relative h-7 w-12 shrink-0 rounded-full transition-colors"
+     style={{background:on?"var(--accent)":"var(--border-strong)"}} onClick={()=>fn(!on)}>
+     <span className="toggle-knob absolute top-1 h-5 w-5 rounded-full bg-white" style={{left:on?24:4}}/></button>
+   </div>);
+  const field=(label:string,node:ReactNode)=>(<label className="block text-sm"><span className="mb-1 block font-medium">{label}</span>{node}</label>);
+  const statCard=(label:string,value:string,sub?:string)=>(
+   <div className="panel p-4"><div className="text-2xl font-black">{value}</div>
+    <div className="mt-0.5 text-sm font-medium">{label}</div>
+    {sub&&<div className="text-xs" style={{color:"var(--dim)"}}>{sub}</div>}</div>);
+  let content:ReactNode=null;
+  if(adminQy.isPending)content=<div className="space-y-3" aria-busy="true" aria-label="Loading admin data">
+   <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">{[0,1,2,3].map(i=><div key={i} className="skeleton h-24"/>)}</div>
+   <div className="skeleton h-64"/></div>;
+  else if(!adminData)content=empty("Could not load admin data.","Retry",()=>adminQy.refetch());
+  else{
+   const st=adminData.stats;const set=adminData.settings;
+   if(adminTab==="Overview"){
+    content=<div className="space-y-5">
+     {(st.pendingSeries>0||st.openReports>0||st.pendingUploaderGroups>0||st.pendingSeriesRequests>0||st.pendingChapterReviews>0)&&<div className="flex flex-wrap gap-2">
+      {st.pendingSeries>0&&<button className="rounded-xl border border-amber-500/50 bg-amber-500/10 px-3.5 py-2.5 text-sm font-semibold text-amber-200" onClick={()=>setAdminTab("Series")}>
+       {st.pendingSeries} series waiting for approval →</button>}
+      {st.openReports>0&&<button className="rounded-xl border border-red-500/40 bg-red-500/10 px-3.5 py-2.5 text-sm font-semibold text-red-200" onClick={()=>setAdminTab("Moderation")}>
+       {st.openReports} open reports →</button>}
+      {st.pendingUploaderGroups>0&&<button className="rounded-xl border px-3.5 py-2.5 text-sm font-semibold text-sky-200"
+       style={{borderColor:"color-mix(in srgb,var(--accent2) 55%,transparent)",background:"color-mix(in srgb,var(--accent) 14%,transparent)"}}
+       onClick={()=>setAdminTab("Uploader groups")}>
+       {st.pendingUploaderGroups} uploader group application{st.pendingUploaderGroups===1?"":"s"} →</button>}
+      {st.pendingSeriesRequests>0&&<button className="rounded-xl border px-3.5 py-2.5 text-sm font-semibold text-sky-200"
+       style={{borderColor:"color-mix(in srgb,var(--accent2) 55%,transparent)",background:"color-mix(in srgb,var(--accent) 14%,transparent)"}}
+       onClick={()=>setAdminTab("Uploader groups")}>
+       {st.pendingSeriesRequests} series request{st.pendingSeriesRequests===1?"":"s"} →</button>}
+      {st.pendingChapterReviews>0&&<button className="rounded-xl border px-3.5 py-2.5 text-sm font-semibold text-sky-200"
+       style={{borderColor:"color-mix(in srgb,var(--accent2) 50%,transparent)",background:"color-mix(in srgb,var(--accent) 14%,transparent)"}}
+       onClick={()=>setAdminTab("Uploader groups")}>
+       {st.pendingChapterReviews} chapter upload{st.pendingChapterReviews===1?"":"s"} in review →</button>}
+     </div>}
+     <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+      {statCard("Users",fmt(st.users),st.realUsers+" registered · "+st.admins+" admin"+(st.banned?" · "+st.banned+" banned":""))}
+      {statCard("Series",fmt(st.series),st.pendingSeries+" pending approval")}
+      {statCard("Chapters",fmt(st.chapters),st.newChapters7d+" new this week")}
+      {statCard("Comments",fmt(st.comments),"latest 150 shown in Moderation")}
+      {statCard("Community posts",fmt(st.posts))}
+      {statCard("Lists",fmt(st.lists))}
+      {statCard("Groups",fmt(st.groups),(st.pendingUploaderGroups||0)+" uploader applications pending")}
+      {statCard("Premium members",fmt(st.premium))}
+      {statCard("Total series views",fmt(st.totalViews))}
+      {statCard("New users (7d)",fmt(st.newUsers7d))}
+      {statCard("Open reports",fmt(st.openReports))}
+      {statCard("Site status",set.maintenance?"Maintenance":"Live",
+        (set.registrationOpen?"Registration open":"Registration closed")+" · "+(set.commentsOpen?"Comments on":"Comments off"))}
+     </div>
+     <div className="grid gap-4 lg:grid-cols-2">
+      <section className="panel p-4"><h3 className="mb-2 font-bold">Top series by views</h3>
+       {st.topSeries.map((x:D,i:number)=>(<button key={x.id} className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left hover:bg-white/5" onClick={()=>openSeries(x.id)}>
+        <span className="w-6 shrink-0 text-center font-black text-sky-300">{i+1}</span>
+        <span className="min-w-0 flex-1 truncate text-sm font-medium">{x.title}</span>
+        <span className="text-xs" style={{color:"var(--dim)"}}>★ {Number(x.rating||0).toFixed(1)} · {fmt(x.views)} views</span></button>))}
+      </section>
+      <section className="panel p-4"><h3 className="mb-3 font-bold">Catalog by type</h3>
+       {st.byType.map((x:D)=>{const pct=st.series?Math.round(x.count/st.series*100):0;return(
+        <div key={x.type} className="mb-2.5">
+         <div className="mb-1 flex justify-between text-sm"><span>{x.type}</span><span style={{color:"var(--dim)"}}>{x.count} · {pct}%</span></div>
+         <div className="h-2 overflow-hidden rounded-full" style={{background:"var(--border)"}}>
+          <div className="progress-fill h-full rounded-full" style={{width:pct+"%",background:"linear-gradient(90deg,var(--accent-deep),var(--accent2))"}}/></div>
+        </div>);})}
+       <div className="mt-4 flex flex-wrap gap-2">
+        <button className="ghost text-sm" onClick={()=>setAdminTab("Site settings")}>Site settings</button>
+        <button className="ghost text-sm" onClick={()=>setAdminTab("Users")}>Manage users</button>
+        <button className="ghost text-sm" onClick={()=>setAdminTab("Moderation")}>Moderation queue</button>
+        <button className="ghost text-sm" onClick={()=>go({name:"upload"})}>Upload</button>
+       </div>
+      </section>
+     </div>
+    </div>;
+   }
+   else if(adminTab==="Site settings"&&siteForm){
+    const f=siteForm;const upd=(patch:D)=>setSiteForm({...f,...patch});
+    content=<form className="space-y-4" onSubmit={e=>{e.preventDefault();
+      adminAct("saveSettings",{patch:{siteName:f.siteName,tagline:f.tagline,announcement:f.announcement,
+       announcementOn:f.announcementOn,maintenance:f.maintenance,maintenanceMessage:f.maintenanceMessage,
+       registrationOpen:f.registrationOpen,uploadApproval:f.uploadApproval,commentsOpen:f.commentsOpen,
+       defaultContent:f.defaultContent}});}}>
+     <section className="panel p-4"><h3 className="mb-3 font-bold">Identity</h3>
+      <div className="grid gap-3 sm:grid-cols-2">
+       {field("Site name",<input className="inp" aria-label="Site name" value={f.siteName} onChange={e=>upd({siteName:e.target.value})} required/>)}
+       {field("Default content for new visitors",<Select className="inp" aria-label="Default content" value={f.defaultContent} onChange={e=>upd({defaultContent:e.target.value})}>
+        <option value="safe">Safe (only non-18+)</option><option value="adult">18+ (only 18+ series)</option></Select>)}
+      </div>
+      <div className="mt-3">{field("Tagline (footer)",<input className="inp" aria-label="Tagline" value={f.tagline} onChange={e=>upd({tagline:e.target.value})}/>)}</div>
+      <p className="mt-2 text-xs" style={{color:"var(--faint)"}}>The name and tagline apply to the header, footer, menus, and emails immediately after saving.</p>
+     </section>
+     <section className="panel p-4"><h3 className="font-bold">Announcement banner</h3>
+      {toggle("Show announcement","A banner on the home page. Readers can dismiss it; editing the text shows it again.",f.announcementOn,v=>upd({announcementOn:v}))}
+      {field("Announcement text",<textarea className="inp" rows={2} aria-label="Announcement text" placeholder="New chapters every Friday…" value={f.announcement} onChange={e=>upd({announcement:e.target.value})}/>)}
+     </section>
+     <section className="panel p-4"><h3 className="font-bold">Access & features</h3>
+      <div className="divide-y" style={{borderColor:"var(--border-soft)"}}>
+       {toggle("Maintenance mode","Readers see a maintenance screen and cannot interact. Admins keep full access.",f.maintenance,v=>upd({maintenance:v}))}
+       {toggle("Registration open","Turn off to stop new accounts. Existing readers can still sign in.",f.registrationOpen,v=>upd({registrationOpen:v}))}
+       {toggle("Upload approval","New series from non-admins stay hidden until you approve them in Series.",f.uploadApproval,v=>upd({uploadApproval:v}))}
+       {toggle("Comments open","Turn off to pause comments and reviews everywhere (admins can still post).",f.commentsOpen,v=>upd({commentsOpen:v}))}
+      </div>
+      <div className="mt-2">{field("Maintenance message",<textarea className="inp" rows={2} aria-label="Maintenance message" value={f.maintenanceMessage} onChange={e=>upd({maintenanceMessage:e.target.value})}/>)}</div>
+     </section>
+     <button className="btn !px-6" disabled={adminMut.isPending}>Save site settings</button>
+    </form>;
+   }
+   else if(adminTab==="Series"){
+    const q=adminQ.trim().toLowerCase();
+    const rows=adminData.series.filter((x:D)=>!q||(x.title+" "+x.author+" "+x.uploader+" "+x.type+" "+x.status).toLowerCase().includes(q));
+    content=<div>
+     <input className="inp mb-3" placeholder="Search series, author, uploader…" aria-label="Search series" value={adminQ} onChange={e=>setAdminQ(e.target.value)}/>
+     <p className="mb-3 text-sm" style={{color:"var(--dim)"}}>{rows.length} series · ★ featured and 📌 pinned appear first in the home hero; pinned also leads Popular.</p>
+     <div className="space-y-2">{rows.map((x:D)=>{const ser=seriesById(x.id);return(
+      <div key={x.id} className="panel p-3">
+       <div className="flex items-center gap-3">
+        <button className="w-11 shrink-0" onClick={()=>openSeries(x.id)} aria-label={`Open ${x.title}`}>{ser?<Cover s={ser} small/>:<span className="block rounded-lg" style={{aspectRatio:"2/3",background:"var(--border)"}}/>}</button>
+        <div className="min-w-0 flex-1">
+         <b className="block truncate text-sm">{x.title}</b>
+         <span className="block truncate text-xs" style={{color:"var(--dim)"}}>{x.type} · {x.status} · {x.chapterCount} ch · {fmt(x.views)} views · by {x.uploader}
+          {!x.approved&&<span className="ml-1.5 rounded bg-amber-500 px-1.5 py-0.5 font-bold text-black">Pending</span>}
+          {x.featured===1&&<span className="ml-1.5 text-sky-300">★ Featured</span>}
+          {x.trendingPin===1&&<span className="ml-1.5 text-sky-300">📌 Pinned</span>}</span>
+        </div>
+       </div>
+       <div className="mt-2.5 flex flex-wrap gap-1.5">
+        {!x.approved&&<button className="btn !px-3 !py-1.5 text-sm" onClick={()=>adminAct("seriesUpdate",{id:x.id,fields:{approved:true}})}>Approve</button>}
+        {x.approved===1&&<button className="ghost !py-1.5 text-sm" onClick={()=>adminAct("seriesUpdate",{id:x.id,fields:{approved:false}})}>Hide (unapprove)</button>}
+        <button className="ghost !py-1.5 text-sm" aria-pressed={x.featured===1} onClick={()=>adminAct("seriesUpdate",{id:x.id,fields:{featured:x.featured!==1}})}>{x.featured?"★ Featured":"☆ Feature"}</button>
+        <button className="ghost !py-1.5 text-sm" aria-pressed={x.trendingPin===1} onClick={()=>adminAct("seriesUpdate",{id:x.id,fields:{trendingPin:x.trendingPin!==1}})}>{x.trendingPin?"📌 Pinned":"Pin trending"}</button>
+        <Select className="inp !w-auto !py-1.5 text-sm" aria-label={`Status of ${x.title}`} value={x.status}
+         onChange={e=>adminAct("seriesUpdate",{id:x.id,fields:{status:e.target.value}})}>
+         {STATUSES.map(s2=><option key={s2}>{s2}</option>)}</Select>
+        <button className="ghost !py-1.5 text-sm" onClick={()=>pickArt(x.id,"cover")}>Cover</button>
+        <button className="ghost !py-1.5 text-sm" onClick={()=>pickArt(x.id,"banner")}>Banner</button>
+        <button className="ghost !py-1.5 text-sm" onClick={()=>setSeriesEdit(seriesEdit?.id===x.id?null:{...x})}>{seriesEdit?.id===x.id?"Close edit":"Edit"}</button>
+        <button className="ghost !py-1.5 text-sm" onClick={()=>{setChapterSeriesId(x.id);setAdminTab("Chapters");}}>Chapters</button>
+        <button className="ghost !py-1.5 text-sm text-red-300" onClick={()=>askConfirm("Delete series?","“"+x.title+"” and all its chapters, comments, and bookmarks will be deleted.",()=>adminAct("seriesDelete",{id:x.id}))}>Delete</button>
+       </div>
+       {seriesEdit?.id===x.id&&<form className="mt-3 grid gap-3 border-t pt-3 sm:grid-cols-2" style={{borderColor:"var(--border-soft)"}}
+        onSubmit={e=>{e.preventDefault();adminAct("seriesUpdate",{id:x.id,fields:{title:seriesEdit.title,type:seriesEdit.type,
+         status:seriesEdit.status,genres:seriesEdit.genres,tags:seriesEdit.tags,synopsis:seriesEdit.synopsis,altTitles:seriesEdit.altTitles||"",
+         author:seriesEdit.author,artist:seriesEdit.artist,year:seriesEdit.year,adult:!!seriesEdit.adult}});setSeriesEdit(null);}}>
+        {field("Title",<input className="inp" aria-label="Series title" value={seriesEdit.title} onChange={e=>setSeriesEdit({...seriesEdit,title:e.target.value})} required/>)}
+        {field("Other names (comma separated)",<input className="inp" aria-label="Other names" value={seriesEdit.altTitles||""} onChange={e=>setSeriesEdit({...seriesEdit,altTitles:e.target.value})}/>)}
+        {field("Type",<Select className="inp" aria-label="Series type" value={seriesEdit.type} onChange={e=>setSeriesEdit({...seriesEdit,type:e.target.value})}>{TYPES.map(t2=><option key={t2}>{t2}</option>)}</Select>)}
+        {field("Author",<input className="inp" aria-label="Author" value={seriesEdit.author} onChange={e=>setSeriesEdit({...seriesEdit,author:e.target.value})}/>)}
+        {field("Artist",<input className="inp" aria-label="Artist" value={seriesEdit.artist} onChange={e=>setSeriesEdit({...seriesEdit,artist:e.target.value})}/>)}
+        {field("Genres (comma separated)",<input className="inp" aria-label="Genres" value={seriesEdit.genres} onChange={e=>setSeriesEdit({...seriesEdit,genres:e.target.value})}/>)}
+        {field("Tags (comma separated)",<input className="inp" aria-label="Tags" value={seriesEdit.tags} onChange={e=>setSeriesEdit({...seriesEdit,tags:e.target.value})}/>)}
+        {field("Year",<input type="number" className="inp" aria-label="Year" value={seriesEdit.year} onChange={e=>setSeriesEdit({...seriesEdit,year:Number(e.target.value)})}/>)}
+        <label className="flex items-center gap-2 self-end pb-2 text-sm">
+         <Checkbox aria-label="18+ adult content" checked={!!seriesEdit.adult} onChange={e=>setSeriesEdit({...seriesEdit,adult:e.target.checked?1:0})}/>18+ adult content</label>
+        <div className="sm:col-span-2">{field("Synopsis",<textarea className="inp" rows={3} aria-label="Synopsis" value={seriesEdit.synopsis} onChange={e=>setSeriesEdit({...seriesEdit,synopsis:e.target.value})}/>)}</div>
+        <div className="flex gap-2 sm:col-span-2">
+         <button className="btn">Save series</button>
+         <button type="button" className="ghost" onClick={()=>setSeriesEdit(null)}>Cancel</button></div>
+       </form>}
+      </div>);})}
+      {rows.length===0&&empty("No series match your search.")}
+     </div>
+    </div>;
+   }
+   else if(adminTab==="Chapters"){
+    const chs=chapterSeriesId?chaptersOf(chapterSeriesId):[];
+    content=<div>
+     <label className="mb-3 block text-sm"><span className="mb-1 block font-medium">Series</span>
+      <Select className="inp" aria-label="Chapter series" value={chapterSeriesId} onChange={e=>{setChapterSeriesId(Number(e.target.value));setChapterEdit(null);}}>
+       <option value={0}>Choose a series…</option>
+       {adminData.series.map((x:D)=><option key={x.id} value={x.id}>{x.title} ({x.chapterCount} ch)</option>)}
+      </Select></label>
+     {!chapterSeriesId?empty("Choose a series to manage its chapters.")
+      :<div className="space-y-2">{chs.map((c:D)=>(
+       <div key={c.id} className="panel p-3">
+        <div className="flex flex-wrap items-center gap-2">
+         <b className="text-sm">Ch. {c.number}</b>
+         <span className="min-w-0 flex-1 truncate text-sm">{c.title}</span>
+         <span className="text-xs" style={{color:"var(--dim)"}}>{c.pages} pages · {fmt(c.views)} views · {ago(c.createdAt)}</span>
+         <button className="ghost !py-1.5 text-sm" onClick={()=>openChapter(chapterSeriesId,c.id)}>Read</button>
+         <button className="ghost !py-1.5 text-sm" onClick={()=>setChapterEdit(chapterEdit?.id===c.id?null:{...c})}>{chapterEdit?.id===c.id?"Close":"Edit"}</button>
+         <button className="ghost !py-1.5 text-sm text-red-300" onClick={()=>askConfirm("Delete chapter?","Chapter "+c.number+" “"+c.title+"” will be deleted.",()=>adminAct("chapterDelete",{id:c.id}))}>Delete</button>
+        </div>
+        {chapterEdit?.id===c.id&&<form className="mt-3 grid gap-3 border-t pt-3 sm:grid-cols-3" style={{borderColor:"var(--border-soft)"}}
+         onSubmit={e=>{e.preventDefault();adminAct("chapterUpdate",{id:c.id,fields:{number:chapterEdit.number,title:chapterEdit.title,pages:chapterEdit.pages,content:chapterEdit.content}});setChapterEdit(null);}}>
+         {field("Number",<input type="number" step="0.5" min={0} className="inp" aria-label="Chapter number" value={chapterEdit.number} onChange={e=>setChapterEdit({...chapterEdit,number:Number(e.target.value)})}/>)}
+         {field("Title",<input className="inp" aria-label="Chapter title" value={chapterEdit.title} onChange={e=>setChapterEdit({...chapterEdit,title:e.target.value})}/>)}
+         {field(c.pageUrls?.length?"Pages (from images)":"Pages",<input type="number" min={1} max={200} className="inp" aria-label="Pages" readOnly={!!c.pageUrls?.length} value={c.pageUrls?.length||chapterEdit.pages} onChange={e=>setChapterEdit({...chapterEdit,pages:Number(e.target.value)})}/>)}
+         <div className="sm:col-span-3">{field("Content (dialogue lines / novel paragraphs)",<textarea className="inp" rows={5} aria-label="Chapter content" value={chapterEdit.content} onChange={e=>setChapterEdit({...chapterEdit,content:e.target.value})}/>)}</div>
+         <div className="flex gap-2 sm:col-span-3"><button className="btn">Save chapter</button>
+          <button type="button" className="ghost" onClick={()=>setChapterEdit(null)}>Cancel</button></div>
+        </form>}
+       </div>))}
+       {chs.length===0&&empty("This series has no chapters yet.")}
+      </div>}
+    </div>;
+   }
+   else if(adminTab==="Users"||adminTab==="Premium"){
+    const q=adminQ.trim().toLowerCase();
+    let rows=adminData.users.filter((u:D)=>!q||(u.username+" "+u.email).toLowerCase().includes(q));
+    if(adminTab==="Premium")rows=rows.filter((u:D)=>u.premium);
+    content=<div>
+     {adminTab==="Premium"&&<div className="panel mb-4 p-4">
+      <h3 className="flex items-center gap-2 font-bold"><span className="text-sky-300"><Icon n="crown" size={18}/></span>Premium</h3>
+      <p className="mt-1 text-sm leading-relaxed" style={{color:"var(--dim)"}}>
+       {st.premium} premium member{st.premium===1?"":"s"}. Grant or revoke below, or from the Users tab.
+       Payment gateway: {set.paymentProvider==="none"?"not connected — checkout is manual/admin grant only.":set.paymentProvider+" keys saved, but live charging is not connected in this hosted runtime."}
+       {" "}<button className="font-semibold text-sky-300 hover:underline" onClick={()=>setAdminTab("Email & payment")}>Payment settings</button></p>
+     </div>}
+     {resetCodeShown&&<div className="mb-4 flex flex-wrap items-center gap-3 rounded-2xl border border-sky-500/50 bg-sky-500/10 p-4">
+      <span className="text-sm">Reset code for <b>{resetCodeShown.username}</b>:</span>
+      <code className="rounded-lg px-3 py-1.5 font-mono text-lg font-bold tracking-[0.3em]" style={{background:"var(--surface-alt)"}}>{resetCodeShown.code}</code>
+      <button className="ghost text-sm" onClick={()=>{navigator.clipboard?.writeText(resetCodeShown.code);showToast("Reset code copied.");}}>Copy</button>
+      <span className="text-xs" style={{color:"var(--dim)"}}>Valid 60 minutes. They use Sign in → Forgot password.</span>
+      <button className="ml-auto !p-1.5" aria-label="Dismiss reset code" onClick={()=>setResetCodeShown(null)}><Icon n="x" size={16}/></button>
+     </div>}
+     <input className="inp mb-3" placeholder="Search username or email…" aria-label="Search users" value={adminQ} onChange={e=>setAdminQ(e.target.value)}/>
+     <div className="space-y-2">{rows.map((u:D)=>{const pub=userById(u.id);return(
+      <div key={u.id} className="panel p-3">
+       <div className="flex items-center gap-3">
+        <Avatar u={pub||{username:u.username,hue:212}} size={38}/>
+        <div className="min-w-0 flex-1">
+         <b className="block truncate text-sm">{u.username}
+          {u.role==="admin"&&<span className="ml-1.5 rounded bg-red-500/20 px-1.5 py-0.5 text-[10px] font-bold text-red-300">ADMIN</span>}
+          {u.banned===1&&<span className="ml-1.5 rounded bg-red-600 px-1.5 py-0.5 text-[10px] font-bold text-white">BANNED</span>}
+          {u.premium&&<span className="ml-1.5 rounded bg-sky-500/25 px-1.5 py-0.5 text-[10px] font-bold text-sky-200">PREMIUM</span>}
+          {u.seeded&&<span className="ml-1.5 rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-bold" style={{color:"var(--dim)"}}>SEEDED</span>}</b>
+         <span className="block truncate text-xs" style={{color:"var(--dim)"}}>{u.email} · Lv. {level(u.exp)} · {u.seriesCount} series · {u.commentCount} comments
+          {u.totpEnabled?" · 2FA on":""}{u.premium?" · "+u.premium:""} · joined {new Date(u.createdAt).toLocaleDateString()}</span>
+        </div>
+       </div>
+       <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+        <Select className="inp !w-auto !py-1.5 text-sm" aria-label={`Role of ${u.username}`} value={u.role} disabled={u.id===me.id}
+         onChange={e=>adminAct("userRole",{id:u.id,role:e.target.value})}>
+         <option value="user">User</option><option value="admin">Admin</option></Select>
+        {u.id!==me.id&&(u.banned
+         ?<button className="ghost !py-1.5 text-sm" onClick={()=>adminAct("userBan",{id:u.id,banned:false})}>Unban</button>
+         :<button className="ghost !py-1.5 text-sm text-red-300" onClick={()=>askConfirm("Ban "+u.username+"?","They will be signed out everywhere, cannot sign in, and their comments and posts are hidden.",()=>adminAct("userBan",{id:u.id,banned:true}))}>Ban</button>)}
+        <button className="ghost !py-1.5 text-sm" onClick={()=>adminAct("userResetCode",{id:u.id,username:u.username})}>Reset password code</button>
+        <Select className="inp !w-auto !py-1.5 text-sm" aria-label={`Premium plan for ${u.username}`} value={premiumPlan[u.id]||"Monthly"}
+         onChange={e=>setPremiumPlan({...premiumPlan,[u.id]:e.target.value})}>
+         {["Monthly","Yearly","Lifetime"].map(pl=><option key={pl}>{pl}</option>)}</Select>
+        <button className="ghost !py-1.5 text-sm" onClick={()=>adminAct("premiumGrant",{id:u.id,plan:premiumPlan[u.id]||"Monthly"})}>Grant Premium</button>
+        {u.premium&&<button className="ghost !py-1.5 text-sm" onClick={()=>adminAct("premiumRevoke",{id:u.id})}>Revoke Premium</button>}
+        {u.id!==me.id&&<button className="ghost !py-1.5 text-sm text-red-300" onClick={()=>askConfirm("Delete "+u.username+"?","Their account, comments, posts, lists, and library are deleted. Their series stay, without an uploader.",()=>adminAct("userDelete",{id:u.id}))}>Delete user</button>}
+       </div>
+      </div>);})}
+      {rows.length===0&&empty(adminTab==="Premium"?"No premium members yet. Grant Premium from the Users tab.":"No users match your search.")}
+     </div>
+    </div>;
+   }
+   else if(adminTab==="Moderation"){
+    const open=adminData.reports.filter((r:D)=>r.status==="open");
+    const closed=adminData.reports.filter((r:D)=>r.status!=="open");
+    content=<div className="space-y-6">
+     <section><h3 className="mb-2 font-bold">Reports {badge(open.length)}</h3>
+      {open.length?<div className="space-y-2">{open.map((r:D)=>(
+       <div key={r.id} className="panel p-3">
+        <div className="flex flex-wrap items-baseline gap-x-2 text-sm">
+         <b className="capitalize">{r.targetType} #{r.targetId}</b>
+         <span style={{color:"var(--dim)"}}>reported by {r.reporter} · {ago(r.createdAt)}</span></div>
+        {r.preview&&<p className="mt-1.5 rounded-lg p-2.5 text-sm" style={{background:"var(--surface-alt)",color:"var(--text-soft)"}}>{r.preview}</p>}
+        {r.reason&&<p className="mt-1.5 text-sm"><span style={{color:"var(--dim)"}}>Reason:</span> {r.reason}</p>}
+        <div className="mt-2.5 flex flex-wrap gap-1.5">
+         <button className="ghost !py-1.5 text-sm text-red-300" onClick={()=>askConfirm("Act on this report?",
+          r.targetType==="user"?"The reported user will be banned and the report resolved.":"The reported content will be deleted and the report resolved.",
+          ()=>adminAct("reportAction",{id:r.id,action:"deleteContent"}))}>
+          {r.targetType==="user"?"Ban user & resolve":"Delete content & resolve"}</button>
+         <button className="ghost !py-1.5 text-sm" onClick={()=>adminAct("reportAction",{id:r.id,action:"resolve"})}>Resolve</button>
+         <button className="ghost !py-1.5 text-sm" onClick={()=>adminAct("reportAction",{id:r.id,action:"dismiss"})}>Dismiss</button>
+        </div>
+       </div>))}</div>
+       :emptyState(3,"shield","No open reports","Reader reports land here for review.")}
+      {closed.length>0&&<div className="mt-3">
+       <button type="button" className="flex items-center gap-1.5 text-sm font-semibold" style={{color:"var(--dim)"}}
+        aria-expanded={closedReportsOpen} onClick={()=>setClosedReportsOpen(o=>!o)}>
+        <span className={`acc-chev ${closedReportsOpen?"open":""}`} aria-hidden="true"><Icon n="chev" size={14}/></span>
+        Closed reports ({closed.length})</button>
+       <div className={`acc ${closedReportsOpen?"open":""}`}><div>
+       <div className="mt-2 space-y-1.5">{closed.slice(0,20).map((r:D)=>(
+        <div key={r.id} className="flex flex-wrap gap-x-2 rounded-lg border px-3 py-2 text-sm" style={{borderColor:"var(--border-soft)",color:"var(--dim)"}}>
+         <span className="capitalize">{r.targetType} #{r.targetId}</span><span>by {r.reporter}</span>
+         <span className="ml-auto font-semibold">{r.status}</span></div>))}</div></div></div></div>}
+     </section>
+     <section><h3 className="mb-2 font-bold">Recent comments</h3>
+      <div className="space-y-2">{adminData.comments.slice(0,30).map((c:D)=>(
+       <div key={c.id} className="panel flex items-start gap-3 p-3">
+        <div className="min-w-0 flex-1">
+         <b className="text-sm">{c.username}</b>
+         <span className="text-xs" style={{color:"var(--dim)"}}> · {c.kind}{c.seriesTitle?" · "+c.seriesTitle:""} · {ago(c.createdAt)} · ♥ {c.likes}</span>
+         <p className="mt-1 line-clamp-3 text-sm">{c.body}</p></div>
+        <button className="ghost shrink-0 !py-1.5 text-sm text-red-300" onClick={()=>askConfirm("Delete comment?","This comment and its replies will be deleted.",()=>adminAct("commentDelete",{id:c.id}))}>Delete</button>
+       </div>))}
+       {adminData.comments.length===0&&empty("No comments yet.")}
+      </div></section>
+     <section><h3 className="mb-2 font-bold">Recent community posts</h3>
+      <div className="space-y-2">{adminData.posts.slice(0,30).map((post:D)=>(
+       <div key={post.id} className="panel flex items-start gap-3 p-3">
+        <div className="min-w-0 flex-1">
+         <b className="text-sm">{post.username}</b>
+         <span className="text-xs" style={{color:"var(--dim)"}}> · #{post.channel} · {ago(post.createdAt)} · ♥ {post.likes}</span>
+         <p className="mt-1 line-clamp-3 text-sm">{post.body}</p></div>
+        <button className="ghost shrink-0 !py-1.5 text-sm text-red-300" onClick={()=>askConfirm("Delete post?","This community post will be deleted.",()=>adminAct("postDelete",{id:post.id}))}>Delete</button>
+       </div>))}
+       {adminData.posts.length===0&&empty("No community posts yet.")}
+      </div></section>
+    </div>;
+   }
+   else if(adminTab==="Uploader groups"){
+    const apps=adminData.uploaderApplications||[];
+    const reqs=adminData.seriesRequests||[];
+    const reviews=adminData.uploadReviews||[];
+    const pendingSeries=(adminData.series||[]).filter((x:D)=>!x.approved);
+    const uploaders=(adminData.users||[]).filter((u:D)=>!u.seeded&&(u.seriesCount>0||u.chapterCount>0||u.trustedUploader));
+    const pendingApps=apps.filter((a:D)=>a.status==="pending");
+    const closedApps=apps.filter((a:D)=>a.status!=="pending");
+    const openReqs=reqs.filter((r:D)=>["Open","Looking into it","Queued"].includes(r.status));
+    const closedReqs=reqs.filter((r:D)=>!["Open","Looking into it","Queued"].includes(r.status));
+    const statusPill=(status:string)=>(<span className="shrink-0 rounded-full px-2.5 py-1 text-xs font-bold"
+     style={status==="approved"||status==="Added"
+      ?{background:"rgba(52,211,153,.16)",color:"#6ee7b7"}
+      :status==="rejected"||status==="Can't add"||status==="Duplicate"
+       ?{background:"rgba(248,113,113,.14)",color:"#fca5a5"}
+       :{background:"color-mix(in srgb,var(--accent) 20%,transparent)",color:"var(--accent-soft)"}}>
+     {status==="pending"?"Waiting for review":status}</span>);
+    const reqRow=(r:D)=>(
+     <div key={r.id} className="panel p-4">
+      <div className="flex flex-wrap items-start gap-3">
+       <div className="min-w-0 flex-1">
+        <b className="block truncate">{r.title}</b>
+        <span className="block text-xs" style={{color:"var(--dim)"}}>
+         {r.type}{r.author?" · "+r.author:""}{r.year?" · "+r.year:""} · requested by {r.username} · {ago(r.createdAt)}</span>
+       </div>
+       {statusPill(r.status)}
+      </div>
+      {r.altTitles&&<p className="mt-2 text-sm"><span style={{color:"var(--dim)"}}>Other names:</span> {r.altTitles}</p>}
+      {r.genres&&<p className="mt-1 text-sm"><span style={{color:"var(--dim)"}}>Genres:</span> {r.genres}</p>}
+      {r.link&&<p className="mt-2 break-all text-sm">
+       <a className="font-medium text-sky-300 hover:underline" href={r.link} target="_blank" rel="noreferrer">{r.link}</a></p>}
+      {r.note&&<p className="mt-2 whitespace-pre-wrap rounded-xl p-3 text-sm leading-relaxed"
+       style={{background:"var(--surface-alt)",color:"var(--text-soft)"}}>{r.note}</p>}
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+       <label className="sr-only" htmlFor={"req-status-"+r.id}>Request status for {r.title}</label>
+       <Select id={"req-status-"+r.id} className="inp !w-auto !py-1.5 text-sm" value={r.status}
+        onChange={e=>adminAct("seriesRequestReview",{id:r.id,status:e.target.value})}>
+        {REQUEST_STATUSES.map(x=><option key={x}>{x}</option>)}</Select>
+       <span className="text-xs" style={{color:"var(--dim)"}}>Changing status notifies {r.username}.</span>
+      </div>
+     </div>);
+    content=<div className="space-y-7">
+     <section aria-label="Upload reviews">
+      <h3 className="mb-1 font-bold">Upload reviews {badge(reviews.length+pendingSeries.length)}</h3>
+      <p className="mb-3 text-sm leading-relaxed" style={{color:"var(--dim)"}}>
+       New uploaders' series and chapters land here. Trusted uploaders skip review
+       and the daily cap ({5} chapters/day for new uploaders).</p>
+      {pendingSeries.length>0&&<div className="mb-3 space-y-2">{pendingSeries.map((x:D)=>(
+       <div key={"s"+x.id} className="panel flex flex-wrap items-center gap-3 p-3.5">
+        <span className="min-w-0 flex-1">
+         <b className="block truncate text-sm">{x.title} <span className="font-normal" style={{color:"var(--dim)"}}>(new series)</span></b>
+         <span className="block text-xs" style={{color:"var(--dim)"}}>
+          {x.type} · by {x.uploader}{x.group?" · "+x.group:""} · {x.chapterCount} chapters</span>
+        </span>
+        <button className="btn !py-1.5 text-sm" disabled={adminMut.isPending}
+         onClick={()=>adminAct("seriesUpdate",{id:x.id,fields:{approved:true}})}>Approve series</button>
+        <button className="ghost !py-1.5 text-sm text-red-300" disabled={adminMut.isPending}
+         onClick={()=>askConfirm("Delete this series?","“"+x.title+"” and its chapters will be deleted.",
+          ()=>adminAct("seriesDelete",{id:x.id}))}>Delete</button>
+       </div>))}</div>}
+      {reviews.length?<div className="space-y-2">{reviews.map((c:D)=>(
+       <div key={c.id} className="panel p-4">
+        <div className="flex flex-wrap items-start gap-3">
+         <div className="min-w-0 flex-1">
+          <b className="block truncate text-sm">{c.seriesTitle} — Ch. {c.number}{c.title?" · "+c.title:""}</b>
+          <span className="block text-xs" style={{color:"var(--dim)"}}>
+           {c.edition}{c.volume!=null?" · Vol. "+c.volume:""} · {c.pages} pages · by {c.uploader}
+           {c.group?" · "+c.group:""} · {ago(c.createdAt)}
+           {c.scheduledAt?" · scheduled "+new Date(c.scheduledAt).toLocaleString():""}
+           {!c.seriesApproved?" · series not approved yet":""}</span>
+         </div>
+         {statusPill("In review")}
+        </div>
+        <div className="mt-3 flex flex-wrap gap-2">
+         <button className="btn !py-2 text-sm" disabled={adminMut.isPending||!c.seriesApproved}
+          onClick={()=>adminAct("chapterReview",{id:c.id,decision:"approve"})}>
+          {c.scheduledAt?"Approve & schedule":"Approve & publish"}</button>
+         <button className="ghost !py-2 text-sm text-red-300" disabled={adminMut.isPending}
+          onClick={()=>askConfirm("Reject this chapter?",
+           c.seriesTitle+" Ch. "+c.number+" will be marked not approved and "+c.uploader+" notified.",
+           ()=>adminAct("chapterReview",{id:c.id,decision:"reject"}))}>Reject</button>
+        </div>
+       </div>))}</div>
+       :pendingSeries.length===0&&emptyState(3,"check","No uploads in review","New uploaders' series and chapters will land here for approval.")}
+      {uploaders.length>0&&<div className="mt-4">
+       <h4 className="mb-2 text-sm font-bold">Trusted uploaders</h4>
+       <div className="space-y-1.5">{uploaders.map((u:D)=>(
+        <div key={u.id} className="flex flex-wrap items-center gap-3 rounded-lg border px-3 py-2 text-sm"
+         style={{borderColor:"var(--border-soft)"}}>
+         <b className="min-w-0 flex-1 truncate">{u.username}</b>
+         <span style={{color:"var(--dim)"}}>{u.seriesCount} series · {u.chapterCount} chapters</span>
+         {u.trustedUploader&&statusPill("Added")}
+         <button className="ghost !py-1 text-xs" disabled={adminMut.isPending}
+          aria-label={(u.trustedUploader?"Remove trusted status from ":"Make ")+u.username+(u.trustedUploader?"":" a trusted uploader")}
+          onClick={()=>adminAct("trustedUploader",{id:u.id,trusted:!u.trustedUploader})}>
+          {u.trustedUploader?"Remove trusted":"Make trusted"}</button>
+        </div>))}</div>
+      </div>}
+     </section>
+     <section aria-label="Uploader group applications">
+      <h3 className="mb-1 font-bold">Uploader group applications {badge(pendingApps.length)}</h3>
+      <p className="mb-3 text-sm leading-relaxed" style={{color:"var(--dim)"}}>
+       Approving creates the uploader group and makes the applicant its leader.
+       Only members with the Uploader role or higher in a verified uploader/scanlator group, and admins, can upload series and chapters.</p>
+      {pendingApps.length?<div className="space-y-2">{pendingApps.map((a:D)=>(
+       <div key={a.id} className="panel p-4">
+        <div className="flex flex-wrap items-start gap-3">
+         <Avatar u={{username:a.name,hue:212}} img={groupArt({name:a.name})?.icon} size={42}/>
+         <div className="min-w-0 flex-1">
+          <b className="block truncate">{a.name}</b>
+          <span className="block text-xs" style={{color:"var(--dim)"}}>
+           Applied by {a.username} · {ago(a.createdAt)}</span>
+         </div>
+         {statusPill(a.status)}
+        </div>
+        {a.link&&<p className="mt-3 break-all text-sm">
+         <span style={{color:"var(--dim)"}}>Site / Discord / X:</span>{" "}
+         {/^https:\/\//.test(a.link)
+          ?<a className="font-medium text-sky-300 hover:underline" href={a.link} target="_blank" rel="noreferrer">{a.link}</a>
+          :<span className="font-medium">{a.link}</span>}</p>}
+        <p className="mt-2 whitespace-pre-wrap rounded-xl p-3 text-sm leading-relaxed"
+         style={{background:"var(--surface-alt)",color:"var(--text-soft)"}}><b>Translates / uploads:</b> {a.description}</p>
+        <div className="mt-3 flex flex-wrap gap-2">
+         <button className="btn !py-2 text-sm" disabled={adminMut.isPending}
+          onClick={()=>adminAct("uploaderGroupReview",{id:a.id,decision:"approve"})}>
+          Approve & create group</button>
+         <button className="ghost !py-2 text-sm text-red-300" disabled={adminMut.isPending}
+          onClick={()=>askConfirm("Reject application?",
+           a.username+"'s group “"+a.name+"” will not be created. They can apply again later.",
+           ()=>adminAct("uploaderGroupReview",{id:a.id,decision:"reject"}))}>Reject</button>
+        </div>
+       </div>))}</div>
+       :emptyState(3,"upload","No pending applications","When a reader starts an uploader group from Upload, their application lands here.")}
+      {closedApps.length>0&&<div className="mt-3 space-y-1.5">
+       {closedApps.slice(0,20).map((a:D)=>(
+        <div key={a.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border px-3 py-2 text-sm"
+         style={{borderColor:"var(--border-soft)",color:"var(--dim)"}}>
+         <b className="min-w-0 flex-1 truncate" style={{color:"var(--text)"}}>{a.name}</b>
+         <span>by {a.username}</span>
+         {a.group&&<span>group: {a.group}</span>}
+         {statusPill(a.status)}
+        </div>))}
+      </div>}
+     </section>
+     <section aria-label="Series requests">
+      <h3 className="mb-1 font-bold">Series requests {badge(openReqs.length)}</h3>
+      <p className="mb-3 text-sm leading-relaxed" style={{color:"var(--dim)"}}>
+       Reader requests move Open → Looking into it → Queued → Added, or Can't add / Duplicate.
+       Marking Added does not create the series by itself — an uploader group still uploads it.</p>
+      {openReqs.length?<div className="space-y-2">{openReqs.map(reqRow)}</div>
+       :emptyState(3,"book","No open series requests","Reader series requests from Upload → New series land here.")}
+      {closedReqs.length>0&&<div className="mt-3 space-y-2">{closedReqs.slice(0,20).map(reqRow)}</div>}
+     </section>
+    </div>;
+   }
+   else if(adminTab==="Groups"){
+    content=<div className="space-y-2">{adminData.groups.map((g:D)=>(
+     <div key={g.id} className="panel p-3">
+      <div className="flex flex-wrap items-center gap-3">
+       <GroupIcon g={g} size={38}/>
+       <div className="min-w-0 flex-1"><b className="block truncate text-sm">{g.name}</b>
+        <span className="block truncate text-xs" style={{color:"var(--dim)"}}>{g.type||"Friends"} · {fmt(g.members)} members · owner {g.owner}</span></div>
+       <button className="ghost shrink-0 !py-1.5 text-sm" onClick={()=>setGroupEdit(groupEdit?.id===g.id?null:{...g})}>{groupEdit?.id===g.id?"Close":"Edit"}</button>
+       <button className="ghost shrink-0 !py-1.5 text-sm text-red-300" onClick={()=>askConfirm("Delete group?","“"+g.name+"” and its memberships will be deleted.",()=>adminAct("groupDelete",{id:g.id}))}>Delete</button>
+      </div>
+      <p className="mt-1.5 text-sm" style={{color:"var(--dim)"}}>{g.description}</p>
+      {groupEdit?.id===g.id&&<form className="mt-3 grid gap-3 border-t pt-3" style={{borderColor:"var(--border-soft)"}}
+       onSubmit={e=>{e.preventDefault();adminAct("groupUpdate",{id:g.id,name:groupEdit.name,description:groupEdit.description,link:groupEdit.link||""});setGroupEdit(null);}}>
+       {field("Group name",<input className="inp" aria-label="Group name" value={groupEdit.name} onChange={e=>setGroupEdit({...groupEdit,name:e.target.value})} required/>)}
+       {field("Description",<textarea className="inp" rows={2} aria-label="Group description" value={groupEdit.description} onChange={e=>setGroupEdit({...groupEdit,description:e.target.value})}/>)}
+       {field("External link",<input className="inp" aria-label="Group external link" placeholder="https://discord.gg/…" value={groupEdit.link||""} onChange={e=>setGroupEdit({...groupEdit,link:e.target.value})}/>)}
+       <div className="flex gap-2"><button className="btn">Save group</button>
+        <button type="button" className="ghost" onClick={()=>setGroupEdit(null)}>Cancel</button></div>
+      </form>}
+     </div>))}
+     {adminData.groups.length===0&&empty("No groups yet.")}
+    </div>;
+   }
+   else if(adminTab==="Genres & tags"){
+    const taxSection=(kind:"genres"|"tags",title:string,rows:D[],custom:string[])=>(
+     <section className="panel p-4"><h3 className="mb-1 font-bold">{title}</h3>
+      <p className="mb-3 text-xs leading-relaxed" style={{color:"var(--dim)"}}>Renaming or deleting updates every series. Added {kind} appear in Explore filters, content preferences, and upload even before a series uses them.</p>
+      <form className="mb-3 flex gap-2" onSubmit={e=>{e.preventDefault();if(taxAdd[kind].trim()){adminAct("taxonomy",{taxKind:kind,op:"add",name:taxAdd[kind].trim()});setTaxAdd({...taxAdd,[kind]:""});}}}>
+       <input className="inp flex-1" placeholder={"New "+kind.slice(0,-1)+"…"} aria-label={"New "+kind} value={taxAdd[kind]} onChange={e=>setTaxAdd({...taxAdd,[kind]:e.target.value})}/>
+       <button className="btn shrink-0">Add</button></form>
+      <div className="space-y-1">
+       {[...rows,...custom.filter(c=>!rows.some((r:D)=>r.name.toLowerCase()===c.toLowerCase())).map(c=>({name:c,count:0}))].map((r:D)=>(
+        <div key={r.name} className="flex flex-wrap items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-white/5">
+         <span className="min-w-0 flex-1 truncate text-sm font-medium">{r.name}</span>
+         <span className="shrink-0 text-xs" style={{color:"var(--dim)"}}>{r.count} series</span>
+         {taxRename?.kind===kind&&taxRename?.from===r.name
+          ?<><input className="inp min-w-0 flex-1 !py-1 text-sm sm:!w-36 sm:flex-none" aria-label={`Rename ${r.name} to`} value={taxRename.to} autoFocus
+             onChange={e=>setTaxRename({...taxRename,to:e.target.value})}/>
+            <button className="ghost !py-1 text-sm" onClick={()=>{if(taxRename.to.trim()){adminAct("taxonomy",{taxKind:kind,op:"rename",name:r.name,to:taxRename.to.trim()});setTaxRename(null);}}}>Save</button>
+            <button className="ghost !py-1 text-sm" onClick={()=>setTaxRename(null)}>Cancel</button></>
+          :<><button className="ghost !py-1 text-sm" onClick={()=>setTaxRename({kind,from:r.name,to:r.name})}>Rename</button>
+            <button className="ghost !py-1 text-sm text-red-300" onClick={()=>askConfirm("Delete "+r.name+"?","It will be removed from "+r.count+" series and from filters.",()=>adminAct("taxonomy",{taxKind:kind,op:"delete",name:r.name}))}>Delete</button></>}
+        </div>))}
+      </div>
+     </section>);
+    content=<div className="grid items-start gap-4 lg:grid-cols-2">
+     {taxSection("genres","Genres",adminData.genres,set.customGenres||[])}
+     {taxSection("tags","Tags",adminData.tags,set.customTags||[])}
+    </div>;
+   }
+   else if(adminTab==="Email & payment"&&siteForm){
+    const f=siteForm;const upd=(patch:D)=>setSiteForm({...f,...patch});
+    const secretField=(label:string,key:string,masked:D)=>field(label,
+     <div className="flex gap-2">
+      <input className="inp flex-1 font-mono text-sm" type="password" autoComplete="off" aria-label={label}
+       placeholder={masked?.has?"Saved ••••"+masked.last4+" — type to replace":"Not set"}
+       value={f[key]||""} onChange={e=>upd({[key]:e.target.value})}/>
+      {masked?.has&&<button type="button" className="ghost shrink-0 text-sm text-red-300"
+       onClick={()=>askConfirm("Clear "+label+"?","The saved secret will be removed.",()=>adminAct("saveSettings",{patch:{[key+"Clear"]:true}}))}>Clear</button>}
+     </div>);
+    content=<div className="space-y-4">
+     <section className="panel p-4">
+      <h3 className="flex items-center gap-2 font-bold"><span className="text-sky-300"><Icon n="mail" size={18}/></span>Email</h3>
+      <p className="mt-1.5 rounded-xl border p-3 text-sm leading-relaxed" style={{borderColor:"var(--border-soft)",color:"var(--dim)"}}>
+       Status: {set.emailProvider==="brevo"&&set.emailApiKey?.has&&set.emailSenderEmail
+        ?<b className="text-emerald-300">Brevo connected</b>
+        :set.emailProvider==="smtp"
+         ?<><b className="text-amber-300">SMTP saved, not connected.</b> This hosted runtime cannot open SMTP connections, so codes still land in in-app notifications. Use Brevo for real email.</>
+         :<><b className="text-amber-300">Not connected.</b> Verification and reset codes land in in-app notifications until you add a Brevo API key and sender.</>}
+      </p>
+      <form className="mt-4 grid gap-3 sm:grid-cols-2" onSubmit={e=>{e.preventDefault();
+        adminAct("saveSettings",{patch:{emailProvider:f.emailProvider,emailSenderName:f.emailSenderName,
+         emailSenderEmail:f.emailSenderEmail,emailApiKey:f.emailApiKey,smtpHost:f.smtpHost,smtpPort:f.smtpPort,
+         smtpUser:f.smtpUser,smtpPass:f.smtpPass}});}}>
+       {field("Provider",<Select className="inp" aria-label="Email provider" value={f.emailProvider} onChange={e=>upd({emailProvider:e.target.value})}>
+        <option value="none">None (in-app codes only)</option>
+        <option value="brevo">Brevo (real sending)</option>
+        <option value="smtp">SMTP (stored only)</option></Select>)}
+       {field("Sender name",<input className="inp" aria-label="Sender name" value={f.emailSenderName} onChange={e=>upd({emailSenderName:e.target.value})}/>)}
+       {field("Sender email",<input className="inp" type="email" aria-label="Sender email" placeholder="noreply@yourdomain.com" value={f.emailSenderEmail} onChange={e=>upd({emailSenderEmail:e.target.value})}/>)}
+       {secretField("Brevo API key","emailApiKey",set.emailApiKey)}
+       {field("SMTP host",<input className="inp" aria-label="SMTP host" placeholder="smtp.example.com" value={f.smtpHost} onChange={e=>upd({smtpHost:e.target.value})}/>)}
+       {field("SMTP port",<input type="number" className="inp" aria-label="SMTP port" value={f.smtpPort} onChange={e=>upd({smtpPort:Number(e.target.value)})}/>)}
+       {field("SMTP username",<input className="inp" aria-label="SMTP username" value={f.smtpUser} onChange={e=>upd({smtpUser:e.target.value})}/>)}
+       {secretField("SMTP password","smtpPass",set.smtpPass)}
+       <div className="sm:col-span-2"><button className="btn !px-6" disabled={adminMut.isPending}>Save email settings</button></div>
+      </form>
+      <form className="mt-4 flex flex-col gap-2 border-t pt-4 sm:flex-row" style={{borderColor:"var(--border-soft)"}}
+       onSubmit={e=>{e.preventDefault();adminAct("emailTest",{to:emailTestTo.trim()||me.email});}}>
+       <input className="inp flex-1" type="email" aria-label="Test email recipient" placeholder={"Test recipient (default "+me.email+")"} value={emailTestTo} onChange={e=>setEmailTestTo(e.target.value)}/>
+       <button className="ghost shrink-0" disabled={adminMut.isPending}>Send test email</button>
+      </form>
+     </section>
+     <section className="panel p-4">
+      <h3 className="flex items-center gap-2 font-bold"><span className="text-sky-300"><Icon n="crown" size={18}/></span>Payment</h3>
+      <p className="mt-1.5 rounded-xl border p-3 text-sm leading-relaxed" style={{borderColor:"var(--border-soft)",color:"var(--dim)"}}>
+       Status: <b className="text-amber-300">not connected.</b> Keys are stored masked for when this site moves to a self-hosted server with webhooks; live charging cannot run in this hosted runtime. Premium is granted manually (Users / Premium tab) or gifted by readers meanwhile.
+      </p>
+      <form className="mt-4 grid gap-3 sm:grid-cols-2" onSubmit={e=>{e.preventDefault();
+        adminAct("saveSettings",{patch:{paymentProvider:f.paymentProvider,paymentPublicKey:f.paymentPublicKey,paymentSecretKey:f.paymentSecretKey}});}}>
+       {field("Provider",<Select className="inp" aria-label="Payment provider" value={f.paymentProvider} onChange={e=>upd({paymentProvider:e.target.value})}>
+        <option value="none">None</option><option value="midtrans">Midtrans</option>
+        <option value="xendit">Xendit</option><option value="stripe">Stripe</option>
+        <option value="manual">Manual transfer</option></Select>)}
+       {field("Public / client key",<input className="inp font-mono text-sm" aria-label="Payment public key" value={f.paymentPublicKey} onChange={e=>upd({paymentPublicKey:e.target.value})}/>)}
+       {secretField("Secret / server key","paymentSecretKey",set.paymentSecretKey)}
+       <div className="flex items-end"><button className="btn !px-6" disabled={adminMut.isPending}>Save payment settings</button></div>
+      </form>
+     </section>
+    </div>;
+   }
+   else if(adminTab==="Audit log"){
+    content=<div className="panel divide-y" style={{borderColor:"var(--border-soft)"}}>
+     {adminData.audit.length?adminData.audit.map((a:D)=>(
+      <div key={a.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 px-4 py-3">
+       <code className="rounded bg-sky-500/15 px-1.5 py-0.5 font-mono text-xs font-bold text-sky-200">{a.action}</code>
+       <span className="min-w-0 flex-1 text-sm">{a.detail}</span>
+       <span className="text-xs" style={{color:"var(--dim)"}}>{a.admin} · {ago(a.createdAt)}</span>
+      </div>))
+      :<p className="p-6 text-center text-sm" style={{color:"var(--dim)"}}>No admin actions yet. Settings changes, bans, approvals, and moderation will be recorded here.</p>}
+    </div>;
+   }
+  }
+  return <main className="mx-auto max-w-[1170px] px-4 pb-6 sm:px-4">
+   <div className="mt-6 flex flex-wrap items-center gap-3">
+    <h1 className="flex items-center gap-2 text-2xl font-black"><span className="text-sky-400"><Icon n="shield"/></span>Admin Dashboard</h1>
+    <span className="rounded-full bg-sky-500/15 px-2.5 py-1 text-xs font-bold text-sky-200">{siteName} · {me.username}</span>
+    {site.maintenance&&<span className="rounded-full bg-amber-500/20 px-2.5 py-1 text-xs font-bold text-amber-200">Maintenance ON</span>}
+    <button className="ghost ml-auto inline-flex items-center gap-1.5 text-sm" onClick={()=>{adminQy.refetch();q.refetch();}}>
+     <Icon n="reload" size={15}/>Refresh</button>
+   </div>
+   <div className="mt-5 grid items-start gap-5 lg:grid-cols-[210px_1fr]">
+    <nav className="mobile-sticky-nav panel flex gap-1 overflow-x-auto p-2 no-scrollbar lg:sticky lg:top-20 lg:flex-col" aria-label="Admin sections">
+     {tabs.map(([label,icon])=>(
+      <button key={label} aria-current={adminTab===label?"page":undefined}
+       className="nav-btn flex shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-3 py-2 text-left text-sm font-medium"
+       style={adminTab===label?{background:"linear-gradient(135deg,var(--accent-deep),var(--accent2))",color:"var(--on-accent)"}:{color:"var(--dim)"}}
+       onClick={()=>{setAdminTab(label);setAdminQ("");}}>
+       <Icon n={icon} size={16}/>{label}
+       {label==="Moderation"&&adminData?badge(adminData.stats.openReports):null}
+       {label==="Series"&&adminData?badge(adminData.stats.pendingSeries):null}
+       {label==="Uploader groups"&&adminData?badge((adminData.stats.pendingUploaderGroups||0)+(adminData.stats.pendingSeriesRequests||0)+(adminData.stats.pendingChapterReviews||0)):null}
+      </button>))}
+    </nav>
+    <section className="min-w-0" aria-label={adminTab}>{content}</section>
+   </div>
+  </main>;
+ };
+
+ const profilePage=(section:string)=>{
+  if(!me)return <main className="mx-auto max-w-[1170px] px-4 py-10 sm:px-4">{needLogin("view your profile")}</main>;
+  const DAY0=86400000;
+  const verified=data.prefs.emailVerified==="1";
+  const premium=!!data.prefs.premium;
+  const myBookmarks=data.bookmarks.map((b:D)=>({...b,s:seriesById(b.seriesId)})).filter((b:D)=>b.s);
+  const myComments=data.comments.filter((c:D)=>c.userId===me.id);
+  const myPosts=data.posts.filter((p:D)=>p.userId===me.id&&!p.channel.startsWith("dm:")&&!p.channel.startsWith("wall:"));
+  const chaptersRead=Math.max(readChapters.length,data.history.length);
+  const seriesRead=new Set(data.history.map((h:D)=>h.seriesId)).size;
+  const activityDates=[...data.history.map((h:D)=>h.updatedAt),...myComments.map((c:D)=>c.createdAt),...myPosts.map((p:D)=>p.createdAt),...data.bookmarks.map((b:D)=>b.updatedAt)];
+  const daysActive=new Set(activityDates.map((d:D)=>new Date(d).toDateString())).size;
+  const memberSince=new Date(me.createdAt).toLocaleDateString("en-US");
+  const typeCounts=TYPES.map(t=>({t,n:myBookmarks.filter((b:D)=>b.s.type===t).length})).filter(x=>x.n>0);
+  const topType=[...typeCounts].sort((a,b)=>b.n-a.n)[0]?.t;
+  const genreMap=new Map<string,number>(); const tagMap=new Map<string,number>();
+  for(const b of myBookmarks){
+   for(const g of String(b.s.genres).split(",").map((x:string)=>x.trim()).filter(Boolean))genreMap.set(g,(genreMap.get(g)||0)+1);
+   for(const g of String(b.s.tags).split(",").map((x:string)=>x.trim()).filter(Boolean))tagMap.set(g,(tagMap.get(g)||0)+1);}
+  const genreList=[...genreMap.entries()].sort((a,b)=>b[1]-a[1]);
+  const genreTotal=Math.max(1,genreList.reduce((a,[,n])=>a+n,0));
+  const kpi=(items:[string,string][])=>(
+   <div className="grid grid-cols-3 gap-x-2 gap-y-5 py-1">{items.map(([v,l])=>(
+    <div key={l} className="text-center"><div className="text-[22px] font-bold leading-tight">{v}</div>
+     <div className="text-xs" style={{color:"var(--dim)"}}>{l}</div></div>))}</div>);
+  const statKpi=()=>kpi([[String(seriesRead),"Series read"],[String(chaptersRead),"Chapters"],[String(myBookmarks.length),"Bookmarks"],
+   [String(myComments.length),"Comments"],[String(myPosts.length),"Posts"],[String(daysActive),"Days active"]]);
+  const donut=()=>{
+   const total=Math.max(1,typeCounts.reduce((a,b)=>a+b.n,0)); let acc=0;
+   return <div className="flex items-center gap-5">
+    <svg width="132" height="132" viewBox="0 0 42 42" role="img" aria-label="Library by type chart" className="shrink-0">
+     <circle cx="21" cy="21" r="15.9" fill="none" style={{stroke:"var(--raised-soft)"}} strokeWidth="6.5"/>
+     {typeCounts.map(({t,n})=>{const frac=n/total;const el=<circle key={t} cx="21" cy="21" r="15.9" fill="none" stroke={t==="Manga"?"#8b7cf6":typeColor(t)} strokeWidth="6.5"
+       strokeDasharray={`${Math.max(0,frac*100-0.7)} ${100-Math.max(0,frac*100-0.7)}`} strokeDashoffset={25-acc*100}/>;acc+=frac;return el;})}
+    </svg>
+    <ul className="min-w-0 flex-1 space-y-2 text-sm">{typeCounts.length?typeCounts.map(({t,n})=>(
+     <li key={t} className="flex items-center gap-2"><span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{background:t==="Manga"?"#8b7cf6":typeColor(t)}}/>
+      <span className="flex-1 truncate">{t}</span><b className="font-mono text-[13px]">{Math.round(n/total*100)}%</b></li>))
+     :<li style={{color:"var(--dim)"}}>Bookmark series to fill this chart.</li>}</ul></div>;
+  };
+  const genreBar=(showEye=false)=>{
+   const shown=genreMore?genreList:genreList.slice(0,4);
+   return <div>
+    <div className="mb-2.5 flex items-center justify-between"><h3 className="text-[15px] font-semibold">Favorite genres</h3>
+     {showEye&&<button className="!p-1" aria-label="Toggle Favorite genres visibility" aria-pressed={prefBool("pubShowGenres",true)}
+      style={{color:prefBool("pubShowGenres",true)?"var(--text-soft)":"var(--muted)"}} onClick={()=>act("pref",{key:"pubShowGenres",value:prefBool("pubShowGenres",true)?"0":"1"})}><Icon n="eye" size={18}/></button>}</div>
+    {genreList.length?<>
+     <div className="flex h-2.5 overflow-hidden rounded-full" role="img" aria-label="Favorite genres bar">
+      {genreList.map(([g,n],i)=><span key={g} style={{width:(n/genreTotal*100)+"%",background:GENRE_COLORS[i%GENRE_COLORS.length]}}/>)}
+     </div>
+     <ul className="mt-2.5 space-y-1.5 text-sm">{shown.map(([g,n],i)=>(
+      <li key={g} className="flex items-center gap-2"><span className="h-2 w-2 shrink-0 rounded-full" style={{background:GENRE_COLORS[i%GENRE_COLORS.length]}}/>
+       <span className="flex-1 truncate">{g} <span style={{color:"var(--dim)"}}>{n}</span></span>
+       <span className="font-mono text-[13px]" style={{color:"var(--dim)"}}>{Math.round(n/genreTotal*100)}%</span></li>))}</ul>
+     {genreList.length>4&&<button className="mt-2 inline-flex items-center gap-1 text-[11px] font-bold tracking-wider" style={{color:"var(--dim)"}}
+       aria-expanded={genreMore} onClick={()=>setGenreMore(!genreMore)}>{genreMore?"SHOW LESS":"SHOW MORE"}
+       <span className="inline-block transition-transform" style={{transform:genreMore?"rotate(-90deg)":"rotate(90deg)"}}><Icon n="chev" size={12}/></span></button>}
+    </>:<p className="text-sm" style={{color:"var(--dim)"}}>Bookmark series and your favorite genres will appear here.</p>}
+   </div>;
+  };
+  const emptyCard=(icon:string,title:string,msg:string,btn?:string,onBtn?:()=>void)=>(
+   <div className="panel px-5 py-10 text-center">
+    <span className="mx-auto flex h-11 w-11 items-center justify-center" style={{color:"var(--dim)"}}><Icon n={icon} size={26}/></span>
+    <h3 className="mt-2 text-[15px] font-semibold">{title}</h3>
+    <p className="mx-auto mt-1 max-w-xs text-sm" style={{color:"var(--dim)"}}>{msg}</p>
+    {btn&&<button className="btn mt-4" onClick={onBtn}>{btn}</button>}</div>);
+  const railHead=(title:string,target:string)=>(
+   <button className="group mb-2.5 inline-flex items-center gap-1 text-left" onClick={()=>go({name:"profile",section:target})} aria-label={`${title} — see all`}>
+    <span className="text-[15px] font-semibold">{title}</span>
+    <span className="transition-transform group-hover:translate-x-0.5" style={{color:"var(--dim)"}}><Icon n="chev" size={15}/></span></button>);
+  const badgeChips=()=>(
+   <span className="flex flex-wrap items-center gap-1.5">
+    {topType&&<span className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold" style={{background:"color-mix(in srgb,var(--accent) 18%,transparent)",color:"var(--accent-soft)"}}><Icon n="book" size={12}/>{topType} Specialist</span>}
+    <span className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold" style={{background:"rgba(52,211,153,.16)",color:"#6ee7b7"}}><Icon n="android" size={12}/>Lv. {level(me.exp)}</span>
+    {premium&&<span className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold" style={{background:"color-mix(in srgb,var(--accent2) 20%,transparent)",color:"var(--accent-soft)"}}><Icon n="crown" size={12}/>Premium</span>}
+    {me.role==="admin"&&<span className="rounded px-1.5 py-0.5 text-[11px] font-bold" style={{background:"rgba(248,113,113,.16)",color:"var(--danger-soft)"}}>Admin</span>}
+    {isGroupLeader(me.id)&&<span className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold"
+     style={{background:"color-mix(in srgb,var(--accent) 22%,transparent)",color:"var(--accent-soft)"}}
+     title="Leader of a verified scanlator/uploader group"><Icon n="crown" size={12}/>Group Leader</span>}
+    {(()=>{const tier=uploaderTier(me.uploaderPoints||userById(me.id)?.uploaderPoints||0);
+     return tier?<span className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold"
+      style={{background:"color-mix(in srgb,var(--accent) 16%,transparent)",color:tier.color}}
+      title={fmt(tier.points)+" chapters finished by readers"}>
+      <Icon n="upload" size={12}/>{tier.label} · {fmt(tier.points)} pts</span>:null;})()}
+   </span>);
+  let content:D=null;
+  let hideMobileTitle=false;
+
+  if(section==="Overview"){
+   hideMobileTitle=true;
+   const contSeries=data.history.map((h:D)=>seriesById(h.seriesId)).filter(Boolean);
+   content=<div className="space-y-6">
+    {!verified&&<div className="panel p-4">
+     <h2 className="flex items-center gap-2 text-[15px] font-bold"><span className="text-sky-300"><Icon n="pin" size={17}/></span>Verify your email address</h2>
+     <p className="mt-1.5 text-sm leading-relaxed" style={{color:"var(--dim)"}}>Your account needs to be verified before you can continue.</p>
+     <div className="mt-3 flex flex-wrap items-center gap-2">
+      <button className="btn" onClick={()=>act("verifySend",{})}>Send verification email</button>
+      <button className="text-sm font-medium text-sky-300 hover:underline" onClick={()=>go({name:"profile",section:"Developers"})}>Enter code</button>
+     </div></div>}
+    <div className="flex items-center gap-3.5">
+     <Avatar u={me} size={56}/>
+     <div className="min-w-0">
+      <div className="flex flex-wrap items-center gap-2"><h2 className="truncate text-lg font-bold">{me.username}</h2>{badgeChips()}</div>
+      <p className="mt-0.5 text-[13px]" style={{color:"var(--dim)"}}>Member since {memberSince}</p>
+      <div className="mt-2">{userGroupChips(me.id)}</div>
+     </div></div>
+    {!(userById(me.id)?.links?.discord)&&data.prefs.discordCardDismissed!=="1"&&<div className="panel relative p-4">
+     <button className="absolute right-2 top-2 !p-1.5" aria-label="Dismiss Link your Discord" style={{color:"var(--dim)"}}
+      onClick={()=>act("pref",{key:"discordCardDismissed",value:"1"})}><Icon n="x" size={16}/></button>
+     <div className="flex gap-3.5">
+      <ProviderLogo provider="discord" size={44}/>
+      <div className="min-w-0 pr-5">
+       <h3 className="text-[15px] font-bold">Link your Discord</h3>
+       <p className="mt-1 text-sm leading-relaxed" style={{color:"var(--dim)"}}>Connect your Discord account to show it on your profile and use Suica bot commands as a verified member.</p>
+       <button className="btn mt-3 inline-flex items-center gap-1.5" onClick={()=>go({name:"profile",section:"Integrations"})}><ProviderLogo provider="discord" size={17}/>Link Discord</button>
+      </div></div></div>}
+    <section aria-label="Statistics summary">
+     <div className="mb-1 flex items-center justify-between"><h3 className="text-[15px] font-semibold">Statistics</h3>
+      <button className="inline-flex items-center gap-0.5 text-sm" style={{color:"var(--dim)"}} onClick={()=>go({name:"profile",section:"Statistics"})}>See more <Icon n="chev" size={14}/></button></div>
+     {statKpi()}
+     <div className="mt-4">{donut()}</div>
+     <div className="mt-5">{genreBar()}</div>
+    </section>
+    <section>{railHead("Your bookmarks","Bookmarks")}
+     {myBookmarks.length?rail(myBookmarks.map((b:D)=>b.s))
+      :<p className="text-sm" style={{color:"var(--dim)"}}>No bookmarks yet. <button className="text-sky-300 hover:underline" onClick={()=>go({name:"explore"})}>Explore series</button></p>}</section>
+    <section>{railHead("Continue reading","History")}
+     {contSeries.length?rail(contSeries)
+      :<p className="text-sm" style={{color:"var(--dim)"}}>Start a chapter and it will show up here.</p>}</section>
+    <div className="pt-1 text-center">
+     <button className="inline-flex items-center gap-2 rounded-[10px] border px-5 py-2.5 text-sm font-semibold transition-transform active:scale-95"
+      style={{background:"rgba(185,28,28,.16)",borderColor:"rgba(248,113,113,.35)",color:"var(--danger-soft)"}} onClick={signOut}>
+      <Icon n="logout" size={16}/>Sign out</button></div>
+   </div>;
+  }
+  else if(section==="Statistics"){
+   hideMobileTitle=true;
+   const statusCounts=READ_STATUSES.map(st=>({st,n:myBookmarks.filter((b:D)=>b.status===st).length})).filter(x=>x.n>0);
+   const statusTotal=Math.max(1,myBookmarks.length);
+   const statusColors:Record<string,string>={Reading:"var(--accent)",Completed:"#34d399","Plan to Read":"#8b7cf6","On Hold":"#f59e0b",Dropped:"#e5484d",Favorite:"#e93d82"};
+   const comics=myBookmarks.filter((b:D)=>b.s.type!=="Novel").length;
+   const novels=myBookmarks.filter((b:D)=>b.s.type==="Novel").length;
+   const finished=myBookmarks.filter((b:D)=>b.status==="Completed").length;
+   const readMinutes=chaptersRead*4;
+   const readTime=readMinutes>=60?Math.round(readMinutes/60)+" h":readMinutes+" min";
+   const catalogTags=new Map<string,number>();
+   for(const s of data.series)for(const g of String(s.tags).split(",").map((x:string)=>x.trim()).filter(Boolean))catalogTags.set(g,(catalogTags.get(g)||0)+1);
+   const standout=[...tagMap.entries()].sort((a,b)=>b[1]-a[1]).slice(0,6).map(([tag,n])=>{
+    const you=myBookmarks.length?n/myBookmarks.length*100:0;
+    const everyone=data.series.length?(catalogTags.get(tag)||0)/data.series.length*100:0;
+    return{tag,you,everyone,mult:everyone>0?you/everyone:0};});
+   const hourCounts=new Array(24).fill(0); const dowCounts=new Array(7).fill(0);
+   for(const d of activityDates){const dt=new Date(d);hourCounts[dt.getHours()]++;dowCounts[dt.getDay()]++;}
+   const peakHour=hourCounts.indexOf(Math.max(...hourCounts));
+   const peakDow=dowCounts.indexOf(Math.max(...dowCounts));
+   const heatDays=364;
+   const heatSrc=(d:string)=>{
+    if(statHeatTab==="Reading")return data.history.filter((h:D)=>new Date(h.updatedAt).toDateString()===d).length;
+    if(statHeatTab==="Comments")return myComments.filter((c:D)=>new Date(c.createdAt).toDateString()===d).length;
+    if(statHeatTab==="Posts")return myPosts.filter((p:D)=>new Date(p.createdAt).toDateString()===d).length;
+    if(statHeatTab==="Lists")return data.lists.filter((l:D)=>l.userId===me.id&&new Date(l.createdAt).toDateString()===d).length;
+    return activityDates.filter((x:D)=>new Date(x).toDateString()===d).length;};
+   const heat=Array.from({length:heatDays},(_,i)=>heatSrc(new Date(Date.now()-(heatDays-1-i)*DAY0).toDateString()));
+   const heatActive=heat.filter(n=>n>0).length;
+   const buckets=statRange==="7 days"?Array.from({length:7},(_,i)=>{const d=new Date(Date.now()-(6-i)*DAY0);
+      return{label:d.toLocaleDateString(undefined,{weekday:"narrow"}),n:data.history.filter((h:D)=>new Date(h.updatedAt).toDateString()===d.toDateString()).length};})
+    :statRange==="30 days"?Array.from({length:30},(_,i)=>{const d=new Date(Date.now()-(29-i)*DAY0);
+      return{label:i%5===0?String(d.getDate()):"",n:data.history.filter((h:D)=>new Date(h.updatedAt).toDateString()===d.toDateString()).length};})
+    :Array.from({length:12},(_,i)=>{const d=new Date();d.setDate(1);d.setMonth(d.getMonth()-(11-i));
+      return{label:d.toLocaleDateString(undefined,{month:"short"}),n:data.history.filter((h:D)=>{const x=new Date(h.updatedAt);return x.getMonth()===d.getMonth()&&x.getFullYear()===d.getFullYear();}).length};});
+   const bucketTotal=buckets.reduce((a,b)=>a+b.n,0);
+   const bucketMax=Math.max(1,...buckets.map(b=>b.n));
+   content=<div className="space-y-7">
+    <section>{statKpi()}<div className="mt-4">{donut()}</div><div className="mt-5">{genreBar()}</div></section>
+    <section aria-label="Bookmark status">
+     <h3 className="mb-2.5 text-[15px] font-semibold">Bookmark status</h3>
+     {statusCounts.length?<>
+      <div className="flex h-2.5 overflow-hidden rounded-full">{statusCounts.map(({st,n})=>(
+       <span key={st} style={{width:(n/statusTotal*100)+"%",background:statusColors[st]||"var(--accent)"}}/>))}</div>
+      <ul className="mt-2.5 space-y-1.5 text-sm">{(genreMore?statusCounts:statusCounts.slice(0,4)).map(({st,n})=>(
+       <li key={st} className="flex items-center gap-2"><span className="h-2 w-2 rounded-full" style={{background:statusColors[st]||"var(--accent)"}}/>
+        <span className="flex-1">{st}</span><span className="font-mono text-[13px]" style={{color:"var(--dim)"}}>{Math.round(n/statusTotal*100)}%</span></li>))}</ul>
+      {statusCounts.length>4&&<button className="mt-2 text-[11px] font-bold tracking-wider" style={{color:"var(--dim)"}} aria-expanded={genreMore}
+        onClick={()=>setGenreMore(!genreMore)}>{genreMore?"SHOW LESS":"SHOW MORE"}</button>}
+     </>:<p className="text-sm" style={{color:"var(--dim)"}}>No bookmarks yet.</p>}
+    </section>
+    <section aria-label="Reading totals" className="panel p-4">
+     <h3 className="mb-2 text-[15px] font-semibold">Reading</h3>
+     <dl className="text-sm">{[["Comics read",comics],["Chapters read",chaptersRead],["Novels read",novels],
+      ["Novel chapters",data.history.filter((h:D)=>seriesById(h.seriesId)?.type==="Novel").length],
+      ["Series finished",finished],["Bookmarks",myBookmarks.length],["Read time",readTime]].map(([l,v])=>(
+      <div key={String(l)} className="flex items-center justify-between border-b py-2 last:border-0" style={{borderColor:"var(--border-soft)"}}>
+       <dt style={{color:"var(--dim)"}}>{l}</dt><dd className="font-mono font-semibold">{v}</dd></div>))}</dl>
+    </section>
+    <section aria-label="Standout tags">
+     <h3 className="mb-2 text-[15px] font-semibold">Standout tags</h3>
+     {standout.length?<div className="panel overflow-x-auto p-4">
+      <table className="w-full min-w-[320px] text-sm"><thead><tr style={{color:"var(--dim)"}}>
+       <th className="pb-2 text-left font-medium">Tag</th><th className="pb-2 text-right font-medium">You</th>
+       <th className="pb-2 text-right font-medium">Everyone</th><th className="pb-2 text-right font-medium"/></tr></thead>
+      <tbody>{standout.map(r=>(
+       <tr key={r.tag} className="border-t" style={{borderColor:"var(--border-soft)"}}>
+        <td className="py-2">{r.tag}</td><td className="py-2 text-right font-mono">{r.you.toFixed(0)}%</td>
+        <td className="py-2 text-right font-mono" style={{color:"var(--dim)"}}>{r.everyone.toFixed(1)}%</td>
+        <td className="py-2 text-right font-mono text-sky-300">{r.mult?r.mult.toFixed(1)+"×":"—"}</td></tr>))}</tbody></table></div>
+     :<p className="text-sm" style={{color:"var(--dim)"}}>Bookmark tagged series to see what stands out in your taste.</p>}
+    </section>
+    <section aria-label="Reading patterns" className="panel p-4">
+     <h3 className="mb-2 text-[15px] font-semibold">Reading patterns</h3>
+     <dl className="text-sm">
+      {[["Most active day",activityDates.length?["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"][peakDow]:"—"],
+        ["Peak hour",activityDates.length?String(peakHour).padStart(2,"0")+":00":"—"],
+        ["Active days (past year)",heatActive],
+        ["Chapters per active day",daysActive?(chaptersRead/daysActive).toFixed(1):"0"],
+        ["Average rating given",data.ratings.length?(data.ratings.reduce((a:number,r:D)=>a+r.score,0)/data.ratings.length).toFixed(1)+" / 10":"—"]]
+       .map(([l,v])=>(
+       <div key={String(l)} className="flex items-center justify-between border-b py-2 last:border-0" style={{borderColor:"var(--border-soft)"}}>
+        <dt style={{color:"var(--dim)"}}>{l}</dt><dd className="font-semibold">{v}</dd></div>))}</dl>
+    </section>
+    <section aria-label="Activity">
+     <div className="flex flex-wrap items-center justify-between gap-2">
+      <h3 className="text-[15px] font-semibold">Activity</h3>
+      <span className="flex gap-1.5"><span className="chip !py-1 text-xs">Past year</span>
+       <span className="chip !py-1 text-xs">{new Date().getFullYear()}</span></span></div>
+     <div className="mt-1 text-xl font-bold">{heatActive} days</div>
+     <div className="mt-2.5 flex gap-1 overflow-x-auto no-scrollbar" role="tablist" aria-label="Activity kind">
+      {["All","Reading","Comments","Posts","Lists"].map(t=>(
+       <button key={t} role="tab" aria-selected={statHeatTab===t} className="chip shrink-0" style={statHeatTab===t?{background:"var(--input)",borderColor:"var(--muted)",color:"var(--on-raised)"}:{color:"var(--dim)"}}
+        onClick={()=>setStatHeatTab(t)}>{t}</button>))}</div>
+     <div className="mt-3 overflow-x-auto pb-1">
+      <div className="grid w-max grid-flow-col grid-rows-7 gap-[3px]" role="img" aria-label={`Activity heatmap, ${heatActive} active days in the past year`}>
+       {heat.map((n,i)=>(<span key={i} title={`${n} activities`} className="h-[11px] w-[11px] rounded-[3px]"
+         style={{background:n===0?"var(--input)":n===1?"color-mix(in srgb,var(--accent) 45%,var(--surface))":n===2?"var(--accent)":"var(--accent2)"}}/>))}
+      </div></div>
+     <div className="mt-1 flex items-center gap-1.5 text-[11px]" style={{color:"var(--faint)"}}>Less
+      {["var(--input)","color-mix(in srgb,var(--accent) 45%,var(--surface))","var(--accent)","var(--accent2)"].map(c=><span key={c} className="h-[11px] w-[11px] rounded-[3px]" style={{background:c}}/>)}More</div>
+    </section>
+    <section aria-label="Chapters chart">
+     <div className="flex flex-wrap items-center justify-between gap-2">
+      <h3 className="text-[15px] font-semibold">Chapters</h3>
+      <div className="flex rounded-[10px] p-0.5" style={{background:"var(--input)"}} role="tablist" aria-label="Chapters range">
+       {["7 days","30 days","12 months"].map(r=>(
+        <button key={r} role="tab" aria-selected={statRange===r} className="rounded-lg px-2.5 py-1 text-xs font-medium"
+         style={statRange===r?{background:"var(--raised)",color:"var(--on-raised)"}:{color:"var(--dim)"}} onClick={()=>setStatRange(r)}>{r}</button>))}
+      </div></div>
+     <div className="mt-1 text-xl font-bold">{bucketTotal}</div>
+     <div className="mt-3 flex h-36 items-end gap-1.5" role="img" aria-label={`Chapters read, ${statRange}: ${bucketTotal}`}>
+      {buckets.map((b,i)=>(
+       <div key={i} className="flex min-w-0 flex-1 flex-col items-center justify-end gap-1">
+        {b.n>0&&<span className="font-mono text-[10px]" style={{color:"var(--dim)"}}>{b.n}</span>}
+        <div className="w-full max-w-[34px] rounded-t-[4px] transition-all duration-500"
+         style={{height:Math.max(3,(b.n/bucketMax)*104)+"px",background:b.n?"linear-gradient(180deg,var(--accent2),var(--accent))":"var(--raised-soft)"}}/>
+        <span className="h-3.5 text-[10px]" style={{color:"var(--faint)"}}>{b.label}</span></div>))}
+     </div>
+    </section>
+   </div>;
+  }
+  else if(section==="Public profile"){
+   hideMobileTitle=true;
+   const editing=pubMode==="Edit";
+   let social:D={}; try{social=JSON.parse(data.prefs.socialLinks||"{}");}catch{social={};}
+   const wallPosts=data.posts.filter((p:D)=>p.channel==="wall:"+me.username);
+   const earnedBadges:[string,string][]=[];
+   if(topType)earnedBadges.push([topType+" Specialist","Your most-bookmarked type"]);
+   if(myBookmarks.length>=5)earnedBadges.push(["Bookworm","Bookmark 5 series"]);
+   if(data.ratings.length>=5)earnedBadges.push(["Critic","Rate 5 series"]);
+   if(premium)earnedBadges.push(["Premium","Premium member"]);
+   if(level(me.exp)>=5)earnedBadges.push(["Level "+level(me.exp),"Reader level"]);
+   if(isGroupLeader(me.id))earnedBadges.push(["Group Leader","Lead a verified scanlator/uploader group"]);
+   const myTier=uploaderTier(me.uploaderPoints||userById(me.id)?.uploaderPoints||0);
+   if(myTier)earnedBadges.push([myTier.label,fmt(myTier.points)+" chapters finished by readers"]);
+   const eyeRow=(label:string,key:string,body:D)=>{
+    const on=prefBool(key,true);
+    if(!editing&&!on)return null;
+    return <section key={key} aria-label={label} style={{opacity:editing&&!on?.45:1}}>
+     <div className="mb-2 flex items-center justify-between"><h3 className="text-[15px] font-semibold">{label}</h3>
+      {editing&&<button className="!p-1" aria-label={`Toggle ${label} visibility`} aria-pressed={on}
+       style={{color:on?"var(--text-soft)":"var(--muted)"}} onClick={()=>act("pref",{key,value:on?"0":"1"})}><Icon n="eye" size={18}/></button>}</div>
+     {body}</section>;
+   };
+   content=<div className="space-y-5">
+    <div className="flex items-center gap-2">
+     <div className="flex flex-1 rounded-full p-1" style={{background:"var(--input)"}} role="tablist" aria-label="Public profile mode">
+      {["Edit","Preview"].map(m=>(
+       <button key={m} role="tab" aria-selected={pubMode===m} className="flex flex-1 items-center justify-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium"
+        style={pubMode===m?{background:"var(--raised)",color:"var(--on-raised)"}:{color:"var(--dim)"}} onClick={()=>setPubMode(m)}>
+        <Icon n={m==="Edit"?"pencil":"eye"} size={15}/>{m}</button>))}
+     </div>
+     <button className="ghost inline-flex shrink-0 items-center gap-1.5 !rounded-full text-sm" onClick={()=>{setPubMode("Preview");showToast("Viewing your profile as a visitor.");}}>
+      <Icon n="share" size={15}/>View</button>
+    </div>
+    <div className="relative overflow-hidden rounded-2xl border" style={{borderColor:"var(--border)",height:92,
+      ...(me.bannerUrl?{backgroundImage:`url(${me.bannerUrl})`,backgroundSize:"cover",backgroundPosition:"center"}
+       :{background:`linear-gradient(110deg,hsl(${Number(data.prefs.bannerHue||212)} 65% 34%),hsl(${(Number(data.prefs.bannerHue||212)+70)%360} 70% 16%))`})}}
+     role="img" aria-label={me.bannerUrl?`${me.username} profile banner`:"Default profile banner"}>
+     {!me.bannerUrl&&<span className="absolute rounded-full opacity-30" style={{width:220,height:220,right:-60,top:-110,background:"radial-gradient(circle,var(--accent-soft),transparent 70%)"}}/>}
+    </div>
+    {editing&&<div>
+     <div className="flex flex-wrap items-center gap-2">
+      <button type="button" className="ghost inline-flex items-center gap-1.5 !rounded-full text-sm" disabled={bannerBusy}
+       onClick={()=>{setBannerError("");bannerFileRef.current?.click();}}>
+       <Icon n="cloud" size={14}/>{bannerBusy?"Uploading…":me.bannerUrl?"Change banner":"Upload banner"}</button>
+      {me.bannerUrl&&<button type="button" className="ghost inline-flex items-center gap-1.5 !rounded-full text-sm text-red-300" disabled={bannerBusy}
+       onClick={()=>void removeBanner()}><Icon n="trash" size={14}/>Remove banner</button>}
+     </div>
+     {bannerError&&!bannerCrop&&<p className="mt-2 text-sm text-red-300" role="alert">{bannerError}</p>}
+    </div>}
+    <div className="flex items-center gap-3.5">
+     <span className="relative shrink-0"><Avatar u={me} size={60}/>
+      {editing&&<button className="absolute -bottom-1 -right-1 flex h-6 w-6 items-center justify-center rounded-full border" aria-label="Edit avatar"
+       style={{background:"var(--input)",borderColor:"var(--border-strong)"}} onClick={()=>go({name:"profile",section:"Settings"})}><Icon n="pencil" size={12}/></button>}</span>
+     <div className="min-w-0">
+      <div className="flex items-center gap-2"><h2 className="truncate text-xl font-bold">{me.username}</h2>
+       <span style={{color:"var(--dim)"}}><Icon n="eye" size={16}/></span></div>
+      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">{badgeChips()}
+       {editing&&<button className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium"
+        style={{borderColor:"var(--border-strong)",color:"var(--text-soft)"}} onClick={()=>go({name:"profile",section:"Badges"})}><Icon n="trophy" size={11}/>All badges</button>}</div>
+     </div></div>
+    <p className="text-sm" style={{color:"var(--dim)"}}><b className="text-white">0</b> followers&nbsp;&nbsp;<b className="text-white">0</b> following</p>
+    {(()=>{const links=(userById(me.id)?.links||{}) as Record<string,string>;
+     const entries=LINK_PROVIDERS.filter(([key])=>links[key]);
+     return entries.length?<div className="flex flex-wrap gap-1.5">
+      {entries.map(([key,label])=>{const url=linkUrl(key,links[key]!);return url
+       ?<a key={key} className="chip inline-flex items-center gap-1.5 hover:border-sky-400" href={url} target="_blank" rel="noreferrer"><ProviderLogo provider={key} size={16}/>{label}: {links[key]}</a>
+       :<span key={key} className="chip inline-flex items-center gap-1.5"><ProviderLogo provider={key} size={16}/>{label}: {links[key]}</span>;})}
+     </div>:null;})()}
+    {(social.discord||social.twitter||social.website)&&<div className="flex flex-wrap gap-1.5">
+     {social.discord&&<span className="chip inline-flex items-center gap-1.5"><ProviderLogo provider="discord" size={16}/>{social.discord}</span>}
+     {social.twitter&&<span className="chip">@{String(social.twitter).replace(/^@/,"")}</span>}
+     {social.website&&<span className="chip inline-flex items-center gap-1.5"><ProviderLogo provider="website" size={16}/>{social.website}</span>}
+    </div>}
+    {editing&&<div>
+     <button className="ghost inline-flex items-center gap-1.5 !rounded-full text-sm" aria-expanded={socialOpen}
+      onClick={()=>{setSocialForm({discord:social.discord||"",twitter:social.twitter||"",website:social.website||""});setSocialOpen(!socialOpen);}}>
+      <Icon n="pencil" size={14}/>Edit social media</button>
+     {socialOpen&&<form className="panel mt-3 space-y-2.5 p-4" onSubmit={e=>{e.preventDefault();
+       act("pref",{key:"socialLinks",value:JSON.stringify(socialForm)});setSocialOpen(false);}}>
+      <label className="block text-xs font-semibold uppercase tracking-wide" style={{color:"var(--dim)"}}>Discord
+       <input className="inp mt-1 normal-case tracking-normal" aria-label="Discord handle" placeholder="username" value={socialForm.discord}
+        onChange={e=>setSocialForm({...socialForm,discord:e.target.value})}/></label>
+      <label className="block text-xs font-semibold uppercase tracking-wide" style={{color:"var(--dim)"}}>Twitter / X
+       <input className="inp mt-1 normal-case tracking-normal" aria-label="Twitter handle" placeholder="@handle" value={socialForm.twitter}
+        onChange={e=>setSocialForm({...socialForm,twitter:e.target.value})}/></label>
+      <label className="block text-xs font-semibold uppercase tracking-wide" style={{color:"var(--dim)"}}>Website
+       <input className="inp mt-1 normal-case tracking-normal" aria-label="Website" placeholder="example.com" value={socialForm.website}
+        onChange={e=>setSocialForm({...socialForm,website:e.target.value})}/></label>
+      <button className="btn">Save social media</button></form>}
+    </div>}
+    <div>
+     <p className="text-sm leading-relaxed" style={{color:me.bio?"var(--text-soft)":"var(--dim)"}}>{me.bio||"Create a short bio for your profile visitors."}</p>
+     {editing&&<button className="ghost mt-2.5 inline-flex items-center gap-1.5 !rounded-full text-sm" aria-expanded={bioOpen}
+       onClick={()=>setBioOpen(!bioOpen)}><Icon n="pencil" size={14}/>{me.bio?"Edit bio":"Create bio"}</button>}
+     {editing&&bioOpen&&<form className="panel mt-3 p-4" onSubmit={e=>{e.preventDefault();act("profile",profileForm);setBioOpen(false);}}>
+      <label className="block text-sm font-medium">Bio
+       <textarea className="inp mt-1" rows={3} aria-label="Bio" value={profileForm.bio}
+        onChange={e=>setProfileForm({...profileForm,bio:e.target.value})} placeholder="Tell other readers about your taste…"/></label>
+      <button className="btn mt-3">Save bio</button></form>}
+    </div>
+    <div className="flex overflow-x-auto rounded-full p-1 no-scrollbar" style={{background:"var(--input)"}} role="tablist" aria-label="Public profile tabs">
+     {[["Overview","user"],["Wall","msg"],["Posts","list"],["Badges","trophy"]].map(([t="",icon=""])=>(
+      <button key={t} role="tab" aria-selected={pubTab===t} className="flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-sm font-medium"
+       style={pubTab===t?{background:"var(--raised)",color:"var(--on-raised)"}:{color:"var(--dim)"}} onClick={()=>setPubTab(t)}>
+       <Icon n={icon} size={15}/>{t}</button>))}
+    </div>
+    {pubTab==="Overview"&&<div className="space-y-6">
+     {eyeRow("Statistics","pubShowStats",statKpi())}
+     {eyeRow("Series types","pubShowTypes",donut())}
+     {(!editing&&!prefBool("pubShowGenres",true))?null:genreBar(editing)}
+     {eyeRow("Your bookmarks","pubShowBookmarks",
+       myBookmarks.length?rail(myBookmarks.map((b:D)=>b.s)):<p className="text-sm" style={{color:"var(--dim)"}}>No bookmarks yet.</p>)}
+    </div>}
+    {pubTab==="Wall"&&<div className="space-y-3">
+     <form className="panel p-3" onSubmit={e=>{e.preventDefault();if(commentBody.trim()){act("post",{channel:"wall:"+me.username,body:commentBody.trim()});setCommentBody("");}}}>
+      <label className="sr-only" htmlFor="wall-body">Write on your wall</label>
+      <textarea id="wall-body" className="inp" rows={2} placeholder="Write something on your wall…" value={commentBody} onChange={e=>setCommentBody(e.target.value)}/>
+      <div className="mt-2 text-right"><button className="btn" disabled={!commentBody.trim()}>Post to wall</button></div></form>
+     {wallPosts.length?wallPosts.map((p:D)=>{const u=userById(p.userId);return(
+      <article key={p.id} className="panel p-4"><div className="flex items-center gap-2"><Avatar u={u} size={32}/>
+       <span><b className="text-sm">{u?.username||"reader"}</b>
+       <span className="block text-xs" style={{color:"var(--dim)"}}>{ago(p.createdAt)} · ♥ {p.likes}</span></span></div>
+       <p className="mt-2 whitespace-pre-wrap text-sm">{p.body}</p></article>);})
+      :emptyCard("msg","Your wall is quiet","Posts visitors leave here will collect on your wall.")}
+    </div>}
+    {pubTab==="Posts"&&(myPosts.length?<div className="space-y-3">{myPosts.map((p:D)=>(
+      <article key={p.id} className="panel p-4"><span className="text-xs" style={{color:"var(--dim)"}}>#{p.channel} · {ago(p.createdAt)} · ♥ {p.likes}</span>
+       <p className="mt-1 whitespace-pre-wrap text-sm">{p.body}</p></article>))}</div>
+     :emptyCard("msg","No posts yet","Posts and reviews you write in the forums collect here."))}
+    {pubTab==="Badges"&&(earnedBadges.length?<div className="grid gap-3 sm:grid-cols-2">{earnedBadges.map(([name,desc])=>(
+      <div key={name} className="panel flex items-center gap-3 p-4">
+       <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white" style={{background:"linear-gradient(135deg,var(--accent),var(--accent2))"}}><Icon n="trophy" size={20}/></span>
+       <span><b className="text-sm">{name}</b><span className="block text-xs" style={{color:"var(--dim)"}}>{desc}</span></span></div>))}</div>
+     :emptyCard("trophy","No badges yet","Read, bookmark, and join in to earn your first badge.","See all badges",()=>go({name:"profile",section:"Badges"})))}
+   </div>;
+  }
+  else if(section==="Settings"){
+   const fieldLabel="block text-[11px] font-semibold uppercase tracking-wider";
+   content=<div className="space-y-4">
+    <div className="panel p-4">
+     <h3 className="text-[15px] font-bold">Avatar</h3>
+     <p className="mt-0.5 text-sm" style={{color:"var(--dim)"}}>Tap below to upload your avatar</p>
+     <div className="mt-4 flex flex-wrap items-center gap-4">
+      {me.avatarUrl
+       ?<Avatar u={me} size={72}/>
+       :<span className="inline-flex shrink-0 items-center justify-center rounded-full border" style={{width:72,height:72,background:"var(--input)",borderColor:"var(--border-strong)",color:"var(--dim)"}} role="img" aria-label="No avatar uploaded yet"><Icon n="user" size={34}/></span>}
+      <div className="flex flex-wrap items-center gap-2">
+       <button type="button" className="ghost inline-flex items-center gap-2" disabled={avatarBusy}
+        onClick={()=>avatarFileRef.current?.click()}><Icon n="cloud" size={18}/>{avatarBusy?"Uploading…":"Choose an image"}</button>
+       <input ref={avatarFileRef} type="file" accept="image/jpeg,image/png,image/webp,image/gif" className="hidden"
+        aria-label="Choose an avatar image"
+        onChange={e=>{const f=e.target.files?.[0];e.target.value="";void onAvatarFile(f);}}/>
+       {me.avatarUrl&&<button type="button" className="ghost inline-flex items-center gap-2 text-red-300" disabled={avatarBusy}
+        onClick={()=>void removeAvatar()}><Icon n="trash" size={16}/>Remove</button>}
+      </div>
+     </div>
+     <p className="mt-3 text-xs leading-relaxed" style={{color:"var(--dim)"}}>JPG, PNG, WebP, or GIF up to 10 MB. You will crop it square before it saves; animated GIFs up to 2 MB keep their animation. Your avatar shows in the header, on your profile, and next to your comments.</p>
+     {avatarError&&!avatarCrop&&<p className="mt-2 text-sm text-red-300" role="alert">{avatarError}</p>}
+     {avatarCrop&&<div className="fixed inset-0 z-[80] flex items-end justify-center p-4 sm:items-center" style={{background:"rgba(0,0,0,.72)"}}
+       role="dialog" aria-modal="true" aria-label="Crop your avatar">
+      <div className="panel w-full max-w-sm p-5">
+       <h3 className="text-base font-bold">Crop your avatar</h3>
+       <p className="mt-1 text-sm" style={{color:"var(--dim)"}}>Drag to position, then zoom. This is how it will look everywhere.</p>
+       <div className="relative mx-auto mt-4 overflow-hidden rounded-full touch-none"
+        style={{width:AVATAR_BOX,height:AVATAR_BOX,background:"#111",cursor:cropDrag.current?"grabbing":"grab"}}
+        onPointerDown={e=>{cropDrag.current={id:e.pointerId,sx:e.clientX,sy:e.clientY,px:cropPos.x,py:cropPos.y};(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);}}
+        onPointerMove={e=>{const d=cropDrag.current;if(!d||d.id!==e.pointerId)return;
+         setCropPos(clampCrop(avatarCrop,cropZoom,{x:d.px+(e.clientX-d.sx),y:d.py+(e.clientY-d.sy)}));}}
+        onPointerUp={()=>{cropDrag.current=null;}} onPointerCancel={()=>{cropDrag.current=null;}}>
+        <img src={avatarCrop.url} alt="Avatar preview" draggable={false}
+         className="absolute max-w-none select-none"
+         style={{left:cropPos.x,top:cropPos.y,width:avatarCrop.w*cropScale(avatarCrop,cropZoom),height:avatarCrop.h*cropScale(avatarCrop,cropZoom)}}/>
+       </div>
+       <label className="mt-4 block text-sm" style={{color:"var(--dim)"}}>Zoom
+        <Slider min={1} max={3} step={0.01} className="mt-1 w-full" aria-label="Avatar zoom" value={cropZoom}
+         onChange={e=>{const z=Number(e.target.value);setCropZoom(z);setCropPos(p=>clampCrop(avatarCrop,z,p));}}/></label>
+       {avatarError&&<p className="mt-2 text-sm text-red-300" role="alert">{avatarError}</p>}
+       <div className="mt-4 flex gap-2">
+        <button type="button" className="ghost flex-1" disabled={avatarBusy} onClick={closeAvatarCrop}>Cancel</button>
+        <button type="button" className="btn flex-1" disabled={avatarBusy} onClick={()=>void saveAvatarCrop()}>{avatarBusy?"Uploading…":"Save avatar"}</button>
+       </div>
+      </div>
+     </div>}
+    </div>
+    <div className="panel p-4">
+     <h3 className="text-[15px] font-bold">Profile banner</h3>
+     <p className="mt-0.5 text-sm" style={{color:"var(--dim)"}}>Tap below to upload your profile banner</p>
+     <div className="relative mt-4 overflow-hidden rounded-xl border" style={{borderColor:"var(--border)",height:84,
+       ...(me.bannerUrl?{backgroundImage:`url(${me.bannerUrl})`,backgroundSize:"cover",backgroundPosition:"center"}
+        :{background:`linear-gradient(110deg,hsl(${Number(data.prefs.bannerHue||212)} 65% 34%),hsl(${(Number(data.prefs.bannerHue||212)+70)%360} 70% 16%))`})}}
+      role="img" aria-label={me.bannerUrl?"Your profile banner":"No profile banner uploaded yet"}>
+      {!me.bannerUrl&&<span className="absolute inset-0 flex items-center justify-center gap-1.5 text-sm font-medium text-white/85"><Icon n="image" size={16}/>Default banner</span>}
+     </div>
+     <div className="mt-3 flex flex-wrap items-center gap-2">
+      <button type="button" className="ghost inline-flex items-center gap-2" disabled={bannerBusy}
+       onClick={()=>{setBannerError("");bannerFileRef.current?.click();}}><Icon n="cloud" size={18}/>{bannerBusy?"Uploading…":"Choose an image"}</button>
+      {me.bannerUrl&&<button type="button" className="ghost inline-flex items-center gap-2 text-red-300" disabled={bannerBusy}
+       onClick={()=>void removeBanner()}><Icon n="trash" size={16}/>Remove</button>}
+     </div>
+     <p className="mt-3 text-xs leading-relaxed" style={{color:"var(--dim)"}}>JPG, PNG, WebP, or GIF up to 10 MB. You will crop it to a wide banner before it saves; animated GIFs up to 2 MB keep their animation. Your banner shows at the top of your public profile.</p>
+     {bannerError&&!bannerCrop&&<p className="mt-2 text-sm text-red-300" role="alert">{bannerError}</p>}
+    </div>
+    <form className="panel p-4" onSubmit={e=>{e.preventDefault();act("changeEmail",{email:setForm.email||me.email,password:setForm.emailPw});}}>
+     <h3 className="text-[15px] font-bold">Change email</h3>
+     <p className="mt-1 text-sm leading-relaxed" style={{color:"var(--dim)"}}>Your password is required to update your email, you can only change it once every 24 hours. A verification link will be sent to your new email address.</p>
+     <label className={fieldLabel+" mt-3"} style={{color:"var(--dim)"}}>Email
+      <input className="inp mt-1 normal-case tracking-normal" type="email" aria-label="Email" value={setForm.email||me.email}
+       onChange={e=>setSetForm({...setForm,email:e.target.value})} required/></label>
+     <label className={fieldLabel+" mt-3"} style={{color:"var(--dim)"}}>Password
+      <input className="inp mt-1 normal-case tracking-normal" type="password" aria-label="Password for email change" value={setForm.emailPw}
+       onChange={e=>setSetForm({...setForm,emailPw:e.target.value})} required/></label>
+     <button className="btn mt-3.5">Update</button></form>
+    <form className="panel p-4" onSubmit={e=>{e.preventDefault();act("changeUsername",{username:setForm.username||me.username,password:setForm.userPw});}}>
+     <h3 className="text-[15px] font-bold">Change username</h3>
+     <p className="mt-1 text-sm leading-relaxed" style={{color:"var(--dim)"}}>Your password is required to change your username, you can only change it once every 24 hours.</p>
+     <label className={fieldLabel+" mt-3"} style={{color:"var(--dim)"}}>Username
+      <input className="inp mt-1 normal-case tracking-normal" aria-label="Username" value={setForm.username||me.username}
+       onChange={e=>setSetForm({...setForm,username:e.target.value})} required minLength={3} maxLength={30}/></label>
+     <label className={fieldLabel+" mt-3"} style={{color:"var(--dim)"}}>Password
+      <input className="inp mt-1 normal-case tracking-normal" type="password" aria-label="Password for username change" value={setForm.userPw}
+       onChange={e=>setSetForm({...setForm,userPw:e.target.value})} required/></label>
+     <button className="btn mt-3.5">Update</button></form>
+    <form className="panel p-4" onSubmit={e=>{e.preventDefault();
+      if(setForm.newPw!==setForm.confirmPw){showToast("New passwords do not match.");return;}
+      act("changePassword",{oldPassword:setForm.oldPw,newPassword:setForm.newPw});}}>
+     <h3 className="text-[15px] font-bold">Change password</h3>
+     <p className="mt-1 text-sm leading-relaxed" style={{color:"var(--dim)"}}>Changing your password will log out all sessions except the current one.</p>
+     <label className={fieldLabel+" mt-3"} style={{color:"var(--dim)"}}>Old password
+      <input className="inp mt-1 normal-case tracking-normal" type="password" aria-label="Old password" placeholder="Old password" value={setForm.oldPw}
+       onChange={e=>setSetForm({...setForm,oldPw:e.target.value})} required/></label>
+     <label className={fieldLabel+" mt-3"} style={{color:"var(--dim)"}}>New password
+      <input className="inp mt-1 normal-case tracking-normal" type="password" aria-label="New password" placeholder="New password" value={setForm.newPw}
+       onChange={e=>setSetForm({...setForm,newPw:e.target.value})} required minLength={6}/></label>
+     <label className={fieldLabel+" mt-3"} style={{color:"var(--dim)"}}>Confirm new password
+      <input className="inp mt-1 normal-case tracking-normal" type="password" aria-label="Confirm new password" placeholder="Confirm new password" value={setForm.confirmPw}
+       onChange={e=>setSetForm({...setForm,confirmPw:e.target.value})} required minLength={6}/></label>
+     <button className="btn mt-3.5">Change password</button></form>
+    <div className="panel p-4">
+     <h3 className="text-[15px] font-bold">Two-factor authentication (TOTP)</h3>
+     {me.totpEnabled
+      ?<><p className="mt-1 inline-flex items-center gap-1.5 text-sm font-medium text-emerald-300"><Icon n="check" size={15}/>Two-factor authentication is on. Sign-in asks for your authenticator code.</p>
+        <form className="mt-3 grid gap-2.5 sm:grid-cols-2" onSubmit={e=>{e.preventDefault();
+          act("totpDisable",totpDisableForm);setTotpDisableForm({password:"",code:""});}}>
+         <label className="block text-sm">Password
+          <input className="inp mt-1" type="password" aria-label="Password to turn off 2FA" value={totpDisableForm.password}
+           onChange={e=>setTotpDisableForm({...totpDisableForm,password:e.target.value})} required/></label>
+         <label className="block text-sm">Authenticator code
+          <input className="inp mt-1 font-mono tracking-[0.3em]" inputMode="numeric" maxLength={6} aria-label="Authenticator code to turn off 2FA" value={totpDisableForm.code}
+           onChange={e=>setTotpDisableForm({...totpDisableForm,code:e.target.value.replace(/\D/g,"")})} required/></label>
+         <div><button className="ghost text-sm text-red-300">Turn off 2FA</button></div>
+        </form></>
+      :totpSetup
+       ?<div className="mt-3">
+         <p className="text-sm leading-relaxed" style={{color:"var(--dim)"}}>Scan this QR code with Google Authenticator, Authy, or any TOTP app — or type the secret manually. Then enter a code to confirm.</p>
+         <div className="mt-3 flex flex-wrap items-start gap-4">
+          <QrCode text={totpSetup.uri}/>
+          <div className="min-w-0 flex-1">
+           <div className="text-xs font-bold uppercase tracking-wider" style={{color:"var(--dim)"}}>Secret key</div>
+           <code className="mt-1 block break-all rounded-lg bg-black/30 p-2.5 font-mono text-sm">{totpSetup.secret}</code>
+           <button className="ghost mt-2 text-sm" onClick={()=>{navigator.clipboard?.writeText(totpSetup.secret);showToast("Secret copied.");}}>Copy secret</button>
+           <form className="mt-4 flex gap-2" onSubmit={async e=>{e.preventDefault();
+             try{const r=await api.act({token,kind:"totpEnable",payload:JSON.stringify({code:totpCode})});
+              showToast(r.message);if(r.ok){setTotpSetup(null);setTotpCode("");qc.invalidateQueries({queryKey:["suica"]});}}
+             catch(err){showToast(String(err));}}}>
+            <input className="inp flex-1 font-mono tracking-[0.35em]" inputMode="numeric" maxLength={6} placeholder="6-digit code"
+             aria-label="Authenticator confirmation code" value={totpCode} onChange={e=>setTotpCode(e.target.value.replace(/\D/g,""))} required/>
+            <button className="btn shrink-0" disabled={totpCode.length<6}>Confirm & turn on</button>
+           </form>
+           <button className="mt-2 text-sm" style={{color:"var(--dim)"}} onClick={()=>setTotpSetup(null)}>Cancel setup</button>
+          </div></div>
+        </div>
+       :<><p className="mt-1 text-sm leading-relaxed" style={{color:"var(--dim)"}}>Add a second step at sign-in with an authenticator app (TOTP). The QR code is generated on your device; the secret never leaves {siteName}.</p>
+         <button className="btn mt-3" onClick={async()=>{
+          try{const r=await api.act({token,kind:"totpSetup",payload:"{}"});
+           if(r.ok&&r.data)setTotpSetup(JSON.parse(r.data));else showToast(r.message);}
+          catch(err){showToast(String(err));}}}>Set up 2FA</button></>}
+    </div>
+    <div className="panel p-4">
+     <h3 className="text-[15px] font-bold">Passkeys</h3>
+     <p className="mt-1 text-sm leading-relaxed" style={{color:"var(--dim)"}}>
+      Passkeys need a top-level secure origin whose domain matches the relying-party ID. {siteName} currently runs inside a hosted frame, so browsers block passkey creation here — that is a platform limit, not a missing button. Use 2FA above meanwhile; passkeys can be enabled when {siteName} runs on its own domain.</p>
+     <button className="ghost mt-3 inline-flex items-center gap-1.5 text-sm" onClick={async()=>{
+       const PKC=(window as D).PublicKeyCredential;
+       if(!PKC){setPasskeyStatus("This browser does not expose WebAuthn/passkeys at all.");return;}
+       try{const available=await PKC.isUserVerifyingPlatformAuthenticatorAvailable?.();
+        setPasskeyStatus(available
+         ?"This device has a platform authenticator, but passkey registration is still blocked inside this hosted frame. It will work on a self-hosted domain."
+         :"No platform authenticator (fingerprint/face/PIN) was detected on this device, and registration is blocked inside this hosted frame anyway.");}
+       catch{setPasskeyStatus("Passkey support could not be checked in this frame — registration is blocked here regardless.");}}}>
+      <Icon n="key" size={15}/>Check this device</button>
+     {passkeyStatus&&<p className="mt-2.5 text-sm" style={{color:"var(--dim)"}} role="status">{passkeyStatus}</p>}
+    </div>
+    <div className="panel p-4">
+     <h3 className="text-[15px] font-bold">Integrations</h3>
+     <div className="mt-2.5 flex flex-wrap gap-1.5" aria-hidden="true">{LINK_PROVIDERS.slice(0,6).map(([key])=><ProviderLogo key={key} provider={key} size={24}/>)}</div>
+     <button className="ghost mt-3 flex w-full items-center justify-center gap-1 text-sm" onClick={()=>go({name:"profile",section:"Integrations"})}>
+      Manage integrations <Icon n="chev" size={14}/></button>
+    </div>
+    <div className="panel p-4">
+     <h3 className="text-[15px] font-bold">Theme</h3>
+     <p className="mt-0.5 text-sm" style={{color:"var(--dim)"}}>Recolors all of Suica right away and saves to your account.</p>
+     <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3" role="radiogroup" aria-label="Theme">
+      {THEMES.map(themeCard)}
+     </div>
+    </div>
+    <div className="panel p-4">
+     <h3 className="text-[15px] font-bold">Location</h3>
+     <label className={fieldLabel+" mt-3"} style={{color:"var(--dim)"}}>Country
+      <Select className="inp mt-1 normal-case tracking-normal" aria-label="Country" value={data.prefs.country||"None"}
+       onChange={e=>act("pref",{key:"country",value:e.target.value})}>
+       {["None","Indonesia","Malaysia","Singapore","Philippines","Thailand","Vietnam","Japan","United States","Other"].map(c=><option key={c}>{c}</option>)}
+      </Select></label>
+     <label className={fieldLabel+" mt-3"} style={{color:"var(--dim)"}}>Timezone
+      <Select className="inp mt-1 normal-case tracking-normal" aria-label="Timezone" value={data.prefs.timezone||"Asia/Jakarta"}
+       onChange={e=>act("pref",{key:"timezone",value:e.target.value})}>
+       {["Asia/Jakarta","Asia/Makassar","Asia/Jayapura","Asia/Singapore","Asia/Tokyo","UTC","Europe/London","America/New_York"].map(c=><option key={c}>{c}</option>)}
+      </Select></label>
+    </div>
+    <div className="panel p-4">
+     <h3 className="text-[15px] font-bold">Speed test</h3>
+     <button className="ghost mt-3 flex w-full items-center justify-center gap-1 text-sm" disabled={speedRunning}
+      onClick={async()=>{setSpeedRunning(true);setSpeedResult("");
+       const t0=performance.now();
+       try{const r=await api.bootstrap({token});const ms=Math.max(1,Math.round(performance.now()-t0));
+        const kb=Math.round(new Blob([r.data]).size/1024);
+        setSpeedResult(`Library loaded in ${ms} ms (${kb} KB) — ${ms<400?"fast":ms<1200?"okay":"slow"} connection.`);}
+       catch{setSpeedResult("Speed test failed. Check your connection and try again.");}
+       setSpeedRunning(false);}}>
+      {speedRunning?"Running…":"Run speed test"} <Icon n="chev" size={14}/></button>
+     {speedResult&&<p className="mt-2.5 text-sm" style={{color:"var(--dim)"}} role="status">{speedResult}</p>}
+    </div>
+    <div className="panel p-4">
+     <h3 className="text-[15px] font-bold">Delete account</h3>
+     <p className="mt-1 text-sm leading-relaxed" style={{color:"var(--dim)"}}>Bookmarks, reading history, lists, notifications and preferences are erased and cannot be brought back. Comments, posts and messages stay where they are, under Deleted user.</p>
+     {!setForm.deleteOpen
+      ?<button className="mt-3 inline-flex items-center gap-1.5 rounded-[10px] border px-4 py-2 text-sm font-semibold transition-transform active:scale-95"
+        style={{background:"rgba(185,28,28,.16)",borderColor:"rgba(248,113,113,.35)",color:"var(--danger-soft)"}}
+        onClick={()=>setSetForm({...setForm,deleteOpen:true})}><Icon n="trash" size={15}/>Delete account</button>
+      :<form className="mt-3" onSubmit={async e=>{e.preventDefault();
+         try{const r=await api.act({token,kind:"deleteAccount",payload:JSON.stringify({password:setForm.deletePw})});
+          showToast(r.message);if(r.ok)signOut();}
+         catch(err){showToast(String(err));}}}>
+        <label className={fieldLabel} style={{color:"var(--dim)"}}>Password
+         <input className="inp mt-1 normal-case tracking-normal" type="password" aria-label="Password to delete account" value={setForm.deletePw}
+          onChange={e=>setSetForm({...setForm,deletePw:e.target.value})} required/></label>
+        <div className="mt-3 flex gap-2">
+         <button className="inline-flex items-center gap-1.5 rounded-[10px] border px-4 py-2 text-sm font-semibold"
+          style={{background:"rgba(185,28,28,.25)",borderColor:"rgba(248,113,113,.5)",color:"#fecaca"}}><Icon n="trash" size={15}/>Delete forever</button>
+         <button type="button" className="ghost text-sm" onClick={()=>setSetForm({...setForm,deleteOpen:false,deletePw:""})}>Cancel</button>
+        </div></form>}
+    </div>
+   </div>;
+  }
+  else if(section==="Integrations"){
+   const myLinks=(userById(me.id)?.links||{}) as Record<string,string>;
+   const form=linksForm||myLinks;
+   content=<div className="space-y-4">
+    <div className="panel p-4">
+     <h3 className="flex items-center gap-2 text-[15px] font-bold"><span className="text-sky-300"><Icon n="link" size={17}/></span>Linked accounts</h3>
+     <p className="mt-1 text-sm leading-relaxed" style={{color:"var(--dim)"}}>
+      Add your usernames on other services. They are saved to your account and shown on your public profile with links out.
+      This is a manual link — {siteName} does not sign in to those services (OAuth needs each provider's app registration and a public domain), so nothing is synced automatically.</p>
+     <div className="mt-4 grid gap-3 sm:grid-cols-2">
+      {LINK_PROVIDERS.map(([key,label])=>(
+       <div key={key} className="rounded-xl border p-3.5" style={{borderColor:"var(--border)",background:"var(--surface-alt)"}}>
+        <h4 className="flex items-center gap-2.5 text-[15px] font-bold">
+         <ProviderLogo provider={key} size={28}/>{label}
+         {myLinks[key]&&<span className="ml-auto inline-flex items-center gap-1 text-xs font-semibold text-emerald-300"><Icon n="check" size={13}/>linked</span>}</h4>
+        <label className="mt-3 block text-sm">
+         <span className="sr-only">{label} username</span>
+         <input className="inp" aria-label={label+" username"} placeholder={key==="website"?"https://yoursite.example":"username"}
+          value={form[key]||""} onChange={e=>setLinksForm({...form,[key]:e.target.value})}/>
+        </label>
+        <div className="mt-2.5 flex gap-2">
+         <button type="button" className="btn inline-flex flex-1 items-center justify-center gap-2 text-sm"
+          aria-label={"Link "+label}
+          onClick={()=>{act("integrationsSave",{links:{...myLinks,[key]:(form[key]||"").trim()}});setLinksForm(null);}}>
+          <ProviderLogo provider={key} size={17}/>{myLinks[key]?"Update link":"Link "+label}</button>
+         {myLinks[key]&&<button type="button" className="ghost text-sm" aria-label={"Unlink "+label}
+          onClick={()=>{const next={...myLinks};delete next[key];act("integrationsSave",{links:next});setLinksForm(null);}}>Unlink</button>}
+        </div>
+       </div>))}
+     </div>
+    </div>
+    {Object.keys(myLinks).length>0&&<div className="panel p-4">
+     <h3 className="mb-2.5 text-[15px] font-bold">On your public profile</h3>
+     <div className="flex flex-wrap gap-1.5">
+      {LINK_PROVIDERS.filter(([key])=>myLinks[key]).map(([key,label])=>{const url=linkUrl(key,myLinks[key]!);return url
+       ?<a key={key} className="chip inline-flex items-center gap-1.5 hover:border-sky-400" href={url} target="_blank" rel="noreferrer">
+         <ProviderLogo provider={key} size={16}/>{label}: {myLinks[key]}</a>
+       :<span key={key} className="chip inline-flex items-center gap-1.5"><ProviderLogo provider={key} size={16}/>{label}: {myLinks[key]}</span>;})}
+     </div>
+    </div>}
+   </div>;
+  }
+  else if(section==="Developers"){
+   hideMobileTitle=true;
+   const resources:[string,string][]=[
+    ["series","List approved, non-adult series (id, title, type, status, genres, tags, rating, views…)."],
+    ["search","Search series by title, author, genre, or tag. Pass query."],
+    ["seriesDetail","One series plus its chapter list. Pass id."],
+    ["genres","Genre names with series counts."],
+    ["stats","Site name, series/chapter counts, total views."]];
+   const createKey=async()=>{
+    try{const r=await api.act({token,kind:"apiKeyCreate",payload:"{}"});
+     showToast(r.message);
+     if(r.ok&&r.data){setApiKeyShown(r.data);setApiTest({...apiTest,key:r.data});qc.invalidateQueries({queryKey:["suica"]});}}
+    catch(err){showToast(String(err));}};
+   content=<div className="space-y-5">
+    <div className="flex w-fit gap-1 rounded-[10px] p-1" style={{background:"var(--input)"}} role="tablist" aria-label="Developer sections">
+     {[["Applications","code"],["Docs","book"]].map(([t2="",icon=""])=>(
+      <button key={t2} role="tab" aria-selected={devTab===t2} className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium"
+       style={devTab===t2?{background:"var(--raised)",color:"var(--on-raised)"}:{color:"var(--dim)"}} onClick={()=>setDevTab(t2)}>
+       <Icon n={icon} size={15}/>{t2}</button>))}
+    </div>
+    {devTab==="Applications"&&<div className="space-y-4">
+     {!verified&&<div>
+      <button className="btn" onClick={()=>act("verifySend",{})}>Verify your email</button>
+      <p className="mt-2.5 max-w-md text-sm leading-relaxed" style={{color:"var(--dim)"}}>API keys are tied to a verified email ({me.email}). We will send a 6-digit code{site.emailConfigured?" by email":" — it lands in your notifications until an admin connects Brevo"}.</p>
+      <form className="mt-3 flex max-w-md gap-2" onSubmit={e=>{e.preventDefault();if(verifyCode.trim())act("verifyCheck",{code:verifyCode.trim()});}}>
+       <input className="inp flex-1 font-mono tracking-[0.3em]" inputMode="numeric" maxLength={6} placeholder="6-digit code" aria-label="Verification code"
+        value={verifyCode} onChange={e=>setVerifyCode(e.target.value)}/>
+       <button className="ghost shrink-0" disabled={verifyCode.trim().length<6}>Verify</button></form>
+     </div>}
+     <div className="panel p-4">
+      <h3 className="flex items-center gap-2 text-[15px] font-bold"><span className="text-sky-400"><Icon n="code" size={17}/></span>Read-only API key</h3>
+      <p className="mt-1 text-sm leading-relaxed" style={{color:"var(--dim)"}}>
+       One key per account, read-only, stored hashed on the server and shown in full only once at creation.
+       Adult and unapproved series are never returned. Keep it secret — anyone with the key can read the catalog as you.</p>
+      {!verified?<p className="mt-3 flex items-center gap-2 text-sm" style={{color:"var(--dim)"}}><Icon n="lock" size={15}/>Verify your email above to create an API key.</p>
+       :apiKeyShown?<div className="mt-3">
+         <p className="text-sm font-semibold text-emerald-300">Copy your key now — it will not be shown again.</p>
+         <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+          <input className="inp flex-1 font-mono text-sm" readOnly aria-label="New API key" value={apiKeyShown}/>
+          <button className="ghost shrink-0" onClick={()=>{navigator.clipboard?.writeText(apiKeyShown);showToast("API key copied.");}}>Copy</button>
+          <button className="ghost shrink-0" onClick={()=>setApiKeyShown("")}>Done</button></div>
+        </div>
+       :me.apiKeyPrefix?<div className="mt-3">
+         <div className="flex flex-wrap items-center gap-2">
+          <code className="rounded-lg bg-black/30 px-3 py-2 font-mono text-sm">{me.apiKeyPrefix}</code>
+          <button className="ghost text-sm" onClick={createKey}>Regenerate</button>
+          <button className="ghost text-sm text-red-300" onClick={()=>askConfirm("Revoke API key?","Tools using this key will stop working immediately.",()=>act("apiKeyRevoke",{}))}>Revoke</button>
+         </div>
+         <p className="mt-2 text-xs" style={{color:"var(--faint)"}}>
+          Created {me.apiKeyCreated?new Date(me.apiKeyCreated).toLocaleString():"—"}
+          {me.apiKeyLastUsed?" · last used "+ago(me.apiKeyLastUsed):" · never used yet"}</p>
+        </div>
+       :<button className="btn mt-3" onClick={createKey}>Create API key</button>}
+      {verified&&<p className="mt-3 inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-300"><Icon n="check" size={14}/>Email verified · {me.email}</p>}
+     </div>
+     <div className="panel p-4">
+      <h3 className="text-[15px] font-bold">Try the API</h3>
+      <p className="mt-1 text-sm" style={{color:"var(--dim)"}}>Calls the real <code className="font-mono">publicApi</code> action with your key.</p>
+      <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
+       <input className="inp font-mono text-sm" aria-label="API key for test" placeholder="sk-suica-…" {...FIELDS.publicApi.apiKey} value={apiTest.key}
+        onChange={e=>setApiTest({...apiTest,key:e.target.value})}/>
+       <Select className="inp" aria-label="API resource" value={apiTest.resource} onChange={e=>setApiTest({...apiTest,resource:e.target.value})}>
+        {resources.map(([r])=><option key={r} value={r}>{r}</option>)}</Select>
+       {apiTest.resource==="search"&&<input className="inp" aria-label="Search query" placeholder="Search query" {...FIELDS.publicApi.query} value={apiTest.query}
+        onChange={e=>setApiTest({...apiTest,query:e.target.value})}/>}
+       {apiTest.resource==="seriesDetail"&&<input className="inp" type="number" aria-label="Series id" placeholder="Series id" value={apiTest.id}
+        onChange={e=>setApiTest({...apiTest,id:e.target.value})}/>}
+      </div>
+      <button className="btn mt-3" disabled={apiTest.busy||!apiTest.key.trim()} onClick={async()=>{
+       setApiTest({...apiTest,busy:true,result:""});
+       try{const r=await api.publicApi({apiKey:apiTest.key.trim(),resource:apiTest.resource,query:apiTest.query,id:Number(apiTest.id)||0});
+        setApiTest(prev=>({...prev,busy:false,result:r.ok?JSON.stringify(JSON.parse(r.data),null,2).slice(0,4000):"Error: "+r.message}));}
+       catch(err){setApiTest(prev=>({...prev,busy:false,result:"Error: "+String(err)}));}}}>
+       {apiTest.busy?"Calling…":"Call API"}</button>
+      {apiTest.result&&<pre className="mt-3 max-h-72 overflow-auto rounded-xl p-3 text-xs leading-relaxed" style={{background:"#111",color:"var(--dim)"}}>{apiTest.result}</pre>}
+     </div>
+    </div>}
+    {devTab==="Docs"&&<div className="space-y-6">
+     <section><h3 className="text-[15px] font-bold">How it works here</h3>
+      <p className="mt-1 text-sm leading-relaxed" style={{color:"var(--dim)"}}>
+       {siteName} runs as a hosted app, so there is no public HTTP endpoint to curl from outside yet.
+       The API is the <code className="font-mono">publicApi</code> action, authenticated by your per-user key, and the tester above calls it for real.
+       On a self-hosted deployment the same resources map to <code className="font-mono">GET /api/v1/…</code> with the key as a bearer token.</p>
+      <pre className="mt-3 overflow-x-auto rounded-xl p-3 text-xs leading-relaxed" style={{background:"#111",color:"var(--dim)"}}>{`publicApi({
+  apiKey: "sk-suica-…",
+  resource: "search",   // series | search | seriesDetail | genres | stats
+  query: "moon",        // for search
+  id: 1                 // for seriesDetail
+})`}</pre></section>
+     <section><h3 className="text-[15px] font-bold">Resources (read-only)</h3>
+      <div className="mt-1 divide-y" style={{borderColor:"var(--border-soft)"}}>
+       {resources.map(([r,desc])=>(
+        <div key={r} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 py-2.5">
+         <span className="rounded px-1.5 py-0.5 font-mono text-[11px] font-black text-white" style={{background:"var(--accent)"}}>READ</span>
+         <code className="font-mono text-sm">{r}</code>
+         <span className="w-full text-sm sm:w-auto sm:flex-1" style={{color:"var(--dim)"}}>{desc}</span></div>))}
+      </div>
+      <p className="mt-2 text-xs leading-relaxed" style={{color:"var(--faint)"}}>
+       Responses are JSON. Adult and unapproved series are excluded everywhere. Revoking or regenerating a key invalidates the old one immediately.
+       Write access and OAuth for third-party apps are not available in this hosted runtime.</p></section>
+    </div>}
+   </div>;
+  }
+  else if(section==="Account standing"){
+   content=<div className="space-y-4">
+    <div className="panel flex gap-3 p-4">
+     <span className="mt-0.5 shrink-0 text-emerald-300"><Icon n="shield" size={20}/></span>
+     <div>
+      <h3 className="text-[15px] font-bold">Good standing</h3>
+      <p className="mt-0.5 text-sm leading-relaxed" style={{color:"var(--dim)"}}>You have nothing on record. Nothing is restricted.</p>
+     </div></div>
+    <button className="ghost inline-flex items-center gap-1 text-sm" onClick={()=>go({name:"doc",id:"Rules"})}>
+     Read the community guidelines <Icon n="chev" size={14}/></button>
+    <div className="panel p-4">
+     <h3 className="mb-1 text-[15px] font-bold">What standing unlocks</h3>
+     {[["Upload series & chapters",true],["Create groups",verified],["Developer API access",verified],["Direct messages",data.prefs.dmAttested==="1"]].map(([label,ok]:D)=>(
+      <div key={label} className="flex items-center gap-2.5 border-b py-2.5 text-sm last:border-0" style={{borderColor:"var(--border-soft)"}}>
+       <span style={{color:ok?"#34d399":"#fbbf24"}}><Icon n={ok?"check":"lock"} size={15}/></span>
+       <span className="flex-1">{label}</span>
+       <span className="text-xs font-semibold" style={{color:ok?"#34d399":"#fbbf24"}}>{ok?"Available":"Needs verification"}</span></div>))}
+     {!verified&&<button className="btn mt-3" onClick={()=>go({name:"profile",section:"Developers"})}>Verify my email</button>}
+     <p className="mt-3 text-xs" style={{color:"var(--faint)"}}>Trust level {level(me.exp)>=10?3:level(me.exp)>=5?2:1} · Member since {memberSince}</p>
+    </div>
+   </div>;
+  }
+  else if(section==="Premium"){
+   content=<div className="panel p-6 text-center"><span className="text-sky-300"><Icon n="crown" size={40}/></span>
+    <h3 className="mt-2 text-xl font-black">{premium?`Premium (${data.prefs.premium}) is active`:"You are on the free plan"}</h3>
+    <p className="mx-auto mt-1 max-w-md text-sm" style={{color:"var(--dim)"}}>Ad-free reading, early chapters, offline library, more badge slots, and an exclusive badge.</p>
+    <button className="btn mt-4" onClick={()=>go({name:"premium"})}>{premium?"Manage Premium":"See Premium plans"}</button></div>;
+  }
+  else if(section==="Preferences"){
+   const groups:[string,string[]][]=[
+    ["Social",["Comment Replies","Wall Posts","Post Replies","Comment Mentions","Group Mentions","Direct Messages"]],
+    ["Groups & lists",["Posts From Groups You Follow","Quotes","List Saves","List Comments","Group Invitations","Group Joins","List Invitations","Your Polls Ending","Polls You Voted In"]],
+    ["Content",["New Chapters","Marinating"]],
+    ["Badges",["Badge Unlocks"]]];
+   let matrix:D={}; try{matrix=JSON.parse(data.prefs.notifMatrix2||"{}");}catch{matrix={};}
+   const cell=(r:string,c:string)=>matrix[r+":"+c]!==undefined?matrix[r+":"+c]:c==="In-app";
+   const setCell=(r:string,c:string)=>act("pref",{key:"notifMatrix2",value:JSON.stringify({...matrix,[r+":"+c]:!cell(r,c)})});
+   content=<div className="space-y-5">
+    <div className="flex overflow-x-auto gap-1 rounded-[10px] p-1 no-scrollbar" style={{background:"var(--input)"}} role="tablist" aria-label="Preference kinds">
+     {[["Notifications","bell"],["Comments","msg"],["Bookmarks","bookmark"]].map(([t="",icon=""])=>(
+      <button key={t} role="tab" aria-selected={prefTab===t} className="flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-medium"
+       style={prefTab===t?{background:"var(--raised)",color:"var(--on-raised)"}:{color:"var(--dim)"}} onClick={()=>setPrefTab(t)}>
+       <Icon n={icon} size={15}/>{t}</button>))}
+    </div>
+    {prefTab==="Notifications"&&<div>
+     <h3 className="flex items-center gap-2 text-[15px] font-bold"><Icon n="bell" size={17}/>Notifications</h3>
+     <p className="mt-1 text-sm" style={{color:"var(--dim)"}}>You can customize which updates you receive.</p>
+     <div className="panel mt-3.5 flex items-center justify-between gap-3 p-3.5">
+      <span><b className="text-sm">Allow group invites</b>
+       <span className="block text-xs" style={{color:"var(--dim)"}}>Let group leaders and administrators invite you to scanlator, uploader, and friends groups.</span></span>
+      {switchBtn(prefBool("allowGroupInvites",true),"Allow group invites",
+       ()=>act("pref",{key:"allowGroupInvites",value:prefBool("allowGroupInvites",true)?"0":"1"}))}
+     </div>
+     <div className="panel mt-3.5 flex items-center justify-between gap-3 p-3.5">
+      <span><b className="text-sm">This device</b>
+       <span className="block text-xs" style={{color:"var(--dim)"}}>Get notifications here even when Suica is closed.</span></span>
+      {switchBtn(pushOn,"This device notifications",()=>{
+        const next=!pushOn;setPushOn(next);localStorage.setItem("suica-push",next?"1":"0");
+        act("pref",{key:"pushDevice",value:next?"1":"0"});})}
+     </div>
+     <div className="mt-4 grid items-center gap-2 text-[11px]" style={{gridTemplateColumns:"1fr 44px 44px 44px",color:"var(--faint)"}}>
+      <span/><span className="text-center">In-app</span><span className="text-center">Push</span><span className="text-center">Priority</span>
+     </div>
+     {groups.map(([g,rows])=>(
+      <div key={g} className="mt-3">
+       <h4 className="mb-1 text-xs font-medium" style={{color:"var(--faint)"}}>{g}</h4>
+       {rows.map(r=>(
+        <div key={r} className="grid items-center gap-2 py-2" style={{gridTemplateColumns:"1fr 44px 44px 44px"}}>
+         <span className="min-w-0 text-sm">{r}</span>
+         {["In-app","Push","Priority"].map(c=>(
+          <span key={c} className="flex justify-center">{switchBtn(cell(r,c),`${r} via ${c}`,()=>setCell(r,c))}</span>))}
+        </div>))}
+      </div>))}
+     <div className="mt-7">
+      <h3 className="flex items-center gap-2 text-[15px] font-bold"><span className="text-sky-300"><Icon n="sparkle" size={17}/></span>What's new</h3>
+      <p className="mt-1 text-sm" style={{color:"var(--dim)"}}>Reader sheets, home rails, lists, and the new profile — see everything that changed.</p>
+      <button className="ghost mt-3 inline-flex items-center gap-1 text-sm" onClick={()=>go({name:"doc",id:"Changelog"})}>
+       Read the changelog <Icon n="chev" size={14}/></button>
+     </div>
+    </div>}
+    {prefTab==="Comments"&&<div className="panel p-4">
+     <h3 className="flex items-center gap-2 text-[15px] font-bold"><Icon n="msg" size={17}/>Comments</h3>
+     <div className="mt-1">
+      {prefToggle("showSpoilers","Show spoilers","Reveal spoiler-marked comments without tapping.")}
+      {prefToggle("compactComments","Compact comments","Tighter spacing in comment threads.")}
+      {prefToggle("commentBadges","Show badges in comments","Display reader badges next to usernames.",true)}
+     </div>
+     <label className="mt-3 block text-sm font-medium">Default comment sort
+      <Select className="inp mt-1" aria-label="Default comment sort" value={data.prefs.commentSort||"Latest"}
+       onChange={e=>act("pref",{key:"commentSort",value:e.target.value})}>
+       {["Latest","Oldest","Most liked"].map(o=><option key={o}>{o}</option>)}
+      </Select></label>
+    </div>}
+    {prefTab==="Bookmarks"&&<div className="panel p-4">
+     <h3 className="flex items-center gap-2 text-[15px] font-bold"><Icon n="bookmark" size={17}/>Bookmarks</h3>
+     <div className="mt-1">
+      {prefToggle("compactCards","Compact cards","Smaller cover cards in grids.")}
+      {prefToggle("hideRead","Hide read chapters","Dim chapters you have already read.",true)}
+      <div className="flex items-center justify-between gap-3 py-3">
+       <span><b className="text-sm">Safe mode</b><span className="block text-xs" style={{color:"var(--dim)"}}>On: only non-18+ series. Off: only 18+ series, after an age confirmation.</span></span>
+       {switchBtn(safeMode,"Safe mode",()=>requestSafe(!safeMode))}
+      </div>
+     </div>
+    </div>}
+   </div>;
+  }
+  else if(section==="Experiments"){
+   const exps:[string,string,string][]=[
+    ["expChapterList","New chapter list","One row per chapter, with its sources stacked beside it."],
+    ["expInfinite","Infinite explore scroll","Load more series automatically while scrolling."],
+    ["expAiRecs","Smarter For You","Use your ratings to tune recommendations."],
+    ["expReaderThemes","Reader themes","Extra color themes in the reader."],
+    ["expBetaSearch","Beta search","Faster search with typo tolerance."]];
+   content=<div className="space-y-3">{exps.map(([key,label,desc])=>{const on=prefBool(key);return(
+    <div key={key} className="panel flex items-start justify-between gap-3 p-4">
+     <span><b className="text-sm">{label}</b><span className="mt-0.5 block text-sm leading-relaxed" style={{color:"var(--dim)"}}>{desc}</span></span>
+     {switchBtn(on,label,()=>act("pref",{key,value:on?"0":"1"}))}
+    </div>);})}
+    <p className="text-xs" style={{color:"var(--faint)"}}>Experiments may change or disappear before they launch.</p>
+   </div>;
+  }
+  else if(section==="Badges"){
+   const likesReceived=myComments.reduce((a:number,c:D)=>a+(c.likes||0),0);
+   const equipped=(data.prefs.equippedBadges||"").split(",").filter(Boolean);
+   type BadgeDef={name:string;desc:string;value:number;steps:[number,string][];chip:string};
+   const defs:[string,BadgeDef[]][]=[
+    ["REPUTATION",[{name:"Reputation",desc:"Earned, never given.",value:likesReceived,chip:"var(--accent2)",
+      steps:[[0,"Awakened"],[50,"Ascended"],[200,"Transcended"],[500,"Mythic"]]}]],
+    ["ACTIVITY",[
+     {name:"Keyboard Warrior",desc:"Always has something to say.",value:myComments.length,chip:"#f59e0b",
+      steps:[[1,"First Words"],[10,"Chatterbox"],[50,"Debater"],[200,"Keyboard Warrior"]]},
+     {name:"Power Reader",desc:"The shelves never stay full for long.",value:myBookmarks.length,chip:"#8b7cf6",
+      steps:[[5,"Avid Reader"],[25,"Bookworm"],[100,"Power Reader"],[200,"Bibliophile"]]},
+     {name:"Read Time",desc:"Hours disappear here.",value:chaptersRead,chip:"#14b8a6",
+      steps:[[10,"Committed"],[50,"Master Reader"],[100,"Immortal"],[500,"Legend"]]},
+     {name:"List Curator",desc:"Taste, written down.",value:data.lists.filter((l:D)=>l.userId===me.id).length,chip:"#e93d82",
+      steps:[[1,"First List"],[3,"Curator"],[10,"Tastemaker"],[25,"List Curator"]]},
+     {name:"Superstar",desc:"A name people know.",value:me.exp,chip:"#facc15",
+      steps:[[500,"Popular"],[2000,"Famous"],[10000,"Celebrity"],[50000,"Superstar"]]}]],
+    ["READING",[
+     ...(topType?[{name:topType+" Specialist",desc:topType==="Manga"?"Right to left, every time.":"Full color, top to bottom.",
+       value:typeCounts.find(x=>x.t===topType)?.n||0,chip:"var(--accent)",
+       steps:[[1,"Reader"],[10,"Fan"],[30,"Specialist"],[100,"Devotee"]] as [number,string][]}]:[]),
+     {name:"Series Finisher",desc:"Endings matter.",value:myBookmarks.filter((b:D)=>b.status==="Completed").length,chip:"#34d399",
+      steps:[[1,"Finished One"],[5,"Completionist"],[20,"Marathoner"],[50,"Series Finisher"]]},
+     {name:"Critic",desc:"Stars with opinions.",value:data.ratings.length,chip:"#fb7185",
+      steps:[[1,"First Rating"],[10,"Reviewer"],[50,"Critic"],[200,"Tastemaker"]]}]]];
+   const allDefs=defs.flatMap(([,list])=>list);
+   const toggleEquip=(name:string)=>{
+    const has=equipped.includes(name);
+    if(!has&&!premium&&equipped.length>=2){showToast("Free accounts equip 2 badges. Premium unlocks 5 more slots.");return;}
+    act("pref",{key:"equippedBadges",value:(has?equipped.filter((x:string)=>x!==name):[...equipped,name]).join(",")});};
+   const rank=data.users.findIndex((u:D)=>u.id===me.id);
+   const topPct=data.users.length?Math.max(0.1,(rank+1)/data.users.length*100):100;
+   content=<div className="space-y-6">
+    <div className="panel p-3">
+     <div className="flex items-center gap-2.5 px-1 py-1"><Avatar u={me} size={26}/>
+      <b className="text-sm">{me.username}</b>{badgeChips()}</div>
+     {equipped.length?equipped.map((name:string)=>{const d=allDefs.find(x=>x.name===name);return(
+      <div key={name} className="mt-2 flex items-center gap-2.5 rounded-[10px] px-2.5 py-2" style={{background:"var(--surface-alt)"}}>
+       <span style={{color:"var(--faint)"}}><Icon n="grip" size={15}/></span>
+       <span className="inline-flex items-center gap-1.5 rounded px-2 py-0.5 text-xs font-semibold"
+        style={{background:(d?.chip||"#2b7de9")+"2e",color:d?.chip||"#7dd3fc"}}><Icon n="book" size={12}/>{name}</span>
+       <button className="ml-auto !p-1" aria-label={`Unequip ${name}`} style={{color:"var(--dim)"}} onClick={()=>toggleEquip(name)}><Icon n="x" size={15}/></button>
+      </div>);})
+      :<p className="px-1 py-2 text-sm" style={{color:"var(--dim)"}}>No badges equipped yet. Toggle one below to show it on your profile.</p>}
+     {!premium&&<div className="mt-2 flex items-center gap-2 rounded-[10px] px-2.5 py-2 text-sm" style={{background:"#222",color:"var(--dim)"}}>
+      <Icon n="lock" size={14}/>5 more with Premium
+      <button className="ml-auto text-sm font-semibold text-sky-300 hover:underline" onClick={()=>go({name:"profile",section:"Premium"})}>Upgrade</button></div>}
+    </div>
+    {defs.map(([cat,list])=>(
+     <section key={cat} aria-label={`${cat} badges`}>
+      <h3 className="mb-2 text-xs font-bold tracking-[0.14em]" style={{color:"var(--dim)"}}>{cat}</h3>
+      <div className="space-y-3">{list.map(d=>{
+       const curIdx=d.steps.reduce((acc,[need],i)=>d.value>=need?i:acc,-1);
+       const next=d.steps[curIdx+1];
+       const earned=curIdx>=0;
+       const on=equipped.includes(d.name);
+       return <div key={d.name} className="panel p-4">
+        <div className="flex items-start justify-between gap-3">
+         <span>
+          <span className="inline-flex items-center gap-1.5 rounded px-2 py-0.5 text-xs font-semibold"
+           style={{background:d.chip+"2e",color:d.chip}}>{d.name}{!earned&&<Icon n="lock" size={11}/>}</span>
+          <span className="mt-1.5 block text-sm" style={{color:"var(--dim)"}}>{d.desc}</span>
+         </span>
+         {switchBtn(on,`Show ${d.name} on profile`,()=>toggleEquip(d.name))}
+        </div>
+        <div className="relative mx-1 mt-5" aria-hidden="true">
+         <span className="absolute inset-x-0 top-1/2 h-px -translate-y-1/2" style={{background:"var(--border-strong)"}}/>
+         <span className="absolute left-0 top-1/2 h-[3px] -translate-y-1/2 rounded-full transition-all duration-500"
+          style={{width:(curIdx<0?0:(curIdx/(d.steps.length-1))*100)+"%",background:"var(--accent)"}}/>
+         <span className="relative flex justify-between">{d.steps.map(([need],i)=>(
+          <span key={need} className="h-2.5 w-2.5 rounded-full border-2"
+           style={{background:i<=curIdx?"var(--accent)":"var(--surface-alt)",borderColor:i<=curIdx?"var(--accent2)":"#4a4a4a"}}/>))}</span>
+        </div>
+        <div className="mt-1.5 flex justify-between text-[10px]" style={{color:"var(--faint)"}}>
+         {d.steps.map(([,label],i)=><span key={label} className={i===0?"text-left":i===d.steps.length-1?"text-right":"text-center"}
+          style={{color:i<=curIdx?"var(--dim)":"#666"}}>{label}</span>)}
+        </div>
+        <div className="mt-2.5 flex items-center justify-between text-xs" style={{color:"var(--dim)"}}>
+         <span>{next?`${d.value} / ${next[0]} to ${next[1]}`:`${d.value} · Max tier reached`}</span>
+         {d.name==="Reputation"&&<span>Top {topPct.toFixed(topPct<1?2:1)}%</span>}
+        </div>
+       </div>;})}
+      </div>
+     </section>))}
+   </div>;
+  }
+  else if(section==="Bookmarks"){
+   let rows=myBookmarks.filter((b:D)=>
+    (!bmQ||b.s.title.toLowerCase().includes(bmQ.toLowerCase()))
+    &&(bmStatusF==="Status"||b.status===bmStatusF)
+    &&(bmTypeF==="Type"||b.s.type===bmTypeF)
+    &&(bmGenreF==="Genres"||String(b.s.genres).split(",").map((x:string)=>x.trim()).includes(bmGenreF)));
+   rows=[...rows].sort((a:D,b:D)=>bmSort==="Title"?a.s.title.localeCompare(b.s.title)
+    :bmSort==="Rating"?(b.s.rating||0)-(a.s.rating||0)
+    :new Date(b.updatedAt).getTime()-new Date(a.updatedAt).getTime());
+   const exportBookmarks=()=>{
+    const blob=new Blob([JSON.stringify(myBookmarks.map((b:D)=>({title:b.s.title,type:b.s.type,status:b.status})),null,2)],{type:"application/json"});
+    const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="suica-bookmarks.json";a.click();
+    URL.revokeObjectURL(a.href);showToast("Bookmarks exported.");};
+   content=<div>
+    <div className="mb-3 flex items-center justify-end gap-1">
+     <button className="ghost !p-2" aria-label="Export bookmarks" onClick={exportBookmarks}><Icon n="download" size={17}/></button>
+     <button className="ghost !p-2" aria-label="Bookmark options" onClick={()=>go({name:"profile",section:"Preferences"})}><Icon n="dots" size={17}/></button>
+    </div>
+    <div className="flex items-center gap-2">
+     <div className="flex rounded-[10px] p-1" style={{background:"var(--input)"}} role="tablist" aria-label="Bookmarks view">
+      {[["rows","rows","Rows"],["posters","grid","Posters"]].map(([v="",icon="",label=""])=>(
+       <button key={v} role="tab" aria-selected={bmView===v} aria-label={label} className="rounded-lg px-2.5 py-1.5"
+        style={bmView===v?{background:"var(--raised)",color:"var(--on-raised)"}:{color:"var(--dim)"}} onClick={()=>setBmView(v)}><Icon n={icon} size={16}/></button>))}
+     </div>
+     <label className="relative flex-1">
+      <span className="sr-only">Search bookmarks</span>
+      <input className="inp !py-2 pr-9" placeholder="Search bookmarks…" value={bmQ} onChange={e=>setBmQ(e.target.value)}/>
+      <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2" style={{color:"var(--faint)"}}><Icon n="search" size={16}/></span>
+     </label>
+    </div>
+    <div className="mt-2.5 flex flex-wrap gap-1.5">
+     <label className="sr-only" htmlFor="bm-status-f">Filter by status</label>
+     <Select id="bm-status-f" className="inp !w-auto !py-1.5 text-sm" value={bmStatusF} onChange={e=>setBmStatusF(e.target.value)}>
+      <option>Status</option>{READ_STATUSES.map(s=><option key={s}>{s}</option>)}</Select>
+     <label className="sr-only" htmlFor="bm-type-f">Filter by type</label>
+     <Select id="bm-type-f" className="inp !w-auto !py-1.5 text-sm" value={bmTypeF} onChange={e=>setBmTypeF(e.target.value)}>
+      <option>Type</option>{TYPES.map(s=><option key={s}>{s}</option>)}</Select>
+     <label className="sr-only" htmlFor="bm-genre-f">Filter by genre</label>
+     <Select id="bm-genre-f" className="inp !w-auto !py-1.5 text-sm" aria-label="Genres" value={bmGenreF}
+      onChange={e=>setBmGenreF(e.target.value)}>
+      <option>Genres</option>{allGenres.map(s=><option key={s}>{s}</option>)}</Select>
+     <button className="ghost !py-1.5 text-sm" onClick={()=>go({name:"profile",section:"My lists"})}>Lists</button>
+     <button className="ghost !py-1.5 text-sm" onClick={()=>{setBmQ("");setBmStatusF("Status");setBmTypeF("Type");setBmGenreF("Genres");}}>Options</button>
+    </div>
+    <div className="mt-2.5 flex items-center justify-between gap-2">
+     <label className="sr-only" htmlFor="bm-sort">Sort bookmarks</label>
+     <Select id="bm-sort" className="inp !w-auto !py-1.5 text-sm" value={bmSort} onChange={e=>setBmSort(e.target.value)}>
+      {["Updated","Title","Rating"].map(s=><option key={s}>{s}</option>)}</Select>
+     <span className="inline-flex items-center gap-1.5 text-sm" style={{color:"var(--dim)"}}>
+      <Icon n="clock" size={15}/>{rows.length} series</span>
+    </div>
+    <div className="mt-4">
+     {myBookmarks.length===0?emptyCard("bookmark","No bookmarks yet","Tap a series and set its reading status to start your library.","Explore series",()=>go({name:"explore"}))
+      :rows.length===0?emptyCard("search","No bookmarks match","Try a different search or clear the filters above.")
+      :bmView==="posters"?grid(rows.map((b:D)=>b.s))
+      :<div className="space-y-4">{rows.map((b:D)=>{
+        const chs=chaptersOf(b.seriesId);const last=chs[chs.length-1];
+        const h=data.history.find((x:D)=>x.seriesId===b.seriesId);
+        const cur=h?data.chapters.find((x:D)=>x.id===h.chapterId):null;
+        const myRating=ratingOf(b.seriesId);
+        return <div key={b.id} className="border-b pb-4 last:border-0" style={{borderColor:"var(--border-soft)"}}>
+         <div className="flex items-start justify-between gap-2">
+          <button className="min-w-0 flex-1 truncate text-left text-[15px] font-semibold hover:text-sky-300" onClick={()=>openSeries(b.seriesId)}>{b.s.title}</button>
+          <button className="!p-1 shrink-0" aria-label={`Remove ${b.s.title} from bookmarks`} style={{color:"var(--faint)"}}
+           onClick={()=>act("bookmark",{seriesId:b.seriesId,status:""})}><Icon n="bookmark" size={16}/></button>
+         </div>
+         <div className="mt-2 flex gap-3">
+          <button className="w-[54px] shrink-0" onClick={()=>openSeries(b.seriesId)} aria-label={`Open ${b.s.title}`}><Cover s={b.s} small/></button>
+          <div className="min-w-0 flex-1">
+           <p className="flex items-center gap-1.5 text-xs" style={{color:"var(--dim)"}}><Icon n="book" size={13}/>{ago(b.s.updatedAt)}</p>
+           <p className="mt-1 flex items-center gap-1.5 text-xs" style={{color:"var(--dim)"}}><Icon n="clock" size={13}/>{ago(b.updatedAt)}</p>
+           <div className="mt-2.5 flex flex-wrap items-center gap-2">
+            <label className="sr-only" htmlFor={`bm-st-${b.id}`}>Status for {b.s.title}</label>
+            <Select id={`bm-st-${b.id}`} className="rounded-lg px-2.5 py-1.5 text-sm font-semibold text-white"
+             style={{background:b.status==="Reading"?"var(--accent-deep)":"var(--raised)",border:"1px solid transparent"}}
+             value={b.status} onChange={e=>act("bookmark",{seriesId:b.seriesId,status:e.target.value})}>
+             {READ_STATUSES.map(x=><option key={x}>{x}</option>)}</Select>
+            <button className="ghost ml-auto inline-flex items-center gap-1 !px-3 !py-1.5 text-sm font-medium"
+             onClick={()=>{const target=cur||chs[0];if(target)openChapter(b.seriesId,target.id);else openSeries(b.seriesId);}}>
+             {cur?`${cur.number} / ${last?.number??cur.number}`:"Start"}<Icon n="chev" size={14}/></button>
+           </div>
+          </div>
+          <label className="shrink-0 text-right">
+           <span className="sr-only">Rate {b.s.title}</span>
+           <span className="flex items-center justify-end gap-1 text-xs" style={{color:"var(--dim)"}}>
+            {myRating?myRating+"/10":"Rate"}<Icon n="star" size={13}/></span>
+           <Select className="inp mt-1 !w-[74px] !px-1.5 !py-1 text-xs" aria-label={`Rate ${b.s.title}`} value={myRating||""}
+            onChange={e=>{if(e.target.value)act("rate",{seriesId:b.seriesId,score:Number(e.target.value)});}}>
+            <option value="">Rate</option>{[1,2,3,4,5,6,7,8,9,10].map(n=><option key={n} value={n}>{n} ★</option>)}
+           </Select></label>
+         </div>
+        </div>;})}
+      </div>}
+    </div>
+   </div>;
+  }
+  else if(section==="My lists"){
+   const mine=data.lists.filter((l:D)=>l.userId===me.id)
+    .filter((l:D)=>myListFilter==="All"||(myListFilter==="Public"?l.isPublic:!l.isPublic))
+    .filter((l:D)=>!myListQ||l.name.toLowerCase().includes(myListQ.toLowerCase()));
+   const sorted=[...mine].sort((a:D,b:D)=>myListSort==="Oldest"?new Date(a.createdAt).getTime()-new Date(b.createdAt).getTime()
+    :myListSort==="Name"?a.name.localeCompare(b.name)
+    :new Date(b.createdAt).getTime()-new Date(a.createdAt).getTime());
+   const autoCard=(name:string,status:string)=>{
+    const items=myBookmarks.filter((b:D)=>b.status===status);
+    return <div key={name} className="anim-card">
+     <button className="group block w-full rounded-[18px] border p-2 text-left transition-all duration-300 hover:-translate-y-1"
+      style={{background:"var(--surface)",borderColor:"var(--border)"}}
+      onClick={()=>{setBmStatusF(status);go({name:"profile",section:"Bookmarks"});}}
+      aria-label={`Open ${name}, ${items.length} series`}>
+      <span className="relative block overflow-hidden rounded-xl" style={{aspectRatio:"2.25/1",background:"linear-gradient(180deg,var(--raised-soft),#141414)"}}>
+       <span className="absolute inset-x-0 bottom-0 block p-3.5">
+        <span className="block text-[19px] font-extrabold tracking-tight text-white">{name}</span></span>
+      </span>
+      <span className="flex items-center gap-4 px-1.5 pb-1 pt-2.5 text-[13px]" style={{color:"var(--text-soft)"}}>
+       <span className="inline-flex items-center gap-1.5"><Icon n="eye" size={16}/>0</span>
+       <span className="inline-flex items-center gap-1.5"><Icon n="thumb" size={15}/>0</span>
+       <span className="inline-flex items-center gap-1.5"><Icon n="book" size={15}/>{items.length}</span>
+       <span className="ml-auto inline-flex items-center gap-1.5 rounded-full py-0.5 pl-0.5 pr-2.5" style={{background:"var(--input)"}}>
+        <Avatar u={me} size={20}/><span className="max-w-[130px] truncate font-medium text-white">{me.username}</span></span>
+      </span>
+     </button></div>;
+   };
+   content=<div>
+    <button className="btn inline-flex items-center gap-1.5" aria-expanded={newListOpen} onClick={()=>setNewListOpen(!newListOpen)}>
+     <Icon n="plus" size={15}/>New list</button>
+    {newListOpen&&<form className="panel mt-3 space-y-2.5 p-4" onSubmit={e=>{e.preventDefault();
+      if(listForm.name.trim()){act("createList",listForm);setListForm({name:"",description:"",isPublic:true});setNewListOpen(false);}}}>
+     <input className="inp" placeholder="List name" aria-label="List name" value={listForm.name}
+      onChange={e=>setListForm({...listForm,name:e.target.value})} required/>
+     <input className="inp" placeholder="Description (optional)" aria-label="List description" value={listForm.description}
+      onChange={e=>setListForm({...listForm,description:e.target.value})}/>
+     <div className="flex items-center justify-between gap-3">
+      <span className="text-sm">Public list</span>
+      {switchBtn(listForm.isPublic,"Public list",()=>setListForm({...listForm,isPublic:!listForm.isPublic}))}
+     </div>
+     <button className="btn">Create list</button></form>}
+    <div className="mt-4 flex items-center justify-between gap-2">
+     <div className="flex rounded-[10px] p-1" style={{background:"var(--input)"}} role="tablist" aria-label="List visibility">
+      {["All","Public","Private"].map(t=>(
+       <button key={t} role="tab" aria-selected={myListFilter===t} className="rounded-lg px-3 py-1.5 text-sm font-medium"
+        style={myListFilter===t?{background:"var(--raised)",color:"var(--on-raised)"}:{color:"var(--dim)"}} onClick={()=>setMyListFilter(t)}>{t}</button>))}
+     </div>
+     <label className="sr-only" htmlFor="mylist-sort">Sort lists</label>
+     <Select id="mylist-sort" className="inp !w-auto !py-1.5 text-sm" value={myListSort} onChange={e=>setMyListSort(e.target.value)}>
+      {["Newest","Oldest","Name"].map(s=><option key={s}>{s}</option>)}</Select>
+    </div>
+    <label className="relative mt-2.5 block">
+     <span className="sr-only">Search lists</span>
+     <input className="inp !py-2 pl-9" placeholder="Search lists" value={myListQ} onChange={e=>setMyListQ(e.target.value)}/>
+     <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2" style={{color:"var(--faint)"}}><Icon n="search" size={16}/></span>
+    </label>
+    <div className="mt-4 grid gap-4 sm:grid-cols-2">
+     {autoCard("Favorites","Favorite")}
+     {autoCard("Marinating","Plan to Read")}
+     {sorted.map((l:D,i:number)=>(
+      <div key={l.id} className="relative">
+       {listCard(l,i)}
+       <button className="absolute right-3 top-3 flex h-8 w-8 items-center justify-center rounded-full border shadow"
+        style={{background:"rgba(20,20,20,.85)",borderColor:"var(--border-strong)",color:"#fca5a5"}}
+        aria-label={`Delete list ${l.name}`} onClick={()=>act("deleteList",{id:l.id})}><Icon n="trash" size={15}/></button>
+      </div>))}
+    </div>
+    {mine.length===0&&<p className="mt-4 text-sm" style={{color:"var(--dim)"}}>Favorites and Marinating fill themselves from your bookmarks. Create a list to curate your own.</p>}
+   </div>;
+  }
+  else if(section==="My groups"){
+   const mine=data.groups.filter((g:D)=>data.groupIds.includes(g.id)||g.ownerId===me.id);
+   content=<div>
+    {pendingInvitesPanel()}
+    <div className="panel mt-4 flex items-center justify-between gap-3 p-4">
+     <span><b className="text-sm">Allow group invites</b>
+      <span className="block text-xs" style={{color:"var(--dim)"}}>
+       Group leaders and administrators can invite you to join their group. You are in {mine.length} of 50 groups.</span></span>
+     {switchBtn(prefBool("allowGroupInvites",true),"Allow group invites",
+      ()=>act("pref",{key:"allowGroupInvites",value:prefBool("allowGroupInvites",true)?"0":"1"}))}
+    </div>
+    <div className="mt-4">{userGroupChips(me.id)}</div>
+    <button className="ghost inline-flex items-center gap-1.5 !rounded-full text-sm" aria-expanded={newGroupOpen}
+     onClick={()=>setNewGroupOpen(!newGroupOpen)}><Icon n="plus" size={14}/>New group</button>
+    {newGroupOpen&&(!verified
+     ?<div className="panel mt-4 px-5 py-10 text-center">
+       <span className="mx-auto flex h-11 w-11 items-center justify-center" style={{color:"var(--dim)"}}><Icon n="info" size={26}/></span>
+       <h3 className="mt-2 text-[15px] font-semibold">Couldn't load your groups</h3>
+       <p className="mx-auto mt-1 max-w-xs text-sm" style={{color:"var(--dim)"}}>You need to verify your account first.</p>
+       <div className="mt-4 flex flex-wrap justify-center gap-2">
+        <button className="ghost" onClick={()=>showToast("Still unverified — send the verification email first.")}>Try again</button>
+        <button className="btn" onClick={()=>go({name:"profile",section:"Developers"})}>Verify email</button>
+       </div></div>
+     :createGroupForm(()=>setNewGroupOpen(false)))}
+    <div className="mt-4">
+     {!verified&&mine.length===0
+      ?<div className="panel px-5 py-10 text-center">
+        <span className="mx-auto flex h-11 w-11 items-center justify-center" style={{color:"var(--dim)"}}><Icon n="info" size={26}/></span>
+        <h3 className="mt-2 text-[15px] font-semibold">Couldn't load your groups</h3>
+        <p className="mx-auto mt-1 max-w-xs text-sm" style={{color:"var(--dim)"}}>You need to verify your account first.</p>
+        <button className="ghost mt-4" onClick={()=>go({name:"profile",section:"Developers"})}>Try again</button></div>
+      :mine.length?<div className="grid gap-4 sm:grid-cols-2">{mine.map((g:D)=>groupCard(g))}</div>
+      :emptyCard("users","No groups yet","Join a reading group to meet people with your taste — or start your own.","Browse groups",()=>go({name:"groups"}))}
+    </div>
+   </div>;
+  }
+  else if(section==="Saved lists"){
+   const savedIds=(data.prefs.savedLists||"").split(",").filter(Boolean);
+   const saved=data.lists.filter((l:D)=>savedIds.includes(String(l.id)));
+   content=saved.length?<div className="grid gap-4 sm:grid-cols-2">{saved.map((l:D,i:number)=>listCard(l,i))}</div>
+    :emptyCard("heart","No saved lists yet","Save a list from Browse Lists and pick it up here.","Browse lists",()=>go({name:"lists"}));
+  }
+  else if(section==="Saved"){
+   hideMobileTitle=true;
+   const savedPostIds=(data.prefs.savedPosts||"").split(",").filter(Boolean);
+   const savedCommentIds=(data.prefs.savedComments||"").split(",").filter(Boolean);
+   let savedPosts=data.posts.filter((x:D)=>savedPostIds.includes(String(x.id)));
+   let savedComments=data.comments.filter((x:D)=>savedCommentIds.includes(String(x.id)));
+   if(savedKind==="Reviews")savedComments=savedComments.filter((c:D)=>c.kind==="review");
+   const passages=data.moments.filter((m:D)=>String(m.note).length>24);
+   const sortBy=(arr:D[])=>[...arr].sort((a:D,b:D)=>savedSort==="Oldest"?new Date(a.createdAt).getTime()-new Date(b.createdAt).getTime()
+    :savedSort==="Top"?(b.likes||0)-(a.likes||0)
+    :new Date(b.createdAt).getTime()-new Date(a.createdAt).getTime());
+   savedPosts=sortBy(savedPosts); savedComments=sortBy(savedComments);
+   content=<div>
+    <div className="flex w-fit max-w-full gap-1 overflow-x-auto rounded-[10px] p-1 no-scrollbar" style={{background:"var(--input)"}} role="tablist" aria-label="Saved kinds">
+     {[["Posts","list"],["Comments","msg"],["Passages","book"]].map(([t="",icon=""])=>(
+      <button key={t} role="tab" aria-selected={savedTab===t} className="flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-medium"
+       style={savedTab===t?{background:"var(--raised)",color:"var(--on-raised)"}:{color:"var(--dim)"}} onClick={()=>setSavedTab(t)}>
+       <Icon n={icon} size={15}/>{t}</button>))}
+    </div>
+    <div className="mt-3 flex rounded-[10px] p-1" style={{background:"var(--input)"}} role="tablist" aria-label="Saved filter">
+     {[["All",""],["Posts","list"],["Reviews","star"]].map(([t="",icon=""])=>(
+      <button key={t} role="tab" aria-selected={savedKind===t} className="flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium"
+       style={savedKind===t?{background:"var(--raised)",color:"var(--on-raised)"}:{color:"var(--dim)"}} onClick={()=>setSavedKind(t)}>
+       {icon&&<Icon n={icon} size={14}/>}{t}</button>))}
+    </div>
+    <div className="mt-2.5 flex gap-1.5 overflow-x-auto no-scrollbar" role="tablist" aria-label="Saved sort">
+     {[["Recent","book"],["Oldest","clock"],["Newest post","clock"],["Top","arrowUp"]].map(([t="",icon=""])=>(
+      <button key={t} role="tab" aria-selected={savedSort===t} className="chip inline-flex shrink-0 items-center gap-1.5"
+       style={savedSort===t?{background:"var(--input)",borderColor:"var(--muted)",color:"var(--on-raised)"}:{color:"var(--dim)"}}
+       onClick={()=>setSavedSort(t)}><Icon n={icon} size={13}/>{t}</button>))}
+    </div>
+    <div className="mt-4">
+     {savedTab==="Posts"&&(savedPosts.length&&savedKind!=="Reviews"?<div className="space-y-3">{savedPosts.map((x:D)=>{const u=userById(x.userId);return(
+       <article key={x.id} className="panel p-4"><div className="flex items-center gap-2"><Avatar u={u} size={32}/>
+        <span className="min-w-0 flex-1"><b className="text-sm">{u?.username||"reader"}</b>
+        <span className="block text-xs" style={{color:"var(--dim)"}}>#{x.channel} · {ago(x.createdAt)} · ♥ {x.likes}</span></span>
+        <button className="ghost text-xs" onClick={()=>act("pref",{key:"savedPosts",value:savedPostIds.filter((id:string)=>id!==String(x.id)).join(",")})}>Unsave</button></div>
+        <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed">{x.body}</p></article>);})}</div>
+      :emptyCard("bookmark","Nothing saved yet","Hit Save on a post to keep it here."))}
+     {savedTab==="Comments"&&(savedComments.length?<div className="space-y-3">{savedComments.map((c:D)=>commentBlock(c,true))}</div>
+      :emptyCard("msg","Nothing saved yet","Save a comment from any discussion to keep it here."))}
+     {savedTab==="Passages"&&(passages.length?<div className="space-y-3">{passages.map((m:D)=>{const s=seriesById(m.seriesId);return(
+       <figure key={m.id} className="panel p-4">
+        <blockquote className="border-l-2 pl-3 font-serif text-[15px] leading-relaxed" style={{borderColor:"var(--accent)"}}>“{m.note}”</blockquote>
+        <figcaption className="mt-2 flex flex-wrap items-center gap-2 text-xs" style={{color:"var(--dim)"}}>
+         {s&&<button className="font-semibold text-sky-300 hover:underline" onClick={()=>openSeries(s.id)}>{s.title}</button>}
+         <span>{ago(m.createdAt)}</span>
+         {m.chapterId&&s&&<button className="text-sky-300 hover:underline" onClick={()=>openChapter(s.id,m.chapterId)}>Jump to chapter</button>}
+        </figcaption></figure>);})}</div>
+      :emptyCard("quote","Nothing saved yet","Save a passage in the novel reader to keep it here."))}
+    </div>
+   </div>;
+  }
+  else if(section==="Moments"){
+   const all=data.allMoments.length?data.allMoments:data.moments;
+   let shown=momentsTab==="Mine"?all.filter((m:D)=>m.userId===me.id)
+    :momentsTab==="Others"?all.filter((m:D)=>m.userId!==me.id):all;
+   if(savedSort==="Top")shown=[...shown].sort((a:D,b:D)=>(b.likes||0)-(a.likes||0));
+   const momentCard=(m:D)=>{const s=seriesById(m.seriesId);const u=userById(m.userId);if(!s)return null;return(
+    <div key={m.id} className="panel flex gap-3 p-3"><button className="w-16 shrink-0" onClick={()=>openSeries(s.id)} aria-label={`Open ${s.title}`}><Cover s={s} small/></button>
+     <div className="min-w-0 flex-1">
+      <div className="flex items-center gap-2"><Avatar u={u} size={22}/>
+       <span className="truncate text-xs" style={{color:"var(--dim)"}}>{m.userId===me.id?"You":u?.username||"reader"} · {ago(m.createdAt)}</span></div>
+      <b className="mt-1 block truncate">{s.title}</b>
+      <p className="line-clamp-3 text-sm" style={{color:"var(--dim)"}}>{m.note}</p>
+      {m.chapterId&&<button className="mt-1 block text-sm text-sky-300 hover:underline" onClick={()=>openChapter(s.id,m.chapterId)}>Jump to chapter</button>}
+     </div></div>);};
+   content=<div>
+    <p className="-mt-2 text-sm" style={{color:"var(--dim)"}}>Panels you captured or starred.</p>
+    <div className="mt-3.5 flex flex-wrap items-center gap-1.5">
+     <span className="mr-1 text-sm" style={{color:"var(--dim)"}}>{shown.length} Moments</span>
+     {["All","Mine","Others"].map(t=>(
+      <button key={t} aria-pressed={momentsTab===t} className="chip"
+       style={momentsTab===t?{background:"var(--input)",borderColor:"var(--muted)",color:"var(--on-raised)"}:{color:"var(--dim)"}}
+       onClick={()=>setMomentsTab(t)}>{t}</button>))}
+     <span className="mx-0.5 h-5 w-px" style={{background:"var(--border-strong)"}} aria-hidden="true"/>
+     {["Recent","Top"].map(t=>(
+      <button key={t} aria-pressed={savedSort===t||(t==="Recent"&&savedSort!=="Top")} className="chip"
+       style={(t==="Top"?savedSort==="Top":savedSort!=="Top")?{background:"var(--input)",borderColor:"var(--muted)",color:"var(--on-raised)"}:{color:"var(--dim)"}}
+       onClick={()=>setSavedSort(t)}>{t==="Recent"?"Newest":t}</button>))}
+    </div>
+    <div className="mt-4">{shown.length?<div className="grid gap-4 sm:grid-cols-2">{shown.map(momentCard)}</div>
+     :emptyCard("camera","No Moments yet","Hold any panel in the reader to capture one.")}</div>
+   </div>;
+  }
+  else if(section==="Saved media"){
+   const quota=2000; const used=data.moments.length;
+   content=<div>
+    <p className="-mt-2 text-sm" style={{color:"var(--dim)"}}>Saving past 2000 drops the oldest.</p>
+    <p className="mt-2 font-mono text-sm"><b>{used}</b> <span style={{color:"var(--dim)"}}>/ {quota.toLocaleString()}</span></p>
+    <div className="mt-2.5 h-2 overflow-hidden rounded-full" style={{background:"var(--border)"}} role="progressbar"
+     aria-valuenow={used} aria-valuemin={0} aria-valuemax={quota} aria-label="Saved media quota">
+     <div className="progress-fill h-full rounded-full" style={{width:Math.max(used?1.5:0,used/quota*100)+"%",background:"linear-gradient(90deg,var(--accent-deep),var(--accent2))"}}/></div>
+    <div className="mt-4">{used?<div className="grid grid-cols-3 gap-2 sm:grid-cols-4">{data.moments.map((m:D)=>{const s=seriesById(m.seriesId);if(!s)return null;return(
+       <button key={m.id} className="group relative overflow-hidden rounded-xl text-left"
+        onClick={()=>m.chapterId?openChapter(s.id,m.chapterId):openSeries(s.id)} aria-label={`Saved media from ${s.title}`}>
+        <Cover s={s}/>
+        <span className="absolute inset-x-0 bottom-0 truncate px-2 py-1.5 text-[11px] font-medium text-white opacity-0 transition-opacity group-hover:opacity-100"
+         style={{background:"linear-gradient(transparent,rgba(0,0,0,.85))"}}>{m.note}</span>
+       </button>);})}</div>
+     :emptyCard("star","Nothing saved yet","Tap an image in a comment and hit the star to keep it here.")}</div>
+   </div>;
+  }
+  else if(section==="History"){
+   const rows=data.history.map((h:D)=>({...h,s:seriesById(h.seriesId),c:data.chapters.find((x:D)=>x.id===h.chapterId)}))
+    .filter((h:D)=>h.s&&h.c&&(!histQ||h.s.title.toLowerCase().includes(histQ.toLowerCase())));
+   const dayLabel=(d:string)=>{
+    const dt=new Date(d);const today=new Date();const yest=new Date(Date.now()-DAY0);
+    if(dt.toDateString()===today.toDateString())return "Today";
+    if(dt.toDateString()===yest.toDateString())return "Yesterday";
+    if(Date.now()-dt.getTime()<7*DAY0)return dt.toLocaleDateString(undefined,{weekday:"long"});
+    return dt.toLocaleDateString(undefined,{month:"long",day:"numeric",year:"numeric"});};
+   const groupsHist:[string,D[]][]=[];
+   for(const h of rows){const label=dayLabel(h.updatedAt);
+    const g=groupsHist.find(([l])=>l===label);if(g)g[1].push(h);else groupsHist.push([label,[h]]);}
+   content=<div>
+    <label className="relative block">
+     <span className="sr-only">Search your history</span>
+     <input className="inp !py-2.5 pr-10" placeholder="Search your history…" value={histQ} onChange={e=>setHistQ(e.target.value)}/>
+     <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" style={{color:"var(--faint)"}}><Icon n="search" size={17}/></span>
+    </label>
+    <div className="mt-3 flex items-center justify-between">
+     <span className="text-sm" style={{color:"var(--dim)"}}>{rows.length} series</span>
+     <button className="chip inline-flex items-center gap-1.5" aria-pressed={histSelect}
+      style={histSelect?{background:"var(--input)",borderColor:"var(--muted)",color:"var(--on-raised)"}:{color:"var(--dim)"}}
+      onClick={()=>{setHistSelect(!histSelect);setHistPicked([]);}}><Icon n="check" size={13}/>Select</button>
+    </div>
+    {histSelect&&histPicked.length>0&&<button className="mt-2.5 inline-flex items-center gap-1.5 rounded-[10px] border px-4 py-2 text-sm font-semibold"
+      style={{background:"rgba(185,28,28,.16)",borderColor:"rgba(248,113,113,.35)",color:"var(--danger-soft)"}}
+      onClick={async()=>{for(const id of histPicked)await api.act({token,kind:"deleteHistory",payload:JSON.stringify({id})}).catch(()=>{});
+       setHistPicked([]);setHistSelect(false);qc.invalidateQueries({queryKey:["suica"]});showToast("Removed from history.");}}>
+      <Icon n="trash" size={15}/>Delete {histPicked.length} selected</button>}
+    <div className="mt-2">
+     {rows.length?groupsHist.map(([label,items])=>(
+      <section key={label} aria-label={`History ${label}`}>
+       <h3 className="mb-1 mt-5 text-sm font-semibold" style={{color:"var(--text-soft)"}}>{label}</h3>
+       <div>{items.map((h:D)=>{
+        const chs=chaptersOf(h.seriesId);const last=chs[chs.length-1];
+        const caughtUp=last&&h.c.number>=last.number;
+        const pct=caughtUp?100:Math.max(4,Math.min(100,(h.progress||0)||(last?h.c.number/last.number*100:0)));
+        return <div key={h.id} className="flex items-center gap-3 border-b py-3 last:border-0" style={{borderColor:"var(--border-soft)"}}>
+         {histSelect&&<Checkbox className="h-5 w-5 shrink-0 accent-sky-500" aria-label={`Select ${h.s.title}`}
+           checked={histPicked.includes(h.id)}
+           onChange={()=>setHistPicked(histPicked.includes(h.id)?histPicked.filter(x=>x!==h.id):[...histPicked,h.id])}/>}
+         <button className="w-11 shrink-0" onClick={()=>openSeries(h.seriesId)} aria-label={`Open ${h.s.title}`}><Cover s={h.s} small/></button>
+         <button className="min-w-0 flex-1 text-left" onClick={()=>openChapter(h.seriesId,h.chapterId)}>
+          <span className="flex items-baseline justify-between gap-2">
+           <b className="truncate text-sm">{h.s.title}</b>
+           <span className="shrink-0 text-xs" style={{color:"var(--faint)"}}>{ago(h.updatedAt)}</span></span>
+          <span className="mt-0.5 block text-xs" style={{color:"var(--dim)"}}>Ch. {h.c.number}</span>
+          <span className="mt-2 flex items-center gap-2.5">
+           <span className="h-1 flex-1 overflow-hidden rounded-full" style={{background:"var(--border)"}}>
+            <span className="progress-fill block h-full rounded-full" style={{width:pct+"%",background:"linear-gradient(90deg,var(--accent-deep),var(--accent2))"}}/></span>
+           <span className="shrink-0 text-[11px]" style={{color:"var(--faint)"}}>
+            {caughtUp?<span className="inline-flex items-center gap-1.5">Finished
+              <span className="rounded px-1.5 py-0.5 font-semibold" style={{background:"var(--input)",color:"var(--dim)"}}>Caught up</span></span>
+             :`Chapter ${h.c.number} / ${last?.number??h.c.number}`}</span>
+          </span>
+         </button>
+         <button className="!p-1.5 shrink-0" aria-label={`Remove ${h.s.title} from history`} style={{color:"var(--faint)"}}
+          onClick={()=>act("deleteHistory",{id:h.id})}><Icon n="dots" size={17}/></button>
+        </div>;})}
+       </div>
+      </section>))
+      :emptyCard("clock","No history yet","Chapters you read will collect here, grouped by day.","Explore series",()=>go({name:"explore"}))}
+    </div>
+   </div>;
+  }
+  else if(section==="Liked chapters"){
+   let liked=data.chapters.filter((c:D)=>data.likedChapterIds.includes(c.id));
+   if(savedSort==="Oldest")liked=[...liked].reverse();
+   content=<div>
+    <button className="chip inline-flex items-center gap-1.5" aria-label="Sort liked chapters"
+     onClick={()=>setSavedSort(savedSort==="Oldest"?"Recent":"Oldest")}>
+     <Icon n="arrowUp" size={13}/>Liked <span aria-hidden="true">{savedSort==="Oldest"?"↑":"↓"}</span></button>
+    <div className="mt-4">{liked.length?<div className="panel divide-y" style={{borderColor:"var(--border)"}}>{liked.map((c:D)=>{const s=seriesById(c.seriesId);return(
+      <div key={c.id} className="flex items-center gap-3 p-3">
+       <button className="w-10 shrink-0" onClick={()=>s&&openSeries(s.id)} aria-label={`Open ${s?.title}`}>{s&&<Cover s={s} small/>}</button>
+       <button className="min-w-0 flex-1 text-left" onClick={()=>s&&openChapter(s.id,c.id)}>
+        <b className="block truncate text-sm">{s?.title} — Chapter {c.number}</b>
+        <span className="text-xs" style={{color:"var(--dim)"}}>{c.title}</span></button>
+       <button className="ghost shrink-0 text-sm" onClick={()=>act("likeChapter",{id:c.id})}>Unlike</button></div>);})}</div>
+     :emptyCard("arrowUp","No liked chapters yet","Like a chapter in the reader to keep it here.")}</div>
+   </div>;
+  }
+  else if(section==="Favorite characters"){
+   const favs=data.characters.filter((c:D)=>data.favCharIds.includes(c.id));
+   content=<div>
+    <div className="flex justify-end">
+     <button className="chip inline-flex items-center gap-1.5" aria-label="Sort favorite characters"
+      onClick={()=>showToast("Sorted by date favorited.")}>
+      <Icon n="calendar" size={13}/>Date favorited <span aria-hidden="true">↓</span></button>
+    </div>
+    <div className="mt-4">{favs.length?<div className="grid gap-3 sm:grid-cols-2">{favs.map((c:D)=>(
+      <div key={c.id} className="panel flex items-center gap-3 p-3"><Avatar u={{username:c.name,hue:c.hue}} img={charPortrait(c,seriesById(c.seriesId)?.title)} size={48}/>
+       <span className="min-w-0 flex-1"><b className="block truncate">{c.name}</b>
+       <button className="text-xs text-sky-300 hover:underline" onClick={()=>openSeries(c.seriesId)}>{seriesById(c.seriesId)?.title}</button></span>
+       <button className="ghost shrink-0 text-sm" onClick={()=>act("favChar",{id:c.id})}>Remove</button></div>))}</div>
+     :emptyCard("users","No favorite characters yet","Tap the heart on a character to keep them here.")}</div>
+   </div>;
+  }
+  else if(section==="Notifications"){
+   const rows=data.notifications.filter((n:D)=>notifTypeF==="All types"
+    ||(notifTypeF==="Unread"&&!n.isRead)
+    ||(n.category||"General")===notifTypeF
+    ||(notifTypeF==="Groups"&&String(n.category||"").startsWith("Group")));
+   content=<div>
+    <div className="flex flex-wrap items-center gap-2">
+     <h2 className="text-lg font-bold">Notifications</h2>
+     {unread>0&&<span className="rounded-md px-2 py-0.5 text-xs font-bold text-white" style={{background:"var(--accent)"}}>{unread} new</span>}
+    </div>
+    <div className="mt-3 flex flex-wrap items-center gap-2">
+     <label className="sr-only" htmlFor="notif-type">Notification type</label>
+     <Select id="notif-type" className="inp !w-auto !py-1.5 text-sm" value={notifTypeF} onChange={e=>setNotifTypeF(e.target.value)}>
+      {["All types","Unread","New Chapters","Upload Reviews","Groups","Group Applications","Group Invitations","Group Joins","General"].map(t=><option key={t}>{t}</option>)}</Select>
+     <button className="ghost inline-flex items-center gap-1.5 !py-1.5 text-sm" onClick={()=>act("notifRead",{})}>
+      <Icon n="check" size={14}/>Mark all as read</button>
+    </div>
+    <div className="mt-4 space-y-3">
+     {rows.length?rows.map((n:D)=>{
+      const ser=data.series.find((s:D)=>n.text.includes(s.title));
+      const chMatch=ser?data.chapters.filter((c:D)=>c.seriesId===ser.id)
+        .find((c:D)=>n.text.includes("Ch. "+c.number)||n.text.includes("Chapter "+c.number)):null;
+      const lastCh=ser?chaptersOf(ser.id).slice(-1)[0]:null;
+      const targetCh=chMatch||lastCh;
+      return <article key={n.id} className="panel relative p-3.5" style={{opacity:n.isRead?.72:1}}>
+       {!n.isRead&&<span className="absolute -right-1 top-3 h-2.5 w-2.5 rounded-full" style={{background:"var(--accent2)"}} aria-label="Unread"/>}
+       <div className="flex items-start gap-3">
+        {ser?<button className="w-9 shrink-0" onClick={()=>openSeries(ser.id)} aria-label={`Open ${ser.title}`}><Cover s={ser} small/></button>
+         :<span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-sky-300" style={{background:"color-mix(in srgb,var(--accent) 15%,transparent)"}}><Icon n="bell" size={17}/></span>}
+        <div className="min-w-0 flex-1">
+         <p className="text-sm font-semibold leading-snug">{n.text}</p>
+         <p className="mt-1 flex flex-wrap items-center gap-1.5 text-xs" style={{color:"var(--faint)"}}>
+          <span className="rounded-full px-2 py-0.5 font-bold"
+           style={{background:"color-mix(in srgb,var(--accent) 18%,transparent)",color:"var(--accent-soft)"}}>
+           {n.category||"General"}</span>{ago(n.createdAt)}</p>
+         {ser&&<div className="mt-2.5 flex flex-wrap gap-1.5">
+          <button className="ghost inline-flex items-center gap-1 !px-2.5 !py-1 text-xs" onClick={()=>openSeries(ser.id)}>Series <Icon n="chev" size={12}/></button>
+          {targetCh&&<button className="ghost inline-flex items-center gap-1 !px-2.5 !py-1 text-xs"
+           onClick={()=>{act("notifRead",{id:n.id});openChapter(ser.id,targetCh.id);}}>Read Chapter <Icon n="chev" size={12}/></button>}
+         </div>}
+        </div>
+        <span className="flex shrink-0 gap-0.5">
+         <button className="!p-1.5" aria-label="Mark notification as read" style={{color:n.isRead?"var(--muted)":"var(--dim)"}}
+          onClick={()=>act("notifRead",{id:n.id})}><Icon n="check" size={16}/></button>
+         <button className="!p-1.5" aria-label="Dismiss notification" style={{color:"var(--dim)"}}
+          onClick={()=>act("notifDelete",{id:n.id})}><Icon n="x" size={16}/></button>
+        </span>
+       </div>
+      </article>;})
+      :emptyCard("bell","All caught up","New chapters, replies, and gifts will land here.")}
+    </div>
+   </div>;
+  }
+  else if(section==="My comments"){
+   const likes=myComments.reduce((a:number,c:D)=>a+(c.likes||0),0);
+   const repliesReceived=data.comments.filter((c:D)=>c.parentId&&myComments.some((m:D)=>m.id===c.parentId)).length;
+   content=<div>
+    <div className="grid grid-cols-4 gap-2 text-center">
+     {[[String(myComments.length),"Comments"],[String(likes),"Upvotes"],["0","Downvotes"],[String(repliesReceived),"Replies Received"]].map(([v,l])=>(
+      <div key={l} className="panel px-1 py-3">
+       <div className="text-lg font-bold">{v}</div>
+       <div className="mt-0.5 text-[11px] leading-tight" style={{color:"var(--dim)"}}>{l}</div></div>))}
+    </div>
+    <div className="mt-3.5 flex flex-wrap gap-1.5">
+     <label className="sr-only" htmlFor="mc-source">Comment source</label>
+     <Select id="mc-source" className="inp !w-auto !py-1.5 text-sm" defaultValue="Sources">
+      {["Sources","Series","Chapters","Lists"].map(t=><option key={t}>{t}</option>)}</Select>
+     <label className="sr-only" htmlFor="mc-type">Comment type</label>
+     <Select id="mc-type" className="inp !w-auto !py-1.5 text-sm" defaultValue="Types">
+      {["Types","Comments","Reviews","Replies"].map(t=><option key={t}>{t}</option>)}</Select>
+     <span className="ml-auto inline-flex items-center gap-1.5 text-sm" style={{color:"var(--dim)"}}>Latest <Icon n="sliders" size={14}/></span>
+    </div>
+    <div className="mt-4">{myComments.length?<div className="space-y-3">{myComments.map((c:D)=>commentBlock(c,true))}</div>
+     :emptyCard("msg","You haven't posted any comments yet","Comments you leave on series, chapters and posts collect here.")}</div>
+   </div>;
+  }
+  else if(section==="My posts"){
+   const reviews=myComments.filter((c:D)=>c.kind==="review");
+   let posts=myPostKind==="Reviews"?[]:myPosts;
+   let revs=myPostKind==="Posts"?[]:reviews;
+   const sorter=(a:D,b:D)=>myPostSort==="Oldest"?new Date(a.createdAt).getTime()-new Date(b.createdAt).getTime()
+    :myPostSort==="Best"?(b.likes||0)-(a.likes||0)
+    :myPostSort==="Worst"?(a.likes||0)-(b.likes||0)
+    :new Date(b.createdAt).getTime()-new Date(a.createdAt).getTime();
+   posts=[...posts].sort(sorter); revs=[...revs].sort(sorter);
+   content=<div>
+    <div className="flex rounded-[10px] p-1" style={{background:"var(--input)"}} role="tablist" aria-label="My posts kind">
+     {[["All",""],["Posts","list"],["Reviews","star"]].map(([t="",icon=""])=>(
+      <button key={t} role="tab" aria-selected={myPostKind===t} className="flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium"
+       style={myPostKind===t?{background:"var(--raised)",color:"var(--on-raised)"}:{color:"var(--dim)"}} onClick={()=>setMyPostKind(t)}>
+       {icon&&<Icon n={icon} size={14}/>}{t}</button>))}
+    </div>
+    <div className="mt-2.5 flex gap-1.5 overflow-x-auto no-scrollbar" role="tablist" aria-label="My posts sort">
+     {[["Newest","clock"],["Oldest","clock"],["Best","arrowUp"],["Worst","arrowUp"]].map(([t="",icon=""])=>(
+      <button key={t} role="tab" aria-selected={myPostSort===t} className="chip inline-flex shrink-0 items-center gap-1.5"
+       style={myPostSort===t?{background:"var(--input)",borderColor:"var(--muted)",color:"var(--on-raised)"}:{color:"var(--dim)"}}
+       onClick={()=>setMyPostSort(t)}><Icon n={icon} size={13}/>{t}</button>))}
+    </div>
+    <div className="mt-4 space-y-3">
+     {posts.map((p:D)=>(
+      <article key={"p"+p.id} className="panel p-4"><span className="text-xs" style={{color:"var(--dim)"}}>#{p.channel} · {ago(p.createdAt)} · ♥ {p.likes}</span>
+       <p className="mt-1 whitespace-pre-wrap text-sm">{p.body}</p></article>))}
+     {revs.map((c:D)=>commentBlock(c,true))}
+     {!posts.length&&!revs.length&&emptyCard("msg","You haven't posted anything yet","Posts and reviews you write in the forums collect here.")}
+    </div>
+   </div>;
+  }
+  else if(section==="Blocked users"){
+   content=<div>
+    {data.blocked.length?<div className="space-y-2">{data.blocked.map((name:string)=>(
+      <div key={name} className="panel flex items-center gap-3 p-3"><Avatar u={{username:name,hue:0}} size={36}/>
+       <b className="flex-1">{name}</b><button className="ghost text-sm" onClick={()=>act("block",{name})}>Unblock</button></div>))}</div>
+     :<div className="rounded-2xl border border-dashed px-5 py-12 text-center" style={{borderColor:"var(--border-strong)"}}>
+       <p className="text-sm" style={{color:"var(--dim)"}}>You haven't blocked anyone.</p></div>}
+    <form className="panel mt-4 flex gap-2 p-4" onSubmit={e=>{e.preventDefault();
+      if(blockName.trim()){act("block",{name:blockName.trim()});setBlockName("");}}}>
+     <input className="inp flex-1" placeholder="Username to block" aria-label="Username to block" value={blockName}
+      onChange={e=>setBlockName(e.target.value)} required/>
+     <button className="btn shrink-0">Block user</button></form>
+   </div>;
+  }
+  else if(section==="Sign out"){
+   content=<div className="panel p-6 text-center"><h3 className="text-lg font-bold">Sign out of Suica?</h3>
+    <p className="mt-1 text-sm" style={{color:"var(--dim)"}}>Your library, lists, and progress stay saved on your account.</p>
+    <button className="btn mt-4" onClick={signOut}>Sign out</button></div>;
+  }
+  if(content===null)return notFoundPage("profile page");
+  const tabBtn=(label:string,icon:string)=>(
+   <button key={label} data-active={section===label?"true":"false"} aria-current={section===label?"page":undefined}
+    className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 py-2 text-sm font-medium transition-colors"
+    style={section===label
+     ?{background:"var(--surface-alt)",borderColor:"var(--border-strong)",color:"var(--on-raised)"}
+     :{background:"transparent",borderColor:"transparent",color:"var(--dim)"}}
+    onClick={()=>go({name:"profile",section:label})}>
+    <Icon n={icon} size={16}/>{label}
+    {label==="Notifications"&&unread>0&&<span className="rounded-full px-1.5 text-[10px] font-bold text-white" style={{background:"var(--accent)"}}>{unread}</span>}
+   </button>);
+  return <main className="mx-auto max-w-[1170px] px-4 pb-6 sm:px-4">
+   <div ref={profileTabsRef} className="profile-mobile-tabs sticky z-30 -mx-3 overflow-x-auto px-3 py-2 no-scrollbar lg:hidden"
+    style={{background:"color-mix(in srgb,var(--bg) 96%,transparent)",backdropFilter:"blur(10px)"}} role="navigation" aria-label="Profile sections">
+    <div className="flex w-max gap-1">
+     {PROFILE_SECTIONS.filter(([label])=>label!=="Sign out").map(([label,icon])=>tabBtn(label,icon))}
+    </div>
+   </div>
+   <div className="mt-2 grid gap-5 lg:mt-4 lg:grid-cols-[230px_1fr]">
+    <aside className="hidden lg:sticky lg:top-20 lg:block lg:self-start">
+     <div className="panel mb-3 flex items-center gap-3 p-3"><Avatar u={me} size={44}/>
+      <span className="min-w-0"><b className="block truncate">{me.username}</b>
+      <span className="text-xs" style={{color:"var(--dim)"}}>Level {level(me.exp)} · {fmt(me.exp)} EXP</span></span></div>
+     <nav className="panel flex max-h-[70vh] flex-col gap-0.5 overflow-y-auto p-2" aria-label="Profile sections">
+      {PROFILE_SECTIONS.map(([label,icon])=>(
+       <button key={label} aria-current={section===label?"page":undefined}
+        className="nav-btn flex items-center gap-2 whitespace-nowrap rounded-lg px-3 py-2 text-left text-sm font-medium"
+        style={section===label?{background:"var(--accent)",color:"var(--on-accent)"}:{color:label==="Sign out"?"var(--danger-soft)":"var(--text-soft)"}}
+        onClick={()=>go({name:"profile",section:label})}>
+        <Icon n={icon} size={16}/>{label}
+        {label==="Notifications"&&unread>0&&<span className="ml-auto rounded-full px-1.5 text-[10px] font-bold text-white" style={{background:"var(--accent)"}}>{unread}</span>}
+       </button>))}
+     </nav></aside>
+    <section className="min-w-0">
+     <h1 className={`mb-4 text-[22px] font-bold tracking-tight ${hideMobileTitle?"sr-only lg:not-sr-only":""}`}>
+      {section==="Settings"?"Account settings":section}</h1>
+     {content}
+    </section>
+   </div></main>;
+ };
+
+
+
+ if(q.isPending)return <div className="min-h-screen" style={{background:"var(--bg)"}} aria-busy="true" aria-label="Loading Suica">
+  <SafeAreaTopScrim backgroundColor="var(--bg)"/>
+  <div className="border-b pt-safe" style={{borderColor:"var(--border)"}}><div className="mx-auto flex h-14 max-w-[1170px] items-center gap-3 px-4">
+   <span className="text-lg font-black tracking-[0.14em]">{siteName.toUpperCase()}</span><div className="skeleton mx-auto hidden h-9 w-full max-w-md md:block"/><div className="skeleton ml-auto h-9 w-24"/></div></div>
+  <main className="mx-auto max-w-[1170px] px-4 sm:px-4">
+   <div className="skeleton mt-4 h-44 w-full sm:h-52"/>
+   <div className="skeleton mt-8 h-6 w-48"/>
+   <div className="mt-3 flex gap-3 overflow-hidden">{[0,1,2,3,4,5].map(i=><div key={i} className="w-[128px] shrink-0 sm:w-[150px]"><div className="skeleton w-full" style={{aspectRatio:"2/3"}}/><div className="skeleton mt-2 h-4 w-4/5"/><div className="skeleton mt-1.5 h-3 w-3/5"/></div>)}</div>
+   <div className="skeleton mt-8 h-6 w-56"/>
+   <div className="mt-3 grid grid-cols-3 gap-3 sm:grid-cols-4 md:grid-cols-6">{[0,1,2,3,4,5].map(i=><div key={i}><div className="skeleton w-full" style={{aspectRatio:"2/3"}}/><div className="skeleton mt-2 h-4 w-4/5"/></div>)}</div>
+   <p className="sr-only">Loading your library…</p></main></div>;
+ if(q.error)return <div className="min-h-screen flex items-center justify-center p-6 text-center" style={{background:"var(--bg)"}}><div><p className="mb-3">Could not load Suica.</p><button className="btn" onClick={()=>q.refetch()}>Retry</button></div></div>;
+ // ---------- Shell ----------
+ if(site.maintenance&&me?.role!=="admin")return <div className="flex min-h-screen flex-col items-center justify-center p-6 text-center" style={{background:"var(--bg)",color:"var(--text)"}}>
+  <SafeAreaTopScrim backgroundColor="var(--bg)"/>
+  <span className="flex h-16 w-16 items-center justify-center rounded-full text-sky-300" style={{background:"color-mix(in srgb,var(--accent) 16%,transparent)"}}><Icon n="settings" size={30}/></span>
+  <div className="mt-4 text-xl font-black tracking-[0.18em]">{siteName.toUpperCase()}</div>
+  <h1 className="mt-2 text-2xl font-black">Under maintenance</h1>
+  <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed" style={{color:"var(--dim)"}}>{site.maintenanceMessage||"We will be back soon."}</p>
+  <div className="mt-6 flex gap-2">
+   {me?<button className="ghost" onClick={signOut}>Sign out ({me.username})</button>
+    :<button className="btn" onClick={()=>{setAuthMode("login");setAuthOpen(true);}}>Admin sign in</button>}
+   <button className="ghost" onClick={()=>q.refetch()}>Check again</button></div>
+  {modals}
+ </div>;
+ return <div className="min-h-screen" style={{background:view.name==="reader"?"#000":"var(--bg)",color:"var(--text)"}}>
+  <SafeAreaTopScrim backgroundColor={view.name==="reader"?"#000":"var(--bg)"}/>
+  {header}
+  {site.maintenance&&me?.role==="admin"&&view.name!=="reader"&&<div className="border-b border-amber-500/40 bg-amber-500/10 px-4 py-2 text-center text-sm text-amber-200">
+   Maintenance mode is ON — readers see the maintenance screen. <button className="font-semibold underline" onClick={()=>go({name:"admin"})}>Manage in Admin Dashboard</button></div>}
+  <div key={view.name+"-"+(view.id??"")+"-"+(view.chapterId??"")+"-"+(view.section??"")} className="anim-page">
+  {view.name==="home"&&homePage()}
+  {view.name==="explore"&&explorePage()}
+  {view.name==="foryou"&&forYouPage()}
+  {view.name==="series"&&seriesPage(view.id)}
+  {view.name==="reader"&&readerPage(view.seriesId,view.chapterId)}
+  {view.name==="lists"&&listsPage()}
+  {view.name==="list"&&listDetailPage(view.id)}
+  {view.name==="groups"&&groupsPage()}
+  {view.name==="group"&&groupDetailPage(view.id)}
+  {view.name==="groupPost"&&groupPostPage(view.id)}
+  {view.name==="leaderboard"&&leaderboardPage()}
+  {view.name==="community"&&communityPage()}
+  {view.name==="upload"&&uploadPage()}
+  {view.name==="seriesRequest"&&seriesRequestPage()}
+  {view.name==="premium"&&premiumPage()}
+  {view.name==="doc"&&docPage(view.id)}
+  {view.name==="profile"&&profilePage(view.section||"Overview")}
+  {view.name==="admin"&&adminPage()}
+  {!["home","explore","foryou","series","reader","lists","list","groups","group","groupPost","leaderboard","community","upload","seriesRequest","premium","doc","profile","admin"].includes(view.name)&&notFoundPage("page")}
+  </div>
+  {footer}
+  {view.name!=="reader"&&view.name!=="premium"&&<>
+   <div className="h-20 md:hidden" aria-hidden="true"/>
+   <nav className="tabbar fixed inset-x-3 bottom-safe-offset-3 z-40 md:hidden" aria-label="Main">
+    <div className="mx-auto flex max-w-md items-stretch justify-around rounded-full border px-2 py-1.5 shadow-2xl" style={{background:"color-mix(in srgb,var(--surface) 96%,transparent)",borderColor:"var(--border-strong)",backdropFilter:"blur(12px)"}}>
+     {[["home","Home","home",()=>go({name:"home"})],["compass","Explore","explore",()=>go({name:"explore"})],["bookmark","Library","profile",()=>me?go({name:"profile",section:"Bookmarks"}):setAuthOpen(true)],["msg","Community","community",()=>go({name:"community"})],["user","Profile","profile2",()=>me?go({name:"profile",section:"Overview"}):setAuthOpen(true)]].map(([icon,label,key,fn]:D)=>{
+      const active=(key==="home"&&view.name==="home")||(key==="explore"&&view.name==="explore")||(key==="community"&&view.name==="community")||(key==="profile"&&view.name==="profile"&&view.section==="Bookmarks")||(key==="profile2"&&view.name==="profile"&&view.section!=="Bookmarks");
+      return <button key={key} aria-label={label} className="flex flex-1 items-center justify-center rounded-full py-2 transition-all duration-300"
+       style={active?{color:"var(--on-raised)",transform:"scale(1.08)"}:{color:"var(--dim)"}} aria-current={active?"page":undefined} onClick={fn}>
+       <Icon n={icon} size={24}/></button>;})}
+    </div></nav></>}
+  {modals}
+ </div>;
+}
