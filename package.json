@@ -1,6 +1,6 @@
 {
   "name": "suica",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "description": "atsumaru clone using React + Typescript",
   "type": "module",
@@ -10,7 +10,8 @@
     "build:client": "bun ./client/build.mjs",
     "start": "bun run server/src/index.ts",
     "dev": "bun run build && bun run start",
-    "typecheck": "bun x tsc --noEmit -p client/tsconfig.json && bun x tsc --noEmit -p server/tsconfig.json"
+    "typecheck": "bun x tsc --noEmit -p client/tsconfig.json && bun x tsc --noEmit -p server/tsconfig.json",
+    "test:smoke": "bun tests/security-smoke.ts"
   },
   "dependencies": {
     "@tanstack/react-query": "5.100.10",

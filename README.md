@@ -34,6 +34,11 @@ komentar dummy. Akun admin dibuat lewat wizard installer.
   kelola seri/chapter/user, moderasi, premium grant, email & payment
   settings, audit log.
 - API publik read-only dengan API key per user.
+- Cloud storage untuk semua upload (Admin Dashboard > Storage): Local,
+  S3-compatible (AWS S3/Cloudflare R2/Backblaze B2/MinIO), atau Bunny
+  Storage — test connection per provider, hitungan file local vs cloud,
+  migrasi local ke cloud dengan progress, fallback ke local dengan
+  catatan jujur bila cloud gagal. Kosong/nonaktif = local `data/blobs`.
 
 ## Instalasi
 
@@ -75,7 +80,11 @@ admin review, and scheduled releases; scanlator/uploader groups with roles,
 invites, per-chapter sources, translation voting, and custom group
 emojis (leader/admin upload single/GIF/ZIP, `:name:` in wall/chat/
 forum/comments; max 100 per group, 2 MB, 512×512 px); a full admin
-dashboard; and a read-only public API with per-user keys.
+dashboard; a read-only public API with per-user keys; and cloud storage
+for all uploads (Admin Dashboard > Storage: Local, S3-compatible
+AWS/R2/B2/MinIO, or Bunny Storage, with per-provider test connection,
+local-vs-cloud counts, batched migration with progress/report, and
+honest local fallback on cloud failure).
 
 Install: requires Bun 1.x — `bun install && bun run build && bun run start`,
 then open `http://localhost:3000/install`. Or `docker compose up -d --build`.

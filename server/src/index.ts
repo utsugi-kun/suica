@@ -5,7 +5,12 @@
 import { Database } from "bun:sqlite";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync, unlinkSync } from "node:fs";
-import { dirname, join, normalize } from "node:path";
+import {
+  activeCloud, activeCloudProblem, assertStorageTestOverrides, cloudObjectSize, deleteCloudObject,
+  isCloudStored, mimeForKey, putToProvider, storageConfigFromFields,
+  testProvider, verifyPublicUrl, type StorageConfig,
+} from "./storage";
+import { dirname, join, normalize, resolve, sep } from "node:path";
 import { Actions } from "./actions";
 import type { Ctx } from "./sdk";
 
@@ -24,8 +29,9 @@ function readConfig(): Config | null {
 }
 const isInstalled = () => existsSync(LOCK_PATH) && !!readConfig();
 
-// Same password hash the app itself uses (see actions.ts).
-function hash(p: string) { let h = 5381; for (let i = 0; i < 200; i++) { for (const c of p) h = ((h * 33) ^ c.charCodeAt(0)) >>> 0; } return "h" + h.toString(36); }
+// Same password hashing the app itself uses (see actions.ts): argon2id.
+const hashPassword = (p: string) => Bun.password.hash(p, { algorithm: "argon2id" });
+const USERNAME_RE = /^[A-Za-z0-9_.-]{3,30}$/;
 
 function migrationFiles(): string[] {
   const dir = join(ROOT, "drizzle");
@@ -58,29 +64,134 @@ function openDb(dbPath: string) {
   return dbHandle;
 }
 
-function makeCtx(): Ctx {
+// Cloud storage config lives in site_settings (Admin Dashboard > Storage),
+// read fresh from SQLite so admin changes apply without a restart.
+function readStorageConfig(sqlite: Database): StorageConfig {
+  try {
+    const rows = sqlite.query(
+      "SELECT key, value FROM site_settings WHERE key LIKE 'storage%'",
+    ).all() as { key: string; value: string }[];
+    return storageConfigFromFields(Object.fromEntries(rows.map((r) => [r.key, r.value])));
+  } catch {
+    return storageConfigFromFields({});
+  }
+}
+
+function localBlobPath(key: string): string | null {
+  const base = resolve(BLOB_DIR);
+  const path = resolve(base, "." + sep + normalize(key));
+  return path.startsWith(base + sep) ? path : null;
+}
+function writeLocal(key: string, bytes: Uint8Array) {
+  const path = localBlobPath(key);
+  if (!path) throw new Error("Invalid blob key.");
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, bytes);
+}
+
+function makeCtx(ip?: string): Ctx {
   const cfg = readConfig()!;
-  const { db } = openDb(cfg.dbPath);
+  const { db, sqlite } = openDb(cfg.dbPath);
   return {
+    ip,
     db: () => db as never,
     blobs: {
-      async put(key, bytes) {
-        const path = join(BLOB_DIR, normalize(key));
-        mkdirSync(dirname(path), { recursive: true });
-        writeFileSync(path, bytes);
+      // New uploads go to the active cloud provider when one is configured
+      // and the DB then stores the public URL. On any cloud failure the
+      // file is saved locally instead and the caller gets an honest note
+      // to show the uploader. Empty/disabled storage = local, as before.
+      async put(key, bytes, opts) {
+        const config = readStorageConfig(sqlite);
+        const cloud = activeCloud(config);
+        if (cloud) {
+          try {
+            const stored = await putToProvider(config, cloud, key, bytes, opts?.contentType || mimeForKey(key));
+            return { stored, provider: cloud };
+          } catch (e) {
+            writeLocal(key, bytes);
+            return {
+              stored: key, provider: "local" as const,
+              note: "Cloud storage (" + (cloud === "s3" ? "S3" : "Bunny") + ") upload failed (" +
+                (e instanceof Error ? e.message : String(e)).slice(0, 160) +
+                "), so this file was saved to local storage instead. An admin can check Admin Dashboard > Storage and migrate it later.",
+            };
+          }
+        }
+        writeLocal(key, bytes);
+        const problem = activeCloudProblem(config);
+        return problem
+          ? { stored: key, provider: "local" as const, note: problem + ", so this file was saved to local storage instead." }
+          : { stored: key, provider: "local" as const };
       },
-      async getUrl(key) { return "/blobs/" + key; },
-      async delete(key) { try { unlinkSync(join(BLOB_DIR, normalize(key))); } catch { /* already gone */ } },
-      async size(key) {
-        try { return statSync(join(BLOB_DIR, normalize(key))).size; } catch { return null; }
+      async getUrl(stored) { return isCloudStored(stored) ? stored : "/blobs/" + stored; },
+      async delete(stored) {
+        if (isCloudStored(stored)) {
+          await deleteCloudObject(readStorageConfig(sqlite), stored);
+          return;
+        }
+        const path = localBlobPath(stored);
+        if (path) try { unlinkSync(path); } catch { /* already gone */ }
       },
+      async size(stored) {
+        if (isCloudStored(stored)) return cloudObjectSize(readStorageConfig(sqlite), stored);
+        const path = localBlobPath(stored);
+        if (!path) return null;
+        try { return statSync(path).size; } catch { return null; }
+      },
+      storageConfig() { return readStorageConfig(sqlite); },
+      async storageTest(provider, overrides) {
+        // Test the form values the admin just typed (unsaved secrets
+        // included); empty fields fall back to the saved settings.
+        const rows = sqlite.query(
+          "SELECT key, value FROM site_settings WHERE key LIKE 'storage%'",
+        ).all() as { key: string; value: string }[];
+        const fields: Record<string, string> = Object.fromEntries(rows.map((r) => [r.key, r.value]));
+        // Never send the saved secret to a different host than it was
+        // saved for; a changed endpoint needs the secret re-entered.
+        assertStorageTestOverrides(fields, overrides || {});
+        for (const [k, v] of Object.entries(overrides || {})) {
+          if (k.startsWith("storage") && typeof v === "string" && v.trim()) fields[k] = v.trim();
+        }
+        return testProvider(storageConfigFromFields(fields), provider);
+      },
+      async putCloud(key, bytes, contentType) {
+        const config = readStorageConfig(sqlite);
+        const cloud = activeCloud(config);
+        if (!cloud) throw new Error(activeCloudProblem(config) || "No cloud storage provider is active. Choose S3 or Bunny in Admin Dashboard > Storage and save first.");
+        return putToProvider(config, cloud, key, bytes, contentType || mimeForKey(key));
+      },
+      async readLocal(key) {
+        if (isCloudStored(key)) return null;
+        const path = localBlobPath(key);
+        if (!path || !existsSync(path)) return null;
+        return new Uint8Array(readFileSync(path));
+      },
+      async deleteLocal(key) {
+        const path = localBlobPath(key);
+        if (path) try { unlinkSync(path); } catch { /* already gone */ }
+      },
+      verifyPublicUrl,
     },
     invalidateQueries() { /* self-host: clients refetch on their own */ },
   };
 }
 
+const SECURITY_HEADERS: Record<string, string> = {
+  "x-content-type-options": "nosniff",
+  "referrer-policy": "same-origin",
+  "x-frame-options": "SAMEORIGIN",
+  "cross-origin-opener-policy": "same-origin",
+};
+const APP_CSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; " +
+  "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; " +
+  "media-src 'self' blob: https: http:; font-src 'self' data:; connect-src 'self'; " +
+  "object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'";
 const json = (data: unknown, status = 200) =>
-  new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json" } });
+  new Response(JSON.stringify(data), {
+    status,
+    headers: { "content-type": "application/json", ...SECURITY_HEADERS,
+      "content-security-policy": "default-src 'none'; frame-ancestors 'none'" },
+  });
 
 // ---------- installer ----------
 function requirements() {
@@ -114,7 +225,7 @@ button.ghost{background:#2b2b2b;border:1px solid #333}
 <label>Site name</label><input id="siteName" value="Suica">
 <label>Admin username</label><input id="username" autocomplete="username">
 <label>Admin email</label><input id="email" type="email" autocomplete="email">
-<label>Admin password (min. 6 characters)</label><input id="password" type="password" autocomplete="new-password">
+<label>Admin password (min. 8 characters)</label><input id="password" type="password" autocomplete="new-password">
 <button id="install" type="button">Install Suica</button><div id="msg"></div></div>
 <script>
 const $=id=>document.getElementById(id);
@@ -128,15 +239,28 @@ $('install').onclick=async()=>{$('install').disabled=true;$('msg').textContent='
  if(d.ok)setTimeout(()=>location.href='/',900);else $('install').disabled=false;};
 </script></body></html>`;
 
+// The installer may only create the database inside the data directory
+// (no arbitrary paths). "data/suica.db" stays the default spelling.
 function resolveDbPath(input: string): string {
-  const p = (input || "data/suica.db").trim();
-  return p.startsWith("/") ? p : join(ROOT, p);
+  const raw = (input || "data/suica.db").trim().replace(/\\/g, "/");
+  const base = resolve(DATA_DIR);
+  const rel = raw.startsWith("/") ? raw : raw.replace(/^data\//, "");
+  const path = resolve(base, "." + sep + normalize(rel.startsWith("/") ? rel.slice(1) : rel));
+  // Absolute input is accepted only when it already points inside DATA_DIR.
+  const abs = raw.startsWith("/") ? resolve(raw) : path;
+  const chosen = raw.startsWith("/") ? abs : path;
+  if (!chosen.startsWith(base + sep) || !/\.(db|sqlite|sqlite3)$/i.test(chosen))
+    throw new Error("Database path must be a .db file inside the data directory (" + base + "), e.g. data/suica.db.");
+  return chosen;
 }
 
 async function handleInstall(req: Request, url: URL): Promise<Response> {
   if (isInstalled()) return json({ ok: false, message: "Suica is already installed. The installer is locked." }, 403);
   if (url.pathname === "/install" && req.method === "GET")
-    return new Response(INSTALL_HTML, { headers: { "content-type": "text/html; charset=utf-8" } });
+    return new Response(INSTALL_HTML, { headers: {
+      "content-type": "text/html; charset=utf-8", ...SECURITY_HEADERS,
+      "content-security-policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+    } });
   if (url.pathname === "/install/api/requirements")
     return json({ ok: true, requirements: requirements() });
   if (url.pathname === "/install/api/test-db" && req.method === "POST") {
@@ -159,9 +283,9 @@ async function handleInstall(req: Request, url: URL): Promise<Response> {
     const username = (body.username || "").trim();
     const email = (body.email || "").trim();
     const password = body.password || "";
-    if (username.length < 3 || username.length > 30) return json({ ok: false, message: "Admin username must be 3–30 characters." }, 400);
+    if (!USERNAME_RE.test(username)) return json({ ok: false, message: "Admin username must be 3–30 characters: letters, numbers, dot, dash, or underscore." }, 400);
     if (!email.includes("@")) return json({ ok: false, message: "Enter a valid admin email address." }, 400);
-    if (password.length < 6) return json({ ok: false, message: "Admin password must be at least 6 characters." }, 400);
+    if (password.length < 8) return json({ ok: false, message: "Admin password must be at least 8 characters." }, 400);
     const bad = requirements().filter((r) => !r.ok);
     if (bad.length) return json({ ok: false, message: "Requirements not met: " + bad.map((r) => r.name).join(", ") }, 400);
     try {
@@ -170,7 +294,7 @@ async function handleInstall(req: Request, url: URL): Promise<Response> {
       const existing = sqlite.query("SELECT COUNT(*) AS n FROM users WHERE role = 'admin'").get() as { n: number };
       if (existing.n > 0) return json({ ok: false, message: "This database already has an admin account. Refusing to reinstall over it." }, 409);
       sqlite.query("INSERT INTO users (username, email, pass_hash, role, hue, exp, created_at) VALUES (?, ?, ?, 'admin', 265, 100, ?)")
-        .run(username, email, hash(password), Date.now());
+        .run(username, email, await hashPassword(password), Date.now());
       sqlite.query("INSERT INTO site_settings (key, value) VALUES ('siteName', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(siteName);
       mkdirSync(DATA_DIR, { recursive: true });
       const cfg: Config = { siteName, dbPath, installedAt: new Date().toISOString() };
@@ -189,7 +313,10 @@ const MIME: Record<string, string> = { ".html": "text/html", ".js": "text/javasc
 
 Bun.serve({
   port: PORT,
-  async fetch(req) {
+  // Largest legit request is one chapter page (admin cap 25 MB, base64 in
+  // JSON). Anything bigger is rejected before it is buffered.
+  maxRequestBodySize: 48 * 1024 * 1024,
+  async fetch(req, server) {
     const url = new URL(req.url);
     if (url.pathname.startsWith("/install")) return handleInstall(req, url);
     if (!isInstalled()) return Response.redirect(new URL("/install", url).toString(), 307);
@@ -200,7 +327,7 @@ Bun.serve({
       if (!def) return json({ ok: false, message: "Unknown action." }, 404);
       try {
         const args = def.request.parse(body!.args ?? {});
-        const result = await def.handler(makeCtx(), args);
+        const result = await def.handler(makeCtx(server.requestIP(req)?.address), args);
         return json(result);
       } catch (e) {
         return json({ ok: false, message: e instanceof Error ? e.message : "Action failed." }, 500);
@@ -208,21 +335,44 @@ Bun.serve({
     }
 
     if (url.pathname.startsWith("/blobs/")) {
-      const path = join(BLOB_DIR, normalize(decodeURIComponent(url.pathname.slice("/blobs/".length))));
-      if (!path.startsWith(BLOB_DIR) || !existsSync(path)) return new Response("Not found", { status: 404 });
-      return new Response(Bun.file(path));
+      let key = "";
+      try { key = decodeURIComponent(url.pathname.slice("/blobs/".length)); }
+      catch { return new Response("Not found", { status: 404, headers: SECURITY_HEADERS }); }
+      const path = localBlobPath(key);
+      if (!path || !existsSync(path))
+        return new Response("Not found", { status: 404, headers: SECURITY_HEADERS });
+      const ext = path.slice(path.lastIndexOf(".")).toLowerCase();
+      const inline = [".jpg", ".jpeg", ".png", ".webp", ".gif"].includes(ext);
+      return new Response(Bun.file(path), { headers: {
+        ...SECURITY_HEADERS,
+        "content-type": inline ? (MIME[ext] || "application/octet-stream") : "application/octet-stream",
+        "content-disposition": inline ? "inline" : "attachment",
+        // Uploaded files are inert when opened directly, even SVG/HTML.
+        "content-security-policy": "default-src 'none'; sandbox",
+      } });
     }
 
-    // Static client (SPA fallback to index.html)
-    const rel = url.pathname === "/" ? "index.html" : decodeURIComponent(url.pathname.slice(1));
-    const filePath = join(CLIENT_DIST, normalize(rel));
-    if (filePath.startsWith(CLIENT_DIST) && existsSync(filePath)) {
+    // Static client (SPA fallback to index.html). Sibling-prefix safe:
+    // the resolved path must be inside CLIENT_DIST, not merely share a
+    // string prefix with it (client/dist-evil).
+    let rel = "index.html";
+    try { rel = url.pathname === "/" ? "index.html" : decodeURIComponent(url.pathname.slice(1)); }
+    catch { rel = "index.html"; }
+    const distBase = resolve(CLIENT_DIST);
+    const filePath = resolve(distBase, "." + sep + normalize(rel));
+    if (filePath.startsWith(distBase + sep) && existsSync(filePath)) {
       const ext = filePath.slice(filePath.lastIndexOf("."));
-      return new Response(Bun.file(filePath), { headers: { "content-type": MIME[ext] || "application/octet-stream" } });
+      return new Response(Bun.file(filePath), { headers: {
+        ...SECURITY_HEADERS,
+        "content-type": MIME[ext] || "application/octet-stream",
+        ...(ext === ".html" ? { "content-security-policy": APP_CSP } : {}),
+      } });
     }
     const index = join(CLIENT_DIST, "index.html");
-    if (existsSync(index)) return new Response(Bun.file(index), { headers: { "content-type": "text/html" } });
-    return new Response("Client not built. Run: bun run build", { status: 500 });
+    if (existsSync(index)) return new Response(Bun.file(index), { headers: {
+      ...SECURITY_HEADERS, "content-type": "text/html",
+      "content-security-policy": APP_CSP } });
+    return new Response("Client not built. Run: bun run build", { status: 500, headers: SECURITY_HEADERS });
   },
 });
 
