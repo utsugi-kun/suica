@@ -2,6 +2,10 @@
 import { defineAction, z, type ActionsModule, type Ctx } from "./sdk";
 import { asc, desc, eq, and } from "drizzle-orm";
 import * as s from "./schema";
+import {
+  NOVEL_CONTENT_MAX, isNovelHtml, normalizeNovelContent, novelBlocks,
+  novelContentToText, sanitizeNovelHtml,
+} from "./novel-html";
 
 // Legacy unsalted djb2 hash: verify-only, so existing accounts can still
 // sign in once and get rehashed to argon2id (see login). Never store new
@@ -595,14 +599,9 @@ async function migrateLegacyDms(ctx:Ctx,allPosts:typeof s.posts.$inferSelect[],
 // configured CDN/public origin + prefix + that same key. Anything else
 // (traversal, encoded dots, foreign hosts, other users) is rejected, so a
 // crafted key can never make the server delete or HEAD an arbitrary URL.
-function pageKeyOk(site:SiteSettings,uid:number,k:string):boolean{
- const rel=new RegExp("^chapter-pages/"+uid+"/[A-Za-z0-9-]+/\\d+\\.(?:jpg|jpeg|png|webp|gif)$");
- if(rel.test(k))return true;
- if(k.includes("\\")||k.includes("%"))return false;
- let url:URL;try{url=new URL(k);}catch{return false;}
- if(url.username||url.password||url.search||url.hash)return false;
- let path:string;try{path=decodeURIComponent(url.pathname);}catch{return false;}
- if(path.split("/").some(seg=>seg===".."||seg==="."))return false;
+// Basis URL publik storage cloud yang dikonfigurasi admin (S3/Bunny),
+// dipakai untuk memvalidasi page key dan gambar di chapter novel.
+function cloudImageBases(site:SiteSettings){
  const withScheme=(u:string)=>{const v=u.trim().replace(/\/+$/,"");
   return /^https?:\/\//i.test(v)?v:(/^(localhost|127\.)/i.test(v)||/:\d+(\/|$)/.test(v)?"http://":"https://")+v;};
  const cleanPrefix=(v:string)=>v.replace(/\\/g,"/").replace(/^\/+|\/+$/g,"")
@@ -621,10 +620,36 @@ function pageKeyOk(site:SiteSettings,uid:number,k:string):boolean{
    addBase("https://s3."+(site.storageS3Region||"us-east-1")+".amazonaws.com",
     site.storageS3PathPrefix,"/"+site.storageS3Bucket);}
  if(site.storageBunnyCdnHostname)addBase(site.storageBunnyCdnHostname,site.storageBunnyPathPrefix);
- return bases.some(b=>{
+ return bases;}
+function pageKeyOk(site:SiteSettings,uid:number,k:string):boolean{
+ const rel=new RegExp("^chapter-pages/"+uid+"/[A-Za-z0-9-]+/\\d+\\.(?:jpg|jpeg|png|webp|gif)$");
+ if(rel.test(k))return true;
+ if(k.includes("\\")||k.includes("%"))return false;
+ let url:URL;try{url=new URL(k);}catch{return false;}
+ if(url.username||url.password||url.search||url.hash)return false;
+ let path:string;try{path=decodeURIComponent(url.pathname);}catch{return false;}
+ if(path.split("/").some(seg=>seg===".."||seg==="."))return false;
+ return cloudImageBases(site).some(b=>{
   if(url.origin!==b.origin)return false;
   const want=b.basePath+(b.prefix?"/"+b.prefix:"")+"/";
   return path.startsWith(want)&&rel.test(path.slice(want.length));});}
+// Gambar chapter novel dari CDN storage situs sendiri (selain /blobs/
+// lokal yang sudah diizinkan sanitizer). Host eksternal lain ditolak.
+function allowedNovelImageSrc(site:SiteSettings,src:string):boolean{
+ if(src.includes("\\")||src.includes("%"))return false;
+ let url:URL;try{url=new URL(src);}catch{return false;}
+ if(url.protocol!=="https:"&&url.protocol!=="http:")return false;
+ if(url.username||url.password||url.search||url.hash)return false;
+ let path:string;try{path=decodeURIComponent(url.pathname);}catch{return false;}
+ if(path.split("/").some(seg=>seg===".."||seg==="."))return false;
+ return cloudImageBases(site).some(b=>{
+  if(url.origin!==b.origin)return false;
+  const want=b.basePath+(b.prefix?"/"+b.prefix:"")+"/";
+  if(!path.startsWith(want))return false;
+  const rest=path.slice(want.length);
+  return /^[A-Za-z0-9._\-/]+$/.test(rest)&&!rest.split("/").some(seg=>!seg)
+   &&/\.(?:jpe?g|png|webp|gif)$/i.test(rest);});}
+const novelHtmlOpts=(site:SiteSettings)=>({allowedImageSrc:(src:string)=>allowedNovelImageSrc(site,src)});
 // Scanlator/uploader groups are verified production teams. Roles:
 // Leader > Administrator > Uploader > Member. Only Uploader and above may
 // publish under the group; plain Members can read, post, and chat but not
@@ -936,8 +961,14 @@ export const Actions={
   const commentsOut=await Promise.all(allComments
    .filter(c=>commentVisible(c)&&(!c.listId||visibleListIds.has(c.listId)))
    .map(async c=>({...c,imageUrl:c.imageBlobKey?await ctx.blobs.getUrl(c.imageBlobKey).catch(()=>null):null})));
+  // Chapter novel lama yang mungkin berisi HTML mentah disaring lagi di
+  // jalan keluar; teks polos lama dikirim apa adanya untuk reader.
+  const novelSeriesIds=new Set(allSeries.filter(x=>x.type==="Novel").map(x=>x.id));
   return{data:JSON.stringify({me:pubMeUser,site:publicSite(site),series:seriesOut,
-   chapters:allChapters.filter(c=>visibleChapterIds.has(c.id)).map(c=>({...c,pageUrls:(pageMap.get(c.id)||[]).filter(Boolean)})),users:pubUsers,
+   chapters:allChapters.filter(c=>visibleChapterIds.has(c.id)).map(c=>({...c,
+    content:novelSeriesIds.has(c.seriesId)&&isNovelHtml(c.content)
+     ?sanitizeNovelHtml(c.content,novelHtmlOpts(site)):c.content,
+    pageUrls:(pageMap.get(c.id)||[]).filter(Boolean)})),users:pubUsers,
    comments:commentsOut,
    lists:visibleLists.filter(l=>!bannedIds.has(l.userId)),listItems:allItems.filter(i=>visibleListIds.has(i.listId)&&visibleSeriesIds.has(i.seriesId)),
    groups:groupsOut,groupEmojis:groupEmojisOut,groupPosts:allGroupPosts.filter(x=>!bannedIds.has(x.userId)&&groupVisible(x.groupId)),groupMembers:allGroupMembers.filter(m=>!bannedIds.has(m.userId)).map(m=>({...m,role:normRole(m.role)})),characters:allChars.filter(c=>visibleSeriesIds.has(c.seriesId)),
@@ -1285,8 +1316,15 @@ export const Actions={
      if(pageKeys.some(k=>!pageKeyOk(site,uid,k)))return{ok:false,message:"Some page images did not upload correctly. Please publish again."};
      const isNovel=ser0.type==="Novel";
      if(!isNovel&&pageKeys.length===0)return{ok:false,message:"Add at least one page image (or a .cbz/.zip of images) for this chapter."};
-     const content=String(p.content||"").slice(0,20000);
-     if(isNovel&&!content.trim())return{ok:false,message:"Write the chapter text first."};
+     // Chapter novel disimpan sebagai HTML allowlist; teks polos dari
+     // client lama diubah jadi paragraf. Melebihi batas ditolak jelas,
+     // bukan dipotong diam-diam di tengah tag.
+     const rawContent=String(p.content||"");
+     if(isNovel&&rawContent.length>NOVEL_CONTENT_MAX)
+      return{ok:false,message:"That chapter is too long ("+rawContent.length.toLocaleString()+" characters, max "+NOVEL_CONTENT_MAX.toLocaleString()+"). Split it into two chapters."};
+     const content=isNovel?normalizeNovelContent(rawContent,novelHtmlOpts(site)):"";
+     if(isNovel&&!novelContentToText(content)&&!/<img[\s>]/.test(content))
+      return{ok:false,message:"Write the chapter text first."};
      const intent=["draft","ready","publish"].includes(String(p.intent))?String(p.intent):"publish";
      const edition=EDITIONS.includes(String(p.edition))?String(p.edition):"Standard";
      const volume=p.volume===""||p.volume==null||Number.isNaN(Number(p.volume))?null:Number(p.volume);
@@ -1305,7 +1343,7 @@ export const Actions={
       const used=await submittedToday(ctx,uid);
       if(used>=site.newUploaderDailyCap)
        return{ok:false,message:"Daily cap reached: new uploaders can submit "+site.newUploaderDailyCap+" chapters per day ("+used+" today). Save it as a draft and publish tomorrow, or ask an admin for trusted uploader status."};}
-     const pages=isNovel?Math.max(1,content.split(/\n\s*\n/).filter(x=>x.trim()).length):pageKeys.length;
+     const pages=isNovel?Math.max(1,novelBlocks(content,novelHtmlOpts(site)).length):pageKeys.length;
      const status=intent==="draft"?"draft":intent==="ready"?"ready":publishLanding(user,scheduledAt,site);
      const [ch]=await db.insert(s.chapters).values({seriesId:p.seriesId,number:Number(p.number)||1,
       title:String(p.title||"").slice(0,120),pages,content:isNovel?content:"",uploaderId:uid,
@@ -1354,16 +1392,25 @@ export const Actions={
      if((intent==="ready"||intent==="publish")&&!ch.submittedAt&&!isTrustedUploader(user)
       &&await submittedToday(ctx,uid)>=site.newUploaderDailyCap)
       return{ok:false,message:"Daily cap reached: new uploaders can submit "+site.newUploaderDailyCap+" chapters per day. Keep it as a draft for now."};
+     const [ser]=await db.select().from(s.series).where(eq(s.series.id,ch.seriesId));
      const set:any={number:p.number!==undefined?Number(p.number)||ch.number:ch.number,
       title:p.title!==undefined?String(p.title).slice(0,120):ch.title,
       edition:EDITIONS.includes(String(p.edition))?String(p.edition):ch.edition,
-      volume:p.volume===""||p.volume==null?null:Number(p.volume),
+      // Volume yang tidak dikirim dipertahankan, bukan dihapus.
+      volume:p.volume===undefined?ch.volume:(p.volume===""||p.volume==null?null:Number(p.volume)),
       status,scheduledAt:status==="scheduled"||status==="review"?scheduledAt:null,
       submittedAt:intent==="draft"?ch.submittedAt:(ch.submittedAt||new Date())};
-     if(p.content!==undefined){set.content=String(p.content).slice(0,20000);
-      set.pages=Math.max(1,set.content.split(/\n\s*\n/).filter((x:string)=>x.trim()).length);}
+     // Isi hanya diubah untuk chapter novel (HTML allowlist). Untuk komik,
+     // content dari client diabaikan supaya jumlah halaman gambar aman.
+     if(p.content!==undefined&&ser?.type==="Novel"){
+      const rawContent=String(p.content||"");
+      if(rawContent.length>NOVEL_CONTENT_MAX)
+       return{ok:false,message:"That chapter is too long ("+rawContent.length.toLocaleString()+" characters, max "+NOVEL_CONTENT_MAX.toLocaleString()+"). Split it into two chapters."};
+      set.content=normalizeNovelContent(rawContent,novelHtmlOpts(site));
+      if(!novelContentToText(set.content)&&!/<img[\s>]/.test(set.content))
+       return{ok:false,message:"Write the chapter text first."};
+      set.pages=Math.max(1,novelBlocks(set.content,novelHtmlOpts(site)).length);}
      await db.update(s.chapters).set(set).where(eq(s.chapters.id,ch.id));
-     const [ser]=await db.select().from(s.series).where(eq(s.series.id,ch.seriesId));
      if(status==="published"&&ch.status!=="published"){await publishChapterRow(ctx,{...ch,...set});await addExp(ctx,uid,30);}
      else if(status==="review"&&ch.status!=="review")
       await notifyAdmins(ctx,user.username+" submitted "+(ser?.title||"a series")+" Ch. "+set.number+" ("+set.edition+") for review.","Upload Reviews");
@@ -2342,12 +2389,25 @@ export const Actions={
     const [ch]=await db.select().from(s.chapters).where(eq(s.chapters.id,p.id));
     if(!ch)return{ok:false,message:"Chapter not found."};
     const f=p.fields||{};
+    const [chSeries]=await db.select().from(s.series).where(eq(s.series.id,ch.seriesId));
+    const isNovelChapter=chSeries?.type==="Novel";
+    // Chapter novel: HTML allowlist yang sama seperti upload grup.
+    // Chapter komik: teks dialog polos seperti sebelumnya.
+    let nextContent=ch.content;
+    if(f.content!==undefined){
+     if(isNovelChapter){
+      if(String(f.content).length>NOVEL_CONTENT_MAX)
+       return{ok:false,message:"That chapter is too long (max "+NOVEL_CONTENT_MAX.toLocaleString()+" characters). Split it into two chapters."};
+      nextContent=normalizeNovelContent(String(f.content),novelHtmlOpts(siteNow));
+     }else nextContent=String(f.content).slice(0,20000);}
     const pageCount=(await db.select().from(s.chapterPages).where(eq(s.chapterPages.chapterId,p.id))).length;
     await db.update(s.chapters).set({
      number:f.number!==undefined?Number(f.number)||ch.number:ch.number,
      title:f.title!==undefined?String(f.title).slice(0,120):ch.title,
-     pages:pageCount||(f.pages!==undefined?Math.min(siteNow.chapterMaxPages,Math.max(1,Number(f.pages)||ch.pages)):ch.pages),
-     content:f.content!==undefined?String(f.content).slice(0,20000):ch.content,
+     pages:pageCount||(isNovelChapter&&f.content!==undefined
+      ?Math.max(1,novelBlocks(nextContent,novelHtmlOpts(siteNow)).length)
+      :(f.pages!==undefined?Math.min(siteNow.chapterMaxPages,Math.max(1,Number(f.pages)||ch.pages)):ch.pages)),
+     content:nextContent,
     }).where(eq(s.chapters.id,p.id));
     return done("chapter.update","Chapter #"+p.id+" of series #"+ch.seriesId,"Chapter updated.");}
    case "chapterDelete":{

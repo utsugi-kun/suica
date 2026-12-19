@@ -32,7 +32,10 @@ sendiri lewat wizard installer, jadi isinya murni punyamu.
 - **Upload yang rapi alurnya.** Sebelum seri baru dibuat, sistem cek dulu
   biar nggak ada seri dobel. Chapter bisa di-upload banyak gambar
   sekaligus, atau satu file ZIP/CBZ, lengkap dengan progress bar.
-  Hasilnya masuk draft dulu, lalu siap publish, lalu direview admin.
+  Chapter novel ditulis di editor rich text (bold, italic, heading,
+  quote, list, alignment, link, gambar, paste cleanup, hitung kata,
+  preview) dan HTML-nya disaring server; chapter teks polos lama tetap
+  terbaca. Hasilnya masuk draft dulu, lalu siap publish, lalu direview admin.
   Ada juga jadwal rilis kalau mau chapter tayang di jam tertentu.
   Yang bisa publish cuma anggota grup uploader/scanlator; pembaca biasa
   bisa request seri atau mengajukan grup uploader buat disetujui admin.
@@ -119,7 +122,11 @@ account in the installer wizard, so everything on the site is yours.
 - **An upload flow that keeps things tidy.** Before a new series is
   created, Suica checks for duplicates. Chapters go up as many images
   at once, or as a single ZIP/CBZ, with a progress bar while they
-  upload. Work sits in draft, moves to ready-to-publish, then waits
+  upload. Novel chapters are written in a rich text editor (bold,
+  italic, headings, quotes, lists, alignment, links, images, paste
+  cleanup, word count, preview) with server-side HTML sanitization;
+  older plain-text chapters keep rendering. Work sits in draft, moves
+  to ready-to-publish, then waits
   for admin review, and releases can be scheduled for a set time.
   Only uploader/scanlator group members can publish; everyone else can
   request a series or apply to start an uploader group for admin

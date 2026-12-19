@@ -1,5 +1,10 @@
 import { QueryClient } from "@tanstack/react-query";
-const spaceQueryClient = new QueryClient();
+// Data bootstrap dianggap segar 30 detik: pindah aplikasi/fokus ulang di HP
+// tidak lagi mengunduh+mem-parse seluruh dataset setiap kali. Mutasi tetap
+// meng-invalidate query, jadi perubahan sendiri langsung terlihat.
+const spaceQueryClient = new QueryClient({
+  defaultOptions: { queries: { staleTime: 30_000, retry: 1 } },
+});
 import { QueryClientProvider } from "@tanstack/react-query";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";

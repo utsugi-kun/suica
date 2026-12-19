@@ -1,7 +1,10 @@
-import { Children, isValidElement, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Children, Suspense, isValidElement, lazy, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { PAGE_MIME_BY_EXT, PAGE_MAX_FILE, extOf, naturalCmp } from "./page-files";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 const SafeAreaTopScrim = (_p:{backgroundColor?:string}) => null;
 import { api } from "./api";
+import { NovelRichTextEditor } from "./novel-editor";
+import { isHttpsImageSrc, novelBlocks, novelContentToText } from "../../server/src/novel-html";
 /* Dummy catalog covers: original anime-style illustrations generated for
    Suica's seeded series (no copyrighted manga art). Stored as owned build
    assets; a real uploaded cover (coverUrl) always takes precedence. */
@@ -199,11 +202,7 @@ function applyThemeDom(name:string,animate=false){
 
 
 /* ---- chapter page upload: multi-image + ZIP extraction in the browser ---- */
-const PAGE_MIME_BY_EXT:Record<string,string>={jpg:"image/jpeg",jpeg:"image/jpeg",png:"image/png",webp:"image/webp",gif:"image/gif"};
-const PAGE_MAX_FILE=25*1024*1024;
-const extOf=(name:string)=>(name.split(".").pop()||"").toLowerCase();
 const fmtBytes=(n:number)=>n>=1048576?(n/1048576).toFixed(1)+" MB":Math.max(1,Math.round(n/1024))+" KB";
-const naturalCmp=(a:string,b:string)=>a.localeCompare(b,undefined,{numeric:true,sensitivity:"base"});
 /* Group custom emojis: same limits the server enforces. Animated GIF/WebP
    bytes are uploaded untouched (never canvas-compressed to a still). */
 const EMOJI_MAX_PER_GROUP=100, EMOJI_MAX_BYTES=2*1024*1024, EMOJI_MAX_DIM=512;
@@ -254,71 +253,6 @@ const EDITIONS=["Standard","Color","Volume","Uncensored"];
 const REQUEST_STATUSES=["Open","Looking into it","Queued","Added","Can't add","Duplicate"];
 const UPLOAD_STATUS_LABEL:Record<string,string>={draft:"Draft",ready:"Ready to publish",review:"In admin review",
  scheduled:"Scheduled",published:"Published",rejected:"Not approved"};
-async function extractZipImages(file:File,opts?:{skipNonImages?:boolean;maxEntries?:number}):Promise<{name:string;blob:Blob}[]>{
- const buf=new Uint8Array(await file.arrayBuffer());
- const dv=new DataView(buf.buffer,buf.byteOffset,buf.byteLength);
- let eocd=-1;
- for(let i=buf.length-22;i>=Math.max(0,buf.length-22-65536);i--){if(dv.getUint32(i,true)===0x06054b50){eocd=i;break;}}
- if(eocd<0)throw new Error("“"+file.name+"” could not be read as a ZIP. It may be corrupted.");
- const count=dv.getUint16(eocd+10,true);let off=dv.getUint32(eocd+16,true);
- if(count===0xffff||off===0xffffffff)throw new Error("That ZIP is too large (ZIP64). Split the chapter into smaller ZIPs.");
- type Entry={name:string;method:number;comp:number;size:number;local:number};
- const entries:Entry[]=[];const dec=new TextDecoder();
- for(let n=0;n<count;n++){
-  if(off+46>buf.length||dv.getUint32(off,true)!==0x02014b50)throw new Error("“"+file.name+"” could not be read as a ZIP. It may be corrupted.");
-  const nameLen=dv.getUint16(off+28,true),extraLen=dv.getUint16(off+30,true),commentLen=dv.getUint16(off+32,true);
-  entries.push({name:dec.decode(buf.subarray(off+46,off+46+nameLen)),method:dv.getUint16(off+10,true),
-   comp:dv.getUint32(off+20,true),size:dv.getUint32(off+24,true),local:dv.getUint32(off+42,true)});
-  off+=46+nameLen+extraLen+commentLen;}
- let files=entries.filter(e=>!e.name.endsWith("/")&&!e.name.startsWith("__MACOSX/")
-  &&!/(^|\/)(\.DS_Store|Thumbs\.db|desktop\.ini)$/i.test(e.name)
-  &&!/(^|\/)\.[^/]+$/.test(e.name));
- if(opts?.skipNonImages)files=files.filter(e=>PAGE_MIME_BY_EXT[extOf(e.name)]);
- if(!files.length)throw new Error("“"+file.name+"” is empty — there are no "
-  +(opts?.skipNonImages?"JPG, PNG, WebP, or GIF images":"page images")+" inside it.");
- if(opts?.maxEntries&&files.length>opts.maxEntries)
-  throw new Error("“"+file.name+"” has "+files.length+" images — at most "+opts.maxEntries+" can be added at once.");
- const bad=files.filter(e=>!PAGE_MIME_BY_EXT[extOf(e.name)]);
- if(bad.length)throw new Error("ZIP rejected: “"+file.name+"” contains non-image file"+(bad.length>1?"s":"")+" ("
-  +bad.slice(0,3).map(e=>e.name.split("/").pop()).join(", ")+(bad.length>3?", …":"")
-  +"). A chapter ZIP may only contain JPG, PNG, WebP, or GIF images.");
- files.sort((a,b)=>naturalCmp(a.name.split("/").pop()||a.name,b.name.split("/").pop()||b.name)||naturalCmp(a.name,b.name));
- const out:{name:string;blob:Blob}[]=[];
- for(const e of files){
-  if(e.size>PAGE_MAX_FILE)throw new Error("Page “"+e.name.split("/").pop()+"” in the ZIP is over 25 MB. Compress it and zip again.");
-  if(e.local+30>buf.length||dv.getUint32(e.local,true)!==0x04034b50)throw new Error("“"+file.name+"” could not be read as a ZIP. It may be corrupted.");
-  const start=e.local+30+dv.getUint16(e.local+26,true)+dv.getUint16(e.local+28,true);
-  const data=buf.subarray(start,start+e.comp);
-  let bytes:Uint8Array;
-  if(e.method===0)bytes=data.slice();
-  else if(e.method===8){
-   if(typeof DecompressionStream==="undefined")throw new Error("This browser cannot extract ZIP files. Upload the page images directly instead.");
-   const stream=new Blob([data.slice() as unknown as BlobPart]).stream()
-    .pipeThrough(new DecompressionStream("deflate-raw"));
-   bytes=new Uint8Array(await new Response(stream).arrayBuffer());}
-  else throw new Error("That ZIP uses an unsupported compression method. Re-zip it with standard ZIP compression.");
-  out.push({name:e.name.split("/").pop()||e.name,blob:new Blob([bytes as unknown as BlobPart],{type:PAGE_MIME_BY_EXT[extOf(e.name)]})});}
- return out;
-}
-async function compressPageImage(blob:Blob,targetBytes=4000000):Promise<{blob:Blob;mime:string}>{
- if(blob.type==="image/gif")return{blob,mime:"image/gif"};
- try{
-  const bmp=await createImageBitmap(blob);
-  const scale=Math.min(1,1400/bmp.width,6000/bmp.height);
-  if(scale===1&&blob.size<=900000&&PAGE_MIME_BY_EXT[extOf("x."+(blob.type.split("/")[1]||""))]){
-   bmp.close();return{blob,mime:blob.type};}
-  const w=Math.max(1,Math.round(bmp.width*scale)),h=Math.max(1,Math.round(bmp.height*scale));
-  const canvas=document.createElement("canvas");canvas.width=w;canvas.height=h;
-  const cx=canvas.getContext("2d");if(!cx)throw new Error("no canvas");
-  cx.fillStyle="#ffffff";cx.fillRect(0,0,w,h);cx.drawImage(bmp,0,0,w,h);bmp.close();
-  let out=await new Promise<Blob|null>(r=>canvas.toBlob(r,"image/jpeg",0.85));
-  if(out&&out.size>targetBytes*0.95)out=await new Promise<Blob|null>(r=>canvas.toBlob(r,"image/jpeg",0.68));
-  if(out&&out.size>targetBytes*0.95)out=await new Promise<Blob|null>(r=>canvas.toBlob(r,"image/jpeg",0.5));
-  if(!out)throw new Error("encode failed");
-  return{blob:out,mime:"image/jpeg"};
- }catch{return{blob,mime:blob.type};}
-}
-
 const PATHS:Record<string,string>={menu:"M4 6h16M4 12h16M4 18h16",search:"M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14Zm10 17-4.3-4.3",bell:"M18 9a6 6 0 1 0-12 0c0 6-2 7-2 7h16s-2-1-2-7ZM10 20a2 2 0 0 0 4 0",bookmark:"M6 3h12v18l-6-4-6 4z",compass:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm3.5-12.5-2 5-5 2 2-5z",x:"M6 6l12 12M18 6L6 18",chev:"m9 6 6 6-6 6",star:"m12 3 2.7 5.6 6.1.8-4.5 4.2 1.1 6L12 16.7 6.6 19.6l1.1-6L3.2 9.4l6.1-.8z",heart:"M12 20.5S4 15.5 4 9.8A4.6 4.6 0 0 1 12 7a4.6 4.6 0 0 1 8 2.8c0 5.7-8 10.7-8 10.7Z",eye:"M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Zm10 3a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z",list:"M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01",users:"M16 19a4 4 0 0 0-8 0M12 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z",trophy:"M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0zM7 6H4a3 3 0 0 0 3 4M17 6h3a3 3 0 0 1-3 4",upload:"M12 16V4m0 0 4 4m-4-4L8 8M4 20h16",settings:"M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm7-3a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.3 1a7 7 0 0 0-2-1.2L14.2 3h-4l-.4 2.7a7 7 0 0 0-2 1.2l-2.3-1-2 3.4 2 1.5A7 7 0 0 0 5.4 12c0 .4 0 .8.1 1.2l-2 1.5 2 3.4 2.3-1a7 7 0 0 0 2 1.2l.4 2.7h4l.4-2.7a7 7 0 0 0 2-1.2l2.3 1 2-3.4-2-1.5c.1-.4.1-.8.1-1.2Z",msg:"M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5Z",home:"m3 11 9-8 9 8M5 10v10h14V10",clock:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-13v5l3 2",flame:"M12 22c4 0 7-2.7 7-6.5 0-3-2-5.5-3.5-7C14 6.7 13 5 13 2c-3 2-5 4.5-5 7-1-.5-1.7-1.3-2.2-2.5C5.3 8 5 10 5 12.5 5 18 8 22 12 22Z",crown:"m3 8 4 4 5-6 5 6 4-4v9H3z",book:"M4 19V5a2 2 0 0 1 2-2h14v16H6a2 2 0 0 0-2 2Zm0 0a2 2 0 0 0 2 2h14",play:"M6 4l14 8-14 8z",check:"m4 12 5 5L20 6",plus:"M12 5v14M5 12h14",filter:"M4 5h16l-6 7v5l-4 2v-7z",shield:"M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z",gift:"M4 11h16v9H4zM12 11v9M4 7h16v4H4zM12 7a3 3 0 1 1 3-3c0 2-3 3-3 3Zm0 0a3 3 0 1 0-3-3c0 2 3 3 3 3Z",code:"m8 8-4 4 4 4M16 8l4 4-4 4M13 4l-2 16",link:"M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1.5 1.5M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1.5-1.5",mail:"M3 6h18v12H3zM3 7l9 6 9-6",download:"M12 4v11m0 0 4-4m-4 4-4-4M4 20h16",headphones:"M4 15v-2a8 8 0 0 1 16 0v2M4 15h3v5H5a1 1 0 0 1-1-1zM20 15h-3v5h2a1 1 0 0 0 1-1z",pause:"M8 5v14M16 5v14",ban:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm-6.5-6.5 13-13",image:"M4 5h16v14H4zM4 16l5-5 3 3 3-3 5 5M9 9h.01",quote:"M7 7h4v4c0 3-2 5-4 6M15 7h4v4c0 3-2 5-4 6",sparkle:"M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 15l.9 2.6L22.5 18.5l-2.6.9L19 22l-.9-2.6-2.6-.9 2.6-.9z",zap:"M13 2 4 14h6l-1 8 9-12h-6z",moon:"M20 14A8 8 0 1 1 10 4a6.5 6.5 0 0 0 10 10Z",lock:"M6 11h12v10H6zM9 11V8a3 3 0 0 1 6 0v3",check2:"m4 12 5 5L20 6",thumb:"M7 11v9H4v-9h3Zm0 0 4.2-7.2c1.6 0 2.8 1.2 2.8 2.8L13.4 11H20a2 2 0 0 1 2 2.4l-1.2 5A2 2 0 0 1 18.8 20H7",thumbDown:"M7 13V4H4v9h3Zm0 0 4.2 7.2c1.6 0 2.8-1.2 2.8-2.8L13.4 13H20a2 2 0 0 0 2-2.4l-1.2-5A2 2 0 0 0 18.8 4H7",share:"M13 5.5 20 12l-7 6.5V15c-5 0-8 1.5-10 4.5C3.5 13 6.5 9 13 8.5z",fork:"M6 3v6a3 3 0 0 0 3 3h6a3 3 0 0 1 3 3v6M6 3a2 2 0 1 0 0 .01M18 3v6M18 3a2 2 0 1 0 0 .01M18 21a2 2 0 1 0 0 .01",sliders:"M5 7h9M18 7h1M5 17h3M12 17h7M16 4v6M10 14v6",crop:"M6 2v14a2 2 0 0 0 2 2h14M2 6h14a2 2 0 0 1 2 2v14",reload:"M20 12a8 8 0 1 1-2.3-5.6M20 3v4h-4",maximize:"M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5",battery:"M2 8h16v8H2zM20 11v2M5 11v2M9 11v2",gauge:"M5 19a9 9 0 1 1 14 0M12 14l4-4",contrast:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-18v18a9 9 0 0 0 0-18Z",hash:"M9 3 7 21M17 3l-2 18M4 8h17M3 16h17",tap:"M9 11V5a2 2 0 1 1 4 0v6l4 1c1 .3 1.6 1.2 1.4 2.3l-.7 4A3 3 0 0 1 14.7 21H11a5 5 0 0 1-4-2.2L4.6 15c-.5-.8-.2-1.8.6-2.2.7-.4 1.6-.1 2 .6L9 15",vibrate:"M8 4h8v16H8zM4 8v8M20 8v8",scrollbar:"M17 3v18M17 7h.01M17 17h.01M7 5h6M7 10h6M7 15h6",copy:"M9 9h11v11H9zM5 15H4V4h11v1",squareCheck:"M5 4h14v16H5zM9 12l2 2 4-4",palette:"M12 21a9 9 0 1 1 9-9c0 2-1.6 3-3.5 3H15a2.5 2.5 0 0 0-1.8 4c.4.5.3 2-1.2 2ZM7.5 10h.01M12 7h.01M16.5 10h.01",idcard:"M3 5h18v14H3zM8 10a2 2 0 1 0 0 .01M5.5 16c.7-1.4 4.3-1.4 5 0M14 9h4M14 13h4",history:"M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 8v4l3 2",user:"M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 10a7 7 0 0 1 14 0",android:"M7 10h10v7a2 2 0 0 1-2 2h-6a2 2 0 0 1-2-2zM7 10l-1.5-3M17 10l1.5-3M9.5 13h.01M14.5 13h.01M5 12v4M19 12v4",pencil:"M17 3a2.8 2.8 0 1 1 4 4L8 20l-5 1 1-5z",trash:"M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6",calendar:"M5 5h14v16H5zM5 10h14M8 3v4M16 3v4",chart:"M4 20V10M10 20V4M16 20v-8M22 20H2",globe:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3Z",phone:"M7 2h10v20H7zM11 18h2",key:"M14 10a4 4 0 1 0 4 4c.7 0 1.3-.2 1.9-.5L22 15v-3h-3v-3h-3l-1.4 1.4c-.3-.1-.6-.1-1-.1A4 4 0 0 0 14 10Zm-4 0h.01",grip:"M9 5h.01M9 12h.01M9 19h.01M15 5h.01M15 12h.01M15 19h.01",pin:"M12 21s-6-5.3-6-10a6 6 0 0 1 12 0c0 4.7-6 10-6 10Zm0-8a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z",logout:"M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9",dots:"M12 5h.01M12 12h.01M12 19h.01",grid:"M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",rows:"M4 6h16M4 12h16M4 18h16",arrowUp:"M12 19V5m0 0-6 6m6-6 6 6",info:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM12 11v6M12 7h.01",camera:"M4 8h3l2-3h6l2 3h3v11H4zM12 16a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z",cloud:"M7 18.5a4.5 4.5 0 1 1 .6-8.96A6 6 0 0 1 19.3 11 3.6 3.6 0 0 1 18 18.5H7Zm5-7.5v6m0-6-2.2 2.2M12 11l2.2 2.2",tag:"M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9zM7.5 7.5h.01",send:"M22 2 11 13M22 2l-7 20-4-9-9-4z",thumbtack:"M9 4h6l-1 7 3 3H7l3-3zM12 14v7",arrowDown:"M12 5v14m0 0 6-6m-6 6-6-6",smile:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM8.5 14.5c1 1.2 2.2 1.8 3.5 1.8s2.5-.6 3.5-1.8M9 9.5h.01M15 9.5h.01",paperclip:"m21 12.5-8.5 8.5a5.5 5.5 0 0 1-7.8-7.8L13 5a3.7 3.7 0 0 1 5.2 5.2l-8.2 8.2a1.85 1.85 0 0 1-2.6-2.6L14 9.2",megaphone:"m3 11 14-5v12L3 13zM7 13v5a2 2 0 0 0 4 0v-3.5",discord:"M5 6c4-1.5 10-1.5 14 0l1.5 10c-2 1.5-4 2.3-6 2.7l-1-2c1.5-.4 2.6-1 3.5-1.7-3 1.4-7 1.4-10 0 .9.7 2 1.3 3.5 1.7l-1 2c-2-.4-4-1.2-6-2.7zM8.5 14h.01M15.5 14h.01"};
 function Icon({n,size=20}:{n:string;size?:number}){return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={PATHS[n]||PATHS.book}/></svg>;}
 /* Official provider logos, redrawn as inline SVG in each service's own
@@ -507,7 +441,7 @@ function Cover({s,small}:{s:D;small?:boolean}){
  const h=s?.hue??212;
  const src=coverSrc(s);
  if(src)return <div className="cover relative w-full overflow-hidden rounded-lg shrink-0" style={{aspectRatio:"2/3",background:"var(--surface-alt)"}} role="img" aria-label={`Cover of ${s?.title}`}>
-  <img src={src} alt="" loading="lazy" decoding="async" className="cover-art absolute inset-0 h-full w-full object-cover"/>
+  <img src={src} alt="" width={400} height={600} loading="lazy" decoding="async" className="cover-art absolute inset-0 h-full w-full object-cover"/>
   {!small&&<><div className="absolute inset-x-0 bottom-0 p-2.5" style={{background:"linear-gradient(transparent,rgba(0,0,0,.82))"}}>
    <div className="text-[13px] font-bold leading-tight text-white line-clamp-3 break-words">{s?.title}</div>
    <div className="text-[10px] text-white/70 mt-0.5 truncate">{s?.author}</div></div>
@@ -538,11 +472,11 @@ function Avatar({u,size=36,img}:{u:D;size?:number;img?:string}){
  // Uploaded avatar wins; then an explicit image (character portrait / source
  // emblem); then the seeded dummy portrait for that username.
  const src=u?.avatarUrl||img||(u?.username?DUMMY_AVATARS[u.username]:undefined);
- if(src)return <img src={src} alt={`${u?.username||"Reader"} avatar`} loading="lazy" decoding="async" className="rounded-full object-cover shrink-0" style={{width:size,height:size}}/>;
+ if(src)return <img src={src} alt={`${u?.username||"Reader"} avatar`} width={size} height={size} loading="lazy" decoding="async" className="rounded-full object-cover shrink-0" style={{width:size,height:size}}/>;
  return <span className="inline-flex items-center justify-center rounded-full font-bold text-white shrink-0" style={{width:size,height:size,fontSize:size*0.38,background:`linear-gradient(135deg,hsl(${u?.hue??212} 70% 50%),hsl(${((u?.hue??212)+60)%360} 70% 32%))`}}>{initials(u?.username||"?")}</span>;}
 function GroupIcon({g,size=56,round=false}:{g:D;size?:number;round?:boolean}){
  const art=groupArt(g);
- if(art?.icon)return <img src={art.icon} alt="" aria-hidden="true" loading="lazy" decoding="async"
+ if(art?.icon)return <img src={art.icon} alt="" aria-hidden="true" width={size} height={size} loading="lazy" decoding="async"
   className={`shrink-0 object-cover shadow-lg ${round?"rounded-full":"rounded-xl"}`}
   style={{width:size,height:size,border:size>=28?"2px solid var(--surface)":"none"}}/>;
  return <span className={`flex shrink-0 items-center justify-center font-black text-white shadow-lg ${round?"rounded-full":"rounded-xl"}`}
@@ -574,7 +508,7 @@ function HeroSlider({items,onOpen,onExplore}:{items:D[];onOpen:(id:number)=>void
  const [idx,setIdx]=useState(0); const [paused,setPaused]=useState(false);
  const touchX=useRef<number|null>(null);
  useEffect(()=>{if(paused||items.length<2)return;if(window.matchMedia("(prefers-reduced-motion: reduce)").matches)return;
-  const t=window.setInterval(()=>setIdx(i=>(i+1)%items.length),5200);return()=>window.clearInterval(t);},[paused,items.length]);
+  const t=window.setInterval(()=>{if(!document.hidden)setIdx(i=>(i+1)%items.length);},5200);return()=>window.clearInterval(t);},[paused,items.length]);
  useEffect(()=>{if(idx>=items.length)setIdx(0);},[items.length,idx]);
  if(!items.length)return null;
  const goTo=(i:number)=>setIdx(((i%items.length)+items.length)%items.length);
@@ -585,7 +519,7 @@ function HeroSlider({items,onOpen,onExplore}:{items:D[];onOpen:(id:number)=>void
   <div className="hero-track flex" style={{transform:`translateX(-${idx*100}%)`}}>
    {items.map((hero:D,i:number)=>(
     <div key={hero.id} className="relative w-full shrink-0 overflow-hidden" style={{background:`linear-gradient(110deg,hsl(${hero.hue} 55% 22%),#1b1b1b 65%)`}} aria-hidden={i!==idx}>
-     {coverSrc(hero)&&<><img src={coverSrc(hero)} alt="" aria-hidden="true" loading="lazy" decoding="async"
+     {coverSrc(hero)&&<><img src={coverSrc(hero)} alt="" aria-hidden="true" loading={i===0?"eager":"lazy"} fetchPriority={i===0?"high":"low"} decoding="async"
        className="absolute inset-0 h-full w-full object-cover" style={{objectPosition:"72% 22%",opacity:0.5}}/>
       <div className="absolute inset-0" aria-hidden="true" style={{background:"linear-gradient(100deg,rgba(12,12,16,.94) 30%,rgba(12,12,16,.55) 62%,rgba(12,12,16,.18))"}}/></>}
      <div className="relative flex items-center gap-5 p-5 pb-9 sm:p-7 sm:pb-10">
@@ -608,120 +542,6 @@ function HeroSlider({items,onOpen,onExplore}:{items:D[];onOpen:(id:number)=>void
  </section>;
 }
 
-// Minimal QR encoder (byte mode, ECC level M, versions 1-10) so the TOTP
-// secret never leaves the device. Mask 0 is always used; any mask is valid.
-const QR_TABLE:[number,number,[number,number][]][]=[
- [26,10,[[1,16]]],[44,16,[[1,28]]],[70,26,[[1,44]]],[100,18,[[2,32]]],[134,24,[[2,43]]],
- [172,16,[[4,27]]],[196,18,[[4,31]]],[242,22,[[2,38],[2,39]]],[292,22,[[3,36],[2,37]]],
- [346,26,[[4,43],[1,44]]]];
-const QR_ALIGN=[[],[6,18],[6,22],[6,26],[6,30],[6,34],[6,22,38],[6,24,42],[6,26,46],[6,28,50]];
-const QR_REMAINDER=[0,7,7,7,7,7,0,0,0,0];
-function qrMatrix(text:string):boolean[][]{
- const bytes=[...new TextEncoder().encode(text)];
- let version=0,dataCw=0;
- for(let v=1;v<=10;v++){
-  const[total,,groups]=QR_TABLE[v-1]!;
-  const dc=groups.reduce((n,[c,s])=>n+c*s,0);
-  const bits=4+(v<=9?8:16)+bytes.length*8;
-  if(bits<=dc*8){version=v;dataCw=dc;void total;break;}
- }
- if(!version)version=10,dataCw=QR_TABLE[9]![2].reduce((n,[c,s])=>n+c*s,0);
- const bitArr:number[]=[];
- const push=(val:number,len:number)=>{for(let i=len-1;i>=0;i--)bitArr.push((val>>>i)&1);};
- push(0b0100,4);push(bytes.length,version<=9?8:16);
- for(const b of bytes)push(b,8);
- const cap=dataCw*8;
- for(let i=0;i<4&&bitArr.length<cap;i++)bitArr.push(0);
- while(bitArr.length%8)bitArr.push(0);
- const data:number[]=[];
- for(let i=0;i<bitArr.length;i+=8){let b=0;for(let j=0;j<8;j++)b=(b<<1)|(bitArr[i+j]||0);data.push(b);}
- for(let pad=0xec;data.length<dataCw;pad^=0xec^0x11)data.push(pad);
- // Reed-Solomon over GF(256), primitive 0x11d
- const exp=new Array(512).fill(0),log=new Array(256).fill(0);
- for(let i=0,x=1;i<255;i++){exp[i]=x;log[x]=i;x<<=1;if(x&0x100)x^=0x11d;}
- for(let i=255;i<512;i++)exp[i]=exp[i-255];
- const mul=(a:number,b:number)=>a&&b?exp[log[a]!+log[b]!]!:0;
- const[,ecLen,groups]=QR_TABLE[version-1]!;
- let gen=[1];
- for(let i=0;i<ecLen;i++){const next=new Array(gen.length+1).fill(0);
-  for(let j=0;j<gen.length;j++){next[j]^=mul(gen[j]!,exp[i]!);next[j+1]^=gen[j]!;}
-  gen=next;}
- const ecOf=(block:number[])=>{const res=new Array(ecLen).fill(0);
-  for(const b of block){const factor=b^res.shift();res.push(0);
-   for(let i=0;i<ecLen;i++)res[i]^=mul(gen[ecLen-1-i]!,factor);}
-  return res;};
- const blocks:number[][]=[];const ecs:number[][]=[];let offset=0;
- for(const[count,size]of groups)for(let i=0;i<count;i++){
-  const block=data.slice(offset,offset+size);offset+=size;
-  blocks.push(block);ecs.push(ecOf(block));}
- const finalBits:number[]=[];
- const maxBlock=Math.max(...blocks.map(b=>b.length));
- for(let i=0;i<maxBlock;i++)for(const b of blocks)if(i<b.length)push2(finalBits,b[i]!);
- for(let i=0;i<ecLen;i++)for(const e of ecs)push2(finalBits,e[i]!);
- function push2(arr:number[],byte:number){for(let i=7;i>=0;i--)arr.push((byte>>>i)&1);}
- for(let i=0;i<(QR_REMAINDER[version-1]||0);i++)finalBits.push(0);
- // Matrix
- const size=version*4+17;
- const mod:boolean[][]=Array.from({length:size},()=>new Array(size).fill(false));
- const fn:boolean[][]=Array.from({length:size},()=>new Array(size).fill(false));
- const set=(x:number,y:number,v:boolean)=>{if(x>=0&&x<size&&y>=0&&y<size){mod[y]![x]=v;fn[y]![x]=true;}};
- const finder=(cx:number,cy:number)=>{for(let dy=-4;dy<=4;dy++)for(let dx=-4;dx<=4;dx++){
-  const d=Math.max(Math.abs(dx),Math.abs(dy));
-  set(cx+dx,cy+dy,d!==2&&d!==4);}};
- finder(3,3);finder(size-4,3);finder(3,size-4);
- for(let i=8;i<size-8;i++){set(i,6,i%2===0);set(6,i,i%2===0);}
- const align=QR_ALIGN[version-1]!;
- for(const cy of align)for(const cx of align){
-  if((cx===6&&cy===6)||(cx===6&&cy===size-7)||(cx===size-7&&cy===6))continue;
-  for(let dy=-2;dy<=2;dy++)for(let dx=-2;dx<=2;dx++)
-   set(cx+dx,cy+dy,Math.max(Math.abs(dx),Math.abs(dy))!==1);}
- set(8,size-8,true); // dark module
- // Reserve format info areas
- for(let i=0;i<9;i++){if(i!==6){set(i,8,false);set(8,i,false);}}
- for(let i=0;i<8;i++){set(size-1-i,8,false);set(8,size-1-i,false);}
- if(version>=7)for(let i=0;i<18;i++){set(Math.floor(i/3),size-11+(i%3),false);set(size-11+(i%3),Math.floor(i/3),false);}
- // Place data, mask 0: (row+col) even
- let bitIdx=0;let upward=true;
- for(let col=size-1;col>0;col-=2){
-  if(col===6)col=5;
-  for(let rowI=0;rowI<size;rowI++){
-   const row=upward?size-1-rowI:rowI;
-   for(const x of[col,col-1]){
-    if(fn[row]![x])continue;
-    let bit=finalBits[bitIdx++]||0;
-    if((row+x)%2===0)bit^=1;
-    mod[row]![x]=bit===1;
-   }}
-  upward=!upward;
- }
- // Format info: ECC M = 00, mask 000
- const fmtData=0;
- let rem=fmtData;
- for(let i=0;i<10;i++)rem=(rem<<1)^(((rem>>>9)&1)*0x537);
- const fmt=((fmtData<<10)|rem)^0x5412;
- const fmtBit=(i:number)=>((fmt>>>i)&1)===1;
- for(let i=0;i<=5;i++)set(8,i,fmtBit(i));
- set(8,7,fmtBit(6));set(8,8,fmtBit(7));set(7,8,fmtBit(8));
- for(let i=9;i<15;i++)set(14-i,8,fmtBit(i));
- for(let i=0;i<8;i++)set(size-1-i,8,fmtBit(i));
- for(let i=8;i<15;i++)set(8,size-15+i,fmtBit(i));
- set(8,size-8,true);
- if(version>=7){
-  let vrem=version;
-  for(let i=0;i<12;i++)vrem=(vrem<<1)^(((vrem>>>11)&1)*0x1f25);
-  const vinfo=(version<<12)|vrem;
-  for(let i=0;i<18;i++){const b=((vinfo>>>i)&1)===1;
-   set(Math.floor(i/3),size-11+(i%3),b);set(size-11+(i%3),Math.floor(i/3),b);}}
- return mod;
-}
-function QrCode({text,size=196}:{text:string;size?:number}){
- const matrix=qrMatrix(text);const n=matrix.length;const quiet=4;
- const cells:string[]=[];
- matrix.forEach((row,y)=>row.forEach((on,x)=>{if(on)cells.push(`M${x+quiet} ${y+quiet}h1v1h-1z`);}));
- return <svg width={size} height={size} viewBox={`0 0 ${n+quiet*2} ${n+quiet*2}`} role="img" aria-label="QR code for authenticator setup" className="rounded-xl bg-white p-0">
-  <rect width={n+quiet*2} height={n+quiet*2} fill="#fff"/>
-  <path d={cells.join("")} fill="#111"/></svg>;
-}
 const LINK_PROVIDERS:[string,string,string][]=[
  ["discord","Discord","#5865F2"],["anilist","AniList","#02a9ff"],["comick","Comick","#16233f"],
  ["myanimelist","MyAnimeList","#2e51a2"],["mangabaka","MangaBaka","#009767"],["toraka","Toraka","#2563eb"],
@@ -736,6 +556,11 @@ const linkUrl=(key:string,value:string)=>{
  if(key==="kitsu")return "https://kitsu.app/users/"+value;
  return "";
 };
+
+// Muat chunk alat berat (ZIP/kompres/QR) hanya saat fitur itu dipakai,
+// bukan saat halaman pertama dibuka di HP.
+const loadLazyTools=()=>import("./lazy-tools");
+const QrCode=lazy(()=>loadLazyTools().then(m=>({default:m.QrCode})));
 
 export function App(){
  const qc=useQueryClient();
@@ -792,7 +617,7 @@ export function App(){
  const [wallSort,setWallSort]=useState("Relevant"); const [postSort,setPostSort]=useState("Relevant");
  const [showReplies,setShowReplies]=useState(true); const [emojiBarFor,setEmojiBarFor]=useState("");
  const [chatSearchOpen,setChatSearchOpen]=useState(false); const [chatPinOpen,setChatPinOpen]=useState(false);
- const [chatAtBottom,setChatAtBottom]=useState(true); const [postMenuOpen,setPostMenuOpen]=useState(false);
+ const [chatAtBottom,setChatAtBottom]=useState(true); const [postMenuOpen,setPostMenuOpen]=useState(false); const [forumMenuId,setForumMenuId]=useState<number|null>(null);
  const chatScrollRef=useRef<HTMLDivElement|null>(null); const viewedPostsRef=useRef<Set<number>>(new Set());
  const [forumForm,setForumForm]=useState({category:"Discussion",title:"",body:""}); const [forumOpen,setForumOpen]=useState(false);
  const [postReply,setPostReply]=useState("");
@@ -813,6 +638,7 @@ export function App(){
  const bannerFileRef=useRef<HTMLInputElement|null>(null); const bannerDrag=useRef<D>(null);
  const [uploadForm,setUploadForm]=useState({title:"",altTitles:"",format:"Comic",type:"Manga",status:"Ongoing",genres:"Fantasy",tags:"",synopsis:"",author:"",artist:"",year:new Date().getFullYear(),adult:false,aiAssistance:"",groupId:0,sourceType:"group",sourceName:"",candidateCoverUrl:"",externalSource:"",externalId:""});
  const [chapterForm,setChapterForm]=useState({seriesId:0,number:1,title:"",pages:10,content:"",groupId:0,sourceType:"group",sourceName:"",edition:"Standard",volume:"",scheduledAt:""});
+ const [queueEdit,setQueueEdit]=useState<D>(null);
  // Upload workflow steps: hub -> search (duplicate check) -> manual -> chapter queue
  const [uploadStep,setUploadStep]=useState<"hub"|"search"|"manual"|"chapter">("hub");
  const [dupQ,setDupQ]=useState(""); const [dupBusy,setDupBusy]=useState(false);
@@ -1048,6 +874,20 @@ export function App(){
  const closeAvatarCrop=()=>{if(avatarCrop?.url)URL.revokeObjectURL(avatarCrop.url);setAvatarCrop(null);cropDrag.current=null;};
  const blobToBase64=(blob:Blob)=>new Promise<string>((resolve,reject)=>{const r=new FileReader();
   r.onload=()=>resolve(String(r.result).split(",")[1]||"");r.onerror=()=>reject(new Error("read failed"));r.readAsDataURL(blob);});
+ // Gambar di dalam chapter novel di-upload lewat jalur page upload yang
+ // sama (cek grup uploader di server), lalu disisipkan sebagai /blobs/
+ // lokal atau URL CDN storage situs sendiri.
+ const uploadNovelImage=async(file:File,groupId:number):Promise<string>=>{
+  if(!token)throw new Error("Sign in to upload chapter images.");
+  if(file.size>25*1024*1024)throw new Error("That image is over 25 MB. Choose a smaller one.");
+  const prepared=await (await loadLazyTools()).compressPageImage(file,chapterPageMaxMb*1000000);
+  if(prepared.blob.size>chapterPageMaxMb*1000000)
+   throw new Error("That image is still over "+chapterPageMaxMb+" MB after compression. Choose a smaller one.");
+  const r=await api.act({token,kind:"chapterPageUpload",payload:JSON.stringify(
+   {uploadId:crypto.randomUUID(),index:0,dataBase64:await blobToBase64(prepared.blob),
+    mimeType:prepared.mime,groupId})});
+  if(!r.ok||!r.data)throw new Error(r.message||"Image upload failed. Try again.");
+  return /^https?:\/\//.test(r.data)?r.data:"/blobs/"+r.data;};
  // ----- comment image: choose -> compress in the browser -> attach to the form -----
  const clearCommentImage=()=>{if(commentImage?.url)URL.revokeObjectURL(commentImage.url);setCommentImage(null);setCommentImageError("");};
  const pickCommentImage=async(file:File|undefined)=>{
@@ -1058,7 +898,7 @@ export function App(){
   if(file.size>25*1024*1024){setCommentImageError("That image is over 25 MB. Choose a smaller one.");return;}
   setCommentImageBusy(true);
   try{
-   const prepared=await compressPageImage(file);
+   const prepared=await (await loadLazyTools()).compressPageImage(file);
    if(prepared.blob.size>2500000)throw new Error("That image is still too large after compression (max 2.5 MB). Choose a smaller one.");
    if(commentImage?.url)URL.revokeObjectURL(commentImage.url);
    setCommentImage({name:file.name,url:URL.createObjectURL(prepared.blob),
@@ -1139,7 +979,7 @@ export function App(){
   const items:{name:string;blob:Blob}[]=[];
   for(const f of files){
    if(/\.(zip|cbz)$/i.test(f.name)){
-    try{items.push(...await extractZipImages(f,{skipNonImages:true,maxEntries:EMOJI_MAX_PER_GROUP}));}
+    try{items.push(...await (await loadLazyTools()).extractZipImages(f,{skipNonImages:true,maxEntries:EMOJI_MAX_PER_GROUP}));}
     catch(e){problems.push(e instanceof Error?e.message:"“"+f.name+"” could not be extracted.");}}
    else items.push({name:f.name,blob:f});}
   for(const item of items){
@@ -1294,7 +1134,7 @@ export function App(){
    if(["zip","cbz"].includes(extOf(f.name))||f.type==="application/zip"||f.type==="application/x-zip-compressed"){
     if(f.size>chapterMaxTotalMb*1024*1024){problems.push("“"+f.name+"” is over "+chapterMaxTotalMb+" MB. Split it into smaller archives.");continue;}
     setChapterExtracting("Extracting "+f.name+"…");
-    try{pushBatch(f.name,await extractZipImages(f));}
+    try{pushBatch(f.name,await (await loadLazyTools()).extractZipImages(f));}
     catch(e){problems.push(e instanceof Error?e.message:"That archive could not be extracted.");}
     setChapterExtracting("");
    }else if(PAGE_MIME_BY_EXT[extOf(f.name)]||Object.values(PAGE_MIME_BY_EXT).includes(f.type)){
@@ -1340,7 +1180,7 @@ export function App(){
   setChapterError("");
   const scheduledAt=chapterForm.scheduledAt?new Date(chapterForm.scheduledAt).toISOString():"";
   if(ser.type==="Novel"){
-   if(!chapterForm.content.trim()){setChapterError("Write the chapter text first — one paragraph per blank line.");return;}
+   if(!novelContentToText(chapterForm.content)&&!/<img[\s>]/i.test(chapterForm.content)){setChapterError("Write the chapter text first.");return;}
    setChapterBusy(true);setChapterProgress({percent:55,status:"Saving chapter…"});
    try{
     const r=await api.act({token,kind:"createChapter",payload:JSON.stringify(
@@ -1371,7 +1211,7 @@ export function App(){
      setBatchPageStatus(batch.id,pg.id,"compressing");
      setChapterProgress({percent:Math.round(donePages/totalPages*94),
       status:"Ch. "+batch.number+" — preparing page "+(i+1)+" of "+batch.pages.length});
-     const prepared=await compressPageImage(pg.blob,chapterPageMaxMb*1000000);
+     const prepared=await (await loadLazyTools()).compressPageImage(pg.blob,chapterPageMaxMb*1000000);
      if(prepared.blob.size>chapterPageMaxMb*1000000){setBatchPageStatus(batch.id,pg.id,"error");
       throw new Error("Ch. "+batch.number+" page "+(i+1)+" (“"+pg.name+"”) is still over "+chapterPageMaxMb+" MB after compression.");}
      setBatchPageStatus(batch.id,pg.id,"uploading");
@@ -1608,7 +1448,7 @@ export function App(){
  },[view.name,view.id,viewportW,data]);
  useEffect(()=>{if(view.name!=="reader")return;
   const tick=()=>setClockNow(new Date().toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}));
-  tick();const t=window.setInterval(tick,20000);
+  tick();const t=window.setInterval(()=>{if(!document.hidden)tick();},20000);
   const nav=navigator as D;
   if(nav.getBattery)nav.getBattery().then((b:D)=>{const upd=()=>setBatteryPct(Math.round(b.level*100));upd();b.addEventListener("levelchange",upd);}).catch(()=>{});
   return()=>window.clearInterval(t);},[view.name]);
@@ -1682,7 +1522,7 @@ export function App(){
  // notification (background web push needs a service worker + push server,
  // which this hosted runtime does not provide).
  useEffect(()=>{if(!pushOn||!token)return;
-  const t2=window.setInterval(()=>qc.invalidateQueries({queryKey:["suica"]}),45000);
+  const t2=window.setInterval(()=>{if(!document.hidden)qc.invalidateQueries({queryKey:["suica"]});},45000);
   return()=>window.clearInterval(t2);},[pushOn,token]); // eslint-disable-line
  useEffect(()=>{const latest=data.notifications[0];
   if(notifSeenRef.current===null){notifSeenRef.current=latest?.id||0;return;}
@@ -1749,7 +1589,7 @@ export function App(){
 
  function SeriesCard({s,idx=0}:{s:D;idx?:number}){
   const chs=chaptersOf(s.id);const last=chs[chs.length-1];const bm=bookmarkOf(s.id);
-  return <div className="group anim-card min-w-0" style={{animationDelay:Math.min(idx,11)*45+"ms"}}>
+  return <div className="group anim-card cv-auto min-w-0" style={{animationDelay:Math.min(idx,11)*45+"ms"}}>
    <button className="relative block w-full text-left" onClick={()=>openSeries(s.id)} aria-label={`Open ${s.title}`}>
     <Cover s={s} small/>
     <span className="absolute left-0 top-0 z-10 flex overflow-hidden rounded-br-lg text-[10px] font-bold leading-5 text-white shadow">
@@ -2652,7 +2492,7 @@ export function App(){
     </div>
     {shown.length?<div className="mt-4 grid grid-cols-3 gap-x-3 gap-y-5 sm:grid-cols-4 md:grid-cols-6">
      {shown.map((s:D,i:number)=>{const bm=bookmarkOf(s.id);return(
-      <div key={s.id} className="group anim-card relative min-w-0" style={{animationDelay:Math.min(i,11)*40+"ms"}}>
+      <div key={s.id} className="group anim-card cv-auto relative min-w-0" style={{animationDelay:Math.min(i,11)*40+"ms"}}>
        <button className="relative block w-full text-left" onClick={()=>openSeries(s.id)} aria-label={`Open ${s.title}`}>
         <Cover s={s}/>
         {bm&&<span className="absolute left-1.5 top-8 rounded px-1.5 py-0.5 text-[10px] font-bold text-white shadow" style={{background:"var(--accent-deep)"}}>{bm.status}</span>}
@@ -2687,7 +2527,7 @@ export function App(){
 
  // ---------- Groups (directory + detail) ----------
  const openGroup=(id:number,tab="Forum")=>{setGroupTab(tab);setGroupTabQ("");setForumSort("Hot");setForumCat("All");
-  setWallSort("Relevant");setChatSearchOpen(false);setChatPinOpen(false);setForumOpen(false);go({name:"group",id});};
+  setWallSort("Relevant");setChatSearchOpen(false);setChatPinOpen(false);setForumOpen(false);setForumMenuId(null);go({name:"group",id});};
  const groupBanner=(g:D)=>{const art=groupArt(g);return(<div className="relative overflow-hidden" style={{aspectRatio:"4/1",background:`linear-gradient(115deg,hsl(${g.hue} 65% 40%),hsl(${(g.hue+70)%360} 70% 20%) 70%)`}} aria-hidden="true">
   {art?.banner
    ?<img src={art.banner} alt="" loading="lazy" decoding="async" className="absolute inset-0 h-full w-full object-cover"/>
@@ -3242,7 +3082,7 @@ export function App(){
     <div className="mt-4 space-y-3">
      {forumPosts.length?forumPosts.map((x:D)=>{const u=userById(x.userId);return(
       <article key={x.id} className="panel cursor-pointer rounded-2xl p-4 transition hover:border-sky-500/50"
-       onClick={()=>{setPostSort("Relevant");setPostMenuOpen(false);go({name:"groupPost",id:x.id,groupId:g.id});}}
+       onClick={()=>{setPostSort("Relevant");setPostMenuOpen(false);setForumMenuId(null);go({name:"groupPost",id:x.id,groupId:g.id});}}
        aria-label={`Open post ${x.title}`}>
        <div className="flex items-start gap-3">
         <Avatar u={u} size={38}/>
@@ -3264,18 +3104,28 @@ export function App(){
           <span className="inline-flex items-center gap-1"><Icon n="msg" size={13}/>{replyCount(x.id)}</span>
          </div>
         </div>
-        {canModerate&&<span className="flex shrink-0 flex-wrap justify-end gap-1" onClick={e=>e.stopPropagation()}>
-         <button className="ghost !rounded-lg !px-2 !py-1.5" aria-label={x.pinned?"Unpin thread":"Pin thread"} title={x.pinned?"Unpin":"Pin"}
-          onClick={()=>act("groupPostPin",{id:x.id})}><Icon n="thumbtack" size={14}/></button>
-         <Select className="inp !w-auto !rounded-lg !px-2 !py-1.5 text-xs font-medium" aria-label={`Tag for thread ${x.title}`}
-          value={x.tag||""} onChange={e=>act("groupPostTag",{id:x.id,tag:e.target.value})}>
-          <option value="">Tag…</option>
-          {["Release","Recruiting","Announcement","Spoiler","Solved","Important"].map(tag=><option key={tag} value={tag}>{tag}</option>)}
-         </Select>
-         <button className="ghost !rounded-lg !px-2 !py-1.5" aria-label={x.closed?"Reopen thread":"Close thread"} title={x.closed?"Reopen":"Close"}
-          onClick={()=>act("groupPostClose",{id:x.id})}><Icon n="lock" size={14}/></button>
-         <button className="ghost !rounded-lg !px-2 !py-1.5 text-red-300" aria-label="Delete post" title="Delete"
-          onClick={()=>askConfirm("Delete post?","“"+x.title+"” and its comments will be removed.",()=>act("groupPostDelete",{id:x.id}))}><Icon n="trash" size={14}/></button>
+        {canModerate&&<span className="relative shrink-0" onClick={e=>e.stopPropagation()}>
+         <button className="flex h-10 w-10 items-center justify-center rounded-lg transition hover:bg-white/5"
+          aria-label={`Post actions for ${x.title}`} aria-haspopup="menu" aria-expanded={forumMenuId===x.id}
+          onClick={()=>setForumMenuId(forumMenuId===x.id?null:x.id)}><Icon n="dots" size={19}/></button>
+         {forumMenuId===x.id&&<span className="panel dropdown-pop absolute right-0 top-11 z-40 block w-52 max-w-[calc(100vw-2rem)] p-1.5 shadow-2xl" role="menu">
+          <button className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm hover:bg-white/5" role="menuitem"
+           onClick={()=>{setForumMenuId(null);act("groupPostPin",{id:x.id});}}>
+           <Icon n="thumbtack" size={15}/>{x.pinned?"Unpin thread":"Pin thread"}</button>
+          <label className="block px-2.5 py-1.5 text-sm">Tag thread
+           <Select className="inp mt-1 !py-1.5 text-sm" aria-label={`Tag for thread ${x.title}`} value={x.tag||""}
+            onChange={e=>{setForumMenuId(null);act("groupPostTag",{id:x.id,tag:e.target.value});}}>
+            <option value="">No tag</option>
+            {["Release","Recruiting","Announcement","Spoiler","Solved","Important"].map(tag=><option key={tag} value={tag}>{tag}</option>)}
+           </Select></label>
+          <button className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm hover:bg-white/5" role="menuitem"
+           onClick={()=>{setForumMenuId(null);act("groupPostClose",{id:x.id});}}>
+           <Icon n="lock" size={15}/>{x.closed?"Reopen thread":"Close thread"}</button>
+          <button className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm text-red-300 hover:bg-white/5" role="menuitem"
+           onClick={()=>{setForumMenuId(null);
+            askConfirm("Delete post?","“"+x.title+"” and its comments will be removed.",()=>act("groupPostDelete",{id:x.id}));}}>
+           <Icon n="trash" size={15}/>Delete post</button>
+         </span>}
         </span>}
        </div>
       </article>);})
@@ -4588,7 +4438,12 @@ export function App(){
     ||[...src.chapters].sort((a:D,b:D)=>Math.abs(a.number-c.number)-Math.abs(b.number-c.number)||a.number-b.number)[0];
    if(target&&target.id!==c.id)openChapter(seriesId,target.id);
    else setReaderDrawer("");};
-  const lines=String(c.content||"The story continues.").split("\n").filter(Boolean);
+  // Novel: blok HTML tersanitasi (teks polos lama jadi blok per baris).
+  // Komik: baris dialog seperti sebelumnya.
+  const novelBlockList=s.type==="Novel"?novelBlocks(c.content||"",{allowedImageSrc:isHttpsImageSrc}):[];
+  const lines=s.type==="Novel"
+   ?(novelBlockList.length?novelBlockList.map(b=>b.text):["The story continues."])
+   :String(c.content||"The story continues.").split("\n").filter(Boolean);
   const chapterComments=data.comments.filter((x:D)=>x.chapterId===chapterId&&!x.parentId);
   const chapterCommentTotal=data.comments.filter((x:D)=>x.chapterId===chapterId).length;
   const isNovel=s.type==="Novel";
@@ -4618,7 +4473,7 @@ export function App(){
      :{width:"100%"}}>
     <img src={pageUrl} alt={`${s.title} chapter ${c.number}, page ${i+1}`} draggable={false}
      className={paged?"h-full w-full object-contain":"block h-auto w-full"}
-     loading={i<3?"eager":"lazy"}/>
+     loading={i<3?"eager":"lazy"} decoding="async" fetchPriority={i===0?"high":"auto"}/>
     <div className="absolute bottom-3 right-3 rounded bg-black/60 px-2 py-0.5 font-mono text-xs text-white">{i+1} / {c.pages}</div>
    </div>);
    const art=coverSrc(s);
@@ -5044,23 +4899,41 @@ export function App(){
    const themes:Record<string,{bg:string;fg:string;dim:string}>={Midnight:{bg:"#111418",fg:"#e8e8e8",dim:"#9aa3ad"},Black:{bg:"#000",fg:"#f5f5f5",dim:"#a3a3a3"},Sepia:{bg:"#f3e9d2",fg:"#3d2f1e",dim:"#7a6a52"},Paper:{bg:"#fafafa",fg:"#1a1a1a",dim:"#666"}};
    const th=themes[novelTheme]||themes.Midnight!;
    const fonts:Record<string,string>={Serif:"Georgia,'Times New Roman',serif",Sans:"Inter,system-ui,sans-serif",Mono:"ui-monospace,Menlo,monospace",Rounded:"'Segoe UI',system-ui,sans-serif"};
-   const paras=[...lines,
-    "The road ahead was uncertain, but turning back was no longer an option. Whatever waited beyond the next door, it would be faced together, one careful step at a time.",
-    "Somewhere below, a bell rang twice. Nobody in the room moved. Even the dust seemed to hold its breath, waiting to learn what the sound would mean.",
-    "\"We leave at dawn,\" she said at last, and the words settled over them like the first snow of a long winter — quiet, and impossible to take back."];
+   const blocks=novelBlockList.length?novelBlockList:[{html:"<p>The story continues.</p>",text:"The story continues."}];
    const paraComments=(i:number)=>data.comments.filter((x:D)=>x.chapterId===chapterId&&String(x.body).startsWith("¶"+(i+1)+" "));
-   const highlight=(text:string)=>{const q=findQ.trim();if(!q)return text;
-    const parts=text.split(new RegExp("("+q.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")+")","ig"));
-    return parts.map((part:string,i:number)=>part.toLowerCase()===q.toLowerCase()?<mark key={i} className="find-hit">{part}</mark>:part);};
+   // Sorot hasil pencarian di dalam HTML tersanitasi tanpa merusak format:
+   // hanya node teks yang dibungkus <mark>.
+   const highlightHtml=(html:string)=>{
+    const q=findQ.trim();if(!q)return html;
+    try{
+     const doc=new DOMParser().parseFromString(html,"text/html");
+     const walker=doc.createTreeWalker(doc.body,NodeFilter.SHOW_TEXT);
+     const nodes:Text[]=[];let node:Node|null;
+     while((node=walker.nextNode()))nodes.push(node as Text);
+     const re=new RegExp("("+q.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")+")","ig");
+     for(const textNode of nodes){
+      const parts=textNode.data.split(re);
+      if(parts.length<2)continue;
+      const frag=doc.createDocumentFragment();
+      for(const part of parts){
+       if(part.toLowerCase()===q.toLowerCase()){
+        const mark=doc.createElement("mark");mark.className="find-hit";mark.textContent=part;frag.append(mark);
+       }else frag.append(doc.createTextNode(part));}
+      textNode.replaceWith(frag);}
+     return doc.body.innerHTML;
+    }catch{return html;}};
    return <article className="novel-article mx-auto rounded-2xl px-5 py-8 transition-colors duration-300 sm:px-10" style={{maxWidth:Math.min(readerWidth,720),background:th.bg,color:th.fg,fontFamily:fonts[novelFont],fontSize:novelSize,lineHeight:novelLine}}>
     <p className="mb-1 text-center text-xs font-bold uppercase tracking-[0.25em]" style={{color:th.dim}}>{s.title}</p>
     <h1 className="mb-8 text-center text-2xl font-black">Chapter {c.number}{c.title?" — "+c.title:""}</h1>
-    {paras.map((l:string,i:number)=>{const pc=paraComments(i);return(
+    {blocks.map((block,i:number)=>{const pc=paraComments(i);const l=block.text;return(
      <div key={i} className="group relative">
-      <p className="mb-6 cursor-pointer rounded-lg px-2 py-1 transition-colors hover:bg-sky-500/10" onClick={()=>setParaIdx(i)}>{highlight(l)}</p>
+      <div className="novel-reader-block mb-6 cursor-pointer rounded-lg px-2 py-1 transition-colors hover:bg-sky-500/10"
+       onClick={e=>{if(!(e.target as HTMLElement).closest("a"))setParaIdx(i);}}>
+       <div className="novel-rich" dangerouslySetInnerHTML={{__html:highlightHtml(block.html)}}/>
+      </div>
       <div className={`para-actions absolute -right-1 top-0 flex gap-1 sm:-right-3 ${paraIdx===i?"show":""}`}>
-       <button className="ghost !p-1.5" data-tip="Listen" aria-label={`Listen to paragraph ${i+1}`} onClick={()=>speak(l)}><Icon n="headphones" size={15}/></button>
-       <button className="ghost !p-1.5" data-tip="Save passage" aria-label={`Save paragraph ${i+1} as a passage`} onClick={()=>act("moment",{seriesId,chapterId,note:l.slice(0,280)})}><Icon n="bookmark" size={15}/></button>
+       <button className="ghost !p-1.5" data-tip="Listen" aria-label={`Listen to paragraph ${i+1}`} disabled={!l} onClick={()=>speak(l)}><Icon n="headphones" size={15}/></button>
+       <button className="ghost !p-1.5" data-tip="Save passage" aria-label={`Save paragraph ${i+1} as a passage`} disabled={!l} onClick={()=>act("moment",{seriesId,chapterId,note:l.slice(0,280)})}><Icon n="bookmark" size={15}/></button>
        <button className="ghost relative !p-1.5" data-tip="Paragraph comments" aria-label={`Comments on paragraph ${i+1}`} onClick={()=>{setParaIdx(i);setReaderDrawer("paragraph");}}>
         <Icon n="msg" size={15}/>{pc.length>0&&<span className="absolute -right-1.5 -top-1.5 rounded-full bg-sky-500 px-1 text-[9px] font-bold text-white">{pc.length}</span>}</button>
       </div></div>);})}
@@ -5307,6 +5180,10 @@ export function App(){
        {statusPill(c.status)}
       </div>
       {c.status!=="review"&&<div className="mt-2 flex flex-wrap gap-1.5">
+       {ser?.type==="Novel"&&<button className="ghost !py-1.5 text-sm" aria-expanded={queueEdit?.id===c.id}
+        onClick={()=>setQueueEdit(queueEdit?.id===c.id?null:{id:c.id,groupId:c.groupId||0,
+         number:c.number,title:c.title||"",volume:c.volume??"",edition:c.edition||"Standard",
+         content:c.content||""})}>{queueEdit?.id===c.id?"Close editor":"Edit text"}</button>}
        {c.status!=="ready"&&<button className="ghost !py-1.5 text-sm"
         onClick={()=>act("updateUploadChapter",{id:c.id,intent:"ready",groupId:selectedUploadGroupId(chapterForm.groupId)})}>Move to Ready</button>}
        {c.status==="ready"&&<button className="ghost !py-1.5 text-sm"
@@ -5318,6 +5195,37 @@ export function App(){
         onClick={()=>askConfirm("Delete this upload?","The queued chapter and its pages will be deleted.",
          ()=>act("deleteUploadChapter",{id:c.id}))}>Delete</button>
       </div>}
+      {queueEdit?.id===c.id&&ser?.type==="Novel"&&<form className="mt-3 border-t pt-3" style={{borderColor:"var(--border-soft)"}}
+       onSubmit={e=>{e.preventDefault();
+        if(!novelContentToText(queueEdit.content)&&!/<img[\s>]/i.test(queueEdit.content)){
+         showToast("Write the chapter text first.");return;}
+        act("updateUploadChapter",{id:c.id,intent:"keep",
+         groupId:queueEdit.groupId||selectedUploadGroupId(chapterForm.groupId),
+         number:queueEdit.number,title:queueEdit.title,volume:queueEdit.volume,
+         edition:queueEdit.edition,content:queueEdit.content});
+        setQueueEdit(null);}}>
+       <div className="grid gap-3 sm:grid-cols-3">
+        <label className="text-sm">Chapter number<input type="number" step="0.5" min={0} className="inp mt-1"
+         aria-label="Chapter number" value={queueEdit.number}
+         onChange={e=>setQueueEdit({...queueEdit,number:Number(e.target.value)})}/></label>
+        <label className="text-sm">Volume<input type="number" step="0.5" min={0} className="inp mt-1"
+         aria-label="Volume" value={queueEdit.volume} placeholder="—"
+         onChange={e=>setQueueEdit({...queueEdit,volume:e.target.value})}/></label>
+        <label className="text-sm">Chapter title<input className="inp mt-1" aria-label="Chapter title"
+         value={queueEdit.title}
+         onChange={e=>setQueueEdit({...queueEdit,title:e.target.value})}/></label>
+       </div>
+       <div className="mt-3">
+        <span className="mb-1 block text-sm">Chapter text</span>
+        <NovelRichTextEditor value={queueEdit.content} ariaLabel="Chapter content"
+         onChange={html=>setQueueEdit((q:D)=>q&&q.id===c.id?{...q,content:html}:q)}
+         onUploadImage={file=>uploadNovelImage(file,queueEdit.groupId||selectedUploadGroupId(chapterForm.groupId))}/>
+       </div>
+       <div className="mt-3 flex flex-wrap gap-2">
+        <button className="btn text-sm">Save chapter</button>
+        <button type="button" className="ghost text-sm" onClick={()=>setQueueEdit(null)}>Cancel</button>
+       </div>
+      </form>}
      </div>;})}
     </div>
    </section>);
@@ -5595,12 +5503,13 @@ export function App(){
         value={chapterForm.title} disabled={chapterBusy} placeholder="e.g. The Turning Point"
         onChange={e=>setChapterForm({...chapterForm,title:e.target.value})}/></label>
       </div>
-      <label className="mt-3 block text-sm">Chapter text (paragraphs separated by a blank line)
-       <textarea className="inp mt-1" rows={10} aria-label="Chapter content" value={chapterForm.content}
-        disabled={chapterBusy} onChange={e=>setChapterForm({...chapterForm,content:e.target.value})}
-        placeholder={"The door creaked open.\n\n“You came back,” she whispered."}/></label>
-      <p className="mt-1 text-xs" style={{color:"var(--dim)"}}>
-       {chapterForm.content.split(/\n\s*\n/).filter((x:string)=>x.trim()).length} paragraphs (auto)</p>
+      <div className="mt-3">
+       <span className="mb-1 block text-sm">Chapter text</span>
+       <NovelRichTextEditor value={chapterForm.content} disabled={chapterBusy}
+        ariaLabel="Chapter content"
+        onChange={html=>setChapterForm(f=>({...f,content:html}))}
+        onUploadImage={file=>uploadNovelImage(file,effectiveUploadSource(chapterForm).groupId)}/>
+      </div>
      </>:<>
       <input ref={chapterFileRef} type="file" className="hidden" aria-label="Choose .cbz, .zip, or page images"
        accept="image/jpeg,image/png,image/webp,image/gif,.zip,.cbz,application/zip" multiple
@@ -6358,6 +6267,7 @@ export function App(){
    }
    else if(adminTab==="Chapters"){
     const chs=chapterSeriesId?chaptersOf(chapterSeriesId):[];
+    const chapterSeriesIsNovel=adminData.series.find((x:D)=>x.id===chapterSeriesId)?.type==="Novel";
     content=<div>
      <label className="mb-3 block text-sm"><span className="mb-1 block font-medium">Series</span>
       <Select className="inp" aria-label="Chapter series" value={chapterSeriesId} onChange={e=>{setChapterSeriesId(Number(e.target.value));setChapterEdit(null);}}>
@@ -6380,7 +6290,12 @@ export function App(){
          {field("Number",<input type="number" step="0.5" min={0} className="inp" aria-label="Chapter number" value={chapterEdit.number} onChange={e=>setChapterEdit({...chapterEdit,number:Number(e.target.value)})}/>)}
          {field("Title",<input className="inp" aria-label="Chapter title" value={chapterEdit.title} onChange={e=>setChapterEdit({...chapterEdit,title:e.target.value})}/>)}
          {field(c.pageUrls?.length?"Pages (from images)":"Pages",<input type="number" min={1} max={site.chapterMaxPages} className="inp" aria-label="Pages" readOnly={!!c.pageUrls?.length} value={c.pageUrls?.length||chapterEdit.pages} onChange={e=>setChapterEdit({...chapterEdit,pages:Number(e.target.value)})}/>)}
-         <div className="sm:col-span-3">{field("Content (dialogue lines / novel paragraphs)",<textarea className="inp" rows={5} aria-label="Chapter content" value={chapterEdit.content} onChange={e=>setChapterEdit({...chapterEdit,content:e.target.value})}/>)}</div>
+         <div className="sm:col-span-3">{chapterSeriesIsNovel
+          ?<div><span className="mb-1 block text-sm font-medium">Chapter text</span>
+           <NovelRichTextEditor value={chapterEdit.content||""} ariaLabel="Chapter content"
+            onChange={html=>setChapterEdit((q:D)=>q&&q.id===c.id?{...q,content:html}:q)}
+            onUploadImage={file=>uploadNovelImage(file,0)}/></div>
+          :field("Content (dialogue lines)",<textarea className="inp" rows={5} aria-label="Chapter content" value={chapterEdit.content} onChange={e=>setChapterEdit({...chapterEdit,content:e.target.value})}/>)}</div>
          <div className="flex gap-2 sm:col-span-3"><button className="btn">Save chapter</button>
           <button type="button" className="ghost" onClick={()=>setChapterEdit(null)}>Cancel</button></div>
         </form>}
@@ -7511,7 +7426,7 @@ export function App(){
        ?<div className="mt-3">
          <p className="text-sm leading-relaxed" style={{color:"var(--dim)"}}>Scan this QR code with Google Authenticator, Authy, or any TOTP app — or type the secret manually. Then enter a code to confirm.</p>
          <div className="mt-3 flex flex-wrap items-start gap-4">
-          <QrCode text={totpSetup.uri}/>
+          <Suspense fallback={<div className="spinner" aria-label="Loading QR code"/>}><QrCode text={totpSetup.uri}/></Suspense>
           <div className="min-w-0 flex-1">
            <div className="text-xs font-bold uppercase tracking-wider" style={{color:"var(--dim)"}}>Secret key</div>
            <code className="mt-1 block break-all rounded-lg bg-black/30 p-2.5 font-mono text-sm">{totpSetup.secret}</code>

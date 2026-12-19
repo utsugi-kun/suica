@@ -41,6 +41,8 @@ img,video,canvas,svg{max-width:100%}
 .anim-page{animation:fadeUp .38s var(--ease) backwards}
 .anim-fade{animation:fadeIn .25s var(--ease) backwards}
 .anim-card{animation:fadeUp .45s var(--ease) backwards}
+/* Kartu di luar layar: lewati render/paint sampai mendekati viewport (HP). */
+.cv-auto{content-visibility:auto;contain-intrinsic-size:auto 240px}
 .modal-backdrop{animation:fadeIn .22s var(--ease) backwards}
 .modal-panel{animation:scaleIn .32s var(--ease) backwards}
 .dropdown-pop{animation:dropIn .22s var(--ease) backwards;transform-origin:top right}
@@ -235,3 +237,41 @@ input[type="number"]::-webkit-outer-spin-button,input[type="number"]::-webkit-in
  .profile-mobile-tabs{top:calc(3.5rem + env(safe-area-inset-top,0px))}
  .mobile-sticky-nav{position:sticky;top:calc(3.5rem + env(safe-area-inset-top,0px));z-index:30}
 }
+/* ---- editor rich text + isi chapter novel (editor, preview, reader) ---- */
+.novel-tool-btn{display:inline-flex;align-items:center;justify-content:center;min-width:2.5rem;min-height:2.5rem;padding:.35rem .45rem;border-radius:9px;color:var(--text-soft);font-size:15px;line-height:1;transition:background .15s var(--ease),color .15s;flex:none}
+.novel-tool-btn:hover:not(:disabled){background:color-mix(in srgb,var(--text) 8%,transparent);color:var(--text)}
+.novel-tool-btn.on{background:color-mix(in srgb,var(--accent) 26%,transparent);color:var(--accent-soft)}
+.novel-tool-btn:disabled{opacity:.45}
+.novel-tool-sep{width:1px;height:1.4rem;background:var(--border-strong);margin:0 .2rem;flex:none}
+.novel-editor:focus-within{border-color:var(--accent)!important;box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 22%,transparent)}
+.novel-editor-content{font-size:16px;line-height:1.75;color:var(--text);caret-color:var(--accent2)}
+.novel-editor-content.is-empty::before{content:attr(data-placeholder);color:var(--faint);pointer-events:none;float:left;height:0}
+.novel-rich p{margin:0 0 1.1em}
+.novel-rich p:last-child{margin-bottom:0}
+.novel-rich h2{font-size:1.45em;font-weight:800;line-height:1.3;margin:1.2em 0 .55em}
+.novel-rich h3{font-size:1.22em;font-weight:750;line-height:1.35;margin:1.1em 0 .5em}
+.novel-rich h4{font-size:1.08em;font-weight:700;line-height:1.4;margin:1em 0 .45em}
+.novel-rich h2:first-child,.novel-rich h3:first-child,.novel-rich h4:first-child{margin-top:0}
+.novel-rich blockquote{border-left:3px solid var(--accent);padding:.15em 0 .15em 1em;margin:0 0 1.1em;color:inherit;opacity:.92}
+.novel-rich ul,.novel-rich ol{margin:0 0 1.1em;padding-left:1.5em}
+.novel-rich ul{list-style:disc}
+.novel-rich ol{list-style:decimal}
+.novel-rich li{margin:.25em 0}
+.novel-rich a{color:var(--accent-soft);text-decoration:underline;text-underline-offset:3px;overflow-wrap:anywhere}
+.novel-rich img{display:block;max-width:100%;height:auto;margin:.6em auto;border-radius:12px}
+.novel-rich hr{border:0;border-top:1px solid var(--border-strong);margin:1.6em auto;width:55%}
+.novel-rich strong{font-weight:800}
+.novel-rich u{text-underline-offset:3px}
+/* Reader: jarak antar blok diatur pembungkus paragraf, bukan margin isi. */
+.novel-reader-block .novel-rich p,.novel-reader-block .novel-rich blockquote,
+.novel-reader-block .novel-rich ul,.novel-reader-block .novel-rich ol{margin-bottom:0}
+.novel-reader-block .novel-rich h2,.novel-reader-block .novel-rich h3,
+.novel-reader-block .novel-rich h4{margin-top:0;margin-bottom:0}
+/* Toolbar editor di HP: satu baris yang bisa digeser, bukan bertumpuk. */
+@media (max-width:640px){
+ .novel-toolbar-row{flex-wrap:nowrap}
+ .novel-toolbar{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;
+  mask-image:linear-gradient(90deg,#000 92%,transparent)}
+ .novel-toolbar::-webkit-scrollbar{display:none}
+}
+@media (max-width:640px){.novel-tool-btn{min-width:2.3rem}}

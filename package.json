@@ -1,6 +1,6 @@
 {
   "name": "suica",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "private": true,
   "description": "atsumaru clone using React + Typescript",
   "type": "module",
@@ -18,7 +18,6 @@
     "drizzle-orm": "0.45.2",
     "react": "19.2.5",
     "react-dom": "19.2.5",
-    "recharts": "2.15.3",
     "zod": "4.4.3"
   },
   "devDependencies": {

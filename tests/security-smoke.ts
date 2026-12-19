@@ -12,6 +12,9 @@ import {
   storageConfigFromFields,
 } from "../server/src/storage";
 import type { Ctx } from "../server/src/sdk";
+import {
+  normalizeNovelContent, novelBlocks, novelContentToText, sanitizeNovelHtml,
+} from "../server/src/novel-html";
 
 let passed = 0, failed = 0;
 function check(name: string, cond: unknown) {
@@ -228,6 +231,85 @@ try {
   assertStorageTestOverrides({}, { storageS3Endpoint: "http://169.254.169.254", storageS3SecretKey: "x" });
 } catch { threw = true; }
 check("storageTest metadata host blocked", threw);
+
+// --- novel rich text: sanitizer allowlist, plain lama, group-only ---
+const dirtyHtml = `<p onclick="alert(1)">Hi <strong>bold</strong> <em>it</em> <u>u</u> <s>s</s>`
+  + `<script>alert(1)</script><iframe src="https://evil.example"></iframe></p>`
+  + `<h2 style="color:red;text-align:center">Head</h2><blockquote>Quote</blockquote>`
+  + `<ul><li>one</li><li>two</li></ul>`
+  + `<p><a href="javascript:alert(1)">bad</a> <a href="https://example.com" onclick="x()">good</a></p>`
+  + `<p><img src="https://evil.example/x.jpg" onerror="alert(1)">`
+  + `<img src="/blobs/chapter-pages/1/up/0.jpg" alt="own">`
+  + `<img src="data:image/svg+xml,<svg onload=alert(1)>"></p>`;
+const cleanHtml = sanitizeNovelHtml(dirtyHtml);
+check("sanitizer strips script/iframe/onclick/javascript/external+data img",
+  !/script|iframe|onclick|onerror|javascript:|evil\.example|data:image/i.test(cleanHtml));
+check("sanitizer keeps formatting, heading alignment, quote, list, safe link, own img",
+  cleanHtml.includes("<strong>bold</strong>") && cleanHtml.includes("<em>it</em>")
+  && cleanHtml.includes("<u>u</u>") && cleanHtml.includes("<s>s</s>")
+  && cleanHtml.includes('<h2 style="text-align:center">Head</h2>')
+  && cleanHtml.includes("<blockquote>Quote</blockquote>")
+  && cleanHtml.includes("<li>one</li>")
+  && cleanHtml.includes('href="https://example.com"')
+  && cleanHtml.includes('src="/blobs/chapter-pages/1/up/0.jpg"'));
+check("plain chapter text converts to paragraphs and stays readable",
+  normalizeNovelContent("First <3 line\n\nSecond para") === "<p>First &lt;3 line</p><p>Second para</p>"
+  && novelBlocks("Line one\nLine two").map((b) => b.text).join("|") === "Line one|Line two"
+  && novelContentToText("<p>One <strong>two</strong></p><p>Three</p>") === "One two\n\nThree");
+
+const novelSeries = await act(aliceTok, "createSeries",
+  { title: "Rich Novel", type: "Novel", genres: "Fantasy", tags: "", adult: false, groupId: 1 });
+check("group uploader creates novel series", novelSeries.ok);
+const novelSeriesId = Number(novelSeries.data);
+const richChapter = await act(aliceTok, "createChapter", {
+  seriesId: novelSeriesId, number: 1, title: "Rich", groupId: 1, intent: "publish",
+  content: dirtyHtml + `<p><img src="https://cdn.example.com/base/suica/chapter-pages/${aliceId}/up/0.jpg" alt="cdn"></p>`,
+});
+const richRow = sqlite.query("SELECT content,pages,status FROM chapters WHERE id=?")
+  .get(Number(richChapter.data)) as any;
+check("createChapter stores sanitized HTML, keeps configured CDN img, counts blocks",
+  richChapter.ok && richRow.status === "published"
+  && !/script|iframe|onclick|javascript:|evil\.example/i.test(richRow.content)
+  && richRow.content.includes("https://cdn.example.com/base/suica/chapter-pages/")
+  && richRow.pages === novelBlocks(richRow.content, { allowedImageSrc: () => true }).length);
+check("non-group user cannot publish novel chapter",
+  !(await act(carolTok, "createChapter",
+    { seriesId: novelSeriesId, number: 2, groupId: 1, intent: "publish", content: "<p>x</p>" })).ok);
+check("uploader of another group cannot publish under Alice's group",
+  !(await act(bobTok, "createChapter",
+    { seriesId: novelSeriesId, number: 2, groupId: 1, intent: "publish", content: "<p>x</p>" })).ok);
+const plainChapter = await act(aliceTok, "createChapter", {
+  seriesId: novelSeriesId, number: 2, title: "Plain", groupId: 1, intent: "draft",
+  volume: 3, content: "Old plain paragraph.\n\nSecond paragraph.",
+});
+const plainRow = sqlite.query("SELECT content,pages,volume FROM chapters WHERE id=?")
+  .get(Number(plainChapter.data)) as any;
+check("plain novel chapter stored as paragraph HTML",
+  plainChapter.ok && plainRow.content === "<p>Old plain paragraph.</p><p>Second paragraph.</p>"
+  && plainRow.pages === 2 && plainRow.volume === 3);
+const editedDraft = await act(aliceTok, "updateUploadChapter", {
+  id: Number(plainChapter.data), intent: "keep", groupId: 1,
+  content: `<p onclick="x()">Edited <strong>text</strong></p><script>alert(1)</script>`,
+});
+const editedRow = sqlite.query("SELECT content,pages,volume FROM chapters WHERE id=?")
+  .get(Number(plainChapter.data)) as any;
+check("queue edit sanitizes and preserves volume when not sent",
+  editedDraft.ok && editedRow.content === "<p>Edited <strong>text</strong></p>"
+  && editedRow.pages === 1 && editedRow.volume === 3);
+const adminEdit = await call("admin", { token: adminTok, kind: "chapterUpdate",
+  payload: JSON.stringify({ id: Number(richChapter.data),
+    fields: { content: `<p>Admin <em>edit</em></p><iframe src="https://evil.example"></iframe>` } }) });
+const adminRow = sqlite.query("SELECT content,pages FROM chapters WHERE id=?")
+  .get(Number(richChapter.data)) as any;
+check("admin chapter edit sanitizes novel HTML",
+  adminEdit.ok && adminRow.content === "<p>Admin <em>edit</em></p>" && adminRow.pages === 1);
+// Baris lama berisi HTML mentah berbahaya harus tersaring di bootstrap.
+sqlite.query(`INSERT INTO chapters (series_id,number,title,pages,content,status,created_at)
+  VALUES (?,9,'legacy',1,?,'published',?)`)
+  .run(novelSeriesId, `<p>Legacy</p><script>alert(1)</script><p onclick="x()">text</p>`, Date.now());
+const bootNovel = (await boot()).chapters.find((c: any) => c.seriesId === novelSeriesId && c.number === 9);
+check("bootstrap sanitizes legacy raw novel HTML",
+  !!bootNovel && !/script|onclick/i.test(bootNovel.content) && bootNovel.content.includes("Legacy"));
 
 // --- auth rate limiter (last: locks bob's login) ---
 for (let i = 0; i < 10; i++)

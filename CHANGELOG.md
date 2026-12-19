@@ -1,5 +1,26 @@
 # Changelog
 
+## v1.2.1 — 2026-12-19
+
+### Minor fixes
+- Group forum admin actions (Pin, Tag, Close/Reopen, Delete) are now in a single three-dot menu per post, so titles get full width on mobile.
+
+### Novel rich text editor
+- Novel chapter upload, draft/ready queue editing, and admin chapter editing now use a rich text editor: bold, italic, underline, strikethrough, headings, quote, bullet/numbered lists, alignment, links, and chapter images (upload, paste, or drop), with paste cleanup, word/character/paragraph counts, and an Edit/Preview toggle.
+- Chapter HTML is sanitized on the server against an allowlist (no script/iframe/event handlers/`javascript:` links; images only from this site's uploads or its configured storage CDN), and again when served and rendered. Existing plain-text chapters keep rendering and are converted to paragraphs when saved through the editor. Group-only publishing is unchanged.
+
+### Performance (mobile)
+- Server now gzip-compresses JS/CSS/HTML/JSON responses (main bundle ~848 KB raw -> ~228 KB on the wire) and sends cache headers: hashed build assets and uploaded blobs (UUID keys) are `immutable` for a year, `index.html` revalidates with an ETag (304), API JSON is `no-store`. Repeat visits on a phone no longer re-download the bundle, covers, or chapter pages.
+- Client build cleans `client/dist` before building (stale hashed bundles no longer pile up: dist 16 MB -> 4.3 MB) and enables code splitting: ZIP extraction, page-image compression, and the 2FA QR encoder load as a separate ~7 KB chunk only when used. Build output now prints raw + gzip sizes.
+- Dummy cover art resized 600x900 -> 400x600 and group banners 1200 -> 960 wide (covers 3.1 MB -> 1.3 MB); hero first slide is eager/high-priority, other images stay lazy with explicit dimensions; off-screen series cards use `content-visibility`.
+- Bootstrap data is considered fresh for 30 s, so refocusing the app on a phone no longer refetches and re-parses the whole dataset; notification polling, hero rotation, and the reader clock pause while the tab is hidden.
+- Removed the unused `recharts` dependency (admin charts are hand-rolled SVG; it was never in the bundle).
+
+### Perbaikan minor (Bahasa Indonesia)
+- Performa mobile: gzip + cache aset, code splitting, cover lebih kecil, polling berhenti saat tab tersembunyi.
+- Opsi admin forum grup jadi menu titik tiga per post.
+- Upload/edit chapter novel memakai rich text editor dengan sanitasi HTML di server; bab teks polos lama tetap tampil.
+
 ## v1.2.0 — 2026-12-18
 
 ### Major updates
@@ -35,3 +56,4 @@
 ## v1.0.0 — 2026-12-18
 
 - Initial clean install: React + TypeScript, Bun + SQLite, WordPress-style `/install` wizard, empty database (no dummy data).
+

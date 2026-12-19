@@ -189,7 +189,7 @@ const APP_CSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; " +
 const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), {
     status,
-    headers: { "content-type": "application/json", ...SECURITY_HEADERS,
+    headers: { "content-type": "application/json", "cache-control": "no-store", ...SECURITY_HEADERS,
       "content-security-policy": "default-src 'none'; frame-ancestors 'none'" },
   });
 
@@ -311,12 +311,42 @@ async function handleInstall(req: Request, url: URL): Promise<Response> {
 // ---------- app ----------
 const MIME: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp", ".gif": "image/gif", ".svg": "image/svg+xml", ".ico": "image/x-icon", ".json": "application/json", ".woff2": "font/woff2" };
 
+// Kompresi gzip untuk teks/JSON (JS 848 KB -> ~227 KB di jaringan HP).
+// Hasil gzip aset statis di-cache di memori per path+ukuran; gambar yang
+// sudah terkompresi (jpg/png/webp) dilewati. Tanpa ini HP mengunduh
+// bundle mentah setiap kunjungan pertama.
+const GZIP_TYPES = /^(text\/|application\/json|image\/svg)/;
+const gzipCache = new Map<string, Uint8Array>();
+async function maybeGzip(req: Request, res: Response): Promise<Response> {
+  if (!/\bgzip\b/.test(req.headers.get("accept-encoding") || "")) return res;
+  const type = res.headers.get("content-type") || "";
+  if (!GZIP_TYPES.test(type) || res.headers.has("content-encoding")) return res;
+  const buf = new Uint8Array(await res.arrayBuffer());
+  if (buf.length < 1024)
+    return new Response(buf as never, { status: res.status, headers: res.headers });
+  const key = req.method === "GET"
+    ? new URL(req.url).pathname + ":" + buf.length + ":" + (res.headers.get("etag") || "") : "";
+  let gz = key ? gzipCache.get(key) : undefined;
+  if (!gz) {
+    gz = Bun.gzipSync(buf);
+    if (key) { if (gzipCache.size > 64) gzipCache.clear(); gzipCache.set(key, gz!); }
+  }
+  const headers = new Headers(res.headers);
+  headers.set("content-encoding", "gzip");
+  headers.set("vary", "Accept-Encoding");
+  headers.delete("content-length");
+  return new Response(gz! as never, { status: res.status, headers });
+}
+
 Bun.serve({
   port: PORT,
   // Largest legit request is one chapter page (admin cap 25 MB, base64 in
   // JSON). Anything bigger is rejected before it is buffered.
   maxRequestBodySize: 48 * 1024 * 1024,
-  async fetch(req, server) {
+  async fetch(req, server) { return maybeGzip(req, await handleRequest(req, server)); },
+});
+
+async function handleRequest(req: Request, server: Bun.Server<undefined>): Promise<Response> {
     const url = new URL(req.url);
     if (url.pathname.startsWith("/install")) return handleInstall(req, url);
     if (!isInstalled()) return Response.redirect(new URL("/install", url).toString(), 307);
@@ -349,6 +379,9 @@ Bun.serve({
         "content-disposition": inline ? "inline" : "attachment",
         // Uploaded files are inert when opened directly, even SVG/HTML.
         "content-security-policy": "default-src 'none'; sandbox",
+        // Kunci blob selalu unik (UUID), jadi aman di-cache lama di HP:
+        // cover/halaman chapter tidak diunduh ulang tiap kunjungan.
+        "cache-control": "public, max-age=31536000, immutable",
       } });
     }
 
@@ -362,18 +395,30 @@ Bun.serve({
     const filePath = resolve(distBase, "." + sep + normalize(rel));
     if (filePath.startsWith(distBase + sep) && existsSync(filePath)) {
       const ext = filePath.slice(filePath.lastIndexOf("."));
+      if (ext === ".html") {
+        // index.html menunjuk bundle ber-hash terbaru: selalu revalidasi,
+        // tapi ETag membuat revalidasi jadi 304 kecil, bukan unduh ulang.
+        const st = statSync(filePath);
+        const etag = '"' + st.size + "-" + Math.floor(st.mtimeMs) + '"';
+        const headers = { ...SECURITY_HEADERS, "content-type": "text/html",
+          "content-security-policy": APP_CSP, "cache-control": "no-cache", etag };
+        if (req.headers.get("if-none-match") === etag)
+          return new Response(null, { status: 304, headers });
+        return new Response(Bun.file(filePath), { headers });
+      }
+      // Nama file hasil build selalu ber-hash konten, jadi isinya tidak
+      // pernah berubah di URL yang sama: cache immutable setahun.
       return new Response(Bun.file(filePath), { headers: {
         ...SECURITY_HEADERS,
         "content-type": MIME[ext] || "application/octet-stream",
-        ...(ext === ".html" ? { "content-security-policy": APP_CSP } : {}),
+        "cache-control": "public, max-age=31536000, immutable",
       } });
     }
     const index = join(CLIENT_DIST, "index.html");
     if (existsSync(index)) return new Response(Bun.file(index), { headers: {
-      ...SECURITY_HEADERS, "content-type": "text/html",
+      ...SECURITY_HEADERS, "content-type": "text/html", "cache-control": "no-cache",
       "content-security-policy": APP_CSP } });
     return new Response("Client not built. Run: bun run build", { status: 500, headers: SECURITY_HEADERS });
-  },
-});
+}
 
 console.log(isInstalled() ? `Suica running on http://localhost:${PORT}` : `Suica not installed yet — open http://localhost:${PORT}/install`);

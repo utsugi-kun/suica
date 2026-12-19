@@ -1,0 +1,376 @@
+// Editor rich text chapter novel: toolbar format, paste cleanup, hitung
+// kata, dan preview. Isi disimpan sebagai HTML allowlist; server tetap
+// menyaring ulang saat chapter disimpan (lihat server/src/novel-html.ts).
+import { useEffect, useRef, useState } from "react";
+import {
+  countWords, escapeHtml, isHttpsImageSrc, isSafeBlobImageSrc, normalizeNovelContent,
+  plainToNovelHtml, safeNovelHref, sanitizeNovelHtml,
+} from "../../server/src/novel-html";
+
+type Props = {
+  value: string;
+  onChange: (html: string) => void;
+  disabled?: boolean;
+  ariaLabel?: string;
+  // Upload gambar lewat jalur upload chapter yang sama (grup uploader);
+  // mengembalikan URL gambar yang boleh disisipkan.
+  onUploadImage?: (file: File) => Promise<string>;
+};
+
+const ALIGN_ICONS: Record<string, string[]> = {
+  left: ["M4 6h16", "M4 12h10", "M4 18h13"],
+  center: ["M4 6h16", "M7 12h10", "M5.5 18h13"],
+  right: ["M4 6h16", "M10 12h10", "M7 18h13"],
+  justify: ["M4 6h16", "M4 12h16", "M4 18h16"],
+};
+
+export function NovelRichTextEditor({ value, onChange, disabled, ariaLabel = "Chapter content", onUploadImage }: Props) {
+  const editorRef = useRef<HTMLDivElement | null>(null);
+  const fileRef = useRef<HTMLInputElement | null>(null);
+  const lastEmittedRef = useRef<string | null>(null);
+  const savedRangeRef = useRef<Range | null>(null);
+  const [mode, setMode] = useState<"edit" | "preview">("edit");
+  const [panel, setPanel] = useState<"link" | "image" | null>(null);
+  const [linkUrl, setLinkUrl] = useState("");
+  const [imageUrl, setImageUrl] = useState("");
+  const [imageAlt, setImageAlt] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [active, setActive] = useState<Record<string, boolean>>({});
+  const [stats, setStats] = useState({ words: 0, chars: 0, paragraphs: 0, empty: true });
+
+  const refreshStats = () => {
+    const el = editorRef.current;
+    if (!el) return;
+    const text = el.innerText.replace(/\u00a0/g, " ").trim();
+    const paragraphs = el.querySelectorAll("p,h2,h3,h4,blockquote,li").length;
+    setStats({
+      words: countWords(text), chars: text.length,
+      paragraphs: text || el.querySelector("img") ? Math.max(1, paragraphs) : 0,
+      empty: !text && !el.querySelector("img"),
+    });
+  };
+  const refreshActive = () => {
+    const el = editorRef.current;
+    const sel = window.getSelection();
+    if (!el || !sel || !sel.rangeCount || !el.contains(sel.anchorNode)) return;
+    const state = (cmd: string) => {
+      try { return document.queryCommandState(cmd); } catch { return false; }
+    };
+    let block = "";
+    try { block = String(document.queryCommandValue("formatBlock") || "").toLowerCase(); } catch { /* abaikan */ }
+    setActive({
+      bold: state("bold"), italic: state("italic"), underline: state("underline"),
+      strikeThrough: state("strikeThrough"),
+      insertUnorderedList: state("insertUnorderedList"),
+      insertOrderedList: state("insertOrderedList"),
+      justifyLeft: state("justifyLeft"), justifyCenter: state("justifyCenter"),
+      justifyRight: state("justifyRight"), justifyFull: state("justifyFull"),
+      h2: block === "h2", h3: block === "h3", blockquote: block === "blockquote",
+    });
+  };
+  const emit = () => {
+    const el = editorRef.current;
+    if (!el) return;
+    lastEmittedRef.current = el.innerHTML;
+    onChange(el.innerHTML);
+    refreshStats();
+    refreshActive();
+  };
+
+  // Sinkronkan nilai dari luar (buka edit chapter lain, reset setelah
+  // publish, draft teks polos lama) tanpa mengganggu kursor saat mengetik.
+  useEffect(() => {
+    const el = editorRef.current;
+    if (!el || value === lastEmittedRef.current) return;
+    const html = normalizeNovelContent(value, { allowedImageSrc: isHttpsImageSrc }) || "<p></p>";
+    if (el.innerHTML !== html) el.innerHTML = html;
+    lastEmittedRef.current = value;
+    refreshStats();
+  }, [value]);
+  useEffect(() => {
+    const onSelection = () => refreshActive();
+    document.addEventListener("selectionchange", onSelection);
+    return () => document.removeEventListener("selectionchange", onSelection);
+  }, []);
+
+  const saveSelection = () => {
+    const sel = window.getSelection();
+    if (sel && sel.rangeCount && editorRef.current?.contains(sel.anchorNode)) {
+      savedRangeRef.current = sel.getRangeAt(0).cloneRange();
+    }
+  };
+  const restoreSelection = () => {
+    const el = editorRef.current;
+    if (!el) return;
+    el.focus();
+    const sel = window.getSelection();
+    if (sel && savedRangeRef.current) {
+      sel.removeAllRanges();
+      sel.addRange(savedRangeRef.current);
+    }
+  };
+  const exec = (command: string, arg?: string) => {
+    if (disabled) return;
+    restoreSelection();
+    document.execCommand(command, false, arg);
+    saveSelection();
+    emit();
+  };
+  const toggleBlock = (tag: string) => {
+    let block = "";
+    try { block = String(document.queryCommandValue("formatBlock") || "").toLowerCase(); } catch { /* abaikan */ }
+    exec("formatBlock", block === tag ? "p" : tag);
+  };
+
+  const insertHtml = (html: string) => {
+    restoreSelection();
+    document.execCommand("insertHTML", false, html);
+    saveSelection();
+    emit();
+  };
+  const insertImage = (src: string, alt: string) => {
+    insertHtml(`<p><img src="${escapeHtml(src).replace(/"/g, "&quot;")}" alt="${escapeHtml(alt).replace(/"/g, "&quot;")}"></p><p></p>`);
+    setPanel(null);
+    setImageUrl("");
+    setImageAlt("");
+    setError("");
+  };
+  const uploadImage = async (file: File | undefined) => {
+    if (!file) return;
+    if (!onUploadImage) { setError("Image upload is not available here."); return; }
+    if (!["image/jpeg", "image/png", "image/webp", "image/gif"].includes(file.type)) {
+      setError("Chapter images must be JPG, PNG, WebP, or GIF.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const src = await onUploadImage(file);
+      if (!isSafeBlobImageSrc(src) && !/^https:\/\//.test(src)) {
+        throw new Error("That image could not be added to the chapter.");
+      }
+      insertImage(src, imageAlt || file.name.replace(/\.[^.]+$/, ""));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Image upload failed. Try again.");
+    }
+    setBusy(false);
+  };
+
+  const applyLink = () => {
+    const href = safeNovelHref(linkUrl);
+    if (!href) {
+      setError("Use an http(s) link, a mailto link, or a path on this site. Script links are not allowed.");
+      return;
+    }
+    restoreSelection();
+    const sel = window.getSelection();
+    if (sel && sel.isCollapsed) {
+      insertHtml(`<a href="${escapeHtml(href).replace(/"/g, "&quot;")}">${escapeHtml(href)}</a>`);
+    } else {
+      document.execCommand("createLink", false, href);
+      saveSelection();
+      emit();
+    }
+    setPanel(null);
+    setLinkUrl("");
+    setError("");
+  };
+  const applyImageUrl = () => {
+    const src = imageUrl.trim();
+    if (!isSafeBlobImageSrc(src)) {
+      setError("Only images uploaded to this site can be inserted by URL. Upload the image instead; external image URLs are removed when saving.");
+      return;
+    }
+    insertImage(src, imageAlt);
+  };
+
+  const onPaste = (e: React.ClipboardEvent) => {
+    if (disabled) return;
+    const image = Array.from(e.clipboardData.files).find((f) => f.type.startsWith("image/"));
+    if (image) {
+      e.preventDefault();
+      saveSelection();
+      void uploadImage(image);
+      return;
+    }
+    const html = e.clipboardData.getData("text/html");
+    const text = e.clipboardData.getData("text/plain");
+    e.preventDefault();
+    saveSelection();
+    if (html) {
+      // Paste cleanup: format dasar dipertahankan, style/script/atribut
+      // dari Word, Google Docs, dan web lain dibuang.
+      const clean = sanitizeNovelHtml(html);
+      if (clean) { insertHtml(clean); return; }
+    }
+    if (text) {
+      if (!/\n/.test(text.trim())) insertHtml(escapeHtml(text));
+      else insertHtml(plainToNovelHtml(text));
+    }
+  };
+
+  const btn = (label: string, title: string, onClick: () => void, opts?: {
+    active?: boolean; className?: string; pressed?: boolean;
+  }) => (
+    <button type="button" title={title} aria-label={title} disabled={disabled || busy}
+      aria-pressed={opts?.pressed ?? opts?.active ?? undefined}
+      className={`novel-tool-btn ${opts?.active ? "on" : ""} ${opts?.className || ""}`}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={() => { saveSelection(); onClick(); }}>
+      {label}
+    </button>
+  );
+  const alignBtn = (align: keyof typeof ALIGN_ICONS, command: string) => (
+    <button type="button" title={"Align " + align} aria-label={"Align " + align}
+      disabled={disabled || busy} aria-pressed={!!active[command]}
+      className={`novel-tool-btn ${active[command] ? "on" : ""}`}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={() => { saveSelection(); exec(command); }}>
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+        strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+        {ALIGN_ICONS[align]!.map((d) => <path key={d} d={d} />)}
+      </svg>
+    </button>
+  );
+  const sep = <span className="novel-tool-sep" aria-hidden="true" />;
+
+  return (
+    <div className="novel-editor overflow-hidden rounded-xl border"
+      style={{ borderColor: "var(--border)", background: "var(--surface-deep)" }}>
+      <div className="novel-toolbar-row flex flex-wrap items-center gap-1 border-b px-2 py-1.5"
+        style={{ borderColor: "var(--border-soft)", background: "var(--surface-alt)" }}>
+        <div className="novel-toolbar flex min-w-0 flex-1 flex-wrap items-center gap-1"
+          role="toolbar" aria-label="Chapter formatting">
+          {btn("B", "Bold", () => exec("bold"), { active: active.bold, className: "font-black" })}
+          {btn("I", "Italic", () => exec("italic"), { active: active.italic, className: "font-serif italic" })}
+          {btn("U", "Underline", () => exec("underline"), { active: active.underline, className: "underline underline-offset-2" })}
+          {btn("S", "Strikethrough", () => exec("strikeThrough"), { active: active.strikeThrough, className: "line-through" })}
+          {sep}
+          {btn("H2", "Heading 2", () => toggleBlock("h2"), { active: active.h2, className: "text-[13px] font-black" })}
+          {btn("H3", "Heading 3", () => toggleBlock("h3"), { active: active.h3, className: "text-[13px] font-bold" })}
+          {btn("❝", "Quote", () => toggleBlock("blockquote"), { active: active.blockquote })}
+          {sep}
+          {btn("•≡", "Bullet list", () => exec("insertUnorderedList"), { active: active.insertUnorderedList })}
+          {btn("1≡", "Numbered list", () => exec("insertOrderedList"), { active: active.insertOrderedList, className: "text-[13px]" })}
+          {sep}
+          {alignBtn("left", "justifyLeft")}
+          {alignBtn("center", "justifyCenter")}
+          {alignBtn("right", "justifyRight")}
+          {alignBtn("justify", "justifyFull")}
+          {sep}
+          {btn("Link", "Insert link", () => { setPanel(panel === "link" ? null : "link"); setError(""); },
+            { active: panel === "link", className: "px-2 text-[13px] font-semibold" })}
+          {btn("Image", "Insert image", () => { setPanel(panel === "image" ? null : "image"); setError(""); },
+            { active: panel === "image", className: "px-2 text-[13px] font-semibold" })}
+          {sep}
+          {btn("Tx", "Clear formatting", () => exec("removeFormat"), { className: "text-[13px]" })}
+          {btn("↶", "Undo", () => exec("undo"))}
+          {btn("↷", "Redo", () => exec("redo"))}
+        </div>
+        <div className="ml-auto flex shrink-0 rounded-lg p-0.5" style={{ background: "var(--input)" }}
+          role="tablist" aria-label="Editor mode">
+          {(["edit", "preview"] as const).map((m) => (
+            <button key={m} type="button" role="tab" aria-selected={mode === m}
+              disabled={disabled}
+              className="rounded-md px-2.5 py-1 text-[13px] font-semibold capitalize"
+              style={mode === m
+                ? { background: "var(--accent)", color: "var(--on-accent)" }
+                : { color: "var(--dim)" }}
+              onClick={() => { saveSelection(); setMode(m); }}>
+              {m}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {panel === "link" && mode === "edit" && (
+        <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2.5"
+          style={{ borderColor: "var(--border-soft)" }}>
+          <label className="sr-only" htmlFor="novel-link-url">Link URL</label>
+          <input id="novel-link-url" className="inp min-w-0 flex-1 !py-2" type="url"
+            placeholder="https://example.com or /series/…"
+            value={linkUrl} autoFocus disabled={disabled}
+            onChange={(e) => setLinkUrl(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); applyLink(); } }} />
+          <button type="button" className="btn !py-2 text-sm" disabled={disabled} onClick={applyLink}>Apply link</button>
+          <button type="button" className="ghost !py-2 text-sm" disabled={disabled}
+            onClick={() => { exec("unlink"); setPanel(null); }}>Remove link</button>
+        </div>
+      )}
+      {panel === "image" && mode === "edit" && (
+        <div className="border-b px-3 py-2.5" style={{ borderColor: "var(--border-soft)" }}>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" className="btn !py-2 text-sm" disabled={disabled || busy || !onUploadImage}
+              onClick={() => fileRef.current?.click()}>
+              {busy ? "Uploading…" : "Upload image"}
+            </button>
+            <span className="text-xs" style={{ color: "var(--dim)" }}>
+              JPG, PNG, WebP, or GIF. You can also paste or drop an image into the text.
+            </span>
+          </div>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <label className="sr-only" htmlFor="novel-image-url">Uploaded image URL</label>
+            <input id="novel-image-url" className="inp min-w-0 flex-1 !py-2"
+              placeholder="/blobs/… (image already uploaded to this site)"
+              value={imageUrl} disabled={disabled}
+              onChange={(e) => setImageUrl(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); applyImageUrl(); } }} />
+            <label className="sr-only" htmlFor="novel-image-alt">Image description</label>
+            <input id="novel-image-alt" className="inp !w-44 !py-2" placeholder="Image description"
+              value={imageAlt} disabled={disabled} maxLength={200}
+              onChange={(e) => setImageAlt(e.target.value)} />
+            <button type="button" className="ghost !py-2 text-sm" disabled={disabled || !imageUrl.trim()}
+              onClick={applyImageUrl}>Insert URL</button>
+          </div>
+        </div>
+      )}
+      <input ref={fileRef} type="file" className="hidden" aria-label="Choose chapter image"
+        accept="image/jpeg,image/png,image/webp,image/gif"
+        onChange={(e) => { void uploadImage(e.target.files?.[0]); e.target.value = ""; }} />
+      {error && (
+        <p role="alert" className="border-b border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-200">{error}</p>
+      )}
+
+      {mode === "edit" ? (
+        <div ref={editorRef} role="textbox" aria-multiline="true" aria-label={ariaLabel}
+          contentEditable={!disabled && !busy} suppressContentEditableWarning
+          data-placeholder="The door creaked open…"
+          className={`novel-rich novel-editor-content max-h-[62dvh] min-h-[260px] overflow-y-auto px-4 py-3.5 outline-none sm:px-5 ${stats.empty ? "is-empty" : ""}`}
+          onInput={emit}
+          onPaste={onPaste}
+          onDrop={(e) => {
+            const image = Array.from(e.dataTransfer.files).find((f) => f.type.startsWith("image/"));
+            if (image) { e.preventDefault(); saveSelection(); void uploadImage(image); }
+          }}
+          onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) e.preventDefault(); }}
+          onKeyDown={(e) => {
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+              e.preventDefault();
+              saveSelection();
+              setPanel("link");
+            }
+          }}
+          onMouseUp={() => { saveSelection(); refreshActive(); }}
+          onKeyUp={() => { saveSelection(); refreshActive(); }}
+          onBlur={saveSelection}
+        />
+      ) : (
+        <div className="max-h-[62dvh] min-h-[260px] overflow-y-auto px-4 py-3.5 sm:px-5"
+          aria-label="Chapter preview">
+          {stats.empty
+            ? <p className="text-sm" style={{ color: "var(--dim)" }}>Nothing to preview yet. Write the chapter in Edit mode first.</p>
+            : <div className="novel-rich" dangerouslySetInnerHTML={{ __html: sanitizeNovelHtml(normalizeNovelContent(value, { allowedImageSrc: isHttpsImageSrc }), { allowedImageSrc: isHttpsImageSrc }) }} />}
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t px-3 py-2 text-xs"
+        style={{ borderColor: "var(--border-soft)", color: "var(--dim)" }} aria-live="polite">
+        <span><b style={{ color: "var(--text)" }}>{stats.words.toLocaleString()}</b> words</span>
+        <span>{stats.chars.toLocaleString()} characters</span>
+        <span>{stats.paragraphs} paragraph{stats.paragraphs === 1 ? "" : "s"}</span>
+        <span className="ml-auto hidden sm:inline">Pasted formatting is cleaned automatically.</span>
+      </div>
+    </div>
+  );
+}
