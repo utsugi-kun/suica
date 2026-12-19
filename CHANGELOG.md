@@ -1,5 +1,42 @@
 # Changelog
 
+## v1.3.0 — 2026-12-20
+
+### Major updates
+- Shareable URLs with random opaque IDs for series, chapters, groups, profiles, lists, and group posts (for example `/series/<random>` and `/chapter/<random>`), with deep links, back/forward navigation, legacy redirects, and share/copy-link actions.
+- Profile name: a new display name shown across the site, while the unique username remains the login/@handle shown secondarily. Existing users are migrated automatically.
+- Login/register captcha: Cloudflare Turnstile when site/secret keys are filled in Admin settings, otherwise a server slider drag-to-verify fallback (no math captcha).
+- Content preferences sheet: type/format/content-rating toggles, excluded genres & tags, and home section arrange (reorder + show/hide), persisted per account and for guests.
+- Continue Reading options: Grid/Detail/Poster display modes, library status toggles, History, and Edit, persisted.
+- Browse navbar panel with collection shortcuts (Popular, Trending, Rising, Hot updates, Top rated, Hidden gems, and more), placed below Account, with Safe/18+ and Preferences at the top; empty Lists rails are hidden from the homepage.
+- Series characters: add/edit/delete characters (name, role, optional image) from Edit Series; new series now open Edit Series instead of the upload page.
+- Group release chapters can be edited/deleted by the group leader or the chapter uploader, using the same editor as normal chapter edit, including replacing/removing/reordering/adding uploaded pages.
+- Naver manhwa candidate fetch when adding a series, and series pages now show `Source: ...` instead of "Uploaded by".
+- Clickable usernames/avatars open public profiles across comments, groups, forum, chat, leaderboard, notifications, and admin.
+
+### Minor fixes
+- Admin Series actions collapsed into a three-dot menu; Admin Chapters series picker is now search instead of a dropdown.
+- Admin Users: reset-password button removed, edit actions expand when the user row is clicked, action buttons use colored border + faint tint.
+- Password strength meter + checklist and confirm password on register/reset/change, enforced server-side.
+- Upload hub wording: "Uploading as [group]." / "cap [x]/[cap] chapters today."
+- Chapter list group names are plain text; only OFFICIAL keeps a badge. The "Content (dialogue lines)" editor field was removed.
+
+### Pembaruan besar (Bahasa Indonesia)
+- URL bisa dibagikan dengan ID acak untuk series, chapter, grup, profil, list, dan post grup, lengkap dengan deep link dan tombol share.
+- Profile name sebagai nama tampil, username tetap untuk login/@handle.
+- Captcha login/daftar: Cloudflare Turnstile bila key diisi di Admin, selain itu slider geser (bukan math).
+- Content preferences: filter tipe/format/rating, excluded genres & tags, atur urutan section homepage.
+- Continue Reading: mode Grid/Detail/Poster, toggle status, History, Edit.
+- Navbar Browse berisi koleksi, di bawah Account; Safe/18+ dan Preferences paling atas; Lists kosong disembunyikan.
+- Karakter seri bisa ditambah/edit/hapus; series baru masuk Edit Series.
+- Chapter rilis grup bisa edit/hapus oleh leader/uploader dengan editor yang sama, termasuk edit gambar halaman.
+- Fetch kandidat manhwa dari Naver; halaman series menampilkan Source, bukan Uploaded by.
+- Username/avatar bisa diklik ke profil publik.
+
+### Perbaikan minor (Bahasa Indonesia)
+- Admin Series titik tiga, Admin Chapters pilih series pakai search, Admin Users tanpa reset password dan tombol tinted.
+- Strength + confirm password, wording upload baru, nama grup tanpa badge (hanya OFFICIAL), field dialogue lines dihapus.
+
 ## v1.2.1 — 2026-12-19
 
 ### Minor fixes

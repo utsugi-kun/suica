@@ -11,7 +11,7 @@ import {
   testProvider, verifyPublicUrl, type StorageConfig,
 } from "./storage";
 import { dirname, join, normalize, resolve, sep } from "node:path";
-import { Actions } from "./actions";
+import { Actions, newPublicId, passwordProblem } from "./actions";
 import type { Ctx } from "./sdk";
 
 const ROOT = join(import.meta.dir, "..", "..");
@@ -182,9 +182,10 @@ const SECURITY_HEADERS: Record<string, string> = {
   "x-frame-options": "SAMEORIGIN",
   "cross-origin-opener-policy": "same-origin",
 };
-const APP_CSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; " +
+const APP_CSP = "default-src 'self'; script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com; " +
   "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; " +
-  "media-src 'self' blob: https: http:; font-src 'self' data:; connect-src 'self'; " +
+  "media-src 'self' blob: https: http:; font-src 'self' data:; connect-src 'self' https://challenges.cloudflare.com; " +
+  "frame-src https://challenges.cloudflare.com; " +
   "object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'";
 const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), {
@@ -225,7 +226,7 @@ button.ghost{background:#2b2b2b;border:1px solid #333}
 <label>Site name</label><input id="siteName" value="Suica">
 <label>Admin username</label><input id="username" autocomplete="username">
 <label>Admin email</label><input id="email" type="email" autocomplete="email">
-<label>Admin password (min. 8 characters)</label><input id="password" type="password" autocomplete="new-password">
+<label>Admin password (min. 8 characters, with uppercase, lowercase, a number, and a symbol)</label><input id="password" type="password" autocomplete="new-password">
 <button id="install" type="button">Install Suica</button><div id="msg"></div></div>
 <script>
 const $=id=>document.getElementById(id);
@@ -285,7 +286,8 @@ async function handleInstall(req: Request, url: URL): Promise<Response> {
     const password = body.password || "";
     if (!USERNAME_RE.test(username)) return json({ ok: false, message: "Admin username must be 3–30 characters: letters, numbers, dot, dash, or underscore." }, 400);
     if (!email.includes("@")) return json({ ok: false, message: "Enter a valid admin email address." }, 400);
-    if (password.length < 8) return json({ ok: false, message: "Admin password must be at least 8 characters." }, 400);
+    const pwProblem = passwordProblem(password);
+    if (pwProblem) return json({ ok: false, message: pwProblem }, 400);
     const bad = requirements().filter((r) => !r.ok);
     if (bad.length) return json({ ok: false, message: "Requirements not met: " + bad.map((r) => r.name).join(", ") }, 400);
     try {
@@ -293,8 +295,9 @@ async function handleInstall(req: Request, url: URL): Promise<Response> {
       const { sqlite } = openDb(dbPath); // runs migrations on an empty database
       const existing = sqlite.query("SELECT COUNT(*) AS n FROM users WHERE role = 'admin'").get() as { n: number };
       if (existing.n > 0) return json({ ok: false, message: "This database already has an admin account. Refusing to reinstall over it." }, 409);
-      sqlite.query("INSERT INTO users (username, email, pass_hash, role, hue, exp, created_at) VALUES (?, ?, ?, 'admin', 265, 100, ?)")
-        .run(username, email, await hashPassword(password), Date.now());
+      // Admin pertama juga langsung dapat public_id untuk URL profilnya.
+      sqlite.query("INSERT INTO users (public_id, username, profile_name, email, pass_hash, role, hue, exp, created_at) VALUES (?, ?, ?, ?, ?, 'admin', 265, 100, ?)")
+        .run(newPublicId(), username, username, email, await hashPassword(password), Date.now());
       sqlite.query("INSERT INTO site_settings (key, value) VALUES ('siteName', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(siteName);
       mkdirSync(DATA_DIR, { recursive: true });
       const cfg: Config = { siteName, dbPath, installedAt: new Date().toISOString() };

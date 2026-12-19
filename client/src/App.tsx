@@ -3,6 +3,7 @@ import { PAGE_MIME_BY_EXT, PAGE_MAX_FILE, extOf, naturalCmp } from "./page-files
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 const SafeAreaTopScrim = (_p:{backgroundColor?:string}) => null;
 import { api } from "./api";
+import { hashRoutePath, isSameView, parsePath, pathForView, viewFromLocation } from "./router";
 import { NovelRichTextEditor } from "./novel-editor";
 import { isHttpsImageSrc, novelBlocks, novelContentToText } from "../../server/src/novel-html";
 /* Dummy catalog covers: original anime-style illustrations generated for
@@ -55,7 +56,8 @@ const DUMMY_COVERS:Record<string,string>={
  "Mecha Heart Academy":coverMechaHeart,
  "The Fox Bride's Promise":coverFoxBride,
  "Dungeon Real Estate Agent":coverDungeonRealEstate};
-const coverSrc=(s:any):string|undefined=>s?.coverUrl||(s?.title?DUMMY_COVERS[s.title]:undefined);
+const coverSrc=(s:any):string|undefined=>{const src=s?.coverUrl||(s?.title?DUMMY_COVERS[s.title]:undefined);
+ return src?.startsWith("./")?src.slice(1):src;};
 /* Dummy avatars, group icons/banners, and character portraits: original
    anime-style illustrations generated for Suica's seeded users, groups,
    and characters (no copyrighted art, no text). Owned build assets; an
@@ -160,21 +162,104 @@ import chDungeon1 from "./assets/characters/dungeon-real-estate-1.jpg";
 import chDungeon2 from "./assets/characters/dungeon-real-estate-2.jpg";
 import chDungeon3 from "./assets/characters/dungeon-real-estate-3.jpg";
 const DUMMY_CHARACTERS:Record<string,string>={"Moonlit Blade Academy|Protagonist":chMoonlit1,"Moonlit Blade Academy|Deuteragonist":chMoonlit2,"Moonlit Blade Academy|Supporting":chMoonlit3,"The Last Cartographer|Protagonist":chCartographer1,"The Last Cartographer|Deuteragonist":chCartographer2,"The Last Cartographer|Supporting":chCartographer3,"Crimson Harbor Nights|Protagonist":chCrimson1,"Crimson Harbor Nights|Deuteragonist":chCrimson2,"Crimson Harbor Nights|Supporting":chCrimson3,"Reborn as the Villain's Butler|Protagonist":chButler1,"Reborn as the Villain's Butler|Deuteragonist":chButler2,"Reborn as the Villain's Butler|Supporting":chButler3,"Starfall Delivery Service|Protagonist":chStarfall1,"Starfall Delivery Service|Deuteragonist":chStarfall2,"Starfall Delivery Service|Supporting":chStarfall3,"The Silent Alchemist|Protagonist":chAlchemist1,"The Silent Alchemist|Deuteragonist":chAlchemist2,"The Silent Alchemist|Supporting":chAlchemist3,"Dragon Chef of Ember Street|Protagonist":chDragonChef1,"Dragon Chef of Ember Street|Deuteragonist":chDragonChef2,"Dragon Chef of Ember Street|Supporting":chDragonChef3,"Level Zero Hero|Protagonist":chLevelZero1,"Level Zero Hero|Deuteragonist":chLevelZero2,"Level Zero Hero|Supporting":chLevelZero3,"Paper Cranes Over Kyoto|Protagonist":chCranes1,"Paper Cranes Over Kyoto|Deuteragonist":chCranes2,"Paper Cranes Over Kyoto|Supporting":chCranes3,"Iron Bloom Rebellion|Protagonist":chIronBloom1,"Iron Bloom Rebellion|Deuteragonist":chIronBloom2,"Iron Bloom Rebellion|Supporting":chIronBloom3,"My Roommate Is a Ghost|Protagonist":chGhost1,"My Roommate Is a Ghost|Deuteragonist":chGhost2,"My Roommate Is a Ghost|Supporting":chGhost3,"Chronicles of the Ninth Sea|Protagonist":chNinthSea1,"Chronicles of the Ninth Sea|Deuteragonist":chNinthSea2,"Chronicles of the Ninth Sea|Supporting":chNinthSea3,"The Duke's Secret Garden|Protagonist":chDuke1,"The Duke's Secret Garden|Deuteragonist":chDuke2,"The Duke's Secret Garden|Supporting":chDuke3,"Neon Ronin 2099|Protagonist":chRonin1,"Neon Ronin 2099|Deuteragonist":chRonin2,"Neon Ronin 2099|Supporting":chRonin3,"Little Witch's Bakery|Protagonist":chWitch1,"Little Witch's Bakery|Deuteragonist":chWitch2,"Little Witch's Bakery|Supporting":chWitch3,"Throne of Ash and Thorns|Protagonist":chThrone1,"Throne of Ash and Thorns|Deuteragonist":chThrone2,"Throne of Ash and Thorns|Supporting":chThrone3,"Gatekeeper of the Hollow|Protagonist":chGatekeeper1,"Gatekeeper of the Hollow|Deuteragonist":chGatekeeper2,"Gatekeeper of the Hollow|Supporting":chGatekeeper3,"The Pianist Who Forgot|Protagonist":chPianist1,"The Pianist Who Forgot|Deuteragonist":chPianist2,"The Pianist Who Forgot|Supporting":chPianist3,"Cultivation Is Hard, Okay?|Protagonist":chCultivation1,"Cultivation Is Hard, Okay?|Deuteragonist":chCultivation2,"Cultivation Is Hard, Okay?|Supporting":chCultivation3,"Sword Saint's Second Life|Protagonist":chSwordSaint1,"Sword Saint's Second Life|Deuteragonist":chSwordSaint2,"Sword Saint's Second Life|Supporting":chSwordSaint3,"Aurora Library|Protagonist":chAurora1,"Aurora Library|Deuteragonist":chAurora2,"Aurora Library|Supporting":chAurora3,"Mecha Heart Academy|Protagonist":chMecha1,"Mecha Heart Academy|Deuteragonist":chMecha2,"Mecha Heart Academy|Supporting":chMecha3,"The Fox Bride's Promise|Protagonist":chFoxBride1,"The Fox Bride's Promise|Deuteragonist":chFoxBride2,"The Fox Bride's Promise|Supporting":chFoxBride3,"Dungeon Real Estate Agent|Protagonist":chDungeon1,"Dungeon Real Estate Agent|Deuteragonist":chDungeon2,"Dungeon Real Estate Agent|Supporting":chDungeon3};
-const charPortrait=(c:any,seriesTitle?:string)=>seriesTitle?DUMMY_CHARACTERS[seriesTitle+"|"+c?.role]:undefined;
+const charPortrait=(c:any,seriesTitle?:string)=>c?.imageUrl||(seriesTitle?DUMMY_CHARACTERS[seriesTitle+"|"+c?.role]:undefined);
 const FIELDS: any = new Proxy({}, { get: () => new Proxy({}, { get: () => ({}) }) });
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type D = any;
 const GENRES = ["Action","Adventure","Comedy","Drama","Fantasy","Historical","Horror","Martial Arts","Music","Mystery","Romance","School","Sci-Fi","Slice of Life","Supernatural","Cyberpunk"];
 const TYPES = ["Manga","Manhwa","Manhua","Novel"];
+// Content preferences (bottom sheet): type toggles carry a flag chip, format
+// splits comics from novels, and the rating toggles only bite inside their
+// own mode — Erotica/Pornographic in 18+ mode, Safe/Suggestive in Safe mode.
+// The server adult gate stays the authority; these prefs never grant 18+.
+const CONTENT_TYPES:[string,string][]=[["Manga","🇯🇵"],["Manhwa","🇰🇷"],["Manhua","🇨🇳"],["OEL","🇺🇸"],["Other","🌍"]];
+const CONTENT_RATINGS=["Safe","Suggestive","Erotica","Pornographic"];
+const DEMOGRAPHICS=["Shounen","Shoujo","Seinen","Josei","Kodomomuke"];
+const CONTENT_PREFS_DEFAULT={types:{Manga:true,Manhwa:true,Manhua:true,OEL:true,Other:true},
+ format:{Comics:true,Novels:true},
+ rating:{Safe:true,Suggestive:true,Erotica:true,Pornographic:true},excluded:[] as string[]};
+const normalizeContentPrefs=(raw:D)=>{
+ const boolMap=(keys:string[],src:D,def:D)=>Object.fromEntries(keys.map(k=>[k,typeof src?.[k]==="boolean"?src[k]:def[k]]));
+ return{types:boolMap(CONTENT_TYPES.map(([t])=>t),raw?.types,CONTENT_PREFS_DEFAULT.types),
+  format:boolMap(["Comics","Novels"],raw?.format,CONTENT_PREFS_DEFAULT.format),
+  rating:boolMap(CONTENT_RATINGS,raw?.rating,CONTENT_PREFS_DEFAULT.rating),
+  excluded:Array.isArray(raw?.excluded)
+   ?[...new Set(raw.excluded.filter((x:D)=>typeof x==="string"&&x.trim()).map((x:string)=>x.trim().slice(0,60)))].slice(0,200)
+   :[]};};
+// Homepage sections (rails) in built-in order; the reader's saved layout and
+// the admin default both normalize against this list.
+const HOME_SECTIONS:[string,string][]=[["continue","Continue Reading"],["updatesForYou","Updates For You"],["bookmarks","Your Bookmarks"],["hotUpdates","Hot Updates"],["updated","Recently Updated"],["popular","Popular"],["rising","Rising"],["hotArrivals","Hot Arrivals"],["mostBookmarked","Most Bookmarked"],["recommended","Recommended For You"],["because","Because You Read"],["community","From the Community"],["spotlight","Genre Spotlight"],["listsForYou","Lists For You"],["topLists","Top Lists"],["talked","Most Talked About"],["added","Recently Added"],["rated","Top Rated"],["hotLists","Hot Lists"],["hiddenGems","Hidden Gems"],["newLists","New Lists"],["binge","Binge-Worthy"],["oneSitting","Read in One Sitting"],["polarizing","Most Polarizing"]];
+const normalizeHomeLayout=(saved:D,adminDefault:D):{id:string;on:boolean}[]=>{
+ const base=HOME_SECTIONS.map(([id])=>({id,on:true}));
+ const known=new Set(base.map(x=>x.id));
+ const rename:Record<string,string>={trending:"popular",lists:"listsForYou"};
+ const src=Array.isArray(saved)?saved.map((x:D)=>({...x,id:rename[x?.id]||x?.id}))
+  :Array.isArray(adminDefault)?adminDefault:[];
+ const ordered=src.filter((x:D)=>known.has(x?.id)).map((x:D)=>({id:x.id,on:x.on!==false}))
+  .filter((x:D,i:number,a:D[])=>a.findIndex(y=>y.id===x.id)===i);
+ for(const b of base)if(!ordered.some(x=>x.id===b.id))ordered.push(b);
+ return ordered;};
 const STATUSES = ["Ongoing","Completed","Hiatus"];
 const READ_STATUSES = ["Reading","Plan to Read","Completed","On Hold","Dropped","Favorite"];
+// Continue Reading options: display modes + status filter labels. The sheet
+// labels map onto library statuses (Planned = Plan to Read, Paused = On
+// Hold, Rereading = Completed series being read again); a series in history
+// with no library status counts as Reading.
+const CONT_DISPLAYS=["Grid","Detail","Poster"];
+const CONT_STATUSES=["Reading","Rereading","Planned","Completed","Paused","Dropped"];
+const CONT_DEFAULT={display:"Detail",statuses:["Reading","Rereading"]};
+// Menu Browse di panel kanan navbar: label + ikon + keterangan singkat yang
+// tampil sebagai subjudul halaman hasil. Urutan sesuai pola referensi layout.
+const BROWSE_MENU:[string,string,string][]=[
+ ["Advanced search","compass","Filter by genre, type, status, tag, year, and chapter count."],
+ ["For You","sparkle","Picks tuned to your bookmarks and favourite genres."],
+ ["Popular","flame","The most-read series on Suica right now."],
+ ["Trending","chart","What readers are flocking to at the moment."],
+ ["Rising","trending","Gaining followers faster than anything else."],
+ ["Hot updates","flame","Fresh chapters from series people actually read."],
+ ["Recently updated","reload","Latest chapter activity, newest first."],
+ ["Recently added","clock","Newest series to join the catalog."],
+ ["Hot arrivals","rocket","New series that landed with a splash."],
+ ["Top rated","star","Highest rated by readers."],
+ ["Most bookmarked","bookmark","Saved to the most libraries."],
+ ["Most talked about","msg","Series with the busiest comment sections."],
+ ["Binge-worthy","timer","Completed series with plenty to marathon."],
+ ["Read in one sitting","sofa","Short series you can finish today."],
+ ["Hidden gems","gem","Loved by the few who found them."]];
 const SORTS = ["Most Popular","Trending Now","Highest Rated","Most Followed","Most Viewed","Recently Updated","Recently Added","Oldest Added","Title A–Z","Title Z–A","Most Chapters","Fewest Chapters","Newest Year","Oldest Year","Rating: Low to High","Views: Low to High","Follows: Low to High","Random"];
 const typeColor = (t:string)=> t==="Manga"?"var(--accent)":t==="Manhwa"?"#2f7de1":t==="Manhua"?"#e07b2a":"#14919b";
 const fmt=(n:number)=> n>=1e6?(n/1e6).toFixed(1)+"M":n>=1e3?(n/1e3).toFixed(1)+"K":String(n??0);
 const ago=(d:string|number)=>{const s=(Date.now()-new Date(d).getTime())/1000;if(s<3600)return Math.max(1,Math.floor(s/60))+"m ago";if(s<86400)return Math.floor(s/3600)+"h ago";if(s<86400*30)return Math.floor(s/86400)+"d ago";if(s<86400*365)return Math.floor(s/(86400*30))+"mo ago";return Math.floor(s/(86400*365))+"y ago";};
 const level=(exp:number)=>Math.floor(Math.sqrt((exp||0)/100))+1;
 const initials=(t:string)=>t.split(/\s+/).filter(Boolean).slice(0,2).map(w=>w[0]).join("").toUpperCase();
+// Nama tampil: profile name bila ada, selain itu username (handle unik).
+const dname=(u:D)=>u?.profileName?.trim()||u?.username||"reader";
+// Aturan password baru, cerminan server (register/reset/change).
+const passwordChecks=(pw:string)=>[
+ {label:"At least 8 characters",ok:pw.length>=8},
+ {label:"An uppercase letter",ok:/[A-Z]/.test(pw)},
+ {label:"A lowercase letter",ok:/[a-z]/.test(pw)},
+ {label:"A number",ok:/[0-9]/.test(pw)},
+ {label:"A symbol (e.g. ! ? - _)",ok:/[^A-Za-z0-9]/.test(pw)}];
+const passwordStrong=(pw:string)=>passwordChecks(pw).every(c=>c.ok);
+function PasswordMeter({password}:{password:string}){
+ const checks=passwordChecks(password);
+ const score=checks.filter(c=>c.ok).length+(password.length>=12?1:0);
+ const label=!password?"":score<=2?"Weak":score<=4?"Fair":score===5?"Good":"Strong";
+ const color=score<=2?"#f87171":score<=4?"#fbbf24":"#34d399";
+ return <div className="mb-4" aria-live="polite">
+  <div className="flex items-center gap-2">
+   <div className="h-1.5 flex-1 overflow-hidden rounded-full" style={{background:"var(--border)"}} role="progressbar"
+    aria-label="Password strength" aria-valuemin={0} aria-valuemax={6} aria-valuenow={password?score:0}>
+    <div className="h-full rounded-full transition-all duration-300" style={{width:(password?Math.max(8,score/6*100):0)+"%",background:color}}/></div>
+   {label&&<span className="text-xs font-bold" style={{color}}>{label}</span>}
+  </div>
+  <ul className="mt-2 grid grid-cols-1 gap-0.5 text-xs min-[420px]:grid-cols-2">
+   {checks.map(c=><li key={c.label} className="flex items-center gap-1.5" style={{color:c.ok?"#34d399":"var(--dim)"}}>
+    <span aria-hidden="true">{c.ok?"✓":"○"}</span>{c.label}</li>)}
+  </ul>
+ </div>;}
 // Site themes: palettes live in theme.css as html[data-theme="..."] variable
 // sets; these preview colors mirror them for the picker cards. Classic is
 // the default Suica blue on dark gray.
@@ -253,7 +338,7 @@ const EDITIONS=["Standard","Color","Volume","Uncensored"];
 const REQUEST_STATUSES=["Open","Looking into it","Queued","Added","Can't add","Duplicate"];
 const UPLOAD_STATUS_LABEL:Record<string,string>={draft:"Draft",ready:"Ready to publish",review:"In admin review",
  scheduled:"Scheduled",published:"Published",rejected:"Not approved"};
-const PATHS:Record<string,string>={menu:"M4 6h16M4 12h16M4 18h16",search:"M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14Zm10 17-4.3-4.3",bell:"M18 9a6 6 0 1 0-12 0c0 6-2 7-2 7h16s-2-1-2-7ZM10 20a2 2 0 0 0 4 0",bookmark:"M6 3h12v18l-6-4-6 4z",compass:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm3.5-12.5-2 5-5 2 2-5z",x:"M6 6l12 12M18 6L6 18",chev:"m9 6 6 6-6 6",star:"m12 3 2.7 5.6 6.1.8-4.5 4.2 1.1 6L12 16.7 6.6 19.6l1.1-6L3.2 9.4l6.1-.8z",heart:"M12 20.5S4 15.5 4 9.8A4.6 4.6 0 0 1 12 7a4.6 4.6 0 0 1 8 2.8c0 5.7-8 10.7-8 10.7Z",eye:"M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Zm10 3a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z",list:"M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01",users:"M16 19a4 4 0 0 0-8 0M12 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z",trophy:"M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0zM7 6H4a3 3 0 0 0 3 4M17 6h3a3 3 0 0 1-3 4",upload:"M12 16V4m0 0 4 4m-4-4L8 8M4 20h16",settings:"M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm7-3a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.3 1a7 7 0 0 0-2-1.2L14.2 3h-4l-.4 2.7a7 7 0 0 0-2 1.2l-2.3-1-2 3.4 2 1.5A7 7 0 0 0 5.4 12c0 .4 0 .8.1 1.2l-2 1.5 2 3.4 2.3-1a7 7 0 0 0 2 1.2l.4 2.7h4l.4-2.7a7 7 0 0 0 2-1.2l2.3 1 2-3.4-2-1.5c.1-.4.1-.8.1-1.2Z",msg:"M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5Z",home:"m3 11 9-8 9 8M5 10v10h14V10",clock:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-13v5l3 2",flame:"M12 22c4 0 7-2.7 7-6.5 0-3-2-5.5-3.5-7C14 6.7 13 5 13 2c-3 2-5 4.5-5 7-1-.5-1.7-1.3-2.2-2.5C5.3 8 5 10 5 12.5 5 18 8 22 12 22Z",crown:"m3 8 4 4 5-6 5 6 4-4v9H3z",book:"M4 19V5a2 2 0 0 1 2-2h14v16H6a2 2 0 0 0-2 2Zm0 0a2 2 0 0 0 2 2h14",play:"M6 4l14 8-14 8z",check:"m4 12 5 5L20 6",plus:"M12 5v14M5 12h14",filter:"M4 5h16l-6 7v5l-4 2v-7z",shield:"M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z",gift:"M4 11h16v9H4zM12 11v9M4 7h16v4H4zM12 7a3 3 0 1 1 3-3c0 2-3 3-3 3Zm0 0a3 3 0 1 0-3-3c0 2 3 3 3 3Z",code:"m8 8-4 4 4 4M16 8l4 4-4 4M13 4l-2 16",link:"M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1.5 1.5M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1.5-1.5",mail:"M3 6h18v12H3zM3 7l9 6 9-6",download:"M12 4v11m0 0 4-4m-4 4-4-4M4 20h16",headphones:"M4 15v-2a8 8 0 0 1 16 0v2M4 15h3v5H5a1 1 0 0 1-1-1zM20 15h-3v5h2a1 1 0 0 0 1-1z",pause:"M8 5v14M16 5v14",ban:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm-6.5-6.5 13-13",image:"M4 5h16v14H4zM4 16l5-5 3 3 3-3 5 5M9 9h.01",quote:"M7 7h4v4c0 3-2 5-4 6M15 7h4v4c0 3-2 5-4 6",sparkle:"M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 15l.9 2.6L22.5 18.5l-2.6.9L19 22l-.9-2.6-2.6-.9 2.6-.9z",zap:"M13 2 4 14h6l-1 8 9-12h-6z",moon:"M20 14A8 8 0 1 1 10 4a6.5 6.5 0 0 0 10 10Z",lock:"M6 11h12v10H6zM9 11V8a3 3 0 0 1 6 0v3",check2:"m4 12 5 5L20 6",thumb:"M7 11v9H4v-9h3Zm0 0 4.2-7.2c1.6 0 2.8 1.2 2.8 2.8L13.4 11H20a2 2 0 0 1 2 2.4l-1.2 5A2 2 0 0 1 18.8 20H7",thumbDown:"M7 13V4H4v9h3Zm0 0 4.2 7.2c1.6 0 2.8-1.2 2.8-2.8L13.4 13H20a2 2 0 0 0 2-2.4l-1.2-5A2 2 0 0 0 18.8 4H7",share:"M13 5.5 20 12l-7 6.5V15c-5 0-8 1.5-10 4.5C3.5 13 6.5 9 13 8.5z",fork:"M6 3v6a3 3 0 0 0 3 3h6a3 3 0 0 1 3 3v6M6 3a2 2 0 1 0 0 .01M18 3v6M18 3a2 2 0 1 0 0 .01M18 21a2 2 0 1 0 0 .01",sliders:"M5 7h9M18 7h1M5 17h3M12 17h7M16 4v6M10 14v6",crop:"M6 2v14a2 2 0 0 0 2 2h14M2 6h14a2 2 0 0 1 2 2v14",reload:"M20 12a8 8 0 1 1-2.3-5.6M20 3v4h-4",maximize:"M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5",battery:"M2 8h16v8H2zM20 11v2M5 11v2M9 11v2",gauge:"M5 19a9 9 0 1 1 14 0M12 14l4-4",contrast:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-18v18a9 9 0 0 0 0-18Z",hash:"M9 3 7 21M17 3l-2 18M4 8h17M3 16h17",tap:"M9 11V5a2 2 0 1 1 4 0v6l4 1c1 .3 1.6 1.2 1.4 2.3l-.7 4A3 3 0 0 1 14.7 21H11a5 5 0 0 1-4-2.2L4.6 15c-.5-.8-.2-1.8.6-2.2.7-.4 1.6-.1 2 .6L9 15",vibrate:"M8 4h8v16H8zM4 8v8M20 8v8",scrollbar:"M17 3v18M17 7h.01M17 17h.01M7 5h6M7 10h6M7 15h6",copy:"M9 9h11v11H9zM5 15H4V4h11v1",squareCheck:"M5 4h14v16H5zM9 12l2 2 4-4",palette:"M12 21a9 9 0 1 1 9-9c0 2-1.6 3-3.5 3H15a2.5 2.5 0 0 0-1.8 4c.4.5.3 2-1.2 2ZM7.5 10h.01M12 7h.01M16.5 10h.01",idcard:"M3 5h18v14H3zM8 10a2 2 0 1 0 0 .01M5.5 16c.7-1.4 4.3-1.4 5 0M14 9h4M14 13h4",history:"M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 8v4l3 2",user:"M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 10a7 7 0 0 1 14 0",android:"M7 10h10v7a2 2 0 0 1-2 2h-6a2 2 0 0 1-2-2zM7 10l-1.5-3M17 10l1.5-3M9.5 13h.01M14.5 13h.01M5 12v4M19 12v4",pencil:"M17 3a2.8 2.8 0 1 1 4 4L8 20l-5 1 1-5z",trash:"M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6",calendar:"M5 5h14v16H5zM5 10h14M8 3v4M16 3v4",chart:"M4 20V10M10 20V4M16 20v-8M22 20H2",globe:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3Z",phone:"M7 2h10v20H7zM11 18h2",key:"M14 10a4 4 0 1 0 4 4c.7 0 1.3-.2 1.9-.5L22 15v-3h-3v-3h-3l-1.4 1.4c-.3-.1-.6-.1-1-.1A4 4 0 0 0 14 10Zm-4 0h.01",grip:"M9 5h.01M9 12h.01M9 19h.01M15 5h.01M15 12h.01M15 19h.01",pin:"M12 21s-6-5.3-6-10a6 6 0 0 1 12 0c0 4.7-6 10-6 10Zm0-8a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z",logout:"M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9",dots:"M12 5h.01M12 12h.01M12 19h.01",grid:"M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",rows:"M4 6h16M4 12h16M4 18h16",arrowUp:"M12 19V5m0 0-6 6m6-6 6 6",info:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM12 11v6M12 7h.01",camera:"M4 8h3l2-3h6l2 3h3v11H4zM12 16a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z",cloud:"M7 18.5a4.5 4.5 0 1 1 .6-8.96A6 6 0 0 1 19.3 11 3.6 3.6 0 0 1 18 18.5H7Zm5-7.5v6m0-6-2.2 2.2M12 11l2.2 2.2",tag:"M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9zM7.5 7.5h.01",send:"M22 2 11 13M22 2l-7 20-4-9-9-4z",thumbtack:"M9 4h6l-1 7 3 3H7l3-3zM12 14v7",arrowDown:"M12 5v14m0 0 6-6m-6 6-6-6",smile:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM8.5 14.5c1 1.2 2.2 1.8 3.5 1.8s2.5-.6 3.5-1.8M9 9.5h.01M15 9.5h.01",paperclip:"m21 12.5-8.5 8.5a5.5 5.5 0 0 1-7.8-7.8L13 5a3.7 3.7 0 0 1 5.2 5.2l-8.2 8.2a1.85 1.85 0 0 1-2.6-2.6L14 9.2",megaphone:"m3 11 14-5v12L3 13zM7 13v5a2 2 0 0 0 4 0v-3.5",discord:"M5 6c4-1.5 10-1.5 14 0l1.5 10c-2 1.5-4 2.3-6 2.7l-1-2c1.5-.4 2.6-1 3.5-1.7-3 1.4-7 1.4-10 0 .9.7 2 1.3 3.5 1.7l-1 2c-2-.4-4-1.2-6-2.7zM8.5 14h.01M15.5 14h.01"};
+const PATHS:Record<string,string>={menu:"M4 6h16M4 12h16M4 18h16",search:"M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14Zm10 17-4.3-4.3",bell:"M18 9a6 6 0 1 0-12 0c0 6-2 7-2 7h16s-2-1-2-7ZM10 20a2 2 0 0 0 4 0",bookmark:"M6 3h12v18l-6-4-6 4z",compass:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm3.5-12.5-2 5-5 2 2-5z",x:"M6 6l12 12M18 6L6 18",chev:"m9 6 6 6-6 6",star:"m12 3 2.7 5.6 6.1.8-4.5 4.2 1.1 6L12 16.7 6.6 19.6l1.1-6L3.2 9.4l6.1-.8z",heart:"M12 20.5S4 15.5 4 9.8A4.6 4.6 0 0 1 12 7a4.6 4.6 0 0 1 8 2.8c0 5.7-8 10.7-8 10.7Z",eye:"M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Zm10 3a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z",list:"M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01",users:"M16 19a4 4 0 0 0-8 0M12 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z",trophy:"M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0zM7 6H4a3 3 0 0 0 3 4M17 6h3a3 3 0 0 1-3 4",upload:"M12 16V4m0 0 4 4m-4-4L8 8M4 20h16",settings:"M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm7-3a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.3 1a7 7 0 0 0-2-1.2L14.2 3h-4l-.4 2.7a7 7 0 0 0-2 1.2l-2.3-1-2 3.4 2 1.5A7 7 0 0 0 5.4 12c0 .4 0 .8.1 1.2l-2 1.5 2 3.4 2.3-1a7 7 0 0 0 2 1.2l.4 2.7h4l.4-2.7a7 7 0 0 0 2-1.2l2.3 1 2-3.4-2-1.5c.1-.4.1-.8.1-1.2Z",msg:"M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5Z",home:"m3 11 9-8 9 8M5 10v10h14V10",clock:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-13v5l3 2",flame:"M12 22c4 0 7-2.7 7-6.5 0-3-2-5.5-3.5-7C14 6.7 13 5 13 2c-3 2-5 4.5-5 7-1-.5-1.7-1.3-2.2-2.5C5.3 8 5 10 5 12.5 5 18 8 22 12 22Z",crown:"m3 8 4 4 5-6 5 6 4-4v9H3z",book:"M4 19V5a2 2 0 0 1 2-2h14v16H6a2 2 0 0 0-2 2Zm0 0a2 2 0 0 0 2 2h14",play:"M6 4l14 8-14 8z",check:"m4 12 5 5L20 6",plus:"M12 5v14M5 12h14",filter:"M4 5h16l-6 7v5l-4 2v-7z",shield:"M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z",gift:"M4 11h16v9H4zM12 11v9M4 7h16v4H4zM12 7a3 3 0 1 1 3-3c0 2-3 3-3 3Zm0 0a3 3 0 1 0-3-3c0 2 3 3 3 3Z",code:"m8 8-4 4 4 4M16 8l4 4-4 4M13 4l-2 16",link:"M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1.5 1.5M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1.5-1.5",mail:"M3 6h18v12H3zM3 7l9 6 9-6",download:"M12 4v11m0 0 4-4m-4 4-4-4M4 20h16",headphones:"M4 15v-2a8 8 0 0 1 16 0v2M4 15h3v5H5a1 1 0 0 1-1-1zM20 15h-3v5h2a1 1 0 0 0 1-1z",pause:"M8 5v14M16 5v14",ban:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm-6.5-6.5 13-13",image:"M4 5h16v14H4zM4 16l5-5 3 3 3-3 5 5M9 9h.01",quote:"M7 7h4v4c0 3-2 5-4 6M15 7h4v4c0 3-2 5-4 6",sparkle:"M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 15l.9 2.6L22.5 18.5l-2.6.9L19 22l-.9-2.6-2.6-.9 2.6-.9z",zap:"M13 2 4 14h6l-1 8 9-12h-6z",moon:"M20 14A8 8 0 1 1 10 4a6.5 6.5 0 0 0 10 10Z",lock:"M6 11h12v10H6zM9 11V8a3 3 0 0 1 6 0v3",check2:"m4 12 5 5L20 6",thumb:"M7 11v9H4v-9h3Zm0 0 4.2-7.2c1.6 0 2.8 1.2 2.8 2.8L13.4 11H20a2 2 0 0 1 2 2.4l-1.2 5A2 2 0 0 1 18.8 20H7",thumbDown:"M7 13V4H4v9h3Zm0 0 4.2 7.2c1.6 0 2.8-1.2 2.8-2.8L13.4 13H20a2 2 0 0 0 2-2.4l-1.2-5A2 2 0 0 0 18.8 4H7",share:"M13 5.5 20 12l-7 6.5V15c-5 0-8 1.5-10 4.5C3.5 13 6.5 9 13 8.5z",fork:"M6 3v6a3 3 0 0 0 3 3h6a3 3 0 0 1 3 3v6M6 3a2 2 0 1 0 0 .01M18 3v6M18 3a2 2 0 1 0 0 .01M18 21a2 2 0 1 0 0 .01",sliders:"M5 7h9M18 7h1M5 17h3M12 17h7M16 4v6M10 14v6",crop:"M6 2v14a2 2 0 0 0 2 2h14M2 6h14a2 2 0 0 1 2 2v14",reload:"M20 12a8 8 0 1 1-2.3-5.6M20 3v4h-4",maximize:"M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5",battery:"M2 8h16v8H2zM20 11v2M5 11v2M9 11v2",gauge:"M5 19a9 9 0 1 1 14 0M12 14l4-4",contrast:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-18v18a9 9 0 0 0 0-18Z",hash:"M9 3 7 21M17 3l-2 18M4 8h17M3 16h17",tap:"M9 11V5a2 2 0 1 1 4 0v6l4 1c1 .3 1.6 1.2 1.4 2.3l-.7 4A3 3 0 0 1 14.7 21H11a5 5 0 0 1-4-2.2L4.6 15c-.5-.8-.2-1.8.6-2.2.7-.4 1.6-.1 2 .6L9 15",vibrate:"M8 4h8v16H8zM4 8v8M20 8v8",scrollbar:"M17 3v18M17 7h.01M17 17h.01M7 5h6M7 10h6M7 15h6",copy:"M9 9h11v11H9zM5 15H4V4h11v1",squareCheck:"M5 4h14v16H5zM9 12l2 2 4-4",palette:"M12 21a9 9 0 1 1 9-9c0 2-1.6 3-3.5 3H15a2.5 2.5 0 0 0-1.8 4c.4.5.3 2-1.2 2ZM7.5 10h.01M12 7h.01M16.5 10h.01",idcard:"M3 5h18v14H3zM8 10a2 2 0 1 0 0 .01M5.5 16c.7-1.4 4.3-1.4 5 0M14 9h4M14 13h4",history:"M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 8v4l3 2",user:"M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 10a7 7 0 0 1 14 0",android:"M7 10h10v7a2 2 0 0 1-2 2h-6a2 2 0 0 1-2-2zM7 10l-1.5-3M17 10l1.5-3M9.5 13h.01M14.5 13h.01M5 12v4M19 12v4",pencil:"M17 3a2.8 2.8 0 1 1 4 4L8 20l-5 1 1-5z",trash:"M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6",calendar:"M5 5h14v16H5zM5 10h14M8 3v4M16 3v4",chart:"M4 20V10M10 20V4M16 20v-8M22 20H2",globe:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3Z",phone:"M7 2h10v20H7zM11 18h2",key:"M14 10a4 4 0 1 0 4 4c.7 0 1.3-.2 1.9-.5L22 15v-3h-3v-3h-3l-1.4 1.4c-.3-.1-.6-.1-1-.1A4 4 0 0 0 14 10Zm-4 0h.01",grip:"M9 5h.01M9 12h.01M9 19h.01M15 5h.01M15 12h.01M15 19h.01",pin:"M12 21s-6-5.3-6-10a6 6 0 0 1 12 0c0 4.7-6 10-6 10Zm0-8a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z",logout:"M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9",dots:"M12 5h.01M12 12h.01M12 19h.01",grid:"M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",rows:"M4 6h16M4 12h16M4 18h16",arrowUp:"M12 19V5m0 0-6 6m6-6 6 6",info:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM12 11v6M12 7h.01",camera:"M4 8h3l2-3h6l2 3h3v11H4zM12 16a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z",cloud:"M7 18.5a4.5 4.5 0 1 1 .6-8.96A6 6 0 0 1 19.3 11 3.6 3.6 0 0 1 18 18.5H7Zm5-7.5v6m0-6-2.2 2.2M12 11l2.2 2.2",tag:"M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9zM7.5 7.5h.01",send:"M22 2 11 13M22 2l-7 20-4-9-9-4z",thumbtack:"M9 4h6l-1 7 3 3H7l3-3zM12 14v7",arrowDown:"M12 5v14m0 0 6-6m-6 6-6-6",smile:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM8.5 14.5c1 1.2 2.2 1.8 3.5 1.8s2.5-.6 3.5-1.8M9 9.5h.01M15 9.5h.01",paperclip:"m21 12.5-8.5 8.5a5.5 5.5 0 0 1-7.8-7.8L13 5a3.7 3.7 0 0 1 5.2 5.2l-8.2 8.2a1.85 1.85 0 0 1-2.6-2.6L14 9.2",megaphone:"m3 11 14-5v12L3 13zM7 13v5a2 2 0 0 0 4 0v-3.5",discord:"M5 6c4-1.5 10-1.5 14 0l1.5 10c-2 1.5-4 2.3-6 2.7l-1-2c1.5-.4 2.6-1 3.5-1.7-3 1.4-7 1.4-10 0 .9.7 2 1.3 3.5 1.7l-1 2c-2-.4-4-1.2-6-2.7zM8.5 14h.01M15.5 14h.01",trending:"M3 17l6-6 4 4 8-8M15 7h6v6",rocket:"M12 15c5-3 7-8 7-12-4 0-9 2-12 7l-3 7 7-3zM9 12l-4-1 2.5-2.5M12 15l1 4 2.5-2.5M14.5 9.5h.01",coffee:"M4 10h12v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5zM16 11h1.5a3 3 0 0 1 0 6H16M7.5 3v3M11.5 3v3",gem:"M7 3h10l4 6-9 12L3 9zM3 9h18M12 21 8.5 9 12 3l3.5 6z",timer:"M10 2h4M12 6v3l2.5 2.5M12 21a8 8 0 1 0 0-16 8 8 0 0 0 0 16Z",sofa:"M5 11V8a3 3 0 0 1 3-3h8a3 3 0 0 1 3 3v3M3 13a2 2 0 0 1 4 0v1h10v-1a2 2 0 0 1 4 0v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM5 18v2M19 18v2"};
 function Icon({n,size=20}:{n:string;size?:number}){return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={PATHS[n]||PATHS.book}/></svg>;}
 /* Official provider logos, redrawn as inline SVG in each service's own
    shape and brand colors (Discord Clyde on blurple, AniList blue A on
@@ -471,9 +556,12 @@ function Cover({s,small}:{s:D;small?:boolean}){
 function Avatar({u,size=36,img}:{u:D;size?:number;img?:string}){
  // Uploaded avatar wins; then an explicit image (character portrait / source
  // emblem); then the seeded dummy portrait for that username.
- const src=u?.avatarUrl||img||(u?.username?DUMMY_AVATARS[u.username]:undefined);
- if(src)return <img src={src} alt={`${u?.username||"Reader"} avatar`} width={size} height={size} loading="lazy" decoding="async" className="rounded-full object-cover shrink-0" style={{width:size,height:size}}/>;
- return <span className="inline-flex items-center justify-center rounded-full font-bold text-white shrink-0" style={{width:size,height:size,fontSize:size*0.38,background:`linear-gradient(135deg,hsl(${u?.hue??212} 70% 50%),hsl(${((u?.hue??212)+60)%360} 70% 32%))`}}>{initials(u?.username||"?")}</span>;}
+ const rawSrc=u?.avatarUrl||img||(u?.username?DUMMY_AVATARS[u.username]:undefined);
+ // Aset bundle path-nya relatif ("./x.jpg"); di route dalam (/user/...)
+ // itu pecah, jadi normalisasi ke root (dist memang diserve dari root).
+ const src=rawSrc?.startsWith("./")?rawSrc.slice(1):rawSrc;
+ if(src)return <img src={src} alt={`${dname(u)} avatar`} width={size} height={size} loading="lazy" decoding="async" className="rounded-full object-cover shrink-0" style={{width:size,height:size}}/>;
+ return <span className="inline-flex items-center justify-center rounded-full font-bold text-white shrink-0" style={{width:size,height:size,fontSize:size*0.38,background:`linear-gradient(135deg,hsl(${u?.hue??212} 70% 50%),hsl(${((u?.hue??212)+60)%360} 70% 32%))`}}>{initials(dname(u))}</span>;}
 function GroupIcon({g,size=56,round=false}:{g:D;size?:number;round?:boolean}){
  const art=groupArt(g);
  if(art?.icon)return <img src={art.icon} alt="" aria-hidden="true" width={size} height={size} loading="lazy" decoding="async"
@@ -490,7 +578,7 @@ function Segmented({options,value,onChange,ariaLabel,className="",icons}:{option
  useEffect(()=>{measure();const t=window.setTimeout(measure,60);window.addEventListener("resize",measure);return()=>{window.clearTimeout(t);window.removeEventListener("resize",measure);};},[value,options.join("|")]); // eslint-disable-line
  return <div ref={wrapRef} className={`seg flex rounded-xl p-1 ${className}`} style={{background:"var(--input)"}} role="tablist" aria-label={ariaLabel}>
   <span className="seg-ind" style={{width:ind.w,transform:`translateX(${ind.x}px)`,opacity:ind.ready?1:0}} aria-hidden="true"/>
-  {options.map((o,i)=><button key={o} ref={el=>{btnRefs.current[i]=el;}} role="tab" aria-selected={value===o}
+  {options.map((o,i)=><button type="button" key={o} ref={el=>{btnRefs.current[i]=el;}} role="tab" aria-selected={value===o}
    className="seg-btn flex flex-1 items-center justify-center whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-medium"
    style={{color:value===o?"var(--on-accent)":"var(--dim)"}} onClick={()=>onChange(o)}>{icons?.[o]&&<span className="mr-1.5 inline-flex"><Icon n={icons[o]} size={15}/></span>}{o}</button>)}
  </div>;
@@ -562,6 +650,211 @@ const linkUrl=(key:string,value:string)=>{
 const loadLazyTools=()=>import("./lazy-tools");
 const QrCode=lazy(()=>loadLazyTools().then(m=>({default:m.QrCode})));
 
+/* Editor chapter yang sama untuk semua jalur edit — rilis grup, antrean
+   upload, dan Admin Chapters — supaya kemampuannya tidak berbeda:
+   metadata (nomor/volume/edisi/judul), novel rich text, dan untuk komik
+   halaman gambar yang sudah ter-upload bisa diganti (replace), dihapus,
+   diurutkan ulang, dan ditambah (gambar / .cbz / .zip). Komik tidak punya
+   field teks dialog: payload simpan komik tidak mengirim content sama
+   sekali, jadi content lama di database dipertahankan server.
+   Halaman lama dikirim sebagai {existingIdx}, halaman baru di-upload dulu
+   lewat onUploadPage lalu dikirim sebagai {key}; urutan array adalah
+   urutan final. onSave mengembalikan pesan error, atau null bila sukses
+   (pemanggil yang menutup editor). */
+function ChapterEditForm({chapter,isNovel,maxPages,pageMaxMb,maxTotalMb,
+ onUploadPage,onUploadNovelImage,onSave,onCancel}:{
+ chapter:D;isNovel:boolean;maxPages:number;pageMaxMb:number;maxTotalMb:number;
+ onUploadPage:(blob:Blob,mime:string,index:number)=>Promise<string>;
+ onUploadNovelImage:(file:File)=>Promise<string>;
+ onSave:(payload:D)=>Promise<string|null>;onCancel:()=>void}){
+ const [number,setNumber]=useState(chapter.number);
+ const [title,setTitle]=useState(chapter.title||"");
+ const [volume,setVolume]=useState(chapter.volume??"");
+ const [edition,setEdition]=useState(chapter.edition||"Standard");
+ // Content hanya untuk novel (rich text); komik tidak mengeditnya.
+ const [content,setContent]=useState(isNovel?chapter.content||"":"");
+ const hadPages=(chapter.pageUrls||[]).length>0;
+ const [pages,setPages]=useState<D[]>(()=>(chapter.pageUrls||[]).map((url:string,i:number)=>({
+  id:"existing-"+(chapter.pageIdxs?.[i]??i),url,
+  name:decodeURIComponent(String(url).split("/").pop()||"Page "+(i+1)),
+  existingIdx:chapter.pageIdxs?.[i]??i,blob:null,size:null})));
+ const [busy,setBusy]=useState(false);
+ const [error,setError]=useState("");
+ const [progress,setProgress]=useState("");
+ const addRef=useRef<HTMLInputElement|null>(null);
+ const replaceRef=useRef<HTMLInputElement|null>(null);
+ const replaceTarget=useRef<string>("");
+ // Key halaman baru yang sudah ter-upload, supaya retry simpan setelah
+ // gagal tidak meng-upload ulang gambar yang sama.
+ const uploadedKeys=useRef<Map<string,string>>(new Map());
+ const newPageId=()=>Math.random().toString(36).slice(2)+Date.now().toString(36);
+ const acceptItems=(items:{name:string;blob:Blob}[],current:D[])=>{
+  const problems:string[]=[];const accepted:D[]=[];
+  let total=current.reduce((a:number,x:D)=>a+(x.size||0),0);
+  for(const item of items){
+   if(current.length+accepted.length>=maxPages){
+    problems.push("A chapter can have at most "+maxPages+" pages; extra images were not added.");break;}
+   if(item.blob.size>PAGE_MAX_FILE){
+    problems.push("“"+item.name+"” is over 25 MB and was skipped.");continue;}
+   if(total+item.blob.size>maxTotalMb*1024*1024){
+    problems.push("Chapter pages total over "+maxTotalMb+" MB; later images were not added.");break;}
+   total+=item.blob.size;
+   accepted.push({id:newPageId()+accepted.length,name:item.name,blob:item.blob,
+    url:URL.createObjectURL(item.blob),existingIdx:null,size:item.blob.size});}
+  return{accepted,problems};};
+ const addFiles=async(fileList:FileList|File[])=>{
+  const files=Array.from(fileList);if(!files.length||busy)return;
+  setError("");const problems:string[]=[];let next=pages;
+  for(const f of files){
+   if(["zip","cbz"].includes(extOf(f.name))||f.type==="application/zip"||f.type==="application/x-zip-compressed"){
+    if(f.size>maxTotalMb*1024*1024){problems.push("“"+f.name+"” is over "+maxTotalMb+" MB. Split it into smaller archives.");continue;}
+    setProgress("Extracting "+f.name+"…");
+    try{const r=acceptItems(await (await loadLazyTools()).extractZipImages(f),next);
+     next=[...next,...r.accepted];problems.push(...r.problems);}
+    catch(e){problems.push(e instanceof Error?e.message:"That archive could not be extracted.");}
+    setProgress("");
+   }else if(PAGE_MIME_BY_EXT[extOf(f.name)]||Object.values(PAGE_MIME_BY_EXT).includes(f.type)){
+    const r=acceptItems([{name:f.name,blob:f}],next);
+    next=[...next,...r.accepted];problems.push(...r.problems);
+   }else problems.push("“"+f.name+"” is not an image, .cbz, or .zip and was skipped.");}
+  setPages(next);
+  if(problems.length)setError(problems.join(" "));};
+ const replacePage=(file:File|undefined)=>{
+  if(!file||busy)return;
+  if(!PAGE_MIME_BY_EXT[extOf(file.name)]&&!Object.values(PAGE_MIME_BY_EXT).includes(file.type)){
+   setError("“"+file.name+"” is not an image. Pages must be JPG, PNG, WebP, or GIF.");return;}
+  if(file.size>PAGE_MAX_FILE){setError("“"+file.name+"” is over 25 MB. Choose a smaller one.");return;}
+  setError("");
+  uploadedKeys.current.delete(replaceTarget.current);
+  setPages(prev=>prev.map((x:D)=>{
+   if(x.id!==replaceTarget.current)return x;
+   if(x.blob)URL.revokeObjectURL(x.url);
+   return{...x,name:file.name,blob:file,url:URL.createObjectURL(file),
+    existingIdx:null,size:file.size};}));};
+ const removePage=(id:string)=>setPages(prev=>{
+  const gone=prev.find((x:D)=>x.id===id);
+  if(gone?.blob)URL.revokeObjectURL(gone.url);
+  uploadedKeys.current.delete(id);
+  return prev.filter((x:D)=>x.id!==id);});
+ const movePage=(id:string,dir:number)=>setPages(prev=>{
+  const i=prev.findIndex((x:D)=>x.id===id),j=i+dir;
+  if(i<0||j<0||j>=prev.length)return prev;
+  const next=[...prev];const [it]=next.splice(i,1);next.splice(j,0,it);return next;});
+ const cancel=()=>{
+  pages.forEach((x:D)=>{if(x.blob)URL.revokeObjectURL(x.url);});
+  onCancel();};
+ const save=async()=>{
+  if(busy)return;
+  if(isNovel&&!novelContentToText(content)&&!/<img[\s>]/i.test(content)){
+   setError("Write the chapter text first.");return;}
+  if(!isNovel&&(hadPages||pages.length>0)&&pages.length===0){
+   setError("A comic chapter needs at least one page image. Add a page, or cancel the edit.");return;}
+  setBusy(true);setError("");
+  try{
+   let pageItems:D[]|undefined;
+   if(!isNovel&&(hadPages||pages.length>0)){
+    pageItems=[];
+    for(let i=0;i<pages.length;i++){
+     const pg=pages[i];
+     if(pg.existingIdx!==null&&pg.existingIdx!==undefined){
+      pageItems.push({existingIdx:pg.existingIdx});continue;}
+     let key=uploadedKeys.current.get(pg.id);
+     if(!key){
+      setProgress("Uploading page "+(i+1)+" of "+pages.length+"…");
+      const prepared=await (await loadLazyTools()).compressPageImage(pg.blob,pageMaxMb*1000000);
+      if(prepared.blob.size>pageMaxMb*1000000)
+       throw new Error("Page "+(i+1)+" (“"+pg.name+"”) is still over "+pageMaxMb+" MB after compression.");
+      key=await onUploadPage(prepared.blob,prepared.mime,i);
+      uploadedKeys.current.set(pg.id,key);}
+     pageItems.push({key});}}
+   setProgress("Saving chapter…");
+   // Komik: content tidak dikirim (bukan ""), supaya server
+   // mempertahankan nilai content yang sudah tersimpan.
+   const err=await onSave({number,title,volume,edition,
+    ...(isNovel?{content}:{}),
+    ...(pageItems?{pageItems}:{})});
+   if(err){setError(err);setProgress("");setBusy(false);return;}
+   pages.forEach((x:D)=>{if(x.blob)URL.revokeObjectURL(x.url);});
+  }catch(e){
+   setError(e instanceof Error?e.message:"Saving failed. Your edits are still here — try again.");
+   setProgress("");setBusy(false);}};
+ return <form className="mt-3 border-t pt-3" style={{borderColor:"var(--border-soft)"}}
+  aria-label="Edit chapter"
+  onSubmit={e=>{e.preventDefault();void save();}}>
+  <div className="grid gap-3 sm:grid-cols-4">
+   <label className="text-sm">Chapter number<input type="number" step="0.5" min={0} className="inp mt-1"
+    aria-label="Chapter number" value={number} disabled={busy}
+    onChange={e=>setNumber(Number(e.target.value))}/></label>
+   <label className="text-sm">Volume<input type="number" step="0.5" min={0} className="inp mt-1"
+    aria-label="Volume" value={volume} placeholder="—" disabled={busy}
+    onChange={e=>setVolume(e.target.value)}/></label>
+   <label className="text-sm">Edition<Select className="inp mt-1" aria-label="Chapter edition"
+    value={edition} disabled={busy} onChange={e=>setEdition(e.target.value)}>
+    {EDITIONS.map(x=><option key={x}>{x}</option>)}</Select></label>
+   <label className="text-sm">Chapter title<input className="inp mt-1" aria-label="Chapter title"
+    value={title} disabled={busy} onChange={e=>setTitle(e.target.value)}/></label>
+  </div>
+  {isNovel
+   ?<div className="mt-3"><span className="mb-1 block text-sm">Chapter text</span>
+     <NovelRichTextEditor value={content} ariaLabel="Chapter content" disabled={busy}
+      onChange={html=>setContent(html)} onUploadImage={onUploadNovelImage}/></div>
+   :<>
+    <div className="mt-3 flex flex-wrap items-center gap-2">
+     <span className="text-sm font-medium">Pages ({pages.length})</span>
+     <span className="order-3 w-full min-w-0 text-xs sm:order-none sm:w-auto sm:flex-1" style={{color:"var(--dim)"}}>
+      Replace, remove, or reorder pages, or add more. Up to {maxPages} pages, {pageMaxMb} MB per page after compression.</span>
+     <button type="button" className="ghost ml-auto inline-flex items-center gap-1 whitespace-nowrap !py-1.5 text-sm sm:ml-0"
+      disabled={busy||pages.length>=maxPages}
+      onClick={()=>addRef.current?.click()}><Icon n="plus" size={14}/>Add pages</button>
+    </div>
+    <input ref={addRef} type="file" className="hidden" aria-label="Add page images, .cbz, or .zip"
+     accept="image/jpeg,image/png,image/webp,image/gif,.zip,.cbz,application/zip" multiple
+     onChange={e=>{if(e.target.files)void addFiles(e.target.files);e.target.value="";}}/>
+    <input ref={replaceRef} type="file" className="hidden" aria-label="Replace page image"
+     accept="image/jpeg,image/png,image/webp,image/gif"
+     onChange={e=>{replacePage(e.target.files?.[0]);e.target.value="";}}/>
+    {pages.length>0
+     ?<ol className="mt-2 grid grid-cols-3 gap-2 sm:grid-cols-5" aria-label="Chapter pages"
+       onDragOver={e=>e.preventDefault()}
+       onDrop={e=>{e.preventDefault();if(!busy)void addFiles(e.dataTransfer.files);}}>
+       {pages.map((pg:D,i:number)=>(
+        <li key={pg.id} className="relative overflow-hidden rounded-xl border"
+         style={{borderColor:"var(--border)",background:"var(--surface-deep)"}}>
+         <img src={pg.url} alt={"Page "+(i+1)} className="h-24 w-full object-cover" loading="lazy" draggable={false}/>
+         <span className="absolute left-1.5 top-1.5 rounded-md bg-black/70 px-1.5 py-0.5 text-[11px] font-bold text-white">{i+1}</span>
+         <button type="button" aria-label={"Remove page "+(i+1)} disabled={busy}
+          className="absolute right-1.5 top-1.5 flex h-7 w-7 items-center justify-center rounded-full bg-black/70 text-white disabled:opacity-40"
+          onClick={()=>removePage(pg.id)}><Icon n="x" size={14}/></button>
+         <div className="p-1.5">
+          <p className="truncate text-[11px]" title={pg.name}>{pg.name}</p>
+          <p className="text-[11px]" style={{color:"var(--dim)"}}>
+           {pg.blob?fmtBytes(pg.size||0)+" · new":"Uploaded"}</p>
+          <button type="button" className="ghost mt-1 w-full !px-1 !py-0.5 text-[11px]" disabled={busy}
+           aria-label={"Replace page "+(i+1)}
+           onClick={()=>{replaceTarget.current=pg.id;replaceRef.current?.click();}}>Replace</button>
+          <div className="mt-1 flex gap-1">
+           <button type="button" className="ghost flex-1 !px-1 !py-0.5 text-[11px]" disabled={busy||i===0}
+            aria-label={"Move page "+(i+1)+" earlier"} onClick={()=>movePage(pg.id,-1)}>◀</button>
+           <button type="button" className="ghost flex-1 !px-1 !py-0.5 text-[11px]" disabled={busy||i===pages.length-1}
+            aria-label={"Move page "+(i+1)+" later"} onClick={()=>movePage(pg.id,1)}>▶</button>
+          </div>
+         </div>
+        </li>))}
+      </ol>
+     :<p className="mt-2 rounded-xl border border-dashed p-4 text-center text-sm" style={{borderColor:"var(--border-strong)",color:"var(--dim)"}}
+       onDragOver={e=>e.preventDefault()}
+       onDrop={e=>{e.preventDefault();if(!busy)void addFiles(e.dataTransfer.files);}}>
+       No page images on this chapter yet. Add pages above, or drop images / a .cbz / .zip here.</p>}
+   </>}
+  {error&&<p role="alert" className="mt-3 rounded-xl border border-red-500/50 bg-red-500/10 p-3 text-sm text-red-200">{error}</p>}
+  {progress&&<p className="mt-3 text-sm" style={{color:"var(--dim)"}} aria-live="polite">{progress}</p>}
+  <div className="mt-3 flex flex-wrap gap-2">
+   <button className="btn" disabled={busy}>{busy?"Saving…":"Save chapter"}</button>
+   <button type="button" className="ghost" disabled={busy} onClick={cancel}>Cancel</button>
+  </div>
+ </form>;
+}
+
 export function App(){
  const qc=useQueryClient();
  const [token,setToken]=useState(()=>localStorage.getItem("suica-token")||"");
@@ -570,19 +863,29 @@ export function App(){
  const chapterMaxPages=Math.min(1000,Math.max(1,Math.floor(Number(data.site?.chapterMaxPages))||200));
  const chapterPageMaxMb=Math.min(25,Math.max(1,Math.floor(Number(data.site?.chapterPageMaxMb))||4));
  const chapterMaxTotalMb=Math.min(2000,Math.max(1,Math.floor(Number(data.site?.chapterMaxTotalMb))||300));
- const [view,setView]=useState<D>({name:"home"});
+ // View awal dari URL (deep link /series/<publicId>, legacy /series/123,
+ // atau hash #/series/<publicId> dari hosted); tak dikenal -> 404.
+ const [view,setView]=useState<D>(()=>viewFromLocation());
  const [toast,setToast]=useState("");
- const [mega,setMega]=useState(false); const [avatarMenu,setAvatarMenu]=useState(false); const [bellMenu,setBellMenu]=useState(false);
+ const [avatarMenu,setAvatarMenu]=useState(false); const [bellMenu,setBellMenu]=useState(false);
  const [searchOpen,setSearchOpen]=useState(false); const [searchQ,setSearchQ]=useState(""); const [searchTab,setSearchTab]=useState("Series");
  const [authOpen,setAuthOpen]=useState(false); const [authMode,setAuthMode]=useState<"login"|"register"|"reset">("login");
- const [authForm,setAuthForm]=useState({username:"",email:"",password:"",code:""}); const [totpNeeded,setTotpNeeded]=useState(false);
+ const [authForm,setAuthForm]=useState({username:"",profileName:"",email:"",password:"",confirmPassword:"",code:"",honeypot:""}); const [totpNeeded,setTotpNeeded]=useState(false);
+ const [authError,setAuthError]=useState("");
+ // Captcha login/register: Turnstile bila admin mengisi keys, selain itu
+ // slider/press-and-hold dengan challenge token dari server.
+ const [captcha,setCaptcha]=useState<D>({mode:"",id:"",siteKey:"",token:"",done:false,holdMs:0,nonce:0});
+ const [sliderValue,setSliderValue]=useState(0); const [holdProgress,setHoldProgress]=useState(0);
+ const turnstileBoxRef=useRef<HTMLDivElement|null>(null);
+ const turnstileWidgetRef=useRef<D>(null);
+ const captchaDragRef=useRef<D>(null); const captchaHoldRef=useRef<D>(null);
  const [safeMode,setSafeMode]=useState(()=>localStorage.getItem("suica-safe")!=="0");
  const [ageConfirmOpen,setAgeConfirmOpen]=useState(false);
  const [period,setPeriod]=useState("1W");
  const [listFor,setListFor]=useState<number|null>(null); const [newListName,setNewListName]=useState("");
  // explore
  const [exQ,setExQ]=useState(""); const [exGenres,setExGenres]=useState<string[]>([]); const [exTypes,setExTypes]=useState<string[]>([]); const [exTags,setExTags]=useState<string[]>([]); const [exStatus,setExStatus]=useState<string[]>([]);
- const [exSort,setExSort]=useState("Most Popular"); const [exAdv,setExAdv]=useState(false); const [exFiltersOpen,setExFiltersOpen]=useState(false); const [yearMin,setYearMin]=useState(""); const [yearMax,setYearMax]=useState(""); const [chMin,setChMin]=useState(""); const [chMax,setChMax]=useState(""); const [exCount,setExCount]=useState(18);
+ const [exSort,setExSort]=useState("Most Popular"); const [exBrowse,setExBrowse]=useState(""); const [exAdv,setExAdv]=useState(false); const [exFiltersOpen,setExFiltersOpen]=useState(false); const [yearMin,setYearMin]=useState(""); const [yearMax,setYearMax]=useState(""); const [chMin,setChMin]=useState(""); const [chMax,setChMax]=useState(""); const [exCount,setExCount]=useState(18);
  // series / reader
  const [seriesTab,setSeriesTab]=useState("Comments"); const [chQ,setChQ]=useState(""); const [chSortAsc,setChSortAsc]=useState(false); const [chFilter,setChFilter]=useState("Overview");
  const [chSearchOpen,setChSearchOpen]=useState(false); const [chUploader,setChUploader]=useState("All");
@@ -629,7 +932,7 @@ export function App(){
  const [emojiProgress,setEmojiProgress]=useState<D>(null);
  const emojiFileRef=useRef<HTMLInputElement|null>(null); const [memberRole,setMemberRole]=useState("All roles"); const [lbTab,setLbTab]=useState("All Time");
  const [blockName,setBlockName]=useState("");
- const [profileForm,setProfileForm]=useState({bio:""});
+ const [profileForm,setProfileForm]=useState({bio:"",profileName:""});
  const [avatarCrop,setAvatarCrop]=useState<D>(null); const [cropZoom,setCropZoom]=useState(1); const [cropPos,setCropPos]=useState({x:0,y:0});
  const [avatarBusy,setAvatarBusy]=useState(false); const [avatarError,setAvatarError]=useState("");
  const avatarFileRef=useRef<HTMLInputElement|null>(null); const cropDrag=useRef<D>(null);
@@ -646,7 +949,6 @@ export function App(){
  const [candidates,setCandidates]=useState<D[]>([]);
  const [chapterBatches,setChapterBatches]=useState<D[]>([]);
  const [draftSavedAt,setDraftSavedAt]=useState("");
- const [pendingUploadSeries,setPendingUploadSeries]=useState<D>(null);
  const chapterFolderRef=useRef<HTMLInputElement|null>(null);
  const [startGroupOpen,setStartGroupOpen]=useState(false);
  const [startGroupForm,setStartGroupForm]=useState({name:"",link:"",description:""});
@@ -682,6 +984,7 @@ export function App(){
  const [myListFilter,setMyListFilter]=useState("All"); const [myListQ,setMyListQ]=useState(""); const [myListSort,setMyListSort]=useState("Newest"); const [newListOpen,setNewListOpen]=useState(false);
  const [savedKind,setSavedKind]=useState("All"); const [savedSort,setSavedSort]=useState("Recent");
  const [histQ,setHistQ]=useState(""); const [histSelect,setHistSelect]=useState(false); const [histPicked,setHistPicked]=useState<number[]>([]);
+ const [contOpen,setContOpen]=useState(false); const [contPrefs,setContPrefs]=useState<D>(CONT_DEFAULT); const contLoadedFor=useRef("");
  const [notifTypeF,setNotifTypeF]=useState("All types");
  const [myPostKind,setMyPostKind]=useState("All"); const [myPostSort,setMyPostSort]=useState("Newest");
  const [setForm,setSetForm]=useState({email:"",emailPw:"",username:"",userPw:"",oldPw:"",newPw:"",confirmPw:"",deletePw:"",deleteOpen:false});
@@ -689,22 +992,36 @@ export function App(){
  const [speedResult,setSpeedResult]=useState(""); const [speedRunning,setSpeedRunning]=useState(false);
  const profileTabsRef=useRef<HTMLDivElement|null>(null);
  const [burgerOpen,setBurgerOpen]=useState(false); const [contentOpen,setContentOpen]=useState(false); const [footerOpen,setFooterOpen]=useState("");
+ const [contentView,setContentView]=useState<"main"|"excluded"|"sections">("main");
+ const [excludedQ,setExcludedQ]=useState(""); const [dragSection,setDragSection]=useState<string|null>(null);
+ const contentLoadedFor=useRef("");
  const [notifOpen,setNotifOpen]=useState(false); const [contentDraft,setContentDraft]=useState<D>(null); const [pushOn,setPushOn]=useState(()=>localStorage.getItem("suica-push")==="1"); const [notifTab,setNotifTab]=useState("All"); const [notifShown,setNotifShown]=useState(8);
  const [appBannerGone,setAppBannerGone]=useState(()=>localStorage.getItem("suica-app-banner")==="1");
  const [recentSearches,setRecentSearches]=useState<string[]>(()=>{try{return JSON.parse(localStorage.getItem("suica-recent-searches")||"[]");}catch{return[];}});
  const [themeName,setThemeName]=useState(()=>{const saved=localStorage.getItem("suica-theme");return isTheme(saved)?saved!:"Classic";});
  const [themePickerOpen,setThemePickerOpen]=useState(false);
- const [contentPrefs,setContentPrefs]=useState<D>(()=>{const base={types:{Manga:true,Manhwa:true,Manhua:true,Novel:true},format:{Comics:true,Novels:true},rating:{Safe:true,Suggestive:true,Erotica:false,Pornographic:false},excluded:[] as string[]};
-  try{const saved=JSON.parse(localStorage.getItem("suica-content-prefs")||"null");if(saved)return{...base,...saved,types:{...base.types,...saved.types},format:{...base.format,...saved.format},rating:{...base.rating,...saved.rating}};}catch{/* defaults */} return base;});
+ const [contentPrefs,setContentPrefs]=useState<D>(()=>{
+  try{return normalizeContentPrefs(JSON.parse(localStorage.getItem("suica-content-prefs")||"null"));}
+  catch{return normalizeContentPrefs(null);}});
  const [adminTab,setAdminTab]=useState("Overview"); const [adminQ,setAdminQ]=useState(""); const [closedReportsOpen,setClosedReportsOpen]=useState(false);
  const [siteForm,setSiteForm]=useState<D>(null); const [seriesEdit,setSeriesEdit]=useState<D>(null);
+ // Halaman Edit Series (/series/<publicId>/edit): form metadata + karakter.
+ const [editForm,setEditForm]=useState<D>(null); const [editFormForId,setEditFormForId]=useState(0);
+ const [editBusy,setEditBusy]=useState(false); const [editError,setEditError]=useState("");
+ const [editLoadingId,setEditLoadingId]=useState(0);
+ const [charForm,setCharForm]=useState<D>({id:0,name:"",role:"Supporting",image:null,removeImage:false});
+ const [charBusy,setCharBusy]=useState(false); const [charError,setCharError]=useState("");
+ const charFileRef=useRef<HTMLInputElement|null>(null);
  const [chapterSeriesId,setChapterSeriesId]=useState(0); const [chapterEdit,setChapterEdit]=useState<D>(null);
+ const [releaseMenuId,setReleaseMenuId]=useState<D>(null); const [releaseEdit,setReleaseEdit]=useState<D>(null);
+ const [adminSeriesMenuId,setAdminSeriesMenuId]=useState<D>(null); const [chapterSeriesQ,setChapterSeriesQ]=useState("");
  const [taxAdd,setTaxAdd]=useState({genres:"",tags:""}); const [taxRename,setTaxRename]=useState<D>(null);
- const [emailTestTo,setEmailTestTo]=useState(""); const [resetCodeShown,setResetCodeShown]=useState<D>(null);
+ const [emailTestTo,setEmailTestTo]=useState("");
  const [storageTestResult,setStorageTestResult]=useState<D>(null);
  const [storageMigrate,setStorageMigrate]=useState<D>(null);
  const [momentForm,setMomentForm]=useState({seriesId:0,note:""});
  const [premiumPlan,setPremiumPlan]=useState<Record<number,string>>({});
+ const [adminUserOpen,setAdminUserOpen]=useState<Record<number,boolean>>({});
  const [groupEdit,setGroupEdit]=useState<D>(null);
  const [confirmBox,setConfirmBox]=useState<D>(null);
  const [reportFor,setReportFor]=useState<D>(null); const [reportReason,setReportReason]=useState("");
@@ -723,6 +1040,67 @@ export function App(){
  const loadMoreRef=useRef<HTMLDivElement|null>(null);
 
  const showToast=(m:string)=>{setToast(m);window.setTimeout(()=>setToast(""),3200);};
+ const refreshCaptcha=async()=>{
+  setSliderValue(0);setHoldProgress(0);
+  setCaptcha((c:D)=>({...c,token:"",done:false,holdMs:0,id:""}));
+  try{
+   const r=await api.captchaChallenge({});
+   const d=r.data?JSON.parse(r.data):{};
+   setCaptcha((c:D)=>({mode:d.mode||"slider",id:d.id||"",siteKey:d.siteKey||"",
+    token:"",done:false,holdMs:0,nonce:(c.nonce||0)+1}));
+  }catch{setCaptcha((c:D)=>({...c,mode:"slider",id:"",done:false,nonce:(c.nonce||0)+1}));}};
+ useEffect(()=>{if(authOpen&&authMode!=="reset")void refreshCaptcha();},[authOpen,authMode]); // eslint-disable-line
+ // Turnstile widget (script Cloudflare, render eksplisit, reset tiap gagal).
+ useEffect(()=>{
+  if(!authOpen||captcha.mode!=="turnstile"||!captcha.siteKey)return;
+  let cancelled=false;
+  const render=()=>{
+   const ts=(window as D).turnstile;const box=turnstileBoxRef.current;
+   if(cancelled||!ts||!box)return;
+   if(turnstileWidgetRef.current!==null){try{ts.remove(turnstileWidgetRef.current);}catch{/* gone */}turnstileWidgetRef.current=null;}
+   box.innerHTML="";
+   turnstileWidgetRef.current=ts.render(box,{sitekey:captcha.siteKey,theme:"auto",
+    callback:(token:string)=>setCaptcha((c:D)=>({...c,token,done:!!token})),
+    "expired-callback":()=>setCaptcha((c:D)=>({...c,token:"",done:false})),
+    "error-callback":()=>setCaptcha((c:D)=>({...c,token:"",done:false}))});};
+  if((window as D).turnstile)render();
+  else{
+   const existing=document.querySelector('script[src^="https://challenges.cloudflare.com/turnstile/"]');
+   if(existing)existing.addEventListener("load",render);
+   else{const s=document.createElement("script");
+    s.src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+    s.async=true;s.defer=true;s.onload=render;document.head.appendChild(s);}}
+  return()=>{cancelled=true;};
+ },[authOpen,captcha.mode,captcha.siteKey,captcha.nonce]);
+ const captchaComplete=(holdMs:number)=>{
+  setAuthError("");
+  setSliderValue(100);setHoldProgress(100);
+  setCaptcha((c:D)=>({...c,done:true,holdMs:Math.round(holdMs)}));};
+ const sliderPointer=(e:D,phase:string)=>{
+  if(captcha.done)return;
+  const track=(e.currentTarget as HTMLElement).getBoundingClientRect();
+  const pct=Math.min(100,Math.max(0,(e.clientX-track.left)/track.width*100));
+  if(phase==="down"){captchaDragRef.current={startT:performance.now()};
+   (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);setSliderValue(pct);}
+  else if(phase==="move"&&captchaDragRef.current){
+   setSliderValue(pct);
+   if(pct>=98){const dur=performance.now()-captchaDragRef.current.startT;
+    captchaDragRef.current=null;
+    if(dur>=350)captchaComplete(dur);
+    else{setSliderValue(0);setAuthError("Slide a little slower so we can verify you.");}}}
+  else if(phase==="up"){captchaDragRef.current=null;if(!captcha.done)setSliderValue(0);}};
+ const startHold=()=>{
+  if(captcha.done||captchaHoldRef.current)return;
+  const startT=performance.now();
+  const timer=window.setInterval(()=>{
+   const pct=Math.min(100,(performance.now()-startT)/800*100);
+   setHoldProgress(pct);
+   if(pct>=100){window.clearInterval(timer);captchaHoldRef.current=null;
+    captchaComplete(performance.now()-startT);}},30);
+  captchaHoldRef.current={startT,timer};};
+ const endHold=()=>{
+  if(captchaHoldRef.current){window.clearInterval(captchaHoldRef.current.timer);
+   captchaHoldRef.current=null;if(!captcha.done)setHoldProgress(0);}};
  const actMut=useMutation({mutationFn:(a:{kind:string;payload:D})=>api.act({token,kind:a.kind,payload:JSON.stringify(a.payload)}),
   onSuccess:(r)=>{showToast(r.message);qc.invalidateQueries({queryKey:["suica"]});},onError:(e)=>showToast(String(e))});
  const act=(kind:string,payload:D)=>{if(!token){setAuthOpen(true);showToast("Sign in to use this feature.");return;}
@@ -730,7 +1108,6 @@ export function App(){
   actMut.mutate({kind,payload});};
  const adminMut=useMutation({mutationFn:(a:{kind:string;payload:D})=>api.admin({token,kind:a.kind,payload:JSON.stringify(a.payload)}),
   onSuccess:(r,a)=>{showToast(r.message);
-   if(r.ok&&a.kind==="userResetCode"&&r.data)setResetCodeShown({username:a.payload.username,code:r.data});
    if(a.kind==="storageTest"&&r.data){try{setStorageTestResult(JSON.parse(r.data));}catch{/* ignore */}}
    qc.invalidateQueries({queryKey:["suica"]});qc.invalidateQueries({queryKey:["suica-admin"]});},
   onError:(e)=>showToast(String(e))});
@@ -761,10 +1138,11 @@ export function App(){
   if(c.sourceType==="credit"&&c.sourceName)
    return{key:"credit:"+String(c.sourceName).toLowerCase(),type:"credit",label:String(c.sourceName),groupId:0,userId:c.uploaderId||0};
   const g=c.groupId?(data.groups||[]).find((x:D)=>x.id===c.groupId):null;
-  if(g&&(c.sourceType==="group"||!c.sourceType))
-   return{key:"group:"+g.id,type:"group",label:g.name,groupId:g.id,userId:c.uploaderId||0};
+  // groupName dari bootstrap per chapter; fallback ke daftar groups.
+  if((g||c.groupName)&&(c.sourceType==="group"||!c.sourceType))
+   return{key:"group:"+(g?.id??c.groupId),type:"group",label:c.groupName||g.name,groupId:g?.id??c.groupId,userId:c.uploaderId||0};
   const u=c.uploaderId?(data.users||[]).find((x:D)=>x.id===c.uploaderId):null;
-  if(u)return{key:"user:"+u.id,type:"user",label:u.username,groupId:0,userId:u.id};
+  if(u)return{key:"user:"+u.id,type:"user",label:dname(u),groupId:0,userId:u.id};
   if(c.sourceName)return{key:"credit:"+String(c.sourceName).toLowerCase(),type:"credit",label:String(c.sourceName),groupId:0,userId:0};
   return{key:"user:0",type:"user",label:"Suica team",groupId:0,userId:0};};
  const SOURCE_TYPE_LABEL:Record<string,string>={group:"Scanlator group",user:"Individual uploader",official:"Official release",credit:"Translator credit"};
@@ -875,9 +1253,10 @@ export function App(){
  const blobToBase64=(blob:Blob)=>new Promise<string>((resolve,reject)=>{const r=new FileReader();
   r.onload=()=>resolve(String(r.result).split(",")[1]||"");r.onerror=()=>reject(new Error("read failed"));r.readAsDataURL(blob);});
  // Gambar di dalam chapter novel di-upload lewat jalur page upload yang
- // sama (cek grup uploader di server), lalu disisipkan sebagai /blobs/
- // lokal atau URL CDN storage situs sendiri.
- const uploadNovelImage=async(file:File,groupId:number):Promise<string>=>{
+ // sama, lalu disisipkan sebagai /blobs/ lokal atau URL CDN storage situs
+ // sendiri. Saat mengedit chapter yang sudah ada, chapterId dikirim supaya
+ // server mengecek izin edit chapter itu (leader/uploader/admin).
+ const uploadNovelImage=async(file:File,groupId:number,chapterId?:number):Promise<string>=>{
   if(!token)throw new Error("Sign in to upload chapter images.");
   if(file.size>25*1024*1024)throw new Error("That image is over 25 MB. Choose a smaller one.");
   const prepared=await (await loadLazyTools()).compressPageImage(file,chapterPageMaxMb*1000000);
@@ -885,9 +1264,33 @@ export function App(){
    throw new Error("That image is still over "+chapterPageMaxMb+" MB after compression. Choose a smaller one.");
   const r=await api.act({token,kind:"chapterPageUpload",payload:JSON.stringify(
    {uploadId:crypto.randomUUID(),index:0,dataBase64:await blobToBase64(prepared.blob),
-    mimeType:prepared.mime,groupId})});
+    mimeType:prepared.mime,groupId,...(chapterId?{chapterId}:{})})});
   if(!r.ok||!r.data)throw new Error(r.message||"Image upload failed. Try again.");
   return /^https?:\/\//.test(r.data)?r.data:"/blobs/"+r.data;};
+ // Halaman baru untuk editor chapter bersama (rilis grup / antrean /
+ // Admin): di-upload dengan chapterId, server mengecek izin edit chapter
+ // itu dan mengembalikan key untuk pageItems.
+ const uploadChapterEditPage=(chapterId:number)=>async(blob:Blob,mime:string,index:number):Promise<string>=>{
+  if(!token)throw new Error("Sign in to upload chapter pages.");
+  const r=await api.act({token,kind:"chapterPageUpload",payload:JSON.stringify(
+   {uploadId:crypto.randomUUID(),index,dataBase64:await blobToBase64(blob),
+    mimeType:mime,chapterId})});
+  if(!r.ok||!r.data)throw new Error(r.message||"Page upload failed. Try again.");
+  return r.data;};
+ // Simpan editor chapter bersama. Mengembalikan pesan error server, atau
+ // null bila sukses (toast + refresh di sini, pemanggil menutup editor).
+ const saveChapterEdit=async(kind:"act"|"admin",payload:D):Promise<string|null>=>{
+  if(!token)return "Sign in to edit this chapter.";
+  try{
+   const r=kind==="admin"
+    ?await api.admin({token,kind:"chapterUpdate",payload:JSON.stringify(payload)})
+    :await api.act({token,kind:"updateUploadChapter",payload:JSON.stringify(payload)});
+   if(!r.ok)return r.message||"Saving failed. Try again.";
+   showToast(r.message);
+   qc.invalidateQueries({queryKey:["suica"]});
+   if(kind==="admin")qc.invalidateQueries({queryKey:["suica-admin"]});
+   return null;
+  }catch{return "Saving failed. Check your connection and try again.";}};
  // ----- comment image: choose -> compress in the browser -> attach to the form -----
  const clearCommentImage=()=>{if(commentImage?.url)URL.revokeObjectURL(commentImage.url);setCommentImage(null);setCommentImageError("");};
  const pickCommentImage=async(file:File|undefined)=>{
@@ -1059,7 +1462,8 @@ export function App(){
  const [candidateBusy,setCandidateBusy]=useState("");
  const useCandidate=async(c:D)=>{
   // Choosing an external candidate creates the series on Suica (pending
-  // review for new uploaders) and goes straight to chapter upload.
+  // review for new uploaders) and goes to Edit Series for that series,
+  // so its details and characters can be finished first.
   if(candidateBusy)return;
   if(!token){setAuthOpen(true);showToast("Sign in to upload.");return;}
   const source=effectiveUploadSource(uploadForm);
@@ -1076,12 +1480,9 @@ export function App(){
    if(!r.ok){setDupError(r.message);setCandidateBusy("");return;}
    showToast(r.message);qc.invalidateQueries({queryKey:["suica"]});
    const seriesId=Number(r.data)||0;
-   setPendingUploadSeries({id:seriesId,title:c.title,type:c.type||"Manga",
-    approved:/published/i.test(r.message)?1:0,hue:212,author:c.author||""});
    setDupQ("");setDupSearchedFor("");setCandidates([]);
-   setChapterForm(f=>({...f,seriesId,number:1,title:"",content:"",volume:"",scheduledAt:"",edition:"Standard",
-    sourceType:source.sourceType,groupId:source.groupId,sourceName:uploadForm.sourceName}));
-   setChapterBatches([]);setUploadStep("chapter");
+   setUploadStep("hub");
+   if(seriesId)openEditSeries(seriesId);
   }catch{setDupError("Creating the series failed. Check your connection and try again.");}
   setCandidateBusy("");};
  const cantFindIt=()=>{
@@ -1224,7 +1625,7 @@ export function App(){
      setChapterProgress({percent:Math.round(donePages/totalPages*94),
       status:"Uploaded "+donePages+" of "+totalPages+" pages"});}
     const r=await api.act({token,kind:"createChapter",payload:JSON.stringify(
-     {seriesId:chapterForm.seriesId,number:batch.number,title:batch.title,content:"",pageKeys:keys,
+     {seriesId:chapterForm.seriesId,number:batch.number,title:batch.title,pageKeys:keys,
       groupId:source.groupId,sourceType:source.sourceType,sourceName:chapterForm.sourceName,edition:batch.edition,volume:batch.volume,
       intent,scheduledAt})});
     if(!r.ok)throw new Error(r.message);
@@ -1391,31 +1792,215 @@ export function App(){
    setUploadForm({title:"",altTitles:"",format:"Comic",type:"Manga",status:"Ongoing",genres:"Fantasy",tags:"",synopsis:"",author:"",artist:"",year:new Date().getFullYear(),adult:false,aiAssistance:"",groupId:source.groupId,sourceType:source.sourceType,sourceName:uploadForm.sourceName,candidateCoverUrl:"",externalSource:"",externalId:""});
    setDupQ("");setDupSearchedFor("");setCandidates([]);
    const seriesId=Number(r.data)||0;
-   if(seriesId){
-    setPendingUploadSeries({id:seriesId,title:uploadForm.title,type:uploadForm.format==="Novel"?"Novel":uploadForm.type,
-     approved:/published/i.test(r.message)?1:0,hue:212,author:uploadForm.author});
-    // Straight into the chapter upload step for the new series. The series
-    // row may still be in review; drafts can be added meanwhile.
-    setChapterForm(f=>({...f,seriesId,number:1,title:"",content:"",volume:"",scheduledAt:"",edition:"Standard",
-     sourceType:source.sourceType,groupId:source.groupId,sourceName:uploadForm.sourceName}));
-    setChapterBatches([]);setUploadStep("chapter");
-   }else setUploadStep("hub");
+   setUploadStep("hub");
+   // Straight to Edit Series for the new series (details + characters),
+   // not the chapter upload step. The series may still be in review;
+   // Edit Series works either way for its manager.
+   if(seriesId)openEditSeries(seriesId);
   }catch{setNewSeriesError("Publishing failed. Check your connection and try again.");}
   setNewSeriesBusy(false);};
- const authMut=useMutation({mutationFn:()=>api.auth({mode:authMode,username:authForm.username.trim(),email:authForm.email.trim(),password:authForm.password,code:authForm.code.trim()}),
+ // ----- Edit Series: simpan metadata + karakter -----
+ // Simpan form metadata Edit Series; izin dicek ulang server
+ // (canManageSeries), client hanya menampilkan formnya.
+ const submitEditSeries=async(seriesId:number)=>{
+  if(editBusy||!editForm)return;
+  if(!token){setAuthOpen(true);showToast("Sign in to edit this series.");return;}
+  if(!String(editForm.title||"").trim()){setEditError("Give the series a title first.");return;}
+  setEditBusy(true);setEditError("");
+  try{
+   const r=await api.act({token,kind:"updateSeries",payload:JSON.stringify(
+    {id:seriesId,...editForm,year:Number(editForm.year)||undefined,adult:!!editForm.adult})});
+   if(!r.ok){setEditError(r.message);setEditBusy(false);return;}
+   showToast(r.message);qc.invalidateQueries({queryKey:["suica"]});
+  }catch{setEditError("Saving failed. Check your connection and try again.");}
+  setEditBusy(false);};
+ // Gambar karakter: potong tengah persegi + kompres di browser (pola
+ // yang sama seperti avatar), lalu kirim base64 bersama nama karakter.
+ const pickCharacterImage=async(file:File|undefined)=>{
+  if(!file)return;setCharError("");
+  if(!["image/jpeg","image/png","image/webp"].includes(file.type)){
+   setCharError("Choose a JPG, PNG, or WebP image for the character.");return;}
+  if(file.size>12*1024*1024){setCharError("That image is over 12 MB. Choose a smaller one.");return;}
+  try{
+   const url=URL.createObjectURL(file);
+   const img=await new Promise<HTMLImageElement>((resolve,reject)=>{
+    const i=new Image();i.onload=()=>resolve(i);i.onerror=()=>reject(new Error("load"));i.src=url;});
+   const side=Math.min(img.naturalWidth,img.naturalHeight);
+   if(!side)throw new Error("empty");
+   const canvas=document.createElement("canvas");canvas.width=512;canvas.height=512;
+   const cx=canvas.getContext("2d");if(!cx)throw new Error("canvas");
+   cx.drawImage(img,(img.naturalWidth-side)/2,(img.naturalHeight-side)/2,side,side,0,0,512,512);
+   URL.revokeObjectURL(url);
+   const blob=await new Promise<Blob|null>(resolve=>canvas.toBlob(resolve,"image/jpeg",0.88));
+   if(!blob)throw new Error("encode");
+   const dataBase64=await blobToBase64(blob);
+   setCharForm((f:D)=>{if(f.image?.url)URL.revokeObjectURL(f.image.url);
+    return{...f,removeImage:false,
+     image:{url:URL.createObjectURL(blob),dataBase64,mimeType:"image/jpeg"}};});
+  }catch{setCharError("That image could not be read. Try another file.");}};
+ const clearCharacterImage=()=>{
+  setCharForm((f:D)=>{if(f.image?.url)URL.revokeObjectURL(f.image.url);
+   return{...f,image:null,removeImage:!!f.id};});};
+ const resetCharacterForm=()=>{
+  setCharForm((f:D)=>{if(f.image?.url)URL.revokeObjectURL(f.image.url);
+   return{id:0,name:"",role:"Supporting",image:null,removeImage:false};});
+  setCharError("");};
+ // Tambah/ubah satu karakter (nama wajib, gambar opsional).
+ const submitCharacter=async(seriesId:number)=>{
+  if(charBusy)return;
+  if(!token){setAuthOpen(true);showToast("Sign in to edit characters.");return;}
+  if(!charForm.name.trim()){setCharError("Give the character a name first.");return;}
+  setCharBusy(true);setCharError("");
+  try{
+   const r=await api.act({token,kind:"seriesCharacterSave",payload:JSON.stringify(
+    {seriesId,characterId:charForm.id||undefined,name:charForm.name.trim(),role:charForm.role,
+     imageDataBase64:charForm.image?.dataBase64||"",imageMimeType:charForm.image?.mimeType||"",
+     removeImage:!!charForm.removeImage&&!charForm.image})});
+   if(!r.ok){setCharError(r.message);setCharBusy(false);return;}
+   showToast(r.message);qc.invalidateQueries({queryKey:["suica"]});resetCharacterForm();
+  }catch{setCharError("Saving the character failed. Check your connection and try again.");}
+  setCharBusy(false);};
+ const deleteCharacter=async(seriesId:number,c:D)=>{
+  if(charBusy)return;
+  setCharBusy(true);setCharError("");
+  try{
+   const r=await api.act({token,kind:"seriesCharacterDelete",payload:JSON.stringify(
+    {seriesId,characterId:c.id})});
+   if(!r.ok){setCharError(r.message);setCharBusy(false);return;}
+   showToast(r.message);qc.invalidateQueries({queryKey:["suica"]});
+   if(charForm.id===c.id)resetCharacterForm();
+  }catch{setCharError("Removing the character failed. Check your connection and try again.");}
+  setCharBusy(false);};
+ const authMut=useMutation({mutationFn:()=>api.auth({mode:authMode,username:authForm.username.trim(),
+   profileName:authMode==="register"?authForm.profileName.trim():"",
+   email:authForm.email.trim(),password:authForm.password,
+   confirmPassword:authMode==="login"?"":authForm.confirmPassword,
+   code:authForm.code.trim(),
+   captchaId:captcha.id||"",captchaHoneypot:authForm.honeypot,
+   captchaHoldMs:captcha.holdMs||0,turnstileToken:captcha.token||""}),
   onSuccess:(r)=>{showToast(r.message);
+   if(!r.ok){setAuthError(r.message);if(authMode!=="reset")void refreshCaptcha();}
    if(!r.ok&&r.data==="totp-required")setTotpNeeded(true);
-   if(r.ok&&r.token){localStorage.setItem("suica-token",r.token);setToken(r.token);setAuthOpen(false);setTotpNeeded(false);setAuthForm({username:"",email:"",password:"",code:""});}},onError:(e)=>showToast(String(e))});
+   if(r.ok&&r.token){localStorage.setItem("suica-token",r.token);setToken(r.token);setAuthOpen(false);setTotpNeeded(false);setAuthError("");
+    setAuthForm({username:"",profileName:"",email:"",password:"",confirmPassword:"",code:"",honeypot:""});}},
+  onError:(e)=>{showToast(String(e));if(authMode!=="reset")void refreshCaptcha();}});
  const stopTts=()=>{try{window.speechSynthesis?.cancel();}catch{/* noop */}setTtsOn(false);};
  const speak=(text:string)=>{if(!("speechSynthesis" in window)){showToast("Text-to-speech is not available in this browser.");return;}
   if(ttsOn){stopTts();return;} window.speechSynthesis.cancel();
   const u=new SpeechSynthesisUtterance(text);u.rate=1;u.onend=()=>setTtsOn(false);u.onerror=()=>setTtsOn(false);
   window.speechSynthesis.speak(u);setTtsOn(true);};
- const signOut=()=>{localStorage.removeItem("suica-token");setToken("");setAvatarMenu(false);setView({name:"home"});window.scrollTo({top:0,behavior:"instant" as ScrollBehavior});showToast("Signed out.");};
- const go=(v:D)=>{const apply=()=>{setView(v);setMega(false);setBurgerOpen(false);setAvatarMenu(false);setBellMenu(false);window.scrollTo({top:0,behavior:"instant" as ScrollBehavior});};
+ const signOut=()=>{localStorage.removeItem("suica-token");setToken("");setAvatarMenu(false);setView({name:"home"});
+  // Keluar akun selalu kembali ke beranda, termasuk URL-nya.
+  if(window.location.pathname!=="/"||window.location.hash)window.history.pushState(null,"","/");
+  window.scrollTo({top:0,behavior:"instant" as ScrollBehavior});showToast("Signed out.");};
+ // Data terbaru untuk handler popstate (listener-nya dipasang sekali).
+ const dataRef=useRef(data);dataRef.current=data;
+ // Lookup ID publik opaque URL dari data bootstrap (id numerik internal
+ // -> publicId acak tersimpan di DB); URL tidak memakai judul/id numerik.
+ const routeLookup={
+  seriesPublicId:(id:number)=>data.series.find((s:D)=>s.id===id)?.publicId,
+  chapterPublicId:(id:number)=>data.chapters.find((c:D)=>c.id===id)?.publicId,
+  groupPublicId:(id:number)=>data.groups.find((g:D)=>g.id===id)?.publicId,
+  groupPostPublicId:(id:number)=>data.groupPosts.find((p:D)=>p.id===id)?.publicId,
+  listPublicId:(id:number)=>data.lists.find((l:D)=>l.id===id)?.publicId,
+  userPublicId:(id:number)=>data.users.find((u:D)=>u.id===id)?.publicId};
+ // Resolve view dari URL (opaque / legacy numerik / chapter mandiri) ke
+ // view internal ber-id numerik memakai data bootstrap; null bila
+ // entitasnya tidak ada / tidak terlihat oleh pengunjung ini.
+ const resolveRouteView=(v:D,rows:D=data):D=>{
+  if(!v)return null;
+  const byPublicId=(list:D[],publicId:string)=>list.find((x:D)=>x.publicId===publicId);
+  switch(v.name){
+   case "series":case "seriesEdit":{const s=v.publicId?byPublicId(rows.series,v.publicId)
+     :rows.series.find((x:D)=>x.id===v.id);return s?{name:v.name,id:s.id}:null;}
+   case "reader":{const c=v.chapterPublicId?byPublicId(rows.chapters,v.chapterPublicId)
+     :rows.chapters.find((x:D)=>x.id===v.chapterId);
+    // Chapter otoritatif untuk series-nya (segmen series yang salah
+    // di URL akan dirapikan ke URL opaque yang benar).
+    return c?{name:"reader",seriesId:c.seriesId,chapterId:c.id}:null;}
+   case "group":{const g=v.publicId?byPublicId(rows.groups,v.publicId)
+     :rows.groups.find((x:D)=>x.id===v.id);return g?{name:"group",id:g.id}:null;}
+   case "groupPost":{const p=v.publicId?byPublicId(rows.groupPosts,v.publicId)
+     :rows.groupPosts.find((x:D)=>x.id===v.id);
+    return p?{name:"groupPost",id:p.id,groupId:p.groupId}:null;}
+   case "list":{const l=v.publicId?byPublicId(rows.lists,v.publicId)
+     :rows.lists.find((x:D)=>x.id===v.id);return l?{name:"list",id:l.id}:null;}
+   case "userProfile":{const u=v.publicId?byPublicId(rows.users,v.publicId)
+     :rows.users.find((x:D)=>x.id===v.id);return u?{name:"userProfile",id:u.id}:null;}
+   default:return v;}};
+ const needsResolve=(v:D)=>!!(v?.publicId||v?.chapterPublicId||v?.groupPublicId
+  ||(v?.name==="reader"&&v.seriesId==null)||(v?.name==="groupPost"&&v.groupId==null));
+ // URL absolut shareable untuk satu view, mis. https://…/series/<publicId>.
+ const absoluteUrl=(v:D)=>window.location.origin+pathForView(v,routeLookup);
+ // Bagikan link view: share sheet bawaan bila ada, selain itu salin ke
+ // clipboard + toast. Batal di share sheet bukan error.
+ const shareLink=async(v:D,title:string,text?:string)=>{
+  const url=absoluteUrl(v);
+  if(typeof navigator.share==="function"){
+   try{await navigator.share({title,text:text||title,url});return;}
+   catch(e){if((e as D)?.name==="AbortError")return;/* lanjut ke clipboard */}}
+  try{await navigator.clipboard.writeText(url);showToast("Link copied — paste it anywhere to share.");}
+  catch{showToast("Could not copy on this device.");}};
+ const go=(v:D)=>{
+  // Post grup butuh groupId untuk path /group/<publicId>/post/<publicId>.
+  if(v?.name==="groupPost"&&v.groupId==null)
+   v={...v,groupId:data.groupPosts.find((p:D)=>p.id===v.id)?.groupId};
+  // Sinkronkan URL asli (History API): tujuan sama tidak menumpuk entri
+  // history (cukup replace), tujuan baru di-push supaya tombol
+  // Back/Forward browser bekerja.
+  try{
+   const path=pathForView(v,routeLookup);
+   const current=parsePath(hashRoutePath(window.location.hash)??window.location.pathname);
+   if(isSameView(current?resolveRouteView(current):null,v))window.history.replaceState(null,"",path);
+   else window.history.pushState(null,"",path);
+  }catch{/* URL gagal diperbarui tidak boleh menggagalkan navigasi */}
+  const apply=()=>{setView(v);setBurgerOpen(false);setAvatarMenu(false);setBellMenu(false);window.scrollTo({top:0,behavior:"instant" as ScrollBehavior});};
   const vt=(document as D).startViewTransition;
   if(vt&&!window.matchMedia("(prefers-reduced-motion: reduce)").matches){try{vt.call(document,apply);return;}catch{/* fall through */}}
   apply();};
+ // Back/Forward browser: view mengikuti URL, scroll kembali ke atas.
+ // Hash jangkar biasa (mis. #doc-… di halaman doc) bukan rute, abaikan.
+ useEffect(()=>{
+  const onPop=()=>{
+   if(window.location.hash&&!hashRoutePath(window.location.hash))return;
+   const parsed=viewFromLocation();
+   // Resolve opaque -> id numerik langsung bila data sudah ada, supaya
+   // tidak ada kedipan halaman 404; sisanya diselesaikan efek di bawah.
+   const next=resolveRouteView(parsed,dataRef.current)??parsed;
+   setView(next);setBurgerOpen(false);setAvatarMenu(false);setBellMenu(false);
+   setSeriesOverflowOpen(false);if(next.name==="reader")setPageIdx(0);
+   window.scrollTo({top:0,behavior:"instant" as ScrollBehavior});};
+  window.addEventListener("popstate",onPop);
+  return()=>window.removeEventListener("popstate",onPop);},[]); // eslint-disable-line
+ // Deep link & rapikan URL tanpa entri history baru:
+ // - view opaque dari URL di-resolve setelah bootstrap tiba, lalu URL
+ //   di-replace ke bentuk opaque kanonis (juga mengubah link hash #/…);
+ // - link legacy numerik/slug lama (/series/123) di-replace ke opaque;
+ // - opaque tak dikenal / tak terlihat -> halaman 404, URL dibiarkan.
+ useEffect(()=>{
+  if(view.name==="notFound")return;
+  if(window.location.hash&&!hashRoutePath(window.location.hash))return;
+  if(needsResolve(view)){
+   const resolved=resolveRouteView(view);
+   if(resolved){setView(resolved);
+    window.history.replaceState(null,"",pathForView(resolved,routeLookup));}
+   else if(q.data)setView({name:"notFound"});
+   return;}
+  const canonical=pathForView(view,routeLookup);
+  const current=parsePath(hashRoutePath(window.location.hash)??window.location.pathname);
+  const currentResolved=current?resolveRouteView(current):null;
+  if((hashRoutePath(window.location.hash)||isSameView(currentResolved,view))
+   &&(window.location.pathname!==canonical||window.location.hash))
+   window.history.replaceState(null,"",canonical);
+ },[view,data]); // eslint-disable-line
+ // Buka Edit Series untuk satu seri; form diisi ulang dari data terbaru
+ // begitu serinya ada di bootstrap (seri yang baru dibuat mungkin belum
+ // termuat, jadi editLoadingId menahan halaman di keadaan loading).
+ const openEditSeries=(id:number)=>{
+  setEditForm(null);setEditFormForId(0);setEditError("");
+  setCharForm({id:0,name:"",role:"Supporting",image:null,removeImage:false});setCharError("");
+  setEditLoadingId(seriesById(id)?0:id);
+  setSeriesOverflowOpen(false);go({name:"seriesEdit",id});};
  const openSeries=(id:number)=>{setSeriesTab("Comments");setSeriesSection("Overview");setSeriesOverflowOpen(false);setChQ("");setChFilter("Overview");setChSearchOpen(false);setChUploader("All");setRateOpen(false);setTagsOpen(false);setGenresOpen(false);setSynOpen(false);setStatsOpen(false);setAltOpen(false);setMomentsShown(false);setReplyTo(null);go({name:"series",id});};
  const openListPage=(id:number)=>{setListTab("Series");setListSort("Author's order");setHideBookmarked(false);setReplyTo(null);go({name:"list",id});
   if(token)api.act({token,kind:"listView",payload:JSON.stringify({id})}).then(()=>qc.invalidateQueries({queryKey:["suica"]})).catch(()=>{});};
@@ -1424,7 +2009,7 @@ export function App(){
 
  useEffect(()=>{const h=(e:D)=>{e.preventDefault();setInstallEvt(e);};window.addEventListener("beforeinstallprompt",h);return()=>window.removeEventListener("beforeinstallprompt",h);},[]);
  useEffect(()=>()=>{try{window.speechSynthesis?.cancel();}catch{/* noop */}},[view.chapterId]);
- useEffect(()=>{const h=(e:KeyboardEvent)=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="k"){e.preventDefault();setSearchOpen(true);}if(e.key==="Escape"){setSearchOpen(false);setMega(false);setBurgerOpen(false);setContentOpen(false);setNotifOpen(false);setAuthOpen(false);setSeriesOverflowOpen(false);setAgeConfirmOpen(false);}};window.addEventListener("keydown",h);return()=>window.removeEventListener("keydown",h);},[]);
+ useEffect(()=>{const h=(e:KeyboardEvent)=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="k"){e.preventDefault();setSearchOpen(true);}if(e.key==="Escape"){setSearchOpen(false);setBurgerOpen(false);setContentOpen(false);setNotifOpen(false);setAuthOpen(false);setSeriesOverflowOpen(false);setAgeConfirmOpen(false);}};window.addEventListener("keydown",h);return()=>window.removeEventListener("keydown",h);},[]);
  useEffect(()=>{if(!autoScroll)return;const t=window.setInterval(()=>{const el=scrollRef.current;if(el)el.scrollTop+=autoScroll;else window.scrollBy({top:autoScroll});},50);return()=>window.clearInterval(t);},[autoScroll]);
  useEffect(()=>{const onResize=()=>setViewportW(window.innerWidth);window.addEventListener("resize",onResize);return()=>window.removeEventListener("resize",onResize);},[]);
  // Phone series page: keep the sticky section tabs in sync with scroll.
@@ -1460,7 +2045,17 @@ export function App(){
   const ob=new IntersectionObserver(entries=>{if(entries[0]?.isIntersecting)setExCount(c=>c+18);},{rootMargin:"600px 0px"});
   ob.observe(el);return()=>ob.disconnect();
  },[view.name,exCount,data]);
- useEffect(()=>{if(data?.me)setProfileForm({bio:data.me.bio||""});},[data?.me?.id]); // eslint-disable-line
+ useEffect(()=>{if(data?.me)setProfileForm({bio:data.me.bio||"",profileName:data.me.profileName||data.me.username||""});},[data?.me?.id]); // eslint-disable-line
+ // Isi form Edit Series sekali per seri dari data bootstrap; sesudah itu
+ // ketikan pengguna tidak ditimpa refresh data (mis. simpan karakter).
+ useEffect(()=>{
+  if(view.name!=="seriesEdit"||!view.id||editFormForId===view.id)return;
+  const s=data.series.find((x:D)=>x.id===view.id);if(!s)return;
+  setEditForm({title:s.title,altTitles:s.altTitles||"",type:s.type,status:s.status,
+   genres:s.genres||"",tags:s.tags||"",synopsis:s.synopsis||"",author:s.author||"",
+   artist:s.artist||"",year:s.year,adult:!!s.adult});
+  setEditFormForId(view.id);setEditLoadingId(0);
+ },[view.name,view.id,data,editFormForId]); // eslint-disable-line
  useEffect(()=>{
   if(view.name!=="profile")return;
   const t=window.setTimeout(()=>{
@@ -1469,18 +2064,17 @@ export function App(){
   },60);
   return()=>window.clearTimeout(t);
  },[view.name,view.section]);
- useEffect(()=>{if(contentOpen)setContentDraft(JSON.parse(JSON.stringify(contentPrefs)));},[contentOpen]); // eslint-disable-line
 
 
  const me=data.me;
- const site=data.site||{siteName:"Suica",tagline:"Manga, manhwa, manhua, and novels, all in one place — keep your library tidy, make lists you'll actually come back to, and hang out with other readers.",announcement:"",announcementOn:false,maintenance:false,maintenanceMessage:"",registrationOpen:true,uploadApproval:false,commentsOpen:true,defaultContent:"safe",customGenres:[],customTags:[],seoDescription:"",seoKeywords:"",footerText:"",rulesText:"",defaultTheme:"Classic",chapterMaxPages:200,newUploaderDailyCap:5,groupCapPerUser:50,groupChatReputationGate:10,dmEnabled:true,communityPostingEnabled:true,leaderboardEnabled:true,publicApiKeysEnabled:true,premiumPageEnabled:true,premiumPriceText:"",savedMediaQuota:2000,commentImageAttachmentsEnabled:true,adminTwoFactorRequired:false,logoUrl:"",faviconUrl:"",footerLinks:"",guideText:"",homeRailsDefault:[],chapterPageMaxMb:4,chapterMaxTotalMb:300,trustedAutoApprovedChapters:10,scheduledReleasesEnabled:true,seriesRequestsEnabled:true,groupCreationEnabled:true,commentMaxLength:2000,autoHideReportThreshold:0,notificationsEnabled:true,notifNewChaptersEnabled:true,notifUploadReviewsEnabled:true,notifGroupsEnabled:true,notifSocialEnabled:true,notifAccountEnabled:true,premiumPerksText:"",emailVerificationRequired:false,sessionLifetimeDays:30,emailConfigured:false,paymentConfigured:false};
+ const site=data.site||{siteName:"Suica",tagline:"Manga, manhwa, manhua, and novels, all in one place — keep your library tidy, make lists you'll actually come back to, and hang out with other readers.",announcement:"",announcementOn:false,maintenance:false,maintenanceMessage:"",registrationOpen:true,uploadApproval:false,commentsOpen:true,defaultContent:"safe",customGenres:[],customTags:[],seoDescription:"",seoKeywords:"",footerText:"",rulesText:"",defaultTheme:"Classic",chapterMaxPages:200,newUploaderDailyCap:5,groupCapPerUser:50,groupChatReputationGate:10,dmEnabled:true,communityPostingEnabled:true,leaderboardEnabled:true,publicApiKeysEnabled:true,premiumPageEnabled:true,premiumPriceText:"",savedMediaQuota:2000,commentImageAttachmentsEnabled:true,adminTwoFactorRequired:false,logoUrl:"",faviconUrl:"",footerLinks:"",guideText:"",homeRailsDefault:[],chapterPageMaxMb:4,chapterMaxTotalMb:300,trustedAutoApprovedChapters:10,scheduledReleasesEnabled:true,seriesRequestsEnabled:true,groupCreationEnabled:true,commentMaxLength:2000,autoHideReportThreshold:0,notificationsEnabled:true,notifNewChaptersEnabled:true,notifUploadReviewsEnabled:true,notifGroupsEnabled:true,notifSocialEnabled:true,notifAccountEnabled:true,premiumPerksText:"",emailVerificationRequired:false,sessionLifetimeDays:30,emailConfigured:false,paymentConfigured:false,captchaMode:"slider",turnstileSiteKey:""};
  const siteName=site.siteName||"Suica";
  const allGenres:string[]=[...GENRES,...(site.customGenres||[]).filter((g:string)=>!GENRES.includes(g))];
  const adminQy=useQuery({queryKey:["suica-admin",token],queryFn:()=>api.adminData({token}),
   enabled:view.name==="admin"&&me?.role==="admin"});
  const adminData:D=useMemo(()=>{try{return adminQy.data?.ok?JSON.parse(adminQy.data.data):null;}catch{return null;}},[adminQy.data]);
  useEffect(()=>{if(adminData&&!siteForm)setSiteForm({...adminData.settings,
-   emailApiKey:"",smtpPass:"",paymentSecretKey:"",
+   emailApiKey:"",smtpPass:"",paymentSecretKey:"",turnstileSecretKey:"",
    storageS3AccessKey:"",storageS3SecretKey:"",storageBunnyZonePassword:""});},[adminData]); // eslint-disable-line
  useEffect(()=>{if(data.site&&localStorage.getItem("suica-safe")===null&&!safeTouchedRef.current)
    setSafeMode(site.defaultContent!=="adult");},[data.site]); // eslint-disable-line
@@ -1534,15 +2128,72 @@ export function App(){
  const isAdultSeries=(s:D)=>!!s&&(s.adult===1||s.adult===true
   ||String(s.tags||"").split(",").concat(String(s.genres||"").split(","))
    .some((t:string)=>t.trim().toLowerCase()==="18+"));
- const seriesRating=(s:D)=>isAdultSeries(s)?"Erotica":String(s.genres).split(",").includes("Romance")?"Suggestive":"Safe";
- const allSeries:D[]=data.series.filter((s:D)=>isAdultSeries(s)!==safeMode
-  &&(safeMode?contentPrefs.rating?.[seriesRating(s)]!==false:true)
-  &&contentPrefs.types?.[s.type]!==false
+ const seriesTokens=(s:D)=>[...String(s?.genres||"").split(","),...String(s?.tags||"").split(",")]
+  .map(t=>t.trim()).filter(Boolean);
+ const seriesRating=(s:D)=>{const t=seriesTokens(s).map(x=>x.toLowerCase());
+  if(t.includes("pornographic")||t.includes("hentai"))return "Pornographic";
+  if(isAdultSeries(s))return "Erotica";
+  if(t.includes("suggestive")||t.includes("ecchi")||t.includes("romance"))return "Suggestive";
+  return "Safe";};
+ // Novels are gated by Format, not Types; unknown comic types fall to Other.
+ const contentTypeOf=(s:D)=>CONTENT_TYPES.some(([t])=>t===s.type)?s.type:s.type==="Novel"?null:"Other";
+ const excludedLower=new Set((contentPrefs.excluded||[]).map((g:string)=>g.toLowerCase()));
+ const allSeries:D[]=data.series.filter((s:D)=>{const tk=contentTypeOf(s);return isAdultSeries(s)!==safeMode
+  &&contentPrefs.rating?.[seriesRating(s)]!==false
+  &&(tk===null||contentPrefs.types?.[tk]!==false)
   &&(s.type==="Novel"?contentPrefs.format?.Novels!==false:contentPrefs.format?.Comics!==false)
-  &&!(contentPrefs.excluded||[]).some((g:string)=>String(s.genres).split(",").includes(g)||String(s.tags).split(",").map((t:string)=>t.trim()).includes(g)));
+  &&!seriesTokens(s).some(g=>excludedLower.has(g.toLowerCase()));});
  const chaptersOf=(sid:number)=>data.chapters.filter((c:D)=>c.seriesId===sid&&(!c.status||c.status==="published")).sort((a:D,b:D)=>a.number-b.number);
  const seriesById=(id:number)=>data.series.find((s:D)=>s.id===id);
  const userById=(id:number)=>data.users.find((u:D)=>u.id===id);
+ // Username clickable: profil publik user lain. Hanya user yang ada di
+ // data.users (pub() server, banned/deleted tidak ikut) yang jadi link;
+ // nama credit/banned/deleted tetap teks biasa. Email tidak pernah tampil.
+ const resolvePublicUser=(x:D):D=>{
+  if(typeof x==="number")return userById(x);
+  if(typeof x==="string")return data.users.find((u:D)=>u.username===x);
+  if(x?.id)return userById(x.id);
+  if(x?.username)return data.users.find((u:D)=>u.username===x.username);
+  return undefined;};
+ const openUserProfile=(x:D)=>{
+  const u=resolvePublicUser(x);
+  const id=u?.id??(typeof x==="number"?x:x?.id);
+  if(!id)return;
+  setSearchOpen(false);setNotifOpen(false);
+  if(me&&id===me.id){setPubMode("Preview");go({name:"profile",section:"Public profile"});return;}
+  if(!u)return;
+  go({name:"userProfile",id});};
+ const userLink=(x:D,opts:{fallback?:string;className?:string;style?:D;suffix?:string;label?:string}={})=>{
+  const u=resolvePublicUser(x);
+  const name=opts.label||(u?dname(u):undefined)||(typeof x==="object"?(x?.profileName||x?.username):undefined)||opts.fallback||(typeof x==="string"?x:"reader");
+  const cls=(opts.className||"")+" max-w-full truncate text-left align-baseline";
+  if(!u&&!(me&&x?.id===me.id))
+   return <span className={cls} style={opts.style}>{name}{opts.suffix||""}</span>;
+  return <button type="button" className={cls+" cursor-pointer hover:underline focus-visible:underline"}
+   style={opts.style} aria-label={`View ${name}'s profile`}
+   onClick={e=>{e.stopPropagation();openUserProfile(u||x);}}>{name}{opts.suffix||""}</button>;};
+ const userAvatarLink=(x:D,size=36,img?:string)=>{
+  const u=resolvePublicUser(x);
+  if(!u&&!(me&&x?.id===me.id))return <Avatar u={u||x} size={size} img={img}/>;
+  return <button type="button" className="shrink-0 cursor-pointer rounded-full"
+   aria-label={`View ${dname(u||x)}'s profile`}
+   onClick={e=>{e.stopPropagation();openUserProfile(u||x);}}>
+   <Avatar u={u||x} size={size} img={img}/></button>;};
+ // Notifikasi hanya punya text (tanpa actor id); aktor biasanya prefix
+ // "username ..." dari server, jadi username di awal yang cocok jadi link.
+ const notifText=(n:D)=>{
+  const text=String(n?.text||"");
+  // Aktor prefix bisa profile name (baru) atau username (notifikasi lama).
+  const matches=data.users.flatMap((u:D)=>[dname(u),u.username]
+   .filter((name:string)=>text.startsWith(name+" ")).map((name:string)=>({u,name})))
+   .sort((a:D,b:D)=>b.name.length-a.name.length);
+  const actor=matches[0];
+  if(!actor)return text;
+  return <>{userLink(actor.u,{className:"font-semibold"})}{text.slice(actor.name.length)}</>;};
+ const startDm=(name:string)=>{
+  if(!me){setAuthOpen(true);return;}
+  if(data.prefs.dmAttested!=="1"){setAttestFor(name);setAttestChecked(false);return;}
+  setDmUser(name);setDmTab("Chats");go({name:"community"});};
  const bookmarkOf=(sid:number)=>data.bookmarks.find((b:D)=>b.seriesId===sid);
  const ratingOf=(sid:number)=>data.ratings.find((r:D)=>r.seriesId===sid)?.score;
  const unread=data.notifications.filter((n:D)=>!n.isRead).length;
@@ -1552,17 +2203,71 @@ export function App(){
    .then(()=>qc.invalidateQueries({queryKey:["suica"]})).catch(()=>undefined);}},[view.name,view.id,token]); // eslint-disable-line
  useEffect(()=>{if(view.name==="group"&&groupTab==="Chat"){const el=chatScrollRef.current;
   if(el){el.scrollTop=el.scrollHeight;setChatAtBottom(true);}}},[view.name,view.id,groupTab]);
- const allTags:string[]=[...new Set([...allSeries.flatMap((s:D)=>String(s.tags).split(",").map((t:string)=>t.trim()).filter(Boolean)),...(site.customTags||[])])] as string[];
+ const allTags:string[]=[...new Set([...data.series.filter((s:D)=>isAdultSeries(s)!==safeMode).flatMap((s:D)=>String(s.tags).split(",").map((t:string)=>t.trim()).filter(Boolean)),...(site.customTags||[])])] as string[];
  const toggleIn=(arr:string[],v:string,set:(x:string[])=>void)=>set(arr.includes(v)?arr.filter(x=>x!==v):[...arr,v]);
  const setSafe=(v:boolean)=>{safeTouchedRef.current=true;setSafeMode(v);localStorage.setItem("suica-safe",v?"1":"0");if(token)actMut.mutate({kind:"pref",payload:{key:"safeMode",value:v?"1":"0"}});};
  const requestSafe=(v:boolean)=>{if(v===safeMode)return;if(!v){setAgeConfirmOpen(true);return;}setSafe(true);};
  const confirmAdultMode=()=>{setAgeConfirmOpen(false);
   if(!me){setAuthOpen(true);showToast("Sign in first — 18+ mode is saved to your account.");return;}
   act("adultOptIn",{confirm:true});setSafe(false);};
- const preset=(p:D)=>{setExSort(p.sort||"Most Popular");setExTypes(p.type?[p.type]:[]);setExStatus(p.status?[p.status]:[]);setExGenres(p.genre?[p.genre]:[]);setExCount(18);go({name:"explore"});};
+ const preset=(p:D)=>{setExBrowse("");setExSort(p.sort||"Most Popular");setExTypes(p.type?[p.type]:[]);setExStatus(p.status?[p.status]:[]);setExGenres(p.genre?[p.genre]:[]);setExCount(18);go({name:"explore"});};
+ // Klik item Browse: buka halaman explore terfilter/terurut sesuai koleksi
+ // (logika sortirnya di exploreResults), kecuali Advanced search (panel
+ // filter dibuka) dan For You (halaman personalisasi yang sudah ada).
+ const openBrowse=(label:string)=>{
+  setExQ("");setExGenres([]);setExTypes([]);setExTags([]);setExStatus([]);
+  setYearMin("");setYearMax("");setChMin("");setChMax("");setExCount(18);
+  if(label==="Advanced search"){setExBrowse("");setExAdv(true);setExFiltersOpen(true);go({name:"explore"});return;}
+  if(label==="For You"){setExBrowse("");go({name:"foryou"});return;}
+  setExBrowse(label);setExAdv(false);setExFiltersOpen(false);go({name:"explore"});};
  const rememberSearch=(q:string)=>{const t=q.trim();if(!t)return;const next=[t,...recentSearches.filter(x=>x.toLowerCase()!==t.toLowerCase())].slice(0,8);setRecentSearches(next);localStorage.setItem("suica-recent-searches",JSON.stringify(next));};
- const saveContentPrefs=(next:D)=>{setContentPrefs(next);localStorage.setItem("suica-content-prefs",JSON.stringify(next));
-  if(token)actMut.mutate({kind:"pref",payload:{key:"contentPrefs",value:JSON.stringify(next)}});};
+ const saveContentPrefs=(next:D)=>{const n=normalizeContentPrefs(next);setContentPrefs(n);
+  try{localStorage.setItem("suica-content-prefs",JSON.stringify(n));}catch{/* private mode */}
+  if(token)actMut.mutate({kind:"pref",payload:{key:"contentPrefs",value:JSON.stringify(n)}});};
+ // Signed-in account prefs win over the device copy, once per account.
+ useEffect(()=>{const who=String(me?.id||"");if(!who||contentLoadedFor.current===who)return;
+  const raw=data.prefs.contentPrefs;if(!raw)return;contentLoadedFor.current=who;
+  try{const n=normalizeContentPrefs(JSON.parse(raw));setContentPrefs(n);
+   localStorage.setItem("suica-content-prefs",JSON.stringify(n));}catch{/* keep device copy */}
+ },[data.prefs.contentPrefs,me?.id]); // eslint-disable-line
+ const homeLayout=():{id:string;on:boolean}[]=>{
+  let saved:D=null;try{saved=JSON.parse(data.prefs.homeLayout||localStorage.getItem("suica-home")||"null");}catch{saved=null;}
+  return normalizeHomeLayout(saved,site.homeRailsDefault);};
+ const saveHomeLayout=(layout:{id:string;on:boolean}[])=>{
+  try{localStorage.setItem("suica-home",JSON.stringify(layout));}catch{/* private mode */}
+  if(token)actMut.mutate({kind:"pref",payload:{key:"homeLayout",value:JSON.stringify(layout)}});
+  else qc.invalidateQueries({queryKey:["suica"]});};
+ const openContentPrefs=()=>{setContentDraft({...normalizeContentPrefs(contentPrefs),sections:homeLayout()});
+  setContentView("main");setExcludedQ("");setDragSection(null);setContentOpen(true);};
+ // Continue Reading display + status filter: saved per account (pref
+ // "continueReading") with a per-user localStorage mirror so it applies
+ // instantly on this device; guests keep it in localStorage only.
+ const normalizeCont=(raw:D)=>({display:CONT_DISPLAYS.includes(raw?.display)?raw.display:CONT_DEFAULT.display,
+  statuses:Array.isArray(raw?.statuses)?CONT_STATUSES.filter(x=>raw.statuses.includes(x)):[...CONT_DEFAULT.statuses]});
+ useEffect(()=>{const who=String(me?.id||"guest");if(contLoadedFor.current===who)return;contLoadedFor.current=who;
+  const raw=data.prefs.continueReading||localStorage.getItem("suica-continue-"+who);
+  if(!raw){setContPrefs(CONT_DEFAULT);return;}
+  try{setContPrefs(normalizeCont(JSON.parse(raw)));}catch{setContPrefs(CONT_DEFAULT);}
+ },[data.prefs.continueReading,me?.id]); // eslint-disable-line
+ const saveContPrefs=(next:D)=>{const n=normalizeCont(next);setContPrefs(n);
+  try{localStorage.setItem("suica-continue-"+(me?.id||"guest"),JSON.stringify(n));}catch{/* private mode */}
+  if(token)api.act({token,kind:"pref",payload:JSON.stringify({key:"continueReading",value:JSON.stringify(n)})}).catch(()=>{});};
+ // Library status -> Continue Reading filter bucket (see CONT_STATUSES).
+ const contStatusOf=(seriesId:number,c:D)=>{const bm=bookmarkOf(seriesId);
+  if(!bm)return "Reading";
+  if(bm.status==="Plan to Read")return "Planned";
+  if(bm.status==="On Hold")return "Paused";
+  if(bm.status==="Completed"){const chs=chaptersOf(seriesId);const last=chs[chs.length-1];
+   return last&&c&&c.number<last.number?"Rereading":"Completed";}
+  if(bm.status==="Favorite")return "Reading";
+  return CONT_STATUSES.includes(bm.status)?bm.status:"Reading";};
+ // Progress across the whole series: finished chapters plus the current
+ // chapter's page progress, as a 0-100 percentage.
+ const contMeta=({h,s,c}:D)=>{const chs=chaptersOf(s.id);const last=chs[chs.length-1];
+  const idx=Math.max(0,chs.findIndex((x:D)=>x.id===c.id));
+  const overall=chs.length?Math.min(100,Math.round((idx+(h.progress||0)/100)/chs.length*100)):0;
+  const caughtUp=!!last&&c.number>=last.number&&(h.progress||0)>=90;
+  return{chs,last,lastNum:last?.number??c.number,overall,caughtUp,status:contStatusOf(s.id,c)};};
  // Picking a theme recolors the whole site at once (CSS variables keyed by
  // data-theme), remembers it on this device for guests, and saves it to the
  // account when signed in so it follows the user.
@@ -1644,7 +2349,7 @@ export function App(){
  const header=view.name!=="premium"&&view.name!=="reader"&&(
   <header className="sticky top-0 z-40 border-b pt-safe" style={{background:"color-mix(in srgb,var(--bg) 94%,transparent)",borderColor:"var(--border)",backdropFilter:"blur(10px)"}}>
    <div className="relative mx-auto flex h-14 max-w-[1170px] items-center gap-1 px-4 sm:gap-3">
-    <button className="ghost hidden !p-2 md:block" aria-label="Open menu" onClick={()=>{setMega(!mega);setAvatarMenu(false);setBellMenu(false);}}><Icon n="menu"/></button>
+    <button className="ghost hidden !p-2 md:block" aria-label="Open menu" aria-expanded={burgerOpen} onClick={()=>{setBurgerOpen(true);setAvatarMenu(false);setBellMenu(false);}}><Icon n="menu"/></button>
     {view.name==="series"&&<button className="inline-flex shrink-0 items-center gap-0.5 text-[17px] font-medium md:hidden"
      onClick={()=>go({name:"home"})} aria-label="Back to home">
      <span className="inline-flex" style={{transform:"rotate(180deg)"}}><Icon n="chev" size={20}/></span>Home</button>}
@@ -1668,11 +2373,13 @@ export function App(){
       {bellMenu&&<div className="panel dropdown-pop absolute right-0 top-12 z-50 hidden w-[320px] max-w-[86vw] p-2 shadow-2xl md:block">
        <div className="flex items-center justify-between px-2 py-1"><b>Notifications</b><button className="text-xs text-sky-300" onClick={()=>act("notifRead",{})}>Mark all read</button></div>
        <div className="max-h-80 overflow-y-auto">{data.notifications.length===0?<p className="p-3 text-sm" style={{color:"var(--dim)"}}>Nothing new right now — you're all caught up.</p>:data.notifications.slice(0,20).map((n:D)=>(
-        <button key={n.id} className="block w-full rounded-lg px-2 py-2 text-left text-sm hover:bg-white/5" onClick={()=>{act("notifRead",{id:n.id});go({name:"profile",section:"Notifications"});}}>
-         <span className={n.isRead?"":"font-semibold"}>{n.text}</span><span className="block text-xs" style={{color:"var(--dim)"}}>{ago(n.createdAt)}</span></button>))}</div>
+        <div key={n.id} role="button" tabIndex={0} className="block w-full cursor-pointer rounded-lg px-2 py-2 text-left text-sm hover:bg-white/5"
+         onClick={()=>{act("notifRead",{id:n.id});go({name:"profile",section:"Notifications"});}}
+         onKeyDown={e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();act("notifRead",{id:n.id});go({name:"profile",section:"Notifications"});}}}>
+         <span className={n.isRead?"":"font-semibold"}>{notifText(n)}</span><span className="block text-xs" style={{color:"var(--dim)"}}>{ago(n.createdAt)}</span></div>))}</div>
       </div>}
      </div>
-     {!["series","group","groupPost"].includes(view.name)&&<button className="!p-2 md:hidden" aria-label="Content preferences" onClick={()=>setContentOpen(true)}><Icon n="sliders"/></button>}
+     {!["series","group","groupPost"].includes(view.name)&&<button className="!p-2 md:hidden" aria-label="Content preferences" onClick={openContentPrefs}><Icon n="sliders"/></button>}
      <button className="!p-2 md:hidden" aria-label="Search" onClick={()=>setSearchOpen(true)}><Icon n="search"/></button>
      <button className="!p-2 md:hidden" aria-label="Open menu" aria-expanded={burgerOpen} onClick={()=>setBurgerOpen(true)}>
       <span className="flex flex-col items-end gap-[7px]" aria-hidden="true"><span className="block h-[2px] w-6 rounded bg-current"/><span className="block h-[2px] w-6 rounded bg-current"/></span></button>
@@ -1681,7 +2388,7 @@ export function App(){
      {me?<div className="relative hidden md:block">
        <button aria-label="Account menu" onClick={()=>{setAvatarMenu(!avatarMenu);setBellMenu(false);}}><Avatar u={me} size={36}/></button>
        {avatarMenu&&<div className="panel dropdown-pop absolute right-0 top-12 z-50 w-56 p-2 shadow-2xl">
-        <div className="px-2 py-2"><div className="font-bold">{me.username} {me.role==="admin"&&<span className="ml-1 rounded bg-red-500/20 px-1.5 py-0.5 text-[10px] font-bold text-red-300">ADMIN</span>}</div>
+        <div className="px-2 py-2"><div className="font-bold">{dname(me)} <span className="font-normal" style={{color:"var(--dim)"}}>@{me.username}</span> {me.role==="admin"&&<span className="ml-1 rounded bg-red-500/20 px-1.5 py-0.5 text-[10px] font-bold text-red-300">ADMIN</span>}</div>
         <div className="text-xs" style={{color:"var(--dim)"}}>Level {level(me.exp)} · {fmt(me.exp)} EXP{data.prefs.premium?" · Premium":""}</div></div>
         {[["Overview","home"],["Bookmarks","bookmark"],["My lists","list"],["History","clock"],["Notifications","bell"],["Settings","settings"],["Upload","upload"]].map(([label,icon])=>(
          <button key={label} className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm hover:bg-white/5" onClick={()=>label==="Upload"?go({name:"upload"}):go({name:"profile",section:label})}><Icon n={icon||"home"} size={16}/>{label}</button>))}
@@ -1695,30 +2402,6 @@ export function App(){
        <button className="btn hidden shrink-0 whitespace-nowrap !px-4 text-sm md:block" onClick={()=>{setAuthMode("register");setAuthOpen(true);}}>Register</button></>}
     </div>
    </div>
-   {mega&&<div className="mega-pop border-t" style={{borderColor:"var(--border)",background:"var(--surface-deep)"}}>
-    <div className="mx-auto grid max-w-[1170px] gap-6 px-4 py-5 sm:grid-cols-2 lg:grid-cols-3">
-     <div><h3 className="mb-2 text-xs font-bold uppercase tracking-wider" style={{color:"var(--dim)"}}>Suica</h3>
-      {[["Home","home",()=>go({name:"home"})],["Explore","compass",()=>go({name:"explore"})],["For You","flame",()=>go({name:"foryou"})],["Browse Lists","list",()=>go({name:"lists"})],["Groups","users",()=>go({name:"groups"})],...(site.leaderboardEnabled?[["Leaderboard","trophy",()=>go({name:"leaderboard"})]]:[]),["Community","msg",()=>go({name:"community"})],["Upload","upload",()=>go({name:"upload"})],...(site.premiumPageEnabled?[["Premium","crown",()=>go({name:"premium"})]]:[])].map(([label,icon,fn]:D)=>(
-       <button key={label} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-white/5" onClick={fn}><span className="text-sky-400"><Icon n={icon} size={16}/></span>{label}</button>))}
-     </div>
-     <div><h3 className="mb-2 text-xs font-bold uppercase tracking-wider" style={{color:"var(--dim)"}}>Browse</h3>
-      {[["Popular Manga",{type:"Manga",sort:"Most Popular"}],["Popular Manhwa",{type:"Manhwa",sort:"Most Popular"}],["Popular Manhua",{type:"Manhua",sort:"Most Popular"}],["Popular Novels",{type:"Novel",sort:"Most Popular"}],["Recently Updated",{sort:"Recently Updated"}],["Recently Added",{sort:"Recently Added"}],["Completed Series",{status:"Completed"}],["Top Rated",{sort:"Highest Rated"}],["Action",{genre:"Action"}],["Romance",{genre:"Romance"}]].map(([label,p]:D)=>(
-       <button key={label} className="block w-full rounded-lg px-2 py-1.5 text-left text-sm hover:bg-white/5" onClick={()=>preset(p)}>{label}</button>))}
-     </div>
-     <div><h3 className="mb-2 text-xs font-bold uppercase tracking-wider" style={{color:"var(--dim)"}}>Account</h3>
-      {me?<>{[["Profile","Overview"],["Bookmarks","Bookmarks"],["Statistics","Statistics"],["Preferences","Preferences"],["Settings","Settings"]].map(([label,sec])=>(
-        <button key={label} className="block w-full rounded-lg px-2 py-1.5 text-left text-sm hover:bg-white/5" onClick={()=>go({name:"profile",section:sec})}>{label}</button>))}
-        {me.role==="admin"&&<button className="block w-full rounded-lg px-2 py-1.5 text-left text-sm font-semibold text-sky-300 hover:bg-sky-500/10" onClick={()=>go({name:"admin"})}>🛡 Admin Dashboard</button>}</>
-       :<><button className="btn mb-2 w-full" onClick={()=>{setAuthMode("register");setAuthOpen(true);setMega(false);}}>Create account</button>
-         <button className="ghost w-full" onClick={()=>{setAuthMode("login");setAuthOpen(true);setMega(false);}}>Sign in</button></>}
-      <div className="mt-5 flex items-center justify-between rounded-xl border p-3" style={{borderColor:"var(--border)",background:"var(--surface)"}}>
-       <div><div className="text-sm font-semibold">{safeMode?"Safe mode":"18+ mode"}</div><div className="text-xs" style={{color:"var(--dim)"}}>{safeMode?"Only non-18+ series are shown.":"Only 18+ series are shown."}</div></div>
-       <button role="switch" aria-checked={!safeMode} aria-label="Toggle adult content" className="relative h-7 w-12 shrink-0 rounded-full" style={{background:safeMode?"var(--border-strong)":"var(--accent2)"}} onClick={()=>requestSafe(!safeMode)}>
-        <span className="toggle-knob absolute top-1 h-5 w-5 rounded-full bg-white" style={{left:safeMode?4:24}}/></button>
-      </div>
-      <div className="mt-3 flex gap-2">{["Rules","Guide","Privacy","Changelog","Install"].map(d=><button key={d} className="text-xs text-sky-300 hover:underline" onClick={()=>go({name:"doc",id:d})}>{d}</button>)}</div>
-     </div>
-    </div></div>}
   </header>);
 
  const footerGroups:[string,[string,string,()=>void][]][]=[
@@ -1761,21 +2444,22 @@ export function App(){
   </footer>);
 
  const searchResults=useMemo(()=>{
-  const t=searchQ.trim().toLowerCase(); if(!t)return{series:allSeries.slice(0,8),users:data.users.slice(0,8),groups:data.groups,lists:data.lists.slice(0,8),characters:data.characters.filter((c:D)=>{const ser=seriesById(c.seriesId);return !!ser&&isAdultSeries(ser)!==safeMode;}).slice(0,8)};
+  const t=searchQ.trim().toLowerCase(); if(!t)return{series:allSeries.slice(0,8),users:data.users.slice(0,8),groups:data.groups,lists:data.lists.slice(0,8),characters:data.characters.filter((c:D)=>allSeries.some((x:D)=>x.id===c.seriesId)).slice(0,8)};
   return{series:allSeries.filter((s:D)=>(s.title+" "+s.author+" "+s.genres+" "+s.tags).toLowerCase().includes(t)).slice(0,12),
-   users:data.users.filter((u:D)=>u.username.toLowerCase().includes(t)).slice(0,12),
+   users:data.users.filter((u:D)=>(u.username+" "+(u.profileName||"")).toLowerCase().includes(t)).slice(0,12),
    groups:data.groups.filter((g:D)=>(g.name+" "+g.description).toLowerCase().includes(t)),
    lists:data.lists.filter((l:D)=>(l.name+" "+l.description).toLowerCase().includes(t)).slice(0,12),
-   characters:data.characters.filter((c:D)=>{const ser=seriesById(c.seriesId);return !!ser&&isAdultSeries(ser)!==safeMode&&c.name.toLowerCase().includes(t);}).slice(0,12)};
- },[searchQ,data,safeMode]); // eslint-disable-line
+   characters:data.characters.filter((c:D)=>allSeries.some((x:D)=>x.id===c.seriesId)&&c.name.toLowerCase().includes(t)).slice(0,12)};
+ },[searchQ,data,safeMode,contentPrefs]); // eslint-disable-line
 
 
  // ---------- Mobile burger / sheets ----------
+ // Baris panel kanan: ringkas di mobile (font/ikon/padding kecil), lega di sm+.
  const burgerRow=(label:string,icon:string,fn:()=>void,extra?:ReactNode)=>(
-  <button key={label} className="flex w-full items-center gap-3.5 rounded-xl px-2 py-2.5 text-left text-[16px] hover:bg-white/5" onClick={fn}>
-   <span className="flex w-6 shrink-0 justify-center" style={{color:"var(--text-soft)"}}><Icon n={icon} size={21}/></span>
+  <button key={label} className="flex min-h-9 w-full items-center gap-2.5 rounded-lg px-2 py-[7px] text-left text-[14px] leading-5 hover:bg-white/5 sm:gap-3.5 sm:rounded-xl sm:py-2.5 sm:text-[16px]" onClick={fn}>
+   <span className="flex w-5 shrink-0 justify-center sm:w-6" style={{color:"var(--text-soft)"}}><Icon n={icon} size={viewportW<640?17:21}/></span>
    <span className="min-w-0 flex-1 truncate">{label}</span>{extra}</button>);
- const burgerHead=(label:string)=><h3 key={label} className="mb-1 mt-6 px-2 text-[13px] font-bold uppercase tracking-wider" style={{color:"var(--dim)"}}>{label}</h3>;
+ const burgerHead=(label:string)=><h3 key={label} className="mb-0.5 mt-5 px-2 text-[11.5px] font-bold uppercase tracking-[0.14em] sm:mb-1 sm:mt-6 sm:text-[13px]" style={{color:"var(--dim)"}}>{label}</h3>;
  const sheetToggle=(label:string,on:boolean,fn:()=>void,icon?:ReactNode)=>(
   <div key={label} className="flex items-center gap-3 py-3">
    {icon}<span className="min-w-0 flex-1 text-[16px]" style={{color:on?"var(--text)":"var(--dim)"}}>{label}</span>
@@ -1790,7 +2474,7 @@ export function App(){
     <div className="shrink-0 px-5 pb-3 pt-2.5">
      <span className="mx-auto mb-3 block h-1 w-12 rounded-full sm:hidden" style={{background:"var(--border-strong)"}} aria-hidden="true"/>
      <div className="flex items-center justify-between gap-3">
-      <h3 className="text-[26px] font-bold tracking-tight">{title}</h3>
+      <h3 className="min-w-0 truncate text-[26px] font-bold tracking-tight">{title}</h3>
       <button className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border" style={{background:"var(--input)",borderColor:"var(--border-strong)"}} aria-label={`Close ${label}`} onClick={close}><Icon n="x" size={17}/></button>
      </div></div>
     <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-5">{children}</div>
@@ -1825,29 +2509,91 @@ export function App(){
         <span className="w-10 shrink-0"><Cover s={s} small/></span><span className="min-w-0"><b className="block truncate">{s.title}</b>
         <span className="text-xs" style={{color:"var(--dim)"}}>{s.type} · {s.status} · ★ {Number(s.rating||0).toFixed(1)} · {chaptersOf(s.id).length} chapters</span></span></button>))
       :<p className="p-4 text-sm" style={{color:"var(--dim)"}}>{searchQ.trim()?`No series match “${searchQ}” in ${safeMode?"Safe":"18+"} mode.`:`No ${safeMode?"non-18+":"18+"} series to show in ${safeMode?"Safe":"18+"} mode.`}</p>)}
-     {searchTab==="Users"&&searchResults.users.map((u:D)=>(<button key={u.id} className="flex w-full items-center gap-3 rounded-xl p-2 text-left hover:bg-white/5" onClick={()=>{rememberSearch(searchQ||u.username);setSearchOpen(false);if(site.leaderboardEnabled)go({name:"leaderboard"});}}><Avatar u={u}/><span><b>{u.username}</b><span className="block text-xs" style={{color:"var(--dim)"}}>Level {level(u.exp)} · {fmt(u.exp)} EXP</span></span></button>))}
+     {searchTab==="Users"&&searchResults.users.map((u:D)=>(<button key={u.id} className="flex w-full items-center gap-3 rounded-xl p-2 text-left hover:bg-white/5" onClick={()=>{rememberSearch(searchQ||u.username);setSearchOpen(false);openUserProfile(u);}}><Avatar u={u}/><span><b>{dname(u)}</b> <span className="text-xs" style={{color:"var(--dim)"}}>@{u.username}</span><span className="block text-xs" style={{color:"var(--dim)"}}>Level {level(u.exp)} · {fmt(u.exp)} EXP</span></span></button>))}
      {searchTab==="Groups"&&searchResults.groups.map((g:D)=>(<button key={g.id} className="flex w-full items-center gap-3 rounded-xl p-2 text-left hover:bg-white/5" onClick={()=>{rememberSearch(searchQ||g.name);setSearchOpen(false);openGroup(g.id);}}><GroupIcon g={g} size={36}/><span><b>{g.name}</b><span className="block text-xs" style={{color:"var(--dim)"}}>{fmt(g.members)} members</span></span></button>))}
-     {searchTab==="Lists"&&searchResults.lists.map((l:D)=>(<button key={l.id} className="block w-full rounded-xl p-3 text-left hover:bg-white/5" onClick={()=>{rememberSearch(searchQ||l.name);setSearchOpen(false);openListPage(l.id);}}><b>{l.name}</b><span className="block text-xs" style={{color:"var(--dim)"}}>by {userById(l.userId)?.username||"reader"} · {data.listItems.filter((i:D)=>i.listId===l.id).length} series</span></button>))}
+     {searchTab==="Lists"&&searchResults.lists.map((l:D)=>(<button key={l.id} className="block w-full rounded-xl p-3 text-left hover:bg-white/5" onClick={()=>{rememberSearch(searchQ||l.name);setSearchOpen(false);openListPage(l.id);}}><b>{l.name}</b><span className="block text-xs" style={{color:"var(--dim)"}}>by {dname(userById(l.userId))} · {data.listItems.filter((i:D)=>i.listId===l.id).length} series</span></button>))}
      {searchTab==="Characters"&&searchResults.characters.map((c:D)=>(<button key={c.id} className="flex w-full items-center gap-3 rounded-xl p-2 text-left hover:bg-white/5" onClick={()=>{rememberSearch(searchQ||c.name);setSearchOpen(false);openSeries(c.seriesId);}}><Avatar u={{username:c.name,hue:c.hue}} img={charPortrait(c,seriesById(c.seriesId)?.title)}/><span><b>{c.name}</b><span className="block text-xs" style={{color:"var(--dim)"}}>{c.role} · {seriesById(c.seriesId)?.title}</span></span></button>))}
     </div>
     <div className="hidden border-t px-3 py-2 text-xs sm:block" style={{borderColor:"var(--border)",color:"var(--faint)"}}>Press Esc to close · Ctrl+K anywhere to search</div>
    </div></div>}
   {authOpen&&<div className="modal-backdrop fixed inset-0 z-50 flex items-end justify-center bg-black/70 sm:items-center sm:p-3" onClick={()=>setAuthOpen(false)}>
-   <form className="panel modal-panel max-h-[94dvh] w-full max-w-sm overflow-y-auto !rounded-b-none !rounded-t-[26px] p-5 pb-safe shadow-2xl sm:!rounded-[14px] sm:p-6" onClick={e=>e.stopPropagation()} onSubmit={e=>{e.preventDefault();authMut.mutate();}} role="dialog" aria-label="Account">
+   <form className="panel modal-panel max-h-[94dvh] w-full max-w-sm overflow-y-auto !rounded-b-none !rounded-t-[26px] p-5 pb-safe shadow-2xl sm:!rounded-[14px] sm:p-6" onClick={e=>e.stopPropagation()}
+    onSubmit={e=>{e.preventDefault();setAuthError("");
+     if(authMode!=="login"&&!passwordStrong(authForm.password)){setAuthError("Password does not meet all the requirements below.");return;}
+     if(authMode!=="login"&&authForm.confirmPassword!==authForm.password){setAuthError("Passwords do not match.");return;}
+     if(authMode!=="reset"&&!captcha.done){setAuthError("Complete the verification first.");return;}
+     authMut.mutate();}} role="dialog" aria-label="Account">
     <div className="mb-1 text-center text-2xl font-black tracking-[0.18em]">{siteName.toUpperCase()}</div>
     <p className="mb-5 text-center text-sm" style={{color:"var(--dim)"}}>{authMode==="register"?"Create your account. The first account becomes admin.":authMode==="reset"?"Enter the reset code an admin gave you and choose a new password.":"Welcome back, reader."}</p>
-    {authMode!=="reset"&&<Segmented className="mb-4" ariaLabel="Account mode" options={["Sign in","Register"]} value={authMode==="login"?"Sign in":"Register"} onChange={v=>{setAuthMode(v==="Sign in"?"login":"register");setTotpNeeded(false);}}/>}
+    {authMode!=="reset"&&<Segmented className="mb-4" ariaLabel="Account mode" options={["Sign in","Register"]} value={authMode==="login"?"Sign in":"Register"} onChange={v=>{setAuthMode(v==="Sign in"?"login":"register");setTotpNeeded(false);setAuthError("");}}/>}
     {authMode==="register"&&!site.registrationOpen&&<p className="mb-4 rounded-xl border border-amber-500/50 bg-amber-500/10 p-3 text-sm text-amber-200">Registration is currently closed by the admin. Existing readers can still sign in.</p>}
     <label className="mb-1 block text-sm font-medium" htmlFor="auth-user">Username</label>
     <input id="auth-user" aria-label="Username" className="inp mb-3" autoComplete="username" {...FIELDS.auth.username} value={authForm.username} onChange={e=>setAuthForm({...authForm,username:e.target.value})} required/>
-    {authMode==="register"&&<><label className="mb-1 block text-sm font-medium" htmlFor="auth-email">Email</label>
+    {authMode==="register"&&<><label className="mb-1 block text-sm font-medium" htmlFor="auth-profile-name">Profile name <span style={{color:"var(--dim)"}}>(shown to other readers)</span></label>
+    <input id="auth-profile-name" aria-label="Profile name" className="inp mb-1" autoComplete="nickname" maxLength={40}
+     placeholder={authForm.username.trim()||"e.g. Sakura Reads"} value={authForm.profileName}
+     onChange={e=>setAuthForm({...authForm,profileName:e.target.value})}/>
+    <p className="mb-3 text-xs" style={{color:"var(--dim)"}}>Leave blank to use your username. Your @username stays your sign-in handle.</p>
+    <label className="mb-1 block text-sm font-medium" htmlFor="auth-email">Email</label>
     <input id="auth-email" aria-label="Email" type="email" className="inp mb-3" autoComplete="email" {...FIELDS.auth.email} value={authForm.email} onChange={e=>setAuthForm({...authForm,email:e.target.value})} required/></>}
     <label className="mb-1 block text-sm font-medium" htmlFor="auth-pass">{authMode==="reset"?"New password":"Password"}</label>
-    <input id="auth-pass" aria-label="Password" type="password" className="inp mb-4" autoComplete={authMode==="login"?"current-password":"new-password"} minLength={authMode==="login"?undefined:8} placeholder={authMode==="login"?undefined:"At least 8 characters"} {...FIELDS.auth.password} value={authForm.password} onChange={e=>setAuthForm({...authForm,password:e.target.value})} required/>
+    <input id="auth-pass" aria-label="Password" type="password" className={"inp "+(authMode==="login"?"mb-4":"mb-2")} autoComplete={authMode==="login"?"current-password":"new-password"} minLength={authMode==="login"?undefined:8} placeholder={authMode==="login"?undefined:"At least 8 characters"} {...FIELDS.auth.password} value={authForm.password} onChange={e=>setAuthForm({...authForm,password:e.target.value})} required/>
+    {authMode!=="login"&&<PasswordMeter password={authForm.password}/>}
+    {authMode!=="login"&&<><label className="mb-1 block text-sm font-medium" htmlFor="auth-pass-confirm">Confirm password</label>
+    <input id="auth-pass-confirm" aria-label="Confirm password" type="password" className="inp mb-1" autoComplete="new-password"
+     aria-invalid={!!authForm.confirmPassword&&authForm.confirmPassword!==authForm.password}
+     value={authForm.confirmPassword} onChange={e=>setAuthForm({...authForm,confirmPassword:e.target.value})} required/>
+    {authForm.confirmPassword&&authForm.confirmPassword!==authForm.password
+     ?<p className="mb-3 text-sm text-red-300" role="alert">Passwords do not match.</p>
+     :authForm.confirmPassword?<p className="mb-3 text-sm text-emerald-300">Passwords match.</p>:<p className="mb-3"/>}</>}
+    {/* Honeypot: manusia tidak melihat/mengisi ini; bot yang mengisi ditolak server. */}
+    <input type="text" name="website" aria-hidden="true" tabIndex={-1} autoComplete="off"
+     className="pointer-events-none absolute h-0 w-0 opacity-0" value={authForm.honeypot}
+     onChange={e=>setAuthForm({...authForm,honeypot:e.target.value})}/>
+    {authMode!=="reset"&&(captcha.mode==="turnstile"
+     ?<div className="mb-4 flex min-h-[65px] justify-center"><div ref={turnstileBoxRef} aria-label="Captcha"/></div>
+     :<div className="mb-4">
+       <div className="relative h-12 touch-none select-none overflow-hidden rounded-full border"
+        style={{borderColor:captcha.done?"#34d399":"var(--border-strong)",background:"var(--input)"}}
+        role="slider" aria-label="Slide to verify" aria-valuemin={0} aria-valuemax={100}
+        aria-valuenow={Math.round(sliderValue)} tabIndex={0}
+        onPointerDown={e=>sliderPointer(e,"down")} onPointerMove={e=>sliderPointer(e,"move")}
+        onPointerUp={e=>sliderPointer(e,"up")} onPointerCancel={e=>sliderPointer(e,"up")}
+        onKeyDown={e=>{
+         if(captcha.done)return;
+         if(e.key==="ArrowRight"||e.key==="ArrowUp"){e.preventDefault();
+          if(!captchaDragRef.current)captchaDragRef.current={startT:performance.now()};
+          const next=Math.min(100,sliderValue+10);setSliderValue(next);
+          if(next>=100){const dur=performance.now()-captchaDragRef.current.startT;
+           captchaDragRef.current=null;
+           if(dur>=350)captchaComplete(dur);
+           else{setSliderValue(0);setAuthError("Slide a little slower so we can verify you.");}}}
+         if(e.key==="ArrowLeft"||e.key==="ArrowDown"){e.preventDefault();setSliderValue(Math.max(0,sliderValue-10));}}}>
+        <div className="absolute inset-y-0 left-0 transition-[width] duration-75"
+         style={{width:sliderValue+"%",background:captcha.done?"rgba(52,211,153,.35)":"color-mix(in srgb,var(--accent) 35%,transparent)"}}/>
+        <span className="absolute inset-0 flex items-center justify-center text-sm font-semibold"
+         style={{color:captcha.done?"#34d399":"var(--dim)"}}>
+         {captcha.done?"Verified ✓":"Slide to verify →"}</span>
+        <span className="absolute top-1 flex h-10 w-10 items-center justify-center rounded-full text-white shadow"
+         style={{left:`calc(${sliderValue}% - ${sliderValue*0.4}px + 2px)`,background:captcha.done?"#059669":"var(--accent)"}}
+         aria-hidden="true">{captcha.done?"✓":"›"}</span>
+       </div>
+       {!captcha.done&&<button type="button" className="relative mt-2 w-full overflow-hidden rounded-full border py-2 text-sm font-medium"
+        style={{borderColor:"var(--border-strong)",color:"var(--dim)"}}
+        aria-label="Press and hold to verify"
+        onPointerDown={startHold} onPointerUp={endHold} onPointerLeave={endHold} onPointerCancel={endHold}
+        onKeyDown={e=>{if((e.key===" "||e.key==="Enter")&&!e.repeat){e.preventDefault();startHold();}}}
+        onKeyUp={e=>{if(e.key===" "||e.key==="Enter")endHold();}}>
+        <span className="absolute inset-y-0 left-0" style={{width:holdProgress+"%",background:"color-mix(in srgb,var(--accent) 35%,transparent)"}}/>
+        <span className="relative">or press and hold to verify</span></button>}
+      </div>)}
     {(totpNeeded||authMode==="reset")&&<><label className="mb-1 block text-sm font-medium" htmlFor="auth-code">{authMode==="reset"?"Reset code from admin":"Authenticator code"}</label>
     <input id="auth-code" aria-label={authMode==="reset"?"Reset code":"Authenticator code"} className="inp mb-4 font-mono tracking-[0.35em]" inputMode="numeric" autoComplete="one-time-code" {...FIELDS.auth.code} placeholder="6-digit code" value={authForm.code} onChange={e=>setAuthForm({...authForm,code:e.target.value.replace(/\D/g,"")})} required/></>}
-    <button className="btn w-full" disabled={authMut.isPending||(authMode==="register"&&!site.registrationOpen)}>{authMut.isPending?"Please wait…":authMode==="register"?"Create account":authMode==="reset"?"Reset password":totpNeeded?"Verify & sign in":"Sign in"}</button>
-    {authMode==="login"&&<button type="button" className="mt-2 w-full py-1.5 text-sm text-sky-300 hover:underline" onClick={()=>{setAuthMode("reset");setTotpNeeded(false);}}>Forgot password? Use a reset code</button>}
+    {authError&&<p className="mb-3 rounded-xl border border-red-500/50 bg-red-500/10 p-3 text-sm text-red-200" role="alert">{authError}</p>}
+    <button className="btn w-full" disabled={authMut.isPending||(authMode==="register"&&!site.registrationOpen)
+     ||(authMode!=="reset"&&!captcha.done)
+     ||(authMode!=="login"&&(!passwordStrong(authForm.password)||authForm.confirmPassword!==authForm.password))}>{authMut.isPending?"Please wait…":authMode==="register"?"Create account":authMode==="reset"?"Reset password":totpNeeded?"Verify & sign in":"Sign in"}</button>
+    {authMode==="login"&&<button type="button" className="mt-2 w-full py-1.5 text-sm text-sky-300 hover:underline" onClick={()=>{setAuthMode("reset");setTotpNeeded(false);setAuthError("");}}>Forgot password? Use a reset code</button>}
     {authMode==="reset"&&<button type="button" className="mt-2 w-full py-1.5 text-sm text-sky-300 hover:underline" onClick={()=>setAuthMode("login")}>Back to sign in</button>}
     <button type="button" className="mt-1 w-full py-2 text-sm" style={{color:"var(--dim)"}} onClick={()=>setAuthOpen(false)}>Cancel</button>
    </form></div>}
@@ -1882,30 +2628,30 @@ export function App(){
      <Checkbox aria-label="I confirm I will use direct messages respectfully" className="mt-0.5 h-5 w-5 shrink-0 accent-sky-500" checked={attestChecked} onChange={e=>setAttestChecked(e.target.checked)}/>
      <span>I am old enough to use direct messages, I will be respectful, and I understand I can block or report anyone at any time.</span></label>
     <button className="btn mt-4 w-full" disabled={!attestChecked} style={{opacity:attestChecked?1:.5}}
-     onClick={()=>{act("dmAttest",{confirm:true});setDmUser(attestFor);setDmTab("Chats");setAttestFor("");}}>I understand — start chatting</button>
+     onClick={()=>{act("dmAttest",{confirm:true});setDmUser(attestFor);setDmTab("Chats");setAttestFor("");if(view.name!=="community")go({name:"community"});}}>I understand — start chatting</button>
     <button className="mt-2 w-full py-1.5 text-sm" style={{color:"var(--dim)"}} onClick={()=>setAttestFor("")}>Not now</button>
    </div></div>}
   {burgerOpen&&<div className="modal-backdrop fixed inset-0 z-50 bg-black/60" onClick={()=>setBurgerOpen(false)}>
-   <aside className="drawer-pop absolute bottom-2 right-2 top-2 flex w-[86vw] max-w-[368px] flex-col overflow-hidden rounded-[24px] border shadow-2xl"
+   <aside className="drawer-pop absolute bottom-2 right-2 top-2 flex w-[78vw] max-w-[300px] flex-col overflow-hidden rounded-[22px] border shadow-2xl sm:w-[86vw] sm:max-w-[368px] sm:rounded-[24px]"
     style={{background:"var(--surface-deep)",borderColor:"var(--border)"}} onClick={e=>e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Menu">
-    <div className="flex shrink-0 items-center justify-between px-5 pb-2 pt-4">
-     <span className="text-lg font-black tracking-[0.14em]">{siteName.toUpperCase()}</span>
-     <button className="!p-1.5" aria-label="Close menu" onClick={()=>setBurgerOpen(false)}><Icon n="x" size={20}/></button></div>
-    <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-6">
+    <div className="flex shrink-0 items-center justify-between border-b px-4 pb-2 pt-3 sm:px-5 sm:pb-2.5 sm:pt-4" style={{borderColor:"var(--border-soft)"}}>
+     <span className="text-base font-black tracking-[0.14em] sm:text-lg">{siteName.toUpperCase()}</span>
+     <button className="!p-1.5" aria-label="Close menu" onClick={()=>setBurgerOpen(false)}><Icon n="x" size={19}/></button></div>
+    <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-6 sm:px-4">
      <div className="mt-1 flex rounded-full p-1" style={{background:"var(--input)"}} role="tablist" aria-label="Content mode">
       {[["Safe",true],["18+",false]].map(([label,isSafe]:D)=>(
-       <button key={label} role="tab" aria-selected={safeMode===isSafe} className="flex-1 rounded-full py-2 text-[15px] font-semibold transition-all duration-300"
+       <button key={label} role="tab" aria-selected={safeMode===isSafe} className="flex-1 rounded-full py-1.5 text-[14px] font-semibold transition-all duration-300 sm:py-2 sm:text-[15px]"
         style={safeMode===isSafe?{background:"var(--raised)",color:"var(--on-raised)",boxShadow:"0 2px 10px rgba(0,0,0,.4)"}:{color:"var(--dim)"}}
         onClick={()=>requestSafe(isSafe)}>{label}</button>))}
      </div>
      {burgerHead("Preferences")}
      {burgerRow("Theme","palette",()=>setThemePickerOpen(true),<span className="text-sm" style={{color:"var(--dim)"}}>{themeName}</span>)}
-     {burgerRow("Content","sliders",()=>{setBurgerOpen(false);setContentOpen(true);})}
+     {burgerRow("Content","sliders",()=>{setBurgerOpen(false);openContentPrefs();})}
      <div className="my-2 border-t" style={{borderColor:"var(--border-soft)"}}/>
      {burgerHead("Account")}
      {me?<>
-       <button className="flex w-full items-center gap-3.5 rounded-xl px-2 py-2.5 text-left text-[16px] hover:bg-white/5" onClick={()=>go({name:"profile",section:"Overview"})}>
-        <Avatar u={me} size={30}/><span className="min-w-0 flex-1 truncate font-medium">{me.username}</span>
+       <button className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left text-[14.5px] hover:bg-white/5 sm:gap-3.5 sm:rounded-xl sm:py-2.5 sm:text-[16px]" onClick={()=>go({name:"profile",section:"Overview"})}>
+        <Avatar u={me} size={30}/><span className="min-w-0 flex-1 truncate font-medium">{dname(me)}</span>
         <span className="text-xs" style={{color:"var(--dim)"}}>Lv. {level(me.exp)}</span></button>
        {burgerRow("Bookmarks","bookmark",()=>go({name:"profile",section:"Bookmarks"}))}
        {burgerRow("Saved lists","heart",()=>go({name:"profile",section:"Saved lists"}))}
@@ -1929,10 +2675,9 @@ export function App(){
       </>}
      <div className="my-2 border-t" style={{borderColor:"var(--border-soft)"}}/>
      {burgerHead("Browse")}
-     {[["Popular Manga",{type:"Manga",sort:"Most Popular"}],["Popular Manhwa",{type:"Manhwa",sort:"Most Popular"}],["Popular Manhua",{type:"Manhua",sort:"Most Popular"}],["Popular Novels",{type:"Novel",sort:"Most Popular"}],["Recently Updated",{sort:"Recently Updated"}],["Recently Added",{sort:"Recently Added"}],["Completed Series",{status:"Completed"}],["Top Rated",{sort:"Highest Rated"}]].map(([label,p]:D)=>burgerRow(label,"book",()=>preset(p)))}
+     {BROWSE_MENU.map(([label,icon])=>burgerRow(label,icon,()=>openBrowse(label)))}
      <div className="my-2 border-t" style={{borderColor:"var(--border-soft)"}}/>
      {burgerHead("Social")}
-     {burgerRow("For You","flame",()=>go({name:"foryou"}))}
      {burgerRow("Browse Lists","list",()=>go({name:"lists"}))}
      {burgerRow("Groups","users",()=>go({name:"groups"}))}
      {site.leaderboardEnabled&&burgerRow("Leaderboard","trophy",()=>go({name:"leaderboard"}))}
@@ -1946,39 +2691,150 @@ export function App(){
      {burgerRow("Install the app","download",()=>go({name:"doc",id:"Install"}))}
     </div>
    </aside></div>}
-  {contentOpen&&contentDraft&&sheetShell("Content preferences","Content preferences",()=>setContentOpen(false),<>
-    <h4 className="mb-1 text-[13px] font-bold uppercase tracking-wider" style={{color:"var(--dim)"}}>Types</h4>
-    {[["Manga","🇯🇵"],["Manhwa","🇰🇷"],["Manhua","🇨🇳"],["Novel","🌐"]].map(([t,flag]:D)=>
-     sheetToggle(t,contentDraft.types[t]!==false,()=>setContentDraft({...contentDraft,types:{...contentDraft.types,[t]:contentDraft.types[t]===false}}),
+  {contOpen&&sheetShell("Continue reading options","Continue reading",()=>setContOpen(false),<>
+    <h4 className="mb-2 text-[13px] font-bold uppercase tracking-wider" style={{color:"var(--dim)"}}>Display</h4>
+    <Segmented ariaLabel="Continue reading display" options={CONT_DISPLAYS} value={contPrefs.display}
+     icons={{Grid:"grid",Detail:"rows",Poster:"image"}}
+     onChange={v=>saveContPrefs({...contPrefs,display:v})}/>
+    <h4 className="mb-1 mt-6 text-[13px] font-bold uppercase tracking-wider" style={{color:"var(--dim)"}}>Statuses</h4>
+    {CONT_STATUSES.map(st=>sheetToggle(st,contPrefs.statuses.includes(st),
+     ()=>saveContPrefs({...contPrefs,statuses:contPrefs.statuses.includes(st)
+      ?contPrefs.statuses.filter((x:string)=>x!==st):[...contPrefs.statuses,st]})))}
+    <div className="my-2 border-t" style={{borderColor:"var(--border-soft)"}}/>
+    {[["History","history","History"],["Edit","pencil","Bookmarks"]].map(([label,icon,section]:D)=>(
+     <button key={label} className="flex w-full items-center gap-3 py-3.5 text-left text-[16px]"
+      onClick={()=>{setContOpen(false);if(me)go({name:"profile",section});else setAuthOpen(true);}}>
+      <span className="flex w-6 shrink-0 justify-center" style={{color:"var(--text-soft)"}}><Icon n={icon} size={21}/></span>
+      <span className="min-w-0 flex-1">{label}</span>
+      <span style={{color:"var(--dim)"}}><Icon n="chev" size={17}/></span></button>))}
+   </>)}
+  {contentOpen&&contentDraft&&(()=>{const draft=contentDraft;
+   const excluded:string[]=draft.excluded||[];
+   const sections:{id:string;on:boolean}[]=Array.isArray(draft.sections)?draft.sections:homeLayout();
+   const setDraft=(patch:D)=>setContentDraft({...draft,...patch});
+   const toggleExcluded=(name:string)=>setDraft({excluded:excluded.includes(name)
+    ?excluded.filter(x=>x!==name):[...excluded,name]});
+   const moveSection=(from:number,to:number)=>{if(to<0||to>=sections.length||from===to)return;
+    const next=[...sections];const [item]=next.splice(from,1);next.splice(to,0,item!);
+    setDraft({sections:next});};
+   const head=(label:string)=><h4 className="mb-1 mt-4 text-[13px] font-bold uppercase tracking-wider first:mt-0" style={{color:"var(--dim)"}}>{label}</h4>;
+   const divider=<div className="my-2 border-t" style={{borderColor:"var(--border-soft)"}}/>;
+   const browseRow=(label:string,detail:string,view:"excluded"|"sections")=>(
+    <button className="flex w-full items-center gap-3 py-3.5 text-left" onClick={()=>setContentView(view)}
+     aria-label={`${label}, ${detail}`}>
+     <span className="min-w-0 flex-1 text-[16px]">{label}</span>
+     <span className="shrink-0 text-sm" style={{color:"var(--dim)"}}>{detail}</span>
+     <span className="shrink-0" style={{color:"var(--dim)"}}><Icon n="chev" size={17}/></span></button>);
+   const selectedChips=excluded.length?<div className="flex flex-wrap gap-1.5 pb-1">
+     {excluded.map(name=>(
+      <span key={name} className="inline-flex max-w-full items-center gap-1 rounded-full border py-1 pl-2.5 pr-1 text-sm"
+       style={{borderColor:"var(--border-strong)",background:"var(--input)"}}>
+       <span className="truncate">{name}</span>
+       <button className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-red-400 hover:bg-red-500/15"
+        aria-label={`Remove ${name} from excluded`} onClick={()=>toggleExcluded(name)}>
+        <Icon n="x" size={12}/></button></span>))}
+    </div>:null;
+   const mainView=<>
+    {head("Types")}
+    {CONTENT_TYPES.map(([t,flag])=>
+     sheetToggle(t,draft.types[t]!==false,()=>setDraft({types:{...draft.types,[t]:draft.types[t]===false}}),
       <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-lg" style={{background:"var(--input)"}} aria-hidden="true">{flag}</span>))}
-    <div className="my-2 border-t" style={{borderColor:"var(--border-soft)"}}/>
-    <h4 className="mb-1 mt-4 text-[13px] font-bold uppercase tracking-wider" style={{color:"var(--dim)"}}>Format</h4>
-    {["Comics","Novels"].map(f=>sheetToggle(f,contentDraft.format[f]!==false,()=>setContentDraft({...contentDraft,format:{...contentDraft.format,[f]:contentDraft.format[f]===false}})))}
-    <div className="my-2 border-t" style={{borderColor:"var(--border-soft)"}}/>
-    <h4 className="mb-1 mt-4 text-[13px] font-bold uppercase tracking-wider" style={{color:"var(--dim)"}}>Content rating</h4>
-    {["Safe","Suggestive","Erotica","Pornographic"].map(r=>sheetToggle(r,!!contentDraft.rating[r],()=>setContentDraft({...contentDraft,rating:{...contentDraft.rating,[r]:!contentDraft.rating[r]}})))}
-    <div className="my-2 border-t" style={{borderColor:"var(--border-soft)"}}/>
-    <h4 className="mb-2 mt-4 text-[13px] font-bold uppercase tracking-wider" style={{color:"var(--dim)"}}>Excluded genres &amp; tags</h4>
-    <div className="flex flex-wrap gap-1.5">
-     {[...allGenres,...allTags.slice(0,12)].map(g=>{const on=(contentDraft.excluded||[]).includes(g);return(
-      <button key={g} className={`chip ${on?"on":""}`} aria-pressed={on} aria-label={`Exclude ${g}`}
-       onClick={()=>setContentDraft({...contentDraft,excluded:on?contentDraft.excluded.filter((x:string)=>x!==g):[...(contentDraft.excluded||[]),g]})}>{g}</button>);})}
+    {divider}
+    {head("Format")}
+    {["Comics","Novels"].map(f=>sheetToggle(f,draft.format[f]!==false,
+     ()=>setDraft({format:{...draft.format,[f]:draft.format[f]===false}})))}
+    {divider}
+    {head("Content rating")}
+    {CONTENT_RATINGS.map(r=>sheetToggle(r,!!draft.rating[r],
+     ()=>setDraft({rating:{...draft.rating,[r]:!draft.rating[r]}})))}
+    <p className="pb-1 text-[13px] leading-relaxed" style={{color:"var(--dim)"}}>
+     {safeMode
+      ?"Erotica and Pornographic only apply in 18+ mode. Safe mode never shows 18+ series."
+      :"Safe and Suggestive only apply in Safe mode. 18+ mode shows only 18+ series."}</p>
+    {divider}
+    {head("Excluded genres & tags")}
+    {selectedChips}
+    {browseRow("Browse",excluded.length?`${excluded.length} excluded`:"None excluded","excluded")}
+    {divider}
+    {head("Sections")}
+    {browseRow("Arrange",`${sections.filter(x=>x.on).length} of ${sections.length} shown`,"sections")}
+   </>;
+   const excludedGroups:[string,string[]][]=[["Genres",allGenres],["Demographics",DEMOGRAPHICS],["Tags",allTags]];
+   const q=excludedQ.trim().toLowerCase();
+   const shownGroups=excludedGroups
+    .map(([label,items]):[string,string[]]=>[label,[...new Set(items)].filter(x=>!q||x.toLowerCase().includes(q))])
+    .filter(([,items])=>items.length);
+   const excludedView=<>
+    <div className="relative mb-2">
+     <span className="absolute left-3 top-1/2 -translate-y-1/2" style={{color:"var(--dim)"}}><Icon n="search" size={16}/></span>
+     <input className="inp !pl-9" placeholder="Search genres and tags…" aria-label="Search genres and tags"
+      value={excludedQ} onChange={e=>setExcludedQ(e.target.value)}/></div>
+    {selectedChips}
+    {shownGroups.length?shownGroups.map(([label,items])=>(
+     <div key={label}>
+      {head(label)}
+      {items.map(name=>{const on=excluded.includes(name);return(
+       <div key={label+"|"+name} className="flex items-center gap-3 py-2.5">
+        <span className="min-w-0 flex-1 truncate text-[15.5px]" style={{color:on?"var(--dim)":"var(--text)"}}>{name}</span>
+        <Checkbox aria-label={`Exclude ${name}`} checked={on} onChange={()=>toggleExcluded(name)}/>
+       </div>);})}
+     </div>))
+     :<p className="py-6 text-center text-sm" style={{color:"var(--dim)"}}>
+       No genres or tags match “{excludedQ.trim()}”.</p>}
+   </>;
+   const sectionsView=<>
+    <p className="mb-3 text-sm leading-relaxed" style={{color:"var(--dim)"}}>
+     Drag to reorder your homepage sections, or use the arrows. Tap the eye to show or hide one.</p>
+    <div className="space-y-1.5">
+     {sections.map((item,i)=>{const label=HOME_SECTIONS.find(([id])=>id===item.id)?.[1]||item.id;return(
+      <div key={item.id} draggable
+       onDragStart={e=>{setDragSection(item.id);e.dataTransfer.effectAllowed="move";
+        try{e.dataTransfer.setData("text/plain",item.id);}catch{/* older browsers */}}}
+       onDragOver={e=>{e.preventDefault();if(!dragSection||dragSection===item.id)return;
+        moveSection(sections.findIndex(x=>x.id===dragSection),i);}}
+       onDragEnd={()=>setDragSection(null)} onDrop={e=>e.preventDefault()}
+       className="flex items-center gap-1.5 rounded-xl border px-2 py-1.5"
+       style={{borderColor:dragSection===item.id?"var(--accent)":"var(--border)",
+        background:"var(--surface-alt)",opacity:item.on?1:.55}}>
+       <span className="shrink-0 cursor-grab px-0.5" style={{color:"var(--faint)"}} aria-hidden="true"><Icon n="grip" size={16}/></span>
+       <span className="min-w-0 flex-1 truncate text-sm font-medium"
+        style={{textDecoration:item.on?"none":"line-through"}}>{label}</span>
+       <button className="ghost shrink-0 !px-2 !py-1 text-xs" aria-label={`Move ${label} up`}
+        disabled={i===0} style={{opacity:i===0?.35:1}} onClick={()=>moveSection(i,i-1)}>↑</button>
+       <button className="ghost shrink-0 !px-2 !py-1 text-xs" aria-label={`Move ${label} down`}
+        disabled={i===sections.length-1} style={{opacity:i===sections.length-1?.35:1}}
+        onClick={()=>moveSection(i,i+1)}>↓</button>
+       <button className="shrink-0 rounded-lg p-1.5" aria-pressed={item.on}
+        aria-label={`${item.on?"Hide":"Show"} ${label}`}
+        style={{color:item.on?"var(--text-soft)":"var(--faint)"}}
+        onClick={()=>setDraft({sections:sections.map(x=>x.id===item.id?{...x,on:!x.on}:x)})}>
+        <Icon n="eye" size={18}/></button>
+      </div>);})}
     </div>
-    {(contentDraft.excluded||[]).length>0&&<p className="mt-2 text-xs" style={{color:"var(--dim)"}}>Hidden from home, explore, and search: {contentDraft.excluded.join(", ")}</p>}
-    <div className="my-2 border-t" style={{borderColor:"var(--border-soft)"}}/>
-    <h4 className="mb-2 mt-4 text-[13px] font-bold uppercase tracking-wider" style={{color:"var(--dim)"}}>Sections</h4>
-    <button className="ghost inline-flex items-center gap-2" onClick={()=>{setContentOpen(false);go({name:"home"});window.setTimeout(()=>setCustomizeOpen(true),60);}}>
-     <Icon n="list" size={16}/>Arrange sections</button>
-    <div className="my-2 border-t" style={{borderColor:"var(--border-soft)"}}/>
-    <button className="ghost mt-2 inline-flex items-center gap-2" onClick={()=>setContentDraft({types:{Manga:true,Manhwa:true,Manhua:true,Novel:true},format:{Comics:true,Novels:true},rating:{Safe:true,Suggestive:true,Erotica:false,Pornographic:false},excluded:[]})}>
-     <Icon n="reload" size={16}/>Reset to defaults</button>
-   </>,
-   <div className="flex shrink-0 items-center justify-end gap-2 border-t px-5 py-3 pb-safe" style={{borderColor:"var(--border-soft)"}}>
-    <button className="ghost" onClick={()=>setContentOpen(false)}>Cancel</button>
-    <button className="btn !px-6" onClick={()=>{const next=contentDraft;
-      if(!Object.values(next.types).some(Boolean)){showToast("Keep at least one type on.");return;}
-      saveContentPrefs(next);requestSafe(!(next.rating.Erotica||next.rating.Pornographic));setContentOpen(false);showToast("Content preferences saved.");}}>Save</button>
-   </div>)}
+   </>;
+   const save=()=>{
+    if(!Object.values(draft.format).some(Boolean)){showToast("Keep at least one format on.");return;}
+    if(!Object.values(draft.types).some(Boolean)&&!draft.format.Novels){
+     showToast("Keep at least one type on.");return;}
+    saveContentPrefs(draft);saveHomeLayout(sections);
+    setContentOpen(false);showToast("Content preferences saved.");};
+   return sheetShell("Content preferences",
+    contentView==="excluded"?"Excluded genres & tags"
+     :contentView==="sections"?"Arrange sections":"Content preferences",
+    ()=>setContentOpen(false),
+    contentView==="excluded"?excludedView:contentView==="sections"?sectionsView:mainView,
+    <div className="flex shrink-0 items-center gap-2 border-t px-5 py-3 pb-safe" style={{borderColor:"var(--border-soft)"}}>
+     {contentView==="main"
+      ?<button className="ghost inline-flex items-center gap-1.5 !px-3 text-sm"
+        onClick={()=>setContentDraft({...normalizeContentPrefs(null),
+         sections:normalizeHomeLayout(null,site.homeRailsDefault)})}>
+        <Icon n="reload" size={15}/>Reset defaults</button>
+      :<button className="ghost inline-flex items-center gap-1 text-sm" onClick={()=>setContentView("main")}>
+        <span className="inline-flex" style={{transform:"rotate(180deg)"}}><Icon n="chev" size={15}/></span>Back</button>}
+     <span className="flex-1"/>
+     <button className="ghost text-sm" onClick={()=>setContentOpen(false)}>Cancel</button>
+     <button className="btn !px-6" onClick={save}>Save</button>
+    </div>);})()}
   {notifOpen&&sheetShell("Notifications","Notifications",()=>setNotifOpen(false),<>
     <div className="mb-3 flex flex-wrap items-center gap-2">
      <button className={pushOn?"ghost inline-flex items-center gap-2 text-sm":"btn inline-flex items-center gap-2 text-sm"}
@@ -1996,16 +2852,17 @@ export function App(){
      if(!filtered.length)return emptyState(3,"bell","All caught up",notifTab==="All"?"New chapters, replies, and gifts will show up here when they arrive.":`No ${notifTab.toLowerCase()} notifications yet.`);
      return <div>
       {filtered.slice(0,notifShown).map((n:D)=>{const ser=data.series.find((x:D)=>n.text.includes(x.title));
-       return <button key={n.id} className="flex w-full items-start gap-3 border-b py-3.5 text-left" style={{borderColor:"var(--surface-alt)"}}
-        onClick={()=>{act("notifRead",{id:n.id});setNotifOpen(false);if(ser)openSeries(ser.id);else go({name:"profile",section:"Notifications"});}}>
+       return <div key={n.id} role="button" tabIndex={0} className="flex w-full cursor-pointer items-start gap-3 border-b py-3.5 text-left" style={{borderColor:"var(--surface-alt)"}}
+        onClick={()=>{act("notifRead",{id:n.id});setNotifOpen(false);if(ser)openSeries(ser.id);else go({name:"profile",section:"Notifications"});}}
+        onKeyDown={e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();act("notifRead",{id:n.id});setNotifOpen(false);if(ser)openSeries(ser.id);else go({name:"profile",section:"Notifications"});}}}>
         <span className="mt-2 h-2 w-2 shrink-0 rounded-full" style={{background:n.isRead?"transparent":"var(--accent)"}} aria-label={n.isRead?"Read":"Unread"}/>
         <span className="min-w-0 flex-1">
-         <span className={`block text-[15px] leading-snug ${n.isRead?"":"font-semibold"}`}>{n.text}</span>
+         <span className={`block text-[15px] leading-snug ${n.isRead?"":"font-semibold"}`}>{notifText(n)}</span>
          <span className="mt-0.5 block text-sm" style={{color:"var(--dim)"}}>{catOf(n)==="New Chapters"?"A new chapter is now available!":catOf(n)}</span>
          <span className="mt-1 block text-[13px]" style={{color:"var(--faint)"}}>{ago(n.createdAt)}</span></span>
         {ser?<span className="w-11 shrink-0 overflow-hidden rounded-lg"><Cover s={ser} small/></span>
          :<span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-sky-300" style={{background:"var(--surface-alt)"}}><Icon n="bell" size={19}/></span>}
-       </button>;})}
+       </div>;})}
       {filtered.length>notifShown&&<button className="w-full py-4 text-center text-[15px] font-medium hover:text-sky-300" onClick={()=>setNotifShown(notifShown+8)}>Load more</button>}
      </div>;})()}
    </>,
@@ -2099,31 +2956,11 @@ export function App(){
  </>;
 
  // ---------- Home / Explore / For You ----------
- const HOME_SECTIONS:[string,string][]=[["continue","Continue Reading"],["updatesForYou","Updates For You"],["bookmarks","Your Bookmarks"],["hotUpdates","Hot Updates"],["updated","Recently Updated"],["popular","Popular"],["rising","Rising"],["hotArrivals","Hot Arrivals"],["mostBookmarked","Most Bookmarked"],["recommended","Recommended For You"],["because","Because You Read"],["community","From the Community"],["spotlight","Genre Spotlight"],["listsForYou","Lists For You"],["topLists","Top Lists"],["talked","Most Talked About"],["added","Recently Added"],["rated","Top Rated"],["hotLists","Hot Lists"],["hiddenGems","Hidden Gems"],["newLists","New Lists"],["binge","Binge-Worthy"],["oneSitting","Read in One Sitting"],["polarizing","Most Polarizing"]];
- const homeLayout=():{id:string;on:boolean}[]=>{
-  let saved:D=null; try{saved=JSON.parse(data.prefs.homeLayout||localStorage.getItem("suica-home")||"null");}catch{saved=null;}
-  const base=HOME_SECTIONS.map(([id])=>({id,on:true}));
-  // No personal layout yet: the admin's default order/visibility applies.
-  if(!Array.isArray(saved)){
-   const adminDefault=Array.isArray(site.homeRailsDefault)?site.homeRailsDefault:[];
-   if(!adminDefault.length)return base;
-   const known0=new Set(base.map(x=>x.id));
-   const ordered0=adminDefault.filter((x:D)=>known0.has(x.id))
-    .map((x:D)=>({id:x.id,on:x.on!==false}))
-    .filter((x:D,i:number,a:D[])=>a.findIndex(y=>y.id===x.id)===i);
-   for(const b of base)if(!ordered0.some((x:D)=>x.id===b.id))ordered0.push(b);
-   return ordered0;}
-  const known=new Set(base.map(x=>x.id));
-  const rename:Record<string,string>={trending:"popular",lists:"listsForYou"};
-  const migrated=saved.map((x:D)=>({...x,id:rename[x.id]||x.id}));
-  const ordered=migrated.filter((x:D)=>known.has(x.id)).map((x:D)=>({id:x.id,on:x.on!==false})).filter((x:D,i:number,a:D[])=>a.findIndex(y=>y.id===x.id)===i);
-  for(const b of base)if(!ordered.some(x=>x.id===b.id))ordered.push(b);
-  return ordered;};
- const saveHomeLayout=(layout:{id:string;on:boolean}[])=>{localStorage.setItem("suica-home",JSON.stringify(layout));
-  if(token)actMut.mutate({kind:"pref",payload:{key:"homeLayout",value:JSON.stringify(layout)}});else qc.invalidateQueries({queryKey:["suica"]});};
  const homePage=()=>{
-  const cont=data.history.map((h:D)=>({h,s:seriesById(h.seriesId),c:data.chapters.find((x:D)=>x.id===h.chapterId)})).filter((x:D)=>x.s&&x.c&&isAdultSeries(x.s)!==safeMode);
-  const myBm=data.bookmarks.map((b:D)=>seriesById(b.seriesId)).filter((s:D)=>s&&isAdultSeries(s)!==safeMode);
+  const prefIds=new Set(allSeries.map((x:D)=>x.id));
+  const contAll=data.history.map((h:D)=>({h,s:seriesById(h.seriesId),c:data.chapters.find((x:D)=>x.id===h.chapterId)})).filter((x:D)=>x.s&&x.c&&prefIds.has(x.s.id));
+  const cont=contAll.filter((x:D)=>contPrefs.statuses.includes(contStatusOf(x.s.id,x.c)));
+  const myBm=data.bookmarks.map((b:D)=>seriesById(b.seriesId)).filter((s:D)=>s&&prefIds.has(s.id));
   const myGenres=new Set([...data.bookmarks.flatMap((b:D)=>String(seriesById(b.seriesId)?.genres||"").split(",")),...interests]);
   const modeEmpty=data.series.length>0&&!data.series.some((s:D)=>isAdultSeries(s)!==safeMode);
   const periodFactor:Record<string,number>={"1D":0.02,"1W":0.11,"1M":0.38,All:1};
@@ -2132,10 +2969,10 @@ export function App(){
   const genreScore=(s:D)=>String(s.genres).split(",").filter(g=>myGenres.has(g)).length;
   const commentCount=(sid:number)=>data.comments.filter((c:D)=>c.seriesId===sid&&!c.chapterId).length;
   const pubLists=data.lists.filter((l:D)=>l.isPublic);
-  const listRail=(title:string,lists:D[],label:string)=>(
+  // Lists rails stay off the homepage entirely while there are no lists to show.
+  const listRail=(title:string,lists:D[],label:string)=>lists.length?(
    <div>{listSectionHead(title)}
-    {lists.length?<Rail ariaLabel={label} mandatory>{lists.slice(0,10).map((l:D,i:number)=><div key={l.id} className="w-[86vw] max-w-[520px] shrink-0 snap-start sm:w-[460px]">{listCard(l,i)}</div>)}</Rail>
-     :emptyState(2,"list","No lists yet","Once readers start sharing their favourite picks, their lists will show up here.","Browse lists",()=>go({name:"lists"}))}</div>);
+    <Rail ariaLabel={label} mandatory>{lists.slice(0,10).map((l:D,i:number)=><div key={l.id} className="w-[86vw] max-w-[520px] shrink-0 snap-start sm:w-[460px]">{listCard(l,i)}</div>)}</Rail></div>):null;
   const seriesRail=(id:string,title:string,list:D[],action?:()=>void)=>(
    <div key={id}>{sectionHead(title,"book",action)}{list.length?rail(list.slice(0,18)):emptyState(2,"book","Nothing here yet","This shelf is still empty, but new series will land here as the catalog grows.","Explore",()=>go({name:"explore"}))}</div>);
   const seedSeries=cont[0]?.s||myBm[0]||popular[0];
@@ -2145,35 +2982,66 @@ export function App(){
    switch(id){
     case "continue":return <div key={id}>
      <div className="mb-3 mt-7 flex items-center gap-2">
-      <button className="group inline-flex min-w-0 items-center gap-1 text-left" onClick={()=>me?go({name:"profile",section:"History"}):setAuthOpen(true)} aria-label="Continue Reading — see all">
+      <button className="group inline-flex min-w-0 items-center gap-1 text-left" onClick={()=>setContOpen(true)} aria-label="Continue Reading options" aria-haspopup="dialog">
        <h2 className="truncate text-[22px] font-semibold tracking-tight">Continue Reading</h2>
        <span className="shrink-0 transition-transform duration-300 group-hover:translate-x-1" style={{color:"var(--dim)"}}><Icon n="chev" size={19}/></span></button>
       <span className="ml-auto flex shrink-0 items-center gap-1">
        <button className="!p-2" aria-label="Reading history" onClick={()=>me?go({name:"profile",section:"History"}):setAuthOpen(true)}><Icon n="history" size={21}/></button>
        <button className="!p-2" aria-label="Completed chapters" onClick={()=>me?go({name:"profile",section:"Bookmarks"}):setAuthOpen(true)}><Icon n="squareCheck" size={21}/></button>
-       <button className="!p-2" aria-label="Continue reading settings" onClick={()=>setContentOpen(true)}><Icon n="sliders" size={21}/></button>
+       <button className="!p-2" aria-label="Continue reading settings" aria-haspopup="dialog" onClick={()=>setContOpen(true)}><Icon n="sliders" size={21}/></button>
       </span></div>
-     {cont.length?<>
-       <div className="space-y-2 sm:hidden">{cont.slice(0,6).map(({h,s,c}:D)=>{const total=chaptersOf(s.id).length;const lastNum=chaptersOf(s.id)[total-1]?.number??total;return(
-        <button key={h.id} className="flex w-full items-stretch gap-0 overflow-hidden rounded-xl text-left transition-colors active:bg-white/5"
-         style={{background:"var(--surface)"}} onClick={()=>openChapter(s.id,c.id)} aria-label={`Continue ${s.title} chapter ${c.number}`}>
-         <span className="relative block h-[68px] w-[76px] shrink-0 overflow-hidden">
-          <span className="absolute inset-x-0 -top-3 block"><Cover s={s} small/></span></span>
-         <span className="min-w-0 flex-1 px-3.5 py-2.5">
-          <span className="block truncate text-[16px] font-medium">{s.title}</span>
-          <span className="mt-1 block truncate text-[13.5px]" style={{color:"var(--dim)"}}>
-           Chapter {c.number} / {lastNum}{h.progress?` – ${h.progress}%`:""} · {ago(h.updatedAt)}</span>
-         </span></button>);})}
+     {cont.length?contPrefs.display==="Poster"
+      ?<div className="rail flex gap-3 overflow-x-auto pb-2 no-scrollbar" aria-label="Continue reading" style={{scrollSnapType:"x mandatory"}}>
+        {cont.map((x:D)=>{const{h,s,c}=x;const m=contMeta(x);return(
+         <button key={h.id} className="w-[118px] shrink-0 snap-start self-start text-left sm:w-[142px]"
+          onClick={()=>openChapter(s.id,c.id)} aria-label={`Continue ${s.title} chapter ${c.number}`}>
+          <span className="relative block overflow-hidden rounded-lg">
+           <Cover s={s} small/>
+           <span className="absolute inset-x-0 bottom-0 block h-1" style={{background:"rgba(0,0,0,.55)"}} aria-hidden="true">
+            <span className="progress-fill block h-full" style={{width:m.overall+"%",background:"linear-gradient(90deg,var(--accent-deep),var(--accent2))"}}/></span>
+          </span>
+          <span className="mt-2 block text-sm font-medium leading-snug line-clamp-2">{s.title}</span>
+          <span className="mt-0.5 block truncate text-xs" style={{color:"var(--dim)"}}>{m.status} · {s.type}</span>
+          <span className="block truncate text-xs" style={{color:"var(--dim)"}}>Chapter {c.number} / {m.lastNum}</span>
+         </button>);})}
+       </div>
+      :contPrefs.display==="Grid"
+      ?<div className="grid grid-cols-1 gap-2 min-[560px]:grid-cols-2 lg:grid-cols-3" aria-label="Continue reading">
+        {cont.slice(0,9).map((x:D)=>{const{h,s,c}=x;const m=contMeta(x);const ring=2*Math.PI*15;return(
+         <button key={h.id} className="flex items-center gap-3 rounded-xl p-2.5 text-left transition-colors active:bg-white/5"
+          style={{background:"var(--surface)"}} onClick={()=>openChapter(s.id,c.id)} aria-label={`Continue ${s.title} chapter ${c.number}, ${m.overall}% read`}>
+          <span className="w-10 shrink-0"><Cover s={s} small/></span>
+          <span className="min-w-0 flex-1">
+           <span className="block truncate text-sm font-medium">{s.title}</span>
+           <span className="mt-0.5 block truncate text-xs" style={{color:"var(--dim)"}}>Chapter {c.number} / {m.lastNum}</span>
+          </span>
+          <span className="relative flex h-10 w-10 shrink-0 items-center justify-center" aria-hidden="true">
+           <svg width="40" height="40" viewBox="0 0 40 40" className="-rotate-90">
+            <circle cx="20" cy="20" r="15" fill="none" strokeWidth="3.5" style={{stroke:"var(--border)"}}/>
+            <circle cx="20" cy="20" r="15" fill="none" strokeWidth="3.5" strokeLinecap="round"
+             strokeDasharray={ring} strokeDashoffset={ring*(1-m.overall/100)} style={{stroke:"var(--accent)"}}/></svg>
+           <span className="absolute text-[10px] font-bold">{m.overall}%</span>
+          </span>
+         </button>);})}
+       </div>
+      :<div className="space-y-2" aria-label="Continue reading">
+        {cont.slice(0,6).map((x:D)=>{const{h,s,c}=x;const m=contMeta(x);
+         const page=c.pages&&h.progress?Math.min(c.pages,Math.max(1,Math.round(h.progress/100*c.pages))):0;return(
+         <button key={h.id} className="flex w-full items-center gap-3.5 overflow-hidden rounded-xl px-3 py-2.5 text-left transition-colors active:bg-white/5"
+          style={{background:"var(--surface)"}} onClick={()=>openChapter(s.id,c.id)} aria-label={`Continue ${s.title} chapter ${c.number}`}>
+          <span className="w-12 shrink-0"><Cover s={s} small/></span>
+          <span className="min-w-0 flex-1">
+           <span className="block truncate text-[16px] font-medium">{s.title}</span>
+           <span className="mt-0.5 block truncate text-[13.5px]" style={{color:"var(--dim)"}}>
+            Chapter {c.number}{page?` · Page ${page}`:""} · {ago(h.updatedAt)}</span>
+           <span className="mt-2 block h-1 overflow-hidden rounded-full" style={{background:"var(--border)"}} aria-hidden="true">
+            <span className="progress-fill block h-full rounded-full" style={{width:m.overall+"%",background:"linear-gradient(90deg,var(--accent-deep),var(--accent2))"}}/></span>
+          </span>
+         </button>);})}
         {cont.length>6&&<div className="flex justify-end pt-1">
          <button className="ghost inline-flex items-center gap-1 !py-1.5 text-sm" onClick={()=>go({name:"profile",section:"History"})}>See all <Icon n="chev" size={14}/></button></div>}
        </div>
-       <div className="hidden sm:block"><Rail ariaLabel="Continue reading">{cont.map(({h,s,c}:D)=>(
-        <div key={h.id} className="panel flex w-[290px] shrink-0 gap-3 p-3">
-         <button className="w-16 shrink-0" onClick={()=>openSeries(s.id)} aria-label={`Open ${s.title}`}><Cover s={s} small/></button>
-         <div className="min-w-0 flex-1"><button className="block truncate text-left font-semibold hover:text-sky-300" onClick={()=>openSeries(s.id)}>{s.title}</button>
-          <div className="text-xs" style={{color:"var(--dim)"}}>Chapter {c.number} / {chaptersOf(s.id).length} · {ago(h.updatedAt)}</div>
-          <div className="my-2 h-1.5 overflow-hidden rounded-full" style={{background:"var(--border)"}}><div className="progress-fill h-full rounded-full" style={{width:Math.max(8,h.progress||8)+"%",background:"linear-gradient(90deg,var(--accent-deep),var(--accent2))"}}/></div>
-          <button className="btn !px-3 !py-1.5 text-sm" onClick={()=>openChapter(s.id,c.id)}>Continue</button></div></div>))}</Rail></div></>
+      :contAll.length?emptyState(2,"filter","Nothing matches these statuses","Your history has series under other statuses. Turn more statuses on to see them here.","Continue reading options",()=>setContOpen(true))
       :emptyState(2,"clock","Nothing in progress",me?"Start a chapter in any series and we'll keep your place right here.":"Sign in, and we'll remember where you left off.",me?"Explore series":"Sign in",me?()=>go({name:"explore"}):()=>setAuthOpen(true))}</div>;
     case "updatesForYou":return seriesRail(id,"Updates For You",
       [...byUpdated].sort((a:D,b:D)=>(genreScore(b)*1e13+new Date(b.updatedAt).getTime())-(genreScore(a)*1e13+new Date(a.updatedAt).getTime())),
@@ -2241,7 +3109,16 @@ export function App(){
     <span className="shrink-0 text-sky-300"><Icon n="sparkle"/></span>
     <p className="min-w-0 flex-1 text-sm">{site.announcement}</p>
     <button className="ghost shrink-0 !p-1.5" aria-label="Dismiss announcement" onClick={()=>{setAnnounceGone(true);localStorage.setItem("suica-announce",site.announcement);}}><Icon n="x" size={15}/></button></div>}
-   {modeEmpty?<div className="panel anim-fade mx-auto mt-8 max-w-lg p-6 text-center" role="status">
+   {!modeEmpty&&allSeries.length===0&&data.series.some((s:D)=>isAdultSeries(s)!==safeMode)
+    ?<div className="panel anim-fade mx-auto mt-8 max-w-lg p-6 text-center" role="status">
+     <span style={{color:"var(--dim)"}}><Icon n="filter" size={28}/></span>
+     <h2 className="mt-2 text-lg font-bold">Your content preferences hide everything here</h2>
+     <p className="mt-1 text-sm leading-relaxed" style={{color:"var(--dim)"}}>
+      Types, format, rating, or excluded genres &amp; tags are filtering out every
+      {safeMode?" safe":" 18+"} series. Loosen a toggle or two to see your shelves again.</p>
+     <button className="btn mt-4" onClick={openContentPrefs}>Open content preferences</button>
+    </div>
+   :modeEmpty?<div className="panel anim-fade mx-auto mt-8 max-w-lg p-6 text-center" role="status">
     <span className={`inline-flex rounded-lg px-2 py-1 text-sm font-black text-white ${safeMode?"":"bg-red-600"}`} style={safeMode?{background:"var(--accent)"}:undefined}>{safeMode?"Safe":"18+"}</span>
     <h2 className="mt-3 text-lg font-bold">{safeMode?"No safe series to show":"No 18+ series yet"}</h2>
     <p className="mt-1 text-sm leading-relaxed" style={{color:"var(--dim)"}}>{safeMode
@@ -2290,9 +3167,37 @@ export function App(){
    if(yearMin&&s.year<Number(yearMin))return false; if(yearMax&&s.year>Number(yearMax))return false;
    const n=chaptersOf(s.id).length; if(chMin&&n<Number(chMin))return false; if(chMax&&n>Number(chMax))return false;
    return true;});
+  // Koleksi Browse dari panel navbar: filter + sortir khusus per label,
+  // memakai data yang sudah ada (views/follows/rating/tanggal/komentar/bab).
+  if(exBrowse){
+   const now=Date.now();
+   const days=(d:D)=>Math.max(0,(now-new Date(d).getTime())/86400000);
+   const chN=(x:D)=>chaptersOf(x.id).length;
+   const talk=(x:D)=>data.comments.filter((c:D)=>c.seriesId===x.id).length;
+   const hot=(x:D,d:D)=>(x.views||0)/(1+days(d))+(x.follows||0)/(1+days(d));
+   switch(exBrowse){
+    case "Popular":return list.sort((a:D,b:D)=>(b.views-a.views)||(b.follows-a.follows));
+    case "Trending":return list.sort((a:D,b:D)=>((b.trendingPin||0)-(a.trendingPin||0))||(hot(b,b.updatedAt)-hot(a,a.updatedAt)));
+    case "Rising":return list.sort((a:D,b:D)=>(b.follows/Math.max(1,days(b.createdAt)))-(a.follows/Math.max(1,days(a.createdAt)))||(b.views-a.views));
+    case "Hot updates":return list.sort((a:D,b:D)=>hot(b,b.updatedAt)-hot(a,a.updatedAt));
+    case "Recently updated":return list.sort((a:D,b:D)=>new Date(b.updatedAt).getTime()-new Date(a.updatedAt).getTime());
+    case "Recently added":return list.sort((a:D,b:D)=>new Date(b.createdAt).getTime()-new Date(a.createdAt).getTime());
+    case "Hot arrivals":return list.sort((a:D,b:D)=>hot(b,b.createdAt)-hot(a,a.createdAt));
+    case "Top rated":return list.sort((a:D,b:D)=>(b.rating-a.rating)||(b.views-a.views));
+    case "Most bookmarked":return list.sort((a:D,b:D)=>(b.follows-a.follows)||(b.views-a.views));
+    case "Most talked about":return list.sort((a:D,b:D)=>(talk(b)-talk(a))||(b.views-a.views));
+    case "Binge-worthy":{const done=list.filter((x:D)=>x.status==="Completed");
+     return (done.length?done:list).sort((a:D,b:D)=>(chN(b)*Math.max(1,b.rating))-(chN(a)*Math.max(1,a.rating)));}
+    case "Read in one sitting":{const short=list.filter((x:D)=>chN(x)>=1&&chN(x)<=12);
+     return (short.length?short:list).sort((a:D,b:D)=>(chN(a)-chN(b))||(b.rating-a.rating));}
+    case "Hidden gems":{const views=[...list].map((x:D)=>x.views||0).sort((a:number,b:number)=>a-b);
+     const median=views.length?views[Math.floor(views.length/2)]!:0;
+     const gems=list.filter((x:D)=>(x.views||0)<=median);
+     return (gems.length?gems:list).sort((a:D,b:D)=>(b.rating-a.rating)||((a.views||0)-(b.views||0)));}
+   }}
   const by:Record<string,(a:D,b:D)=>number>={"Most Popular":(a,b)=>b.views-a.views,"Trending Now":(a,b)=>b.follows-a.follows,"Highest Rated":(a,b)=>b.rating-a.rating,"Most Followed":(a,b)=>b.follows-a.follows,"Most Viewed":(a,b)=>b.views-a.views,"Recently Updated":(a,b)=>new Date(b.updatedAt).getTime()-new Date(a.updatedAt).getTime(),"Recently Added":(a,b)=>new Date(b.createdAt).getTime()-new Date(a.createdAt).getTime(),"Oldest Added":(a,b)=>new Date(a.createdAt).getTime()-new Date(b.createdAt).getTime(),"Title A–Z":(a,b)=>a.title.localeCompare(b.title),"Title Z–A":(a,b)=>b.title.localeCompare(a.title),"Most Chapters":(a,b)=>chaptersOf(b.id).length-chaptersOf(a.id).length,"Fewest Chapters":(a,b)=>chaptersOf(a.id).length-chaptersOf(b.id).length,"Newest Year":(a,b)=>b.year-a.year,"Oldest Year":(a,b)=>a.year-b.year,"Rating: Low to High":(a,b)=>a.rating-b.rating,"Views: Low to High":(a,b)=>a.views-b.views,"Follows: Low to High":(a,b)=>a.follows-b.follows,"Random":(a,b)=>((a.id*2654435761)%997)-((b.id*2654435761)%997)};
   return list.sort(by[exSort]||by["Most Popular"]);
- },[data,exQ,exGenres,exTypes,exTags,exStatus,exSort,yearMin,yearMax,chMin,chMax,safeMode]); // eslint-disable-line
+ },[data,exQ,exGenres,exTypes,exTags,exStatus,exSort,exBrowse,yearMin,yearMax,chMin,chMax,safeMode,contentPrefs]); // eslint-disable-line
 
  const filterRow=(label:string,options:string[],sel:string[],set:(x:string[])=>void)=>(
   <div className="mb-3"><div className="mb-1.5 text-xs font-bold uppercase tracking-wider" style={{color:"var(--dim)"}}>{label}</div>
@@ -2300,14 +3205,15 @@ export function App(){
 
  const explorePage=()=>(
   <main className="mx-auto max-w-[1170px] px-4 pb-4 sm:px-4">
-   <h1 className="mt-6 flex items-center gap-2 text-2xl font-black"><span className="text-sky-400"><Icon n="compass"/></span>Explore</h1>
+   <h1 className="mt-6 flex items-center gap-2 text-2xl font-black"><span className="text-sky-400"><Icon n={BROWSE_MENU.find(([l])=>l===exBrowse)?.[1]||"compass"}/></span>{exBrowse||"Explore"}</h1>
+   {exBrowse&&<p className="mt-1 text-sm" style={{color:"var(--dim)"}}>{BROWSE_MENU.find(([l])=>l===exBrowse)?.[2]}</p>}
    <div className="panel mt-4 p-3.5 sm:p-4">
     <div className="flex flex-col gap-2 sm:flex-row">
      <div className="relative flex-1"><span className="absolute left-3 top-2.5" style={{color:"var(--dim)"}}><Icon n="search" size={16}/></span>
       <input className="inp !pl-9" placeholder="Search title, author, genre, tag…" aria-label="Explore search" value={exQ} onChange={e=>{setExQ(e.target.value);setExCount(18);}}/></div>
      <div className="flex gap-2">
       <label className="sr-only" htmlFor="sort">Sort by</label>
-      <span className="min-w-0 flex-1 sm:flex-none"><Select id="sort" className="inp sm:w-56" value={exSort} onChange={e=>setExSort(e.target.value)}>{SORTS.map(s=><option key={s}>{s}</option>)}</Select></span>
+      <span className="min-w-0 flex-1 sm:flex-none"><Select id="sort" className="inp sm:w-56" value={exSort} onChange={e=>{setExBrowse("");setExSort(e.target.value);}}>{SORTS.map(s=><option key={s}>{s}</option>)}</Select></span>
       <button className="ghost inline-flex shrink-0 items-center gap-2 md:hidden" aria-expanded={exFiltersOpen}
        onClick={()=>setExFiltersOpen(!exFiltersOpen)}><Icon n="filter" size={16}/>Filters
        {(exGenres.length+exTypes.length+exStatus.length+exTags.length)>0&&
@@ -2325,15 +3231,17 @@ export function App(){
       <label key={label} className="text-sm">{label}<input type="number" className="inp mt-1" aria-label={label||""} value={val} onChange={e=>set(e.target.value)}/></label>))}
      <div className="col-span-2 flex flex-wrap items-end gap-2 sm:col-span-4">
       <span className="min-w-0 flex-1 text-sm" style={{color:"var(--dim)"}}>Format is the Types filter above. Content mode: {safeMode?"Safe — only non-18+ series":"18+ — only 18+ series"}.</span>
-      <button className="ghost ml-auto shrink-0" onClick={()=>{setExQ("");setExGenres([]);setExTypes([]);setExTags([]);setExStatus([]);setYearMin("");setYearMax("");setChMin("");setChMax("");}}>Clear all filters</button></div>
+      <button className="ghost ml-auto shrink-0" onClick={()=>{setExBrowse("");setExQ("");setExGenres([]);setExTypes([]);setExTags([]);setExStatus([]);setYearMin("");setYearMax("");setChMin("");setChMax("");}}>Clear all filters</button></div>
     </div>}
    </div>
-   <p className="my-4 text-sm" style={{color:"var(--dim)"}}>{exploreResults.length} series · sorted by {exSort}</p>
+   <p className="my-4 text-sm" style={{color:"var(--dim)"}}>{exploreResults.length} series{exBrowse?` · ${exBrowse}`:` · sorted by ${exSort}`}</p>
    {exploreResults.length?grid(exploreResults.slice(0,exCount))
     :(data.series.length>0&&!data.series.some((s:D)=>isAdultSeries(s)!==safeMode))
      ?empty(safeMode?"Everything in the catalog right now is tagged 18+, so Safe mode is hiding all of it.":"Nothing is tagged 18+ yet, and 18+ mode hides everything that isn't.",
        safeMode?"Switch to 18+ mode":"Back to Safe mode",()=>requestSafe(!safeMode))
-     :empty("Nothing matches those filters. Try loosening one or two.","Clear filters",()=>{setExQ("");setExGenres([]);setExTypes([]);setExTags([]);setExStatus([]);})}
+     :allSeries.length===0&&data.series.some((s:D)=>isAdultSeries(s)!==safeMode)
+     ?empty("Your content preferences are hiding every series here. Loosen a type, format, rating, or excluded genre/tag.","Open content preferences",openContentPrefs)
+     :empty("Nothing matches those filters. Try loosening one or two.","Clear filters",()=>{setExBrowse("");setExQ("");setExGenres([]);setExTypes([]);setExTags([]);setExStatus([]);})}
    {exCount<exploreResults.length&&<div ref={loadMoreRef} className="mt-8 flex flex-col items-center gap-3 text-center">
      <span className="spinner" aria-hidden="true"/><span className="text-sm" style={{color:"var(--dim)"}}>Loading more series…</span>
      <button className="btn" onClick={()=>setExCount(exCount+18)}>Load more ({exploreResults.length-exCount} remaining)</button></div>}
@@ -2346,7 +3254,8 @@ export function App(){
    <h1 className="mt-6 flex items-center gap-2 text-2xl font-black"><span className="text-sky-400"><Icon n="flame"/></span>For You</h1>
    <p className="mt-1 text-sm" style={{color:"var(--dim)"}}>{me&&myGenres.size?"Based on the genres in your bookmarks, plus your interests below.":"Pick genres you love and we will tune these picks. Bookmark series to make them smarter."}</p>
    <div className="my-4 flex flex-wrap gap-1.5">{allGenres.map(g=><button key={g} className={`chip ${interests.includes(g)?"on":""}`} aria-pressed={interests.includes(g)} onClick={()=>toggleIn(interests,g,setInterests)}>{g}</button>)}</div>
-   {grid(picks)}
+   {picks.length?grid(picks)
+    :empty("No picks match your content preferences right now. Loosen a toggle or excluded genre/tag.","Open content preferences",openContentPrefs)}
   </main>;
  };
 
@@ -2365,8 +3274,9 @@ export function App(){
   const strips=(items.length?items:[null,null,null,null,null,null,null,null]).slice(0,8);
   const owner=userById(l.userId);
   return <div key={l.id} className="anim-card" style={{animationDelay:Math.min(idx,9)*50+"ms"}}>
-   <button className="group block w-full rounded-[18px] border p-2 text-left transition-all duration-300 hover:-translate-y-1 hover:shadow-[0_18px_40px_rgba(0,0,0,.55)]"
-    style={{background:"var(--surface)",borderColor:"var(--border)"}} onClick={()=>openListPage(l.id)} aria-label={`Open list ${l.name} by ${owner?.username||"reader"}, ${items.length} series`}>
+   <div className="group block w-full rounded-[18px] border p-2 text-left transition-all duration-300 hover:-translate-y-1 hover:shadow-[0_18px_40px_rgba(0,0,0,.55)]"
+    style={{background:"var(--surface)",borderColor:"var(--border)"}}>
+    <button className="block w-full text-left" onClick={()=>openListPage(l.id)} aria-label={`Open list ${l.name} by ${dname(owner)}, ${items.length} series`}>
     <span className="relative block overflow-hidden rounded-xl" style={{aspectRatio:"2.25/1",background:"var(--input)"}}>
      <span className="absolute inset-0 flex transition-transform duration-500 group-hover:scale-[1.04]" aria-hidden="true">
       {strips.map((s:D,i:number)=>{const h=s?.hue??(212+i*24);const art=coverSrc(s);return(
@@ -2383,16 +3293,16 @@ export function App(){
      <span className="absolute inset-x-0 bottom-0 block p-3.5 sm:p-4">
       <span className="block text-[19px] font-extrabold leading-[1.18] tracking-tight text-white line-clamp-2 sm:text-[22px]" style={{textShadow:"0 2px 14px rgba(0,0,0,.7)"}}>{l.name}</span>
      </span>
-    </span>
+    </span></button>
     <span className="flex items-center gap-4 px-1.5 pb-1 pt-2.5 text-[13px]" style={{color:"var(--text-soft)"}}>
      <span className="inline-flex items-center gap-1.5" title="Views"><Icon n="eye" size={16}/>{(l.views||0).toLocaleString("en-US")}</span>
      <span className="inline-flex items-center gap-1.5" title="Likes"><Icon n="thumb" size={15}/>{(l.likes||0).toLocaleString("en-US")}</span>
      <span className="inline-flex items-center gap-1.5" title="Series in this list"><Icon n="book" size={15}/>{items.length}</span>
      <span className="ml-auto inline-flex min-w-0 items-center gap-1.5 rounded-full py-0.5 pl-0.5 pr-2.5" style={{background:"var(--input)"}}>
-      <Avatar u={owner} size={20}/><span className="max-w-[130px] truncate font-medium text-white">{owner?.username||"reader"}</span>
+      {userAvatarLink(owner,20)}{userLink(owner,{className:"max-w-[130px] truncate font-medium text-white"})}
      </span>
     </span>
-   </button>
+   </div>
   </div>;
  };
  const DONUT_COLORS:Record<string,string>={Manga:"#8b7cf6",Manhwa:"var(--accent)",Manhua:"#e07b2a",Novel:"#14b8a6",Other:"var(--dim)"};
@@ -2423,7 +3333,9 @@ export function App(){
   else if(listSort==="Recently updated")shown=[...shown].sort((a:D,b:D)=>new Date(b.updatedAt).getTime()-new Date(a.updatedAt).getTime());
   const listComments=data.comments.filter((c:D)=>c.listId===id&&!c.parentId);
   const shareList=async()=>{
-   const text=l.name+" — a Suica list by "+(owner?.username||"reader")+" ("+items.length+" series):\n"+items.slice(0,20).map((s:D,i:number)=>(i+1)+". "+s.title).join("\n");
+   // Ringkasan list + URL shareable-nya (/list/:id) supaya penerima
+   // bisa langsung membuka list ini, bukan cuma membaca daftar judul.
+   const text=l.name+" — a Suica list by "+dname(owner)+" ("+items.length+" series):\n"+absoluteUrl({name:"list",id})+"\n"+items.slice(0,20).map((s:D,i:number)=>(i+1)+". "+s.title).join("\n");
    try{await navigator.clipboard.writeText(text);showToast("List summary copied — paste it anywhere to share.");}
    catch{showToast("Could not copy on this device.");}};
   const actionBtn=(active:boolean)=>({background:active?"linear-gradient(135deg,var(--accent-deep),var(--accent2))":"var(--input)",borderColor:active?"transparent":"var(--border-strong)",color:active?"var(--on-accent)":"var(--text)"});
@@ -2431,8 +3343,8 @@ export function App(){
    <button className="mt-4 inline-flex items-center gap-1 text-sm font-medium hover:text-sky-300" style={{color:"var(--dim)"}} onClick={()=>go({name:"lists"})} aria-label="Back to browse lists">
     <span style={{transform:"rotate(180deg)",display:"inline-flex"}}><Icon n="chev" size={16}/></span>Lists</button>
    <div className="mt-3 flex items-center gap-2.5">
-    <Avatar u={owner} size={34}/>
-    <span className="min-w-0"><b className="block truncate">{owner?.username||"reader"}</b>
+    {userAvatarLink(owner,34)}
+    <span className="min-w-0">{userLink(owner,{className:"block truncate font-bold"})}
      <span className="block text-xs" style={{color:"var(--dim)"}}>Level {level(owner?.exp||0)} · {l.isPublic?"Public list":"Private list"}</span></span>
     {mine&&<button className="ghost ml-auto shrink-0 text-sm text-red-300" onClick={()=>{act("deleteList",{id});go({name:"lists"});}}>Delete list</button>}
    </div>
@@ -2537,9 +3449,10 @@ export function App(){
   <div className="absolute inset-x-0 bottom-0 h-1/2" style={{background:"linear-gradient(to top,rgba(0,0,0,.35),transparent)"}}/></div>);};
  const groupIcon=(g:D,size=56)=>(<GroupIcon g={g} size={size}/>);
  const groupCard=(g:D)=>{const leader=userById(g.ownerId);return(
-  <button key={g.id} className="panel block w-full overflow-hidden text-left transition duration-300 hover:-translate-y-0.5" onClick={()=>openGroup(g.id)} aria-label={`Open group ${g.name}`}>
+  <div key={g.id} className="panel block w-full overflow-hidden text-left transition duration-300 hover:-translate-y-0.5">
+   <button className="block w-full text-left" onClick={()=>openGroup(g.id)} aria-label={`Open group ${g.name}`}>
    {groupBanner(g)}
-   <div className="px-4 pb-4">
+   <div className="px-4">
     <div className="flex items-end justify-between gap-2">
      <span className="relative z-10 -mt-7 block">{groupIcon(g,56)}</span>
      <span className="flex items-center gap-3 pb-1 text-[13px] font-semibold" style={{color:"var(--dim)"}}>
@@ -2550,12 +3463,13 @@ export function App(){
     <span className="mt-1.5 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium" style={{background:"var(--surface-alt)",color:"var(--dim)"}}><Icon n="tag" size={11}/>{g.tag||g.type||"Friends"}</span>
     {["Uploader","Scanlator"].includes(g.type)&&<span className="ml-1.5 mt-1.5 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium" style={{background:"color-mix(in srgb,var(--accent) 16%,transparent)",color:"var(--accent-soft)"}}>
      <Icon n="upload" size={11}/>{fmt(g.releases||0)} releases · {fmt(g.points||0)} pts</span>}
-    <div className="mt-2.5 flex items-center gap-2 text-sm">
-     {leader?<Avatar u={leader} size={22}/>:<GroupIcon g={g} size={22} round/>}
-     <span className="truncate font-medium text-sky-300">{leader?.username||"Suica"}</span>
+   </div></button>
+   <div className="mx-4 mb-4 mt-2.5 flex items-center gap-2 text-sm">
+     {leader?userAvatarLink(leader,22):<GroupIcon g={g} size={22} round/>}
+     {userLink(leader,{fallback:"Suica",className:"truncate font-medium text-sky-300"})}
      {leader&&<span className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-bold" style={{background:"color-mix(in srgb,var(--accent) 22%,transparent)",color:"var(--accent-soft)"}}>{fmt(leader.exp)} EXP</span>}
     </div>
-   </div></button>);};
+   </div>);};
  const createGroupForm=(onDone?:()=>void)=>(
   <form className="panel mt-4 grid gap-2 p-4 sm:grid-cols-2" onSubmit={e=>{e.preventDefault();
     if(groupForm.name.trim()){act("createGroup",{...groupForm,type:me?.role==="admin"?groupForm.type:"Friends",hue:Math.floor(Math.random()*360)});setGroupForm({name:"",description:"",type:"Friends",tag:"",link:""});onDone?.();}}}>
@@ -2589,7 +3503,7 @@ export function App(){
      <span className="min-w-0 flex-1">
       <b className="block truncate text-sm">{g.name}</b>
       <span className="block text-xs" style={{color:"var(--dim)"}}>
-       {from?.username||"A group admin"} invited you as <b style={{color:"var(--accent-soft)"}}>{normGroupRole(i.role)}</b>
+       {from?userLink(from):"A group admin"} invited you as <b style={{color:"var(--accent-soft)"}}>{normGroupRole(i.role)}</b>
        {["Uploader","Scanlator"].includes(g.type)&&normGroupRole(i.role)!=="Member"?" — you will be able to upload under this group":""}
        {" · "}{ago(i.createdAt)}</span>
      </span>
@@ -2605,7 +3519,7 @@ export function App(){
  const groupsPage=()=>{
   const q=groupQ.trim().toLowerCase();
   const rows=data.groups.filter((g:D)=>(groupType==="All"||g.type===groupType)
-   &&(!q||(g.name+" "+(g.tag||"")+" "+(g.type||"")+" "+g.description+" "+(userById(g.ownerId)?.username||"")).toLowerCase().includes(q)))
+   &&(!q||(g.name+" "+(g.tag||"")+" "+(g.type||"")+" "+g.description+" "+(userById(g.ownerId)?.username||"")+" "+(userById(g.ownerId)?.profileName||"")).toLowerCase().includes(q)))
    .sort((a:D,b:D)=>groupSort==="Most members"?b.members-a.members
     :groupSort==="Most followers"?(b.followers||0)-(a.followers||0)
     :groupSort==="Newest"?new Date(b.createdAt).getTime()-new Date(a.createdAt).getTime()
@@ -2658,7 +3572,7 @@ export function App(){
  const repPill=(u:D)=>u?<span className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-bold" title="Reputation"
    style={{background:"color-mix(in srgb,var(--accent) 20%,transparent)",color:"var(--accent-soft)"}}><Icon n="zap" size={11}/>{fmt(u.exp||0)}</span>:null;
  const authorName=(u:D,colored=false)=>(<span className="inline-flex min-w-0 flex-wrap items-center gap-1.5">
-   <b className="truncate text-sm" style={colored&&u?{color:`hsl(${u.hue??212} 85% 74%)`}:{}}>{u?.username||"reader"}</b>{userBadges(u)}{repPill(u)}</span>);
+   {userLink(u,{className:"truncate text-sm font-bold",style:colored&&u?{color:`hsl(${u.hue??212} 85% 74%)`}:{}})}{userBadges(u)}{repPill(u)}</span>);
  // :name: renders the group's custom emoji inline (animated GIF/WebP keeps
  // animating). Outside a group it resolves against every group's emojis.
  const emojiByShortcode=(name:string,groupId?:number):D=>{
@@ -2672,7 +3586,9 @@ export function App(){
     return <b key={i}>{richText(part.slice(2,-2),groupId)}</b>;
    if(part.startsWith("*")&&part.endsWith("*")&&part.length>2)
     return <i key={i}>{richText(part.slice(1,-1),groupId)}</i>;
-   if(part.startsWith("@"))return <span key={i} className="font-semibold text-sky-300">{part}</span>;
+   if(part.startsWith("@")){const mentioned=resolvePublicUser(part.slice(1));
+    return mentioned?<span key={i}>{userLink(mentioned,{label:part,className:"font-semibold text-sky-300"})}</span>
+     :<span key={i} className="font-semibold text-sky-300">{part}</span>;}
    const m=part.match(/^:([a-z0-9][a-z0-9_-]{0,31}):$/);
    if(m){const e=emojiByShortcode(m[1]!,groupId);
     if(e)return <img key={i} src={e.url} alt={part} title={part} loading="lazy"
@@ -2753,7 +3669,7 @@ export function App(){
   const liked=likedCommentIds.includes(String(c.id));const disliked=dislikedCommentIds.includes(String(c.id));
   return <div key={c.id} className={depth?"relative ml-5 mt-4 pl-4 sm:ml-7":"mt-5"}>
    {depth>0&&<span className="absolute bottom-1 left-0 top-1 w-px" style={{background:"var(--border-strong)"}} aria-hidden="true"/>}
-   <div className="flex items-center gap-2.5"><Avatar u={u} size={depth?28:34}/>
+   <div className="flex items-center gap-2.5">{userAvatarLink(u,depth?28:34)}
     <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">{authorName(u)}
      {c.hidden?<span className="rounded bg-red-500/20 px-1.5 py-0.5 text-[10px] font-bold text-red-300">HIDDEN — pending review</span>:null}
      <span className="text-xs" style={{color:"var(--dim)"}}>· {ago(c.createdAt)}</span></span></div>
@@ -2775,7 +3691,7 @@ export function App(){
      {me&&(c.userId===me.id||me.role==="admin")&&<button className="text-red-300"
       onClick={()=>askConfirm("Delete comment?","This comment will be removed.",()=>act("deleteComment",{id:c.id}))}>Delete</button>}
      {me&&c.userId!==me.id&&<button className="hover:text-sky-300"
-      onClick={()=>openReport("comment",c.id,"comment by "+(u?.username||"reader"))}>Report</button>}
+      onClick={()=>openReport("comment",c.id,"comment by "+dname(u))}>Report</button>}
     </div>
     {wallReplyTo===c.id&&<div className="mt-3">
      {emojiBarFor==="reply-"+c.id&&emojiPicker((txt:string)=>setWallReplyBody(wallReplyBody+txt),ctx.groupId)}
@@ -2784,7 +3700,7 @@ export function App(){
       act("comment",ctx.postId?{groupPostId:ctx.postId,parentId:c.id,kind:"forumpost",body:wallReplyBody.trim()}
        :{groupId:ctx.groupId,parentId:c.id,kind:"wall",body:wallReplyBody.trim()});
       setWallReplyBody("");setWallReplyTo(null);setEmojiBarFor("");}}>
-     <input className="inp !rounded-xl" placeholder={`Reply to ${u?.username||"reader"}…`} aria-label="Reply"
+     <input className="inp !rounded-xl" placeholder={`Reply to ${dname(u)}…`} aria-label="Reply"
       value={wallReplyBody} onChange={e=>setWallReplyBody(e.target.value)} autoFocus/>
      <button type="button" className="ghost flex shrink-0 items-center !rounded-xl !px-2.5" aria-label="Emoji" title="Emoji"
       aria-expanded={emojiBarFor==="reply-"+c.id}
@@ -2819,14 +3735,14 @@ export function App(){
   const hotScore=(x:D)=>x.likes/Math.pow(Math.max(1,(Date.now()-new Date(x.createdAt).getTime())/3600000),0.6);
   const forumPosts=data.groupPosts.filter((x:D)=>x.groupId===g.id
     &&(forumCat==="All"||x.category===forumCat)
-    &&(!q||(x.title+" "+x.body+" "+x.category+" "+(userById(x.userId)?.username||"")).toLowerCase().includes(q)))
+    &&(!q||(x.title+" "+x.body+" "+x.category+" "+(userById(x.userId)?.username||"")+" "+(userById(x.userId)?.profileName||"")).toLowerCase().includes(q)))
    .sort((a:D,b:D)=>(b.pinned-a.pinned)||(forumSort==="New"?new Date(b.createdAt).getTime()-new Date(a.createdAt).getTime()
     :forumSort==="Old"?new Date(a.createdAt).getTime()-new Date(b.createdAt).getTime()
     :forumSort==="Top"?b.likes-a.likes
     :hotScore(b)-hotScore(a)));
   const wallTop=sortComments(data.comments.filter((c:D)=>c.groupId===g.id&&!c.parentId),wallSort);
   const chatMsgs=data.posts.filter((x:D)=>x.channel==="group:"+g.id
-    &&(!q||(x.body+" "+(userById(x.userId)?.username||"")).toLowerCase().includes(q)))
+    &&(!q||(x.body+" "+(userById(x.userId)?.username||"")+" "+(userById(x.userId)?.profileName||"")).toLowerCase().includes(q)))
    .sort((a:D,b:D)=>new Date(a.createdAt).getTime()-new Date(b.createdAt).getTime());
   const pinnedPost=data.groupPosts.filter((x:D)=>x.groupId===g.id&&x.pinned===1)[0];
   const roleRank=(r:string)=>-(GROUP_ROLE_RANK[r]||0);
@@ -2844,7 +3760,7 @@ export function App(){
   const memberRows=data.groupMembers.filter((m:D)=>m.groupId===g.id)
    .map((m:D)=>({...m,user:userById(m.userId)}))
    .filter((m:D)=>m.user&&(memberRole==="All roles"||m.role===memberRole)
-    &&(!q||(m.user.username+" "+m.role).toLowerCase().includes(q)))
+    &&(!q||(m.user.username+" "+(m.user.profileName||"")+" "+m.role).toLowerCase().includes(q)))
    .sort((a:D,b:D)=>roleRank(a.role)-roleRank(b.role)||b.user.exp-a.user.exp);
   const createdLabel=new Date(g.createdAt).toLocaleDateString(undefined,{month:"long",day:"numeric",year:"numeric"});
   const linkHost=(()=>{try{return g.link?new URL(g.link).hostname.replace(/^www\./,""):"";}catch{return "";}})();
@@ -2883,6 +3799,7 @@ export function App(){
      style={following?{borderColor:"var(--accent)",color:"var(--accent-soft)"}:{}}
      onClick={()=>act("followGroup",{id:g.id})}><Icon n="bell" size={15}/>{following?"Following":"Follow"}</button>
     <button className="ghost inline-flex items-center gap-1.5 !rounded-lg" onClick={()=>switchTab("Chat")}><Icon n="msg" size={15}/>Chat</button>
+    <button className="ghost inline-flex items-center gap-1.5 !rounded-lg" onClick={()=>void shareLink({name:"group",id:g.id},g.name)}><Icon n="share" size={15}/>Share</button>
     {isLeader&&<button className="ghost inline-flex items-center gap-1.5 !rounded-lg" aria-expanded={pingOpen}
      title="Ping all members and followers (leader only)" onClick={()=>setPingOpen(!pingOpen)}>
      <Icon n="megaphone" size={15}/>Ping group</button>}
@@ -2920,7 +3837,7 @@ export function App(){
       showToast("Leader's Discord handle copied: "+leader.links.discord);}}><Icon n="discord" size={14}/>Discord</button>}
    </div>}
    {leader&&<div className="mt-3 flex items-center gap-2 text-sm" style={{color:"var(--dim)"}}>
-    <Avatar u={leader} size={22}/><span>Led by <b className="text-sky-300">{leader.username}</b></span></div>}
+    {userAvatarLink(leader,22)}<span>Led by {userLink(leader,{className:"font-bold text-sky-300"})}</span></div>}
    {g.description&&<p className="mt-3 whitespace-pre-wrap text-[15px] leading-relaxed" style={{color:"var(--text-soft)"}}>{g.description}</p>}
    {!!me&&(me.role==="admin"||["Leader","Administrator"].includes(myRole))&&<div className="mt-3 flex flex-wrap items-center gap-2" aria-label="Group art">
     <span className="text-sm font-semibold" style={{color:"var(--text-soft)"}}>Group art</span>
@@ -3085,7 +4002,7 @@ export function App(){
        onClick={()=>{setPostSort("Relevant");setPostMenuOpen(false);setForumMenuId(null);go({name:"groupPost",id:x.id,groupId:g.id});}}
        aria-label={`Open post ${x.title}`}>
        <div className="flex items-start gap-3">
-        <Avatar u={u} size={38}/>
+        {userAvatarLink(u,38)}
         <div className="min-w-0 flex-1">
          <h3 className="text-[16px] font-bold leading-snug">{x.title}</h3>
          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px]" style={{color:"var(--dim)"}}>
@@ -3155,18 +4072,55 @@ export function App(){
     <div className="mt-3 space-y-2">
      {releases.filter((c:D)=>{const ser=seriesById(c.seriesId);
        return !q||((ser?.title||"")+" "+c.number+" "+c.title).toLowerCase().includes(q);})
-      .slice(0,60).map((c:D)=>{const ser=seriesById(c.seriesId);const up=userById(c.uploaderId);return(
-      <div key={c.id} className="panel flex items-center gap-3 rounded-2xl px-3.5 py-3">
+      .slice(0,60).map((c:D)=>{const ser=seriesById(c.seriesId);const up=userById(c.uploaderId);
+       // Edit/hapus rilis: leader grup ini atau uploader chapter itu saja
+       // (server mengecek ulang, ini hanya menyembunyikan menunya).
+       const canManageRelease=!!me&&(me.role==="admin"||c.uploaderId===me.id
+        ||(myRole==="Leader"&&(c.groupId==null||c.groupId===g.id)));return(
+      <div key={c.id} className="panel rounded-2xl px-3.5 py-3">
+       <div className="flex items-center gap-3">
        {ser&&<button className="w-10 shrink-0" onClick={()=>openSeries(ser.id)} aria-label={`Open ${ser.title}`}><Cover s={ser} small/></button>}
-       <button className="min-w-0 flex-1 text-left" onClick={()=>ser&&openChapter(ser.id,c.id)}
-        aria-label={`Read ${ser?.title||"series"} chapter ${c.number}`}>
-        <b className="block truncate text-sm">{ser?.title||"Series"} — Ch. {c.number}{c.title?" · "+c.title:""}</b>
+       <div className="min-w-0 flex-1">
+        <button className="block max-w-full text-left" onClick={()=>ser&&openChapter(ser.id,c.id)}
+         aria-label={`Read ${ser?.title||"series"} chapter ${c.number}`}>
+         <b className="block truncate text-sm">{ser?.title||"Series"} — Ch. {c.number}{c.title?" · "+c.title:""}</b></button>
         <span className="mt-0.5 block text-xs" style={{color:"var(--dim)"}}>
          {ago(c.createdAt)} · {c.pages} {ser?.type==="Novel"?"paragraphs":"pages"} · {fmt(c.views)} views
-         {up?" · uploaded by "+up.username:""}</span>
-       </button>
-       <span className="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold"
+         {up?<>{' · uploaded by '}{userLink(up)}</>:null}</span>
+       </div>
+       <span className="hidden shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold min-[480px]:inline-block"
         style={{background:"color-mix(in srgb,var(--accent) 20%,transparent)",color:"var(--accent-soft)"}}>{g.name}</span>
+       {canManageRelease&&<span className="relative shrink-0">
+        <button className="flex h-10 w-10 items-center justify-center rounded-lg transition hover:bg-white/5"
+         aria-label={`Chapter actions for ${ser?.title||"series"} chapter ${c.number}`}
+         aria-haspopup="menu" aria-expanded={releaseMenuId===c.id}
+         onClick={()=>setReleaseMenuId(releaseMenuId===c.id?null:c.id)}><Icon n="dots" size={19}/></button>
+        {releaseMenuId===c.id&&<span className="panel dropdown-pop absolute right-0 top-11 z-40 block w-48 max-w-[calc(100vw-2rem)] p-1.5 shadow-2xl" role="menu">
+         <button className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm hover:bg-white/5" role="menuitem"
+          onClick={()=>{setReleaseMenuId(null);
+           setReleaseEdit(releaseEdit?.id===c.id?null:{id:c.id});}}>
+          <Icon n="pencil" size={15}/>{releaseEdit?.id===c.id?"Close editor":"Edit chapter"}</button>
+         <button className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm text-red-300 hover:bg-white/5" role="menuitem"
+          onClick={()=>{setReleaseMenuId(null);
+           askConfirm("Delete chapter?","“"+(ser?.title||"Series")+"” Ch. "+c.number
+            +(c.title?" · "+c.title:"")+" and its comments will be deleted. This cannot be undone.",
+            ()=>{if(releaseEdit?.id===c.id)setReleaseEdit(null);
+             act("deleteUploadChapter",{id:c.id});});}}>
+          <Icon n="trash" size={15}/>Delete chapter</button>
+        </span>}
+       </span>}
+       </div>
+       {canManageRelease&&releaseEdit?.id===c.id&&
+        <ChapterEditForm key={c.id} chapter={c} isNovel={ser?.type==="Novel"}
+         maxPages={chapterMaxPages} pageMaxMb={chapterPageMaxMb} maxTotalMb={chapterMaxTotalMb}
+         onUploadPage={uploadChapterEditPage(c.id)}
+         onUploadNovelImage={file=>uploadNovelImage(file,c.groupId||g.id,c.id)}
+         onCancel={()=>setReleaseEdit(null)}
+         onSave={async payload=>{
+          const err=await saveChapterEdit("act",{id:c.id,intent:"keep",
+           groupId:c.groupId||g.id,...payload});
+          if(!err)setReleaseEdit(null);
+          return err;}}/>}
       </div>);})}
      {!releases.length&&(hiddenReleases>0
       ?<div className="panel rounded-2xl p-5 text-center text-sm" style={{color:"var(--dim)"}}>
@@ -3217,10 +4171,10 @@ export function App(){
       onScroll={e=>{const el=e.currentTarget;setChatAtBottom(el.scrollHeight-el.scrollTop-el.clientHeight<60);}}>
       {chatMsgs.length?chatMsgs.map((x:D)=>{const u=userById(x.userId);const role=memberRoleOf(x.userId)||"Guest";return(
        <div key={x.id} className="flex items-start gap-3">
-        <Avatar u={u} size={38}/>
+        {userAvatarLink(u,38)}
         <div className="min-w-0 flex-1">
          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-          <b className="truncate text-sm" style={{color:`hsl(${u?.hue??212} 85% 74%)`}}>{u?.username||"reader"}</b>
+          {userLink(u,{className:"truncate text-sm font-bold",style:{color:`hsl(${u?.hue??212} 85% 74%)`}})}
           <span className="rounded-full px-2 py-0.5 text-[11px] font-semibold"
            style={role==="Leader"?{background:"color-mix(in srgb,var(--accent) 24%,transparent)",color:"var(--accent-soft)"}
             :role==="Administrator"||role==="Uploader"?{background:"color-mix(in srgb,var(--accent) 14%,transparent)",color:"var(--accent-soft)"}
@@ -3293,9 +4247,9 @@ export function App(){
        <h3 className="text-xs font-bold uppercase tracking-wide" style={{color:"var(--dim)"}}>Pending invites</h3>
        {pendingInvites.map((i:D)=>{const to=userById(i.toUserId);return(
         <div key={i.id} className="flex items-center gap-2 rounded-xl border px-3 py-2 text-sm" style={{borderColor:"var(--border-soft)"}}>
-         <span className="min-w-0 flex-1 truncate"><b>{to?.username||"reader"}</b>
+         <span className="min-w-0 flex-1 truncate">{userLink(to,{className:"font-bold"})}
           <span style={{color:"var(--dim)"}}> · invited as {normGroupRole(i.role)} · {ago(i.createdAt)}</span></span>
-         <button className="ghost shrink-0 !py-1 text-xs" aria-label={`Cancel invite to ${to?.username||"reader"}`}
+         <button className="ghost shrink-0 !py-1 text-xs" aria-label={`Cancel invite to ${dname(to)}`}
           onClick={()=>act("groupInviteRespond",{id:i.id,accept:false})}>Cancel</button>
         </div>);})}
       </div>}
@@ -3303,10 +4257,10 @@ export function App(){
     <div className="mt-3 space-y-3">
      {memberRows.length?memberRows.map((m:D)=>(
       <div key={m.id} className="panel flex items-center gap-3 rounded-2xl px-4 py-3.5">
-       <Avatar u={m.user} size={46}/>
+       {userAvatarLink(m.user,46)}
        <span className="min-w-0 flex-1">
         <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-         <b className="truncate" style={{color:`hsl(${m.user.hue??212} 85% 74%)`}}>{m.user.username}{me&&m.user.id===me.id?" (you)":""}</b>
+         {userLink(m.user,{className:"truncate font-bold",style:{color:`hsl(${m.user.hue??212} 85% 74%)`},suffix:me&&m.user.id===me.id?" (you)":""})}
          {userBadges(m.user)}{repPill(m.user)}
         </span>
         <span className="mt-0.5 block text-[13px]" style={{color:"var(--dim)"}}>{normGroupRole(m.role)}
@@ -3315,12 +4269,12 @@ export function App(){
        </span>
        {canModerate&&m.user.id!==g.ownerId&&(GROUP_ROLE_RANK[normGroupRole(m.role)]||0)<(GROUP_ROLE_RANK[myRole]||0)
         &&<span className="flex shrink-0 flex-wrap justify-end gap-1.5">
-        <Select className="inp !w-auto !rounded-xl !py-1.5 text-sm font-medium" aria-label={`Role for ${m.user.username}`}
+        <Select className="inp !w-auto !rounded-xl !py-1.5 text-sm font-medium" aria-label={`Role for ${dname(m.user)}`}
          value={normGroupRole(m.role)} onChange={e=>act("groupRole",{groupId:g.id,userId:m.user.id,role:e.target.value})}>
          {(isLeader?["Administrator","Uploader","Member"]:["Uploader","Member"]).map(r=><option key={r} value={r}>{r}</option>)}</Select>
         <button className="ghost !rounded-xl !py-1.5 text-sm text-red-300"
-         aria-label={`Kick ${m.user.username} from ${g.name}`}
-         onClick={()=>askConfirm("Kick "+m.user.username+"?",m.user.username+" will lose access to "+g.name+(isUploadGroup?", including uploading under this group.":".")+" They can only come back with a new invite.",
+         aria-label={`Kick ${dname(m.user)} from ${g.name}`}
+         onClick={()=>askConfirm("Kick "+dname(m.user)+"?",dname(m.user)+" will lose access to "+g.name+(isUploadGroup?", including uploading under this group.":".")+" They can only come back with a new invite.",
           ()=>act("groupRemoveMember",{groupId:g.id,userId:m.user.id}))}>Kick</button>
        </span>}
       </div>))
@@ -3354,7 +4308,7 @@ export function App(){
     <span className="inline-flex" style={{transform:"rotate(180deg)"}}><Icon n="chev" size={16}/></span>Back</button>
    <article className="panel mt-3 rounded-2xl p-4 sm:p-5">
     <div className="flex items-start gap-3">
-     <Avatar u={u} size={42}/>
+     {userAvatarLink(u,42)}
      <div className="min-w-0 flex-1">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">{authorName(u)}</div>
       {g&&<button className="mt-1 inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] font-medium"
@@ -3451,7 +4405,7 @@ export function App(){
   const row=(u:D,i:number,sticky=false)=>(
    <div key={u.id} className="flex items-center gap-3 rounded-xl px-3 py-2.5" style={{background:me&&u.id===me.id?"color-mix(in srgb,var(--accent) 18%,transparent)":"transparent",border:sticky?"1px solid var(--accent)":"1px solid transparent"}}>
     <span className="w-8 text-center font-black" style={{color:i===0?"#fbbf24":i===1?"var(--text-soft)":i===2?"#d97706":"var(--dim)"}}>{i+1}</span>
-    <Avatar u={u}/><span className="min-w-0 flex-1"><b className="block truncate">{u.username}{me&&u.id===me.id?" (you)":""}</b>
+    {userAvatarLink(u,36)}<span className="min-w-0 flex-1">{userLink(u,{className:"block truncate font-bold",suffix:me&&u.id===me.id?" (you)":""})}
     <span className="text-xs" style={{color:"var(--dim)"}}>Level {level(u.exp)}{u.role==="admin"?" · Admin":""}</span></span>
     <b className="font-mono">{fmt(u.score)} <span className="text-xs font-normal" style={{color:"var(--dim)"}}>{lbTab==="Uploaders"?"pts":"EXP"}</span></b></div>);
   return <main className="mx-auto max-w-[1170px] px-4 pb-4 sm:px-4">
@@ -3469,11 +4423,11 @@ export function App(){
  // ---------- Series detail ----------
  const commentBlock=(c:D,showSeries=false)=>{const u=userById(c.userId);const replies=data.comments.filter((x:D)=>x.parentId===c.id);return(
   <div key={c.id} className="panel p-3">
-   <div className="flex items-center gap-2"><Avatar u={u} size={32}/>
-    <span className="min-w-0 flex-1"><b className="text-sm">{u?.username||"reader"}</b>{u?.role==="admin"&&<span className="ml-1 rounded bg-red-500/20 px-1 text-[10px] font-bold text-red-300">ADMIN</span>}
+   <div className="flex items-center gap-2">{userAvatarLink(u,32)}
+    <span className="min-w-0 flex-1">{userLink(u,{className:"text-sm font-bold"})}{u?.role==="admin"&&<span className="ml-1 rounded bg-red-500/20 px-1 text-[10px] font-bold text-red-300">ADMIN</span>}
     <span className="block text-xs" style={{color:"var(--dim)"}}>{ago(c.createdAt)}{showSeries&&c.seriesId?" · "+(seriesById(c.seriesId)?.title||""):""}{showSeries&&c.chapterId?" · Chapter "+(data.chapters.find((x:D)=>x.id===c.chapterId)?.number??""):""}{c.kind==="review"?" · Review":""}</span></span></div>
    {c.body&&<p className="mt-2 whitespace-pre-wrap text-sm">{/^¶\d+ /.test(c.body)?<><span className="mr-1.5 rounded bg-sky-500/20 px-1.5 py-0.5 text-[11px] font-bold text-sky-200">{c.body.split(" ")[0]}</span>{richText(c.body.replace(/^¶\d+ /,""),c.groupId||undefined)}</>:richText(c.body,c.groupId||undefined)}</p>}
-   {c.imageUrl&&<img src={c.imageUrl} alt={`Image attached to ${u?.username||"reader"}'s comment`} loading="lazy"
+   {c.imageUrl&&<img src={c.imageUrl} alt={`Image attached to ${dname(u)}'s comment`} loading="lazy"
      className="mt-2.5 block max-h-[420px] w-auto max-w-full rounded-xl border object-contain" style={{borderColor:"var(--border)"}}/>}
    <div className="mt-2 flex gap-3 text-xs" style={{color:"var(--dim)"}}>
     <button className="hover:text-sky-300" onClick={()=>act("likeComment",{id:c.id})}>♥ {c.likes}</button>
@@ -3482,13 +4436,13 @@ export function App(){
       act("pref",{key:"savedComments",value:(has?cur.filter((x:string)=>x!==String(c.id)):[...cur,String(c.id)]).join(",")});}}>
      {(data.prefs.savedComments||"").split(",").includes(String(c.id))?"Saved":"Save"}</button>
     <button className="hover:text-sky-300" onClick={()=>{if(!me){setAuthOpen(true);return;}setReplyTo(c.id);}}>Reply</button>
-    {me&&c.userId!==me.id&&<button className="hover:text-red-300" onClick={()=>openReport("comment",c.id,"comment by "+(u?.username||"reader"))}>Report</button>}
+    {me&&c.userId!==me.id&&<button className="hover:text-red-300" onClick={()=>openReport("comment",c.id,"comment by "+dname(u))}>Report</button>}
     {me&&(c.userId===me.id||me.role==="admin")&&<button className="text-red-300" onClick={()=>act("deleteComment",{id:c.id})}>Delete</button>}
    </div>
    {replies.map((r:D)=>{const ru=userById(r.userId);return <div key={r.id} className="ml-8 mt-3 border-l pl-3" style={{borderColor:"var(--border)"}}>
-     <div className="flex items-center gap-2"><Avatar u={ru} size={24}/><b className="text-sm">{ru?.username||"reader"}</b><span className="text-xs" style={{color:"var(--dim)"}}>{ago(r.createdAt)}</span></div>
+     <div className="flex items-center gap-2">{userAvatarLink(ru,24)}{userLink(ru,{className:"text-sm font-bold"})}<span className="text-xs" style={{color:"var(--dim)"}}>{ago(r.createdAt)}</span></div>
      {r.body&&<p className="mt-1 whitespace-pre-wrap text-sm">{richText(r.body,r.groupId||c.groupId||undefined)}</p>}
-     {r.imageUrl&&<img src={r.imageUrl} alt={`Image attached to ${ru?.username||"reader"}'s reply`} loading="lazy"
+     {r.imageUrl&&<img src={r.imageUrl} alt={`Image attached to ${dname(ru)}'s reply`} loading="lazy"
        className="mt-2 block max-h-[300px] w-auto max-w-full rounded-xl border object-contain" style={{borderColor:"var(--border)"}}/>}</div>;})}
   </div>);};
  const commentForm=(seriesId:number|null,chapterId:number|null,kind="comment",listId:number|null=null)=>(
@@ -3530,7 +4484,10 @@ export function App(){
   const chs=chaptersOf(id); const bm=bookmarkOf(id); const myRating=ratingOf(id);
   const uploader=userById(s.uploaderId);
   const seriesGroup=data.groups.find((g:D)=>g.id===s.groupId);
-  const uploaderName=seriesGroup?.name||uploader?.username||"Suica team";
+  const uploaderName=seriesGroup?.name||(uploader?dname(uploader):"Suica team");
+  // Label sumber metadata seri: katalog eksternal asal kandidat
+  // (MangaDex/Naver/Open Library), atau Manual bila ditambah sendiri.
+  const sourceLabel=String(s.externalSource||"").trim()||"Manual";
   const chapterGroupName=(c:D)=>sourceOf(c).label;
   const seriesSources=sourcesOf(id);
   const chapterUploaders:string[]=seriesSources.map((src:D)=>src.label);
@@ -3669,7 +4626,7 @@ export function App(){
    </span>):undefined;
   const discussionTabs:[string,string,number][]=[
    ["Comments","msg",comments.length],["Reviews","star",reviews.length],
-   ["Characters","users",chars.length],["Moments","crop",seriesMoments.length],
+   ["Moments","crop",seriesMoments.length],
    ["Uploaders","upload",chapterUploaders.length||1]];
   const chapterSection=(<section id="series-mobile-chapters" className="series-mobile-section">
       {/* ---- chapters ---- */}
@@ -3725,6 +4682,7 @@ export function App(){
          <div className="hidden pb-1 pt-0.5 text-xs font-bold uppercase tracking-[0.1em] sm:block"
           style={{color:"var(--dim)"}}>CH. {num}</div>
          {rows.map((c:D)=>{const isRead=readSet.has(c.id);
+          const src=sourceOf(c);
           const liked=data.likedChapterIds.includes(c.id);return(
           <div key={c.id} className="group flex min-h-[54px] items-center gap-2.5 py-1 sm:min-h-[52px]">
            <button className="flex min-h-[54px] min-w-0 flex-1 flex-col justify-center text-left sm:min-h-[52px]" onClick={()=>openChapter(id,c.id)}
@@ -3733,10 +4691,15 @@ export function App(){
              <span className="shrink-0 font-medium" style={{color:isRead?"var(--dim)":"var(--text)"}}>
               Chapter {c.number}</span>
              <span className="shrink-0" style={{color:"var(--faint)"}}>|</span>
-             <span className="shrink-0 rounded px-1.5 py-px text-[10px] font-bold uppercase tracking-wide"
-              style={{background:"color-mix(in srgb,var(--accent) 18%,transparent)",color:"var(--accent-soft)"}}>
-              {sourceOf(c).type==="group"?"Group":sourceOf(c).type==="official"?"Official":sourceOf(c).type==="credit"?"Credit":"Uploader"}</span>
-             <span className="min-w-0 truncate" style={{color:"var(--dim)"}}>{chapterGroupName(c)}</span>
+             {/* Sumber chapter: nama grup/credit/uploader teks biasa
+                 tanpa badge (terpotong di mobile bila panjang);
+                 hanya Official yang memakai badge. */}
+             {src.type==="official"
+              ?<span className="shrink-0 rounded px-1.5 py-px text-[10px] font-bold uppercase tracking-wide"
+                style={{background:"color-mix(in srgb,var(--accent) 18%,transparent)",color:"var(--accent-soft)"}}>
+                Official</span>
+              :<span className="min-w-0 max-w-[36vw] truncate text-sm sm:max-w-[240px]"
+                title={src.label} style={{color:"var(--dim)"}}>{src.label}</span>}
             </span>
             <span className="block truncate text-xs" style={{color:"var(--faint)"}}>
              {c.title?c.title+" · ":""}{c.edition&&c.edition!=="Standard"?c.edition+" · ":""}{c.volume!=null?"Vol. "+c.volume+" · ":""}{c.pages} {s.type==="Novel"?"paragraphs":"pages"} · {fmt(c.views)} views{isRead?" · Read":""}</span>
@@ -3768,9 +4731,9 @@ export function App(){
       {topReviews.length?<>
        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         {topReviews.map((r:D,i:number)=>{const u=userById(r.userId);return(
-         <button key={r.id} className={`panel p-4 text-left transition-all hover:-translate-y-0.5 ${i>0?"hidden sm:block":""}`}
+         <article key={r.id} className={`panel cursor-pointer p-4 text-left transition-all hover:-translate-y-0.5 ${i>0?"hidden sm:block":""}`}
           onClick={()=>scrollToDiscussion("Reviews")}
-          aria-label={`Review by ${u?.username||"reader"}: ${String(r.body).slice(0,60)}`}>
+          aria-label={`Review by ${dname(u)}: ${String(r.body).slice(0,60)}`}>
           <span className="flex items-baseline gap-2">
            <b className="text-sky-300">♥ {r.likes}</b>
            <b className="min-w-0 flex-1 truncate">{String(r.body).split(".")[0]||"Review"}</b></span>
@@ -3778,9 +4741,9 @@ export function App(){
           {r.imageUrl&&<img src={r.imageUrl} alt="" loading="lazy"
            className="mt-2 block max-h-36 w-auto max-w-full rounded-lg object-contain"/>}
           <span className="mt-3 flex items-center gap-2 text-xs" style={{color:"var(--dim)"}}>
-           <Avatar u={u} size={22}/><b style={{color:"var(--text-soft)"}}>{u?.username||"reader"}</b>
+           {userAvatarLink(u,22)}{userLink(u,{className:"font-bold",style:{color:"var(--text-soft)"}})}
            <span>{ago(r.createdAt)}</span></span>
-         </button>);})}
+         </article>);})}
        </div>
        <div className="mt-2.5 text-right">
         <button className="ghost inline-flex items-center gap-1 !py-1.5 text-sm"
@@ -3822,6 +4785,37 @@ export function App(){
         {featuredIn.map((l:D,i:number)=>listCard(l,i))}
        </div></>}
   </>);
+  // Karakter seri: nama + gambar upload (atau potret dummy/inisial).
+  // Tanpa karakter section ini tidak dirender sama sekali.
+  const charactersSection=chars.length>0&&(<section aria-label="Characters">
+      <h2 className="mb-3 mt-8 text-[22px] font-bold tracking-tight">Characters</h2>
+      <div className="grid grid-cols-3 gap-3 sm:grid-cols-4">
+       {chars.map((c:D)=>{const fav=data.favCharIds.includes(c.id);
+        const art=charPortrait(c,s.title);return(
+        <div key={c.id} className="min-w-0">
+         <div className="relative flex w-full items-center justify-center overflow-hidden rounded-xl"
+          style={{aspectRatio:"3/4",
+           background:`linear-gradient(165deg,hsl(${c.hue} 62% 44%),hsl(${(c.hue+70)%360} 68% 18%) 72%)`}}
+          role="img" aria-label={c.name}>
+          {art
+           ?<img src={art} alt="" loading="lazy" decoding="async"
+             className="absolute inset-0 h-full w-full object-cover"
+             style={{objectPosition:"50% 18%"}}/>
+           :<><span className="absolute rounded-full opacity-30" aria-hidden="true"
+             style={{width:"90%",height:"55%",right:"-30%",top:"-12%",
+              background:`radial-gradient(circle,hsl(${(c.hue+40)%360} 90% 78%),transparent 70%)`}}/>
+            <span className="relative text-3xl font-black tracking-wide text-white drop-shadow">
+             {initials(c.name)}</span></>}
+          <button className="absolute right-1.5 top-1.5 flex h-8 w-8 items-center justify-center rounded-full text-white shadow transition-transform active:scale-90"
+           style={{background:"rgba(0,0,0,.55)",color:fav?"#f472b6":"#fff"}}
+           aria-label={`Favorite ${c.name}`} aria-pressed={fav}
+           onClick={()=>act("favChar",{id:c.id})}><Icon n="heart" size={15}/></button>
+         </div>
+         <b className="mt-1.5 block truncate text-sm">{c.name}</b>
+         <span className="text-xs" style={{color:"var(--dim)"}}>{c.role}</span>
+        </div>);})}
+      </div>
+     </section>);
   const discussionSection=(<>
       {/* ---- discussion tabs ---- */}
       <div id="series-discussion" className="mt-10 scroll-mt-20">
@@ -3856,32 +4850,6 @@ export function App(){
          {reviews.length?[...reviews].sort((a:D,b:D)=>b.likes-a.likes).map((c:D)=>commentBlock(c))
           :empty("No reviews yet. Read a bit, then be the first to share your take.")}
         </div>}
-        {seriesTab==="Characters"&&<>
-         {chars.length?<div className="grid grid-cols-3 gap-3 sm:grid-cols-4">
-          {chars.map((c:D,ci:number)=>{const fav=data.favCharIds.includes(c.id);const portrait=charPortrait(c,s.title);const art=portrait||coverSrc(s);return(
-           <div key={c.id} className="min-w-0">
-            <div className="relative flex w-full items-center justify-center overflow-hidden rounded-xl"
-             style={{aspectRatio:"3/4",
-              background:`linear-gradient(165deg,hsl(${c.hue} 62% 44%),hsl(${(c.hue+70)%360} 68% 18%) 72%)`}}
-             role="img" aria-label={c.name}>
-             {art
-              ?<img src={art} alt="" loading="lazy" decoding="async" className="absolute inset-0 h-full w-full object-cover"
-                 style={portrait?{objectPosition:"50% 18%"}:{objectPosition:["50% 12%","28% 30%","72% 34%","50% 55%"][ci%4],transform:"scale(1.35)"}}/>
-              :<><span className="absolute rounded-full opacity-30" aria-hidden="true"
-              style={{width:"90%",height:"55%",right:"-30%",top:"-12%",
-               background:`radial-gradient(circle,hsl(${(c.hue+40)%360} 90% 78%),transparent 70%)`}}/>
-             <span className="relative text-3xl font-black tracking-wide text-white drop-shadow">
-              {initials(c.name)}</span></>}
-             <button className="absolute right-1.5 top-1.5 flex h-8 w-8 items-center justify-center rounded-full text-white shadow transition-transform active:scale-90"
-              style={{background:"rgba(0,0,0,.55)",color:fav?"#f472b6":"#fff"}}
-              aria-label={`Favorite ${c.name}`} aria-pressed={fav}
-              onClick={()=>act("favChar",{id:c.id})}><Icon n="heart" size={15}/></button>
-            </div>
-            <b className="mt-1.5 block truncate text-sm">{c.name}</b>
-            <span className="text-xs" style={{color:"var(--dim)"}}>{c.role}</span>
-           </div>);})}
-         </div>:empty("No characters have been added for this series yet.")}
-        </>}
         {seriesTab==="Moments"&&<div className="space-y-3">
          {!momentsShown
           ?<div className="panel mx-auto max-w-md p-6 text-center">
@@ -3909,8 +4877,8 @@ export function App(){
              const ch=m.chapterId?chs.find((c:D)=>c.id===m.chapterId):undefined;return(
             <div key={m.id} className="panel p-3.5">
              <div className="flex items-center gap-2">
-              <Avatar u={u} size={28}/>
-              <b className="text-sm">{u?.username||"reader"}</b>
+              {userAvatarLink(u,28)}
+              {userLink(u,{className:"text-sm font-bold"})}
               <span className="text-xs" style={{color:"var(--dim)"}}>{ago(m.createdAt)}</span>
               {ch&&<button className="ml-auto text-xs font-semibold text-sky-300 hover:underline"
                onClick={()=>openChapter(id,ch.id)}>Chapter {ch.number}</button>}
@@ -3931,17 +4899,17 @@ export function App(){
           {seriesGroup
            ?<button className="shrink-0" onClick={()=>openGroup(seriesGroup.id)} aria-label={`Open uploader group ${seriesGroup.name}`}>
              {groupIcon(seriesGroup,52)}</button>
-           :<Avatar u={uploader} size={52}/>}
+           :userAvatarLink(uploader,52)}
           <div className="min-w-0 flex-1">
            {seriesGroup
             ?<button className="block max-w-full truncate text-left font-bold hover:text-sky-300"
               onClick={()=>openGroup(seriesGroup.id)}>{seriesGroup.name}</button>
-            :<b className="block truncate">{uploaderName}</b>}
+            :userLink(uploader,{fallback:uploaderName,className:"block truncate font-bold"})}
            <p className="text-sm" style={{color:"var(--dim)"}}>
             {seriesGroup?seriesGroup.type+" group · ":""}Uploaded this series · {seriesGroup
              ?data.series.filter((x:D)=>x.groupId===seriesGroup.id).length
              :data.series.filter((x:D)=>x.uploaderId===s.uploaderId).length} series · {chs.length} chapters here
-            {uploader&&seriesGroup?" · by "+uploader.username:""}</p>
+            {uploader&&seriesGroup?<>{' · by '}{userLink(uploader)}</>:null}</p>
            <p className="mt-1 text-xs" style={{color:"var(--dim)"}}>
             {seriesSources.length} translation source{seriesSources.length===1?"":"s"} on this series — uploader groups, Official, and translator credits can all release the same chapter number.</p>
           </div>
@@ -3955,11 +4923,11 @@ export function App(){
            <div className="flex flex-wrap items-center gap-3">
             {grp?<button className="shrink-0" onClick={()=>openGroup(grp.id,"Releases")}
               aria-label={`Open group ${grp.name} releases`}>{groupIcon(grp,46)}</button>
-             :<Avatar u={usr||{username:src.label,hue:212}} img={usr?undefined:groupArt({name:src.label})?.icon} size={46}/>}
+             :usr?userAvatarLink(usr,46):<Avatar u={{username:src.label,hue:212}} img={groupArt({name:src.label})?.icon} size={46}/>}
             <div className="min-w-0 flex-1">
              <b className="flex flex-wrap items-center gap-1.5">
               {grp?<button className="max-w-full truncate text-left hover:text-sky-300"
-                onClick={()=>openGroup(grp.id,"Releases")}>{src.label}</button>:<span className="truncate">{src.label}</span>}
+                onClick={()=>openGroup(grp.id,"Releases")}>{src.label}</button>:usr?userLink(usr,{className:"truncate font-bold"}):<span className="truncate">{src.label}</span>}
               {!!grp?.verified&&<span className="shrink-0 text-sky-400" title="Verified scanlator/uploader group"><Icon n="check2" size={14}/></span>}
               <span className="rounded px-1.5 py-px text-[10px] font-bold uppercase tracking-wide"
                style={{background:"color-mix(in srgb,var(--accent) 18%,transparent)",color:"var(--accent-soft)"}}>
@@ -4000,8 +4968,8 @@ export function App(){
           <div className="space-y-2">
            {topPosters.map(({u,n}:D)=>(
             <div key={u.id} className="flex items-center gap-2.5">
-             <Avatar u={u} size={32}/>
-             <b className="min-w-0 flex-1 truncate text-sm">{u.username}</b>
+             {userAvatarLink(u,32)}
+             {userLink(u,{className:"min-w-0 flex-1 truncate text-sm font-bold"})}
              <span className="text-xs" style={{color:"var(--dim)"}}>
               {n} post{n===1?"":"s"} on this series</span>
             </div>))}
@@ -4057,6 +5025,7 @@ export function App(){
          <Icon n="clock" size={16}/></button>
         </div>
        </div>
+       {sideBtn("Share series","share",()=>void shareLink({name:"series",id},s.title))}
        {sideBtn(myRating?`Rate · ${myRating}/10`:"Rate","star",()=>setRateOpen(!rateOpen))}
        {rateOpen&&<div className="panel anim-fade p-3">{ratingStars}</div>}
        {sideBtn(allRead?"Mark as unread":"Mark as read","check",toggleAllRead,
@@ -4076,6 +5045,7 @@ export function App(){
        {(!me||s.uploaderId!==me.id)&&sideBtn("Report issue","shield",
         ()=>openReport("series",id,"series “"+s.title+"”"))}
        {sideBtn("Upload chapters","upload",goUploadChapter)}
+       {canManage&&sideBtn("Edit series","pencil",()=>openEditSeries(id))}
        {canManage&&sideBtn("Edit volumes","list",goEditVolumes)}
        {canManage&&<div className="grid grid-cols-2 gap-2">
         <button className="ghost inline-flex items-center justify-center gap-1.5 text-sm" onClick={()=>pickArt(id,"cover")}><Icon n="image" size={15}/>Cover</button>
@@ -4158,11 +5128,12 @@ export function App(){
        <p className="leading-relaxed"
         style={{color:"var(--text-soft)"}}>{s.synopsis}</p>
        <p className="mt-2 text-sm" style={{color:"var(--dim)"}}>
-        (Uploaded by {uploaderName} · Updated {ago(s.updatedAt)})</p>
+        Source: {sourceLabel} · Updated {ago(s.updatedAt)}</p>
       </div>
       {s.approved===0&&<div className="mt-3 rounded-xl border border-amber-500/50 bg-amber-500/10 p-3 text-sm text-amber-200">
        Pending approval — only you and admins can see this series until an admin approves it.</div>}
       {chapterSection}
+      {charactersSection}
       {reviewsSection}
       {similarSection}
       {discussionSection}
@@ -4194,6 +5165,9 @@ export function App(){
      </div>
      <div className="mt-3 space-y-2">
       <button className="series-overflow-row" onClick={()=>{setSeriesOverflowOpen(false);
+        void shareLink({name:"series",id},s.title);}}>
+       <Icon n="share" size={19}/><span className="min-w-0 flex-1">Share series</span><Icon n="chev" size={16}/></button>
+      <button className="series-overflow-row" onClick={()=>{setSeriesOverflowOpen(false);
         if(!me){setAuthOpen(true);return;}setListFor(id);}}>
        <Icon n="list" size={19}/><span className="min-w-0 flex-1">Add to list</span><Icon n="chev" size={16}/></button>
       <div className="grid grid-cols-2 gap-2">
@@ -4221,6 +5195,8 @@ export function App(){
        <Icon n="pencil" size={19}/><span className="min-w-0 flex-1">Save a moment</span></button>
       <button className="series-overflow-row" onClick={()=>{setSeriesOverflowOpen(false);goUploadChapter();}}>
        <Icon n="upload" size={19}/><span className="min-w-0 flex-1">Upload chapters</span><Icon n="chev" size={16}/></button>
+      {canManage&&<button className="series-overflow-row" onClick={()=>openEditSeries(id)}>
+       <Icon n="pencil" size={19}/><span className="min-w-0 flex-1">Edit series</span><Icon n="chev" size={16}/></button>}
       {canManage&&<button className="series-overflow-row" onClick={()=>{setSeriesOverflowOpen(false);goEditVolumes();}}>
        <Icon n="list" size={19}/><span className="min-w-0 flex-1">Edit volumes</span><Icon n="chev" size={16}/></button>}
       {canManage&&<div className="grid grid-cols-2 gap-2">
@@ -4247,8 +5223,8 @@ export function App(){
       <div className="space-y-2">
        {topPosters.map(({u,n}:D)=>(
         <div key={u.id} className="flex min-h-[44px] items-center gap-2.5">
-         <Avatar u={u} size={34}/>
-         <b className="min-w-0 flex-1 truncate text-sm">{u.username}</b>
+         {userAvatarLink(u,34)}
+         {userLink(u,{className:"min-w-0 flex-1 truncate text-sm font-bold"})}
          <span className="text-xs" style={{color:"var(--dim)"}}>{n} post{n===1?"":"s"}</span>
         </div>))}
       </div>
@@ -4366,7 +5342,7 @@ export function App(){
        aria-expanded={synOpen} onClick={()=>setSynOpen(!synOpen)}>
        {synOpen?"Show less":"Show more"}</button>}
       <p className="mt-1 text-sm" style={{color:"var(--dim)"}}>
-       Uploaded by {uploaderName} · Updated {ago(s.updatedAt)}</p>
+       Source: {sourceLabel} · Updated {ago(s.updatedAt)}</p>
      </div>
      {s.approved===0&&<div className="mt-3 rounded-xl border border-amber-500/50 bg-amber-500/10 p-3 text-sm text-amber-200">
       Pending approval — only you and admins can see this series until an admin approves it.</div>}
@@ -4386,6 +5362,7 @@ export function App(){
     </nav>
 
     {chapterSection}
+    {charactersSection}
     {reviewsSection}
     <section id="series-mobile-similar" className="series-mobile-section" aria-label="Similar series">
      {similarSection}
@@ -4720,7 +5697,7 @@ export function App(){
        </div>
       </div>
       <button className="flex w-full items-center gap-3.5 py-2 text-left text-[15px] font-medium hover:text-sky-300"
-       onClick={async()=>{try{await navigator.clipboard.writeText(`${s.title} — Chapter ${c.number} (page ${curPage+1}/${c.pages}) on Suica`);showToast("Chapter reference copied.");}catch{showToast("Could not copy on this device.");}}}>
+       onClick={async()=>{try{await navigator.clipboard.writeText(`${s.title} — Chapter ${c.number} (page ${curPage+1}/${c.pages}) on Suica\n${absoluteUrl({name:"reader",seriesId,chapterId})}`);showToast("Chapter link copied.");}catch{showToast("Could not copy on this device.");}}}>
        <Icon n="link" size={19}/>Copy permalink</button>
       <div className="border-t pt-3" style={{borderColor:"var(--border-soft)"}}>
        <div className="mb-2 text-[11px] font-bold uppercase tracking-[0.14em]" style={{color:"var(--dim)"}}>Tools</div>
@@ -5021,8 +5998,8 @@ export function App(){
        <div className="mt-2 text-right"><button className="btn" disabled={!postBody.trim()}>Post</button></div></form>
       :<div className="mb-3">{needLogin("post in the community")}</div>}
      <div className="space-y-3">{feed.length?feed.map((p:D)=>{const u=userById(p.userId);return(
-       <article key={p.id} className="panel p-4"><div className="flex items-center gap-2"><Avatar u={u} size={36}/>
-        <span><b className="text-sm">{u?.username||"reader"}</b><span className="block text-xs" style={{color:"var(--dim)"}}>#{p.channel} · {ago(p.createdAt)}</span></span></div>
+       <article key={p.id} className="panel p-4"><div className="flex items-center gap-2">{userAvatarLink(u,36)}
+        <span>{userLink(u,{className:"text-sm font-bold"})}<span className="block text-xs" style={{color:"var(--dim)"}}>#{p.channel} · {ago(p.createdAt)}</span></span></div>
         <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed">{richText(p.body)}</p>
         <div className="mt-2 flex gap-3 text-xs" style={{color:"var(--dim)"}}>
          <button className="hover:text-pink-300" onClick={()=>act("likePost",{id:p.id})}>♥ {p.likes}</button>
@@ -5032,7 +6009,7 @@ export function App(){
           {(data.prefs.savedPosts||"").split(",").includes(String(p.id))?"Saved":"Save"}</button>
          {me&&u&&u.id!==me.id&&(site.dmEnabled||me.role==="admin")&&<button className="hover:text-sky-300" onClick={()=>openDm(u.username)}>Message</button>}
          {me&&u&&u.id!==me.id&&<button className="hover:text-red-300" onClick={()=>act("block",{name:u.username})}>Block</button>}
-         {me&&u&&u.id!==me.id&&<button className="hover:text-red-300" onClick={()=>openReport("post",p.id,"post by "+u.username)}>Report</button>}
+         {me&&u&&u.id!==me.id&&<button className="hover:text-red-300" onClick={()=>openReport("post",p.id,"post by "+dname(u))}>Report</button>}
         </div></article>);}):empty("Nothing here yet — go ahead and start the conversation.")}</div>
     </section>
     <aside className="panel h-fit p-3 lg:sticky lg:top-20" aria-label="Direct messages">
@@ -5044,7 +6021,7 @@ export function App(){
       {dmTab==="Requests"&&<div className="space-y-2">
        {dmRequests.length?dmRequests.map((name:string)=>{const u=data.users.find((x:D)=>x.username===name);const first=data.posts.filter((x:D)=>x.channel===dmChannelFor(name)&&x.userId!==me.id).slice(-1)[0];return(
         <div key={name} className="rounded-xl border p-3" style={{borderColor:"var(--border)"}}>
-         <div className="flex items-center gap-2"><Avatar u={u} size={32}/><b className="min-w-0 flex-1 truncate text-sm">{name}</b></div>
+         <div className="flex items-center gap-2">{userAvatarLink(u,32)}{userLink(u,{fallback:name,className:"min-w-0 flex-1 truncate text-sm font-bold"})}</div>
          {first&&<p className="mt-1.5 line-clamp-2 text-sm" style={{color:"var(--dim)"}}>“{first.body}”</p>}
          <div className="mt-2 flex gap-2">
           <button className="btn flex-1 !py-1.5 text-sm" onClick={()=>{act("pref",{key:"dmAccepted",value:[...acceptedDms,name].join(",")});openDm(name);}}>Accept</button>
@@ -5054,10 +6031,10 @@ export function App(){
       {dmTab==="Chats"&&<>
       <div className="space-y-1">{data.users.filter((u:D)=>u.id!==me.id).slice(0,8).map((u:D)=>(
        <button key={u.id} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-white/5" style={dmUser===u.username?{background:"color-mix(in srgb,var(--accent) 18%,transparent)"}:{}} onClick={()=>openDm(u.username)}>
-        <Avatar u={u} size={28}/><span className="min-w-0 flex-1 truncate">{u.username}</span>
+        <Avatar u={u} size={28}/><span className="min-w-0 flex-1 truncate">{dname(u)}</span>
         {dmRequests.includes(u.username)&&<span className="rounded-full bg-sky-500 px-1.5 text-[10px] font-bold text-white">new</span>}</button>))}</div>
       {dmUser&&<div className="mt-3 border-t pt-3" style={{borderColor:"var(--border)"}}>
-       <div className="mb-2 text-sm font-semibold">Chat with {dmUser}</div>
+       <div className="mb-2 text-sm font-semibold">Chat with {userLink(dmUser,{className:"font-semibold"})}</div>
        <div className="max-h-56 space-y-2 overflow-y-auto">
         {dmPosts.length?[...dmPosts].reverse().map((p:D)=>(<div key={p.id} className={`max-w-[85%] rounded-2xl px-3 py-2 text-sm ${p.userId===me.id?"ml-auto text-white":""}`} style={{background:p.userId===me.id?"var(--accent)":"var(--input)"}}>{richText(p.body)}</div>))
          :<p className="text-sm" style={{color:"var(--dim)"}}>No messages yet. Say hello and break the ice.</p>}</div>
@@ -5070,6 +6047,175 @@ export function App(){
    </div></main>;
  };
 
+ // ---------- Edit Series ----------
+ // Halaman edit satu seri untuk pengelolanya (admin / anggota uploader
+ // grup pengelola / pengupload seri; server mengecek ulang di setiap
+ // aksi): metadata seri + daftar karakter (tambah/ubah/hapus + gambar).
+ // Seri yang baru dibuat mendarat di sini, bukan di upload chapter.
+ const editSeriesPage=(id:number)=>{
+  const s=seriesById(id);
+  if(!s)return editLoadingId===id
+   ?<main className="mx-auto max-w-[900px] px-4 pb-4 pt-6" aria-busy="true">
+     <h1 className="text-2xl font-black">Edit series</h1>
+     <div className="skeleton mt-4 h-64 w-full"/>
+     <p className="mt-3 text-sm" style={{color:"var(--dim)"}}>Loading your new series…</p></main>
+   :notFoundPage("series");
+  const canManage=!!me&&(me.role==="admin"
+   ||(canUploadNow()&&(s.uploaderId===me.id||myUploadGroups().some((g:D)=>g.id===s.groupId))));
+  const chars=data.characters.filter((c:D)=>c.seriesId===id);
+  const field=(label:string,node:ReactNode)=>(
+   <label className="block text-sm"><span className="mb-1 block font-medium">{label}</span>{node}</label>);
+  const charThumb=(c:D,size=52)=>{
+   const art=charPortrait(c,s.title);
+   return <span className="relative flex shrink-0 items-center justify-center overflow-hidden rounded-xl"
+    style={{width:size,height:size,
+     background:`linear-gradient(165deg,hsl(${c.hue} 62% 44%),hsl(${(c.hue+70)%360} 68% 18%) 72%)`}}
+    role="img" aria-label={c.name}>
+    {art?<img src={art} alt="" loading="lazy" decoding="async"
+      className="absolute inset-0 h-full w-full object-cover"/>
+     :<span className="relative text-base font-black tracking-wide text-white drop-shadow">
+       {initials(c.name)}</span>}
+   </span>;};
+  const editingChar=chars.find((c:D)=>c.id===charForm.id);
+  const charPreview=charForm.image?.url
+   ||(!charForm.removeImage&&editingChar?charPortrait(editingChar,s.title):undefined);
+  return <main className="mx-auto max-w-[900px] px-4 pb-10 pt-6">
+   <button className="mb-4 inline-flex items-center gap-1 text-sm font-medium text-sky-300"
+    onClick={()=>openSeries(id)}>
+    <span className="inline-flex" style={{transform:"rotate(180deg)"}}><Icon n="chev" size={16}/></span>
+    Back to series</button>
+   <div className="flex items-start gap-4">
+    <div className="w-16 shrink-0 sm:w-20"><Cover s={s} small/></div>
+    <div className="min-w-0 flex-1">
+     <h1 className="text-2xl font-black tracking-tight">Edit series</h1>
+     <p className="mt-0.5 truncate text-sm" style={{color:"var(--dim)"}}>{s.title}</p>
+     {s.approved===0&&<span className="mt-1.5 inline-block rounded bg-amber-500 px-1.5 py-0.5 text-[11px] font-bold text-black">
+      Pending approval</span>}
+     <div className="mt-3 flex flex-wrap gap-1.5">
+      <button className="ghost !py-1.5 text-sm" onClick={()=>openSeries(id)}>View series</button>
+      {canManage&&<button className="btn !py-1.5 text-sm" onClick={()=>openChapterUpload(id)}>
+       Upload chapters</button>}
+      {canManage&&<button className="ghost !py-1.5 text-sm" onClick={()=>pickArt(id,"cover")}>Cover</button>}
+      {canManage&&<button className="ghost !py-1.5 text-sm" onClick={()=>pickArt(id,"banner")}>Banner</button>}
+     </div>
+    </div>
+   </div>
+   {!me?<div className="mt-5">{needLogin("edit this series")}</div>
+   :!canManage?<div className="mt-5">{empty(
+     "Only an uploader-group member who manages this series, or an admin, can edit it.")}</div>
+   :<>
+   <form className="panel mt-5 grid gap-3 p-4 sm:grid-cols-2 sm:p-5"
+    onSubmit={e=>{e.preventDefault();void submitEditSeries(id);}}>
+    <h2 className="text-lg font-bold sm:col-span-2">Series details</h2>
+    {editForm?<>
+    {field("Title",<input className="inp" aria-label="Series title" maxLength={120}
+      value={editForm.title} onChange={e=>setEditForm({...editForm,title:e.target.value})} required/>)}
+    {field("Other names (comma separated)",<input className="inp" aria-label="Other names" maxLength={300}
+      value={editForm.altTitles} onChange={e=>setEditForm({...editForm,altTitles:e.target.value})}/>)}
+    {field("Type",<Select className="inp" aria-label="Series type" value={editForm.type}
+      onChange={e=>setEditForm({...editForm,type:e.target.value})}>
+      {TYPES.map(t2=><option key={t2}>{t2}</option>)}</Select>)}
+    {field("Status",<Select className="inp" aria-label="Series status" value={editForm.status}
+      onChange={e=>setEditForm({...editForm,status:e.target.value})}>
+      {STATUSES.map(t2=><option key={t2}>{t2}</option>)}</Select>)}
+    {field("Author",<input className="inp" aria-label="Author" maxLength={80}
+      value={editForm.author} onChange={e=>setEditForm({...editForm,author:e.target.value})}/>)}
+    {field("Artist",<input className="inp" aria-label="Artist" maxLength={80}
+      value={editForm.artist} onChange={e=>setEditForm({...editForm,artist:e.target.value})}/>)}
+    {field("Genres (comma separated)",<input className="inp" aria-label="Genres" maxLength={300}
+      value={editForm.genres} onChange={e=>setEditForm({...editForm,genres:e.target.value})}/>)}
+    {field("Tags (comma separated)",<input className="inp" aria-label="Tags" maxLength={300}
+      value={editForm.tags} onChange={e=>setEditForm({...editForm,tags:e.target.value})}/>)}
+    {field("Year",<input type="number" className="inp" aria-label="Year" min={1900} max={2100}
+      value={editForm.year} onChange={e=>setEditForm({...editForm,year:e.target.value})}/>)}
+    <label className="flex items-center gap-2 self-end pb-2 text-sm">
+     <Checkbox aria-label="18+ adult content" checked={!!editForm.adult}
+      onChange={e=>setEditForm({...editForm,adult:e.target.checked})}/>18+ adult content</label>
+    <div className="sm:col-span-2">{field("Synopsis",
+     <textarea className="inp" rows={4} aria-label="Synopsis" maxLength={2000}
+      value={editForm.synopsis} onChange={e=>setEditForm({...editForm,synopsis:e.target.value})}/>)}</div>
+    {editError&&<p className="rounded-xl border border-red-500/50 bg-red-500/10 px-3 py-2.5 text-sm text-red-200 sm:col-span-2"
+     role="alert">{editError}</p>}
+    <div className="flex flex-wrap gap-2 sm:col-span-2">
+     <button className="btn" disabled={editBusy}>{editBusy?"Saving…":"Save series"}</button>
+     <button type="button" className="ghost" onClick={()=>openSeries(id)}>Done</button>
+    </div>
+    </>:<div className="skeleton h-64 sm:col-span-2" aria-busy="true"/>}
+   </form>
+
+   <section className="panel mt-4 p-4 sm:p-5" aria-label="Series characters">
+    <h2 className="text-lg font-bold">Characters</h2>
+    <p className="mt-0.5 text-sm" style={{color:"var(--dim)"}}>
+     Add the characters readers will see on the series page. A name is
+     enough; an image is optional. With no characters, the section stays
+     hidden on the series page.</p>
+    {chars.length?<div className="mt-3 space-y-2">
+     {chars.map((c:D)=>(
+      <div key={c.id} className="flex items-center gap-3 rounded-xl border p-2.5"
+       style={{borderColor:"var(--border-soft)",
+        background:charForm.id===c.id?"color-mix(in srgb,var(--accent) 12%,transparent)":undefined}}>
+       {charThumb(c)}
+       <span className="min-w-0 flex-1">
+        <b className="block text-sm leading-snug line-clamp-2 [overflow-wrap:anywhere]">{c.name}</b>
+        <span className="block text-xs" style={{color:"var(--dim)"}}>{c.role}</span>
+       </span>
+       <button type="button" className="ghost shrink-0 !px-3 !py-1.5 text-sm" disabled={charBusy}
+        aria-label={`Edit character ${c.name}`}
+        onClick={()=>{setCharError("");
+         setCharForm((f:D)=>{if(f.image?.url)URL.revokeObjectURL(f.image.url);
+          return{id:c.id,name:c.name,role:c.role,image:null,removeImage:false};});}}>Edit</button>
+       <button type="button" className="ghost shrink-0 !px-3 !py-1.5 text-sm text-red-300" disabled={charBusy}
+        aria-label={`Remove character ${c.name}`}
+        onClick={()=>askConfirm("Remove character?",
+         "“"+c.name+"” will be removed from this series, along with readers' favorites of them.",
+         ()=>void deleteCharacter(id,c))}>Remove</button>
+      </div>))}
+    </div>
+    :<p className="mt-3 rounded-xl border border-dashed p-4 text-center text-sm"
+      style={{borderColor:"var(--border)",color:"var(--dim)"}}>
+      No characters yet — add the first one below.</p>}
+    <form className="mt-4 grid gap-3 border-t pt-4 sm:grid-cols-[minmax(0,1fr)_180px]"
+     style={{borderColor:"var(--border-soft)"}}
+     onSubmit={e=>{e.preventDefault();void submitCharacter(id);}}>
+     <h3 className="font-bold sm:col-span-2">
+      {charForm.id?"Edit character":"Add a character"}</h3>
+     {field("Character name",<input className="inp" aria-label="Character name" maxLength={80}
+       placeholder="e.g. Aria Thornvale" value={charForm.name}
+       onChange={e=>setCharForm({...charForm,name:e.target.value})} required/>)}
+     {field("Role",<Select className="inp" aria-label="Character role" value={charForm.role}
+       onChange={e=>setCharForm({...charForm,role:e.target.value})}>
+       {["Protagonist","Deuteragonist","Supporting"].map(r=><option key={r}>{r}</option>)}</Select>)}
+     <div className="flex flex-wrap items-center gap-3 sm:col-span-2">
+      <span className="relative flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl"
+       style={{background:"var(--surface-alt)"}} role="img"
+       aria-label={charForm.name?`Image of ${charForm.name}`:"Character image preview"}>
+       {charPreview
+        ?<img src={charPreview} alt="" className="absolute inset-0 h-full w-full object-cover"/>
+        :<span style={{color:"var(--dim)"}}><Icon n="image" size={22}/></span>}
+      </span>
+      <span className="flex flex-wrap gap-1.5">
+       <button type="button" className="ghost !py-1.5 text-sm" disabled={charBusy}
+        onClick={()=>charFileRef.current?.click()}>
+        {charPreview?"Replace image":"Add image (optional)"}</button>
+       {charPreview&&<button type="button" className="ghost !py-1.5 text-sm text-red-300"
+        disabled={charBusy} onClick={clearCharacterImage}>Remove image</button>}
+      </span>
+      <input ref={charFileRef} type="file" accept="image/jpeg,image/png,image/webp"
+       className="sr-only" aria-label="Character image"
+       onChange={e=>{void pickCharacterImage(e.target.files?.[0]);e.target.value="";}}/>
+     </div>
+     {charError&&<p className="rounded-xl border border-red-500/50 bg-red-500/10 px-3 py-2.5 text-sm text-red-200 sm:col-span-2"
+      role="alert">{charError}</p>}
+     <div className="flex flex-wrap gap-2 sm:col-span-2">
+      <button className="btn" disabled={charBusy||!charForm.name.trim()}>
+       {charBusy?"Saving…":charForm.id?"Save character":"Add character"}</button>
+      {charForm.id!==0&&<button type="button" className="ghost" disabled={charBusy}
+       onClick={resetCharacterForm}>Cancel edit</button>}
+     </div>
+    </form>
+   </section>
+   </>}
+  </main>;};
  const uploadPage=()=>{
   const uploadGroups=myUploadGroups();
   const canUpload=!!me&&(me.role==="admin"||uploadGroups.length>0);
@@ -5180,10 +6326,9 @@ export function App(){
        {statusPill(c.status)}
       </div>
       {c.status!=="review"&&<div className="mt-2 flex flex-wrap gap-1.5">
-       {ser?.type==="Novel"&&<button className="ghost !py-1.5 text-sm" aria-expanded={queueEdit?.id===c.id}
-        onClick={()=>setQueueEdit(queueEdit?.id===c.id?null:{id:c.id,groupId:c.groupId||0,
-         number:c.number,title:c.title||"",volume:c.volume??"",edition:c.edition||"Standard",
-         content:c.content||""})}>{queueEdit?.id===c.id?"Close editor":"Edit text"}</button>}
+       <button className="ghost !py-1.5 text-sm" aria-expanded={queueEdit?.id===c.id}
+        onClick={()=>setQueueEdit(queueEdit?.id===c.id?null:{id:c.id})}>
+        {queueEdit?.id===c.id?"Close editor":"Edit chapter"}</button>
        {c.status!=="ready"&&<button className="ghost !py-1.5 text-sm"
         onClick={()=>act("updateUploadChapter",{id:c.id,intent:"ready",groupId:selectedUploadGroupId(chapterForm.groupId)})}>Move to Ready</button>}
        {c.status==="ready"&&<button className="ghost !py-1.5 text-sm"
@@ -5195,37 +6340,18 @@ export function App(){
         onClick={()=>askConfirm("Delete this upload?","The queued chapter and its pages will be deleted.",
          ()=>act("deleteUploadChapter",{id:c.id}))}>Delete</button>
       </div>}
-      {queueEdit?.id===c.id&&ser?.type==="Novel"&&<form className="mt-3 border-t pt-3" style={{borderColor:"var(--border-soft)"}}
-       onSubmit={e=>{e.preventDefault();
-        if(!novelContentToText(queueEdit.content)&&!/<img[\s>]/i.test(queueEdit.content)){
-         showToast("Write the chapter text first.");return;}
-        act("updateUploadChapter",{id:c.id,intent:"keep",
-         groupId:queueEdit.groupId||selectedUploadGroupId(chapterForm.groupId),
-         number:queueEdit.number,title:queueEdit.title,volume:queueEdit.volume,
-         edition:queueEdit.edition,content:queueEdit.content});
-        setQueueEdit(null);}}>
-       <div className="grid gap-3 sm:grid-cols-3">
-        <label className="text-sm">Chapter number<input type="number" step="0.5" min={0} className="inp mt-1"
-         aria-label="Chapter number" value={queueEdit.number}
-         onChange={e=>setQueueEdit({...queueEdit,number:Number(e.target.value)})}/></label>
-        <label className="text-sm">Volume<input type="number" step="0.5" min={0} className="inp mt-1"
-         aria-label="Volume" value={queueEdit.volume} placeholder="—"
-         onChange={e=>setQueueEdit({...queueEdit,volume:e.target.value})}/></label>
-        <label className="text-sm">Chapter title<input className="inp mt-1" aria-label="Chapter title"
-         value={queueEdit.title}
-         onChange={e=>setQueueEdit({...queueEdit,title:e.target.value})}/></label>
-       </div>
-       <div className="mt-3">
-        <span className="mb-1 block text-sm">Chapter text</span>
-        <NovelRichTextEditor value={queueEdit.content} ariaLabel="Chapter content"
-         onChange={html=>setQueueEdit((q:D)=>q&&q.id===c.id?{...q,content:html}:q)}
-         onUploadImage={file=>uploadNovelImage(file,queueEdit.groupId||selectedUploadGroupId(chapterForm.groupId))}/>
-       </div>
-       <div className="mt-3 flex flex-wrap gap-2">
-        <button className="btn text-sm">Save chapter</button>
-        <button type="button" className="ghost text-sm" onClick={()=>setQueueEdit(null)}>Cancel</button>
-       </div>
-      </form>}
+      {queueEdit?.id===c.id&&
+       <ChapterEditForm key={c.id} chapter={c} isNovel={ser?.type==="Novel"}
+        maxPages={chapterMaxPages} pageMaxMb={chapterPageMaxMb} maxTotalMb={chapterMaxTotalMb}
+        onUploadPage={uploadChapterEditPage(c.id)}
+        onUploadNovelImage={file=>uploadNovelImage(file,
+         c.groupId||selectedUploadGroupId(chapterForm.groupId),c.id)}
+        onCancel={()=>setQueueEdit(null)}
+        onSave={async payload=>{
+         const err=await saveChapterEdit("act",{id:c.id,intent:"keep",
+          groupId:c.groupId||selectedUploadGroupId(chapterForm.groupId),...payload});
+         if(!err)setQueueEdit(null);
+         return err;}}/>}
      </div>;})}
     </div>
    </section>);
@@ -5330,7 +6456,7 @@ export function App(){
       <button className="btn mt-3 !rounded-lg" onClick={cantFindIt}>Can't find it — add manually</button>
      </div>}
     {!dupSearchedFor&&<p className="mt-4 text-sm" style={{color:"var(--dim)"}}>
-     Search looks through the Suica catalog, plus MangaDex for comics and Open Library for novels.</p>}
+     Search looks through the Suica catalog, plus MangaDex for comics, Naver for manhwa, and Open Library for novels.</p>}
     {startGroupSheet}
    </main>;
   }
@@ -5432,8 +6558,7 @@ export function App(){
   }
   // ---- Step: chapter upload for one series ----
   if(uploadStep==="chapter"){
-   const ser=data.series.find((s:D)=>s.id===chapterForm.seriesId)
-    ||(pendingUploadSeries?.id===chapterForm.seriesId?pendingUploadSeries:null);
+   const ser=data.series.find((s:D)=>s.id===chapterForm.seriesId);
    if(!ser)return <main className="mx-auto max-w-[900px] px-4 pb-4 pt-6">
     {backBtn("Uploads",()=>setUploadStep("hub"))}
     <p className="text-sm" style={{color:"var(--dim)"}}>That series no longer exists.</p></main>;
@@ -5632,10 +6757,8 @@ export function App(){
      onClick={()=>showToast("You already belong to "+(uploadGroups[0]?.name||"an uploader group")+", so you can upload. Ask its leader to add more members from the group page.")}>
      Start an uploader group</button>
     <p className="mt-1 max-w-md text-sm leading-relaxed" style={{color:"var(--dim)"}}>
-     You're uploading as {me.role==="admin"?"Admin":uploadGroups.map((g:D)=>g.name+" ("+myGroupRole(g)+")").join(", ")}.
-     Pick the source for each series and chapter: {me.role==="admin"?"one of your uploader groups, Official, or a translator credit":"one of your uploader groups"}.
-     {stats.trusted?" You're trusted, so your publishes skip admin review."
-      :" You're new, so publishes go to admin review (cap "+stats.submittedToday+"/"+stats.cap+" chapters today."}</p>
+     Uploading as {uploadGroups.length?uploadGroups.map((g:D)=>g.name).join(", "):"Admin"}.<br/>
+     cap {stats.submittedToday}/{stats.cap} chapters today.</p>
    </div>
    <section className="mt-6" aria-label="Your uploads">
     <h2 className="mb-2 font-bold">Your uploads</h2>
@@ -5651,6 +6774,7 @@ export function App(){
           {!s.approved?" · in admin review":""}</span></button>
        </div>
        <div className="mt-2 flex flex-wrap gap-1.5 pl-12 sm:mt-0 sm:shrink-0 sm:flex-nowrap sm:pl-0">
+        <button className="ghost shrink-0 !py-1.5 text-sm" onClick={()=>openEditSeries(s.id)}>Edit series</button>
         <button className="ghost shrink-0 !py-1.5 text-sm" onClick={()=>pickArt(s.id,"cover")}>Cover</button>
         <button className="ghost shrink-0 !py-1.5 text-sm" onClick={()=>pickArt(s.id,"banner")}>Banner</button>
         <button className="btn shrink-0 !py-1.5 text-sm" onClick={()=>openChapterUpload(s.id)}>Upload chapter</button>
@@ -5825,7 +6949,7 @@ export function App(){
 
  const DOCS:Record<string,[string,string][]>={
   Rules:[["Be kind","Be decent to each other — readers, uploaders, and translators alike. Harassment, hate speech, and picking on someone will get removed, and it can get you banned."],["No spam","Posting the same thing over and over, dropping scam links, or promoting yourself outside the places meant for it will get removed."],["Spoilers","Keep big reveals in the #spoilers channel, or mark them clearly. Unmarked major spoilers in general areas will be taken down."],["Uploads","Uploading is only for admins and for members with the Uploader role or higher in a verified uploader/scanlator group. Please only share series and chapters you actually have the right to share. And before you publish, check the duplicate warning — duplicate series should be merged into one."],["Adult content","If a series is 18+, tag it that way. Unmarked adult content gets hidden, and doing it repeatedly costs you your upload access."],["Enforcement","Depending on how serious it is and whether it's happened before, that can mean a warning, having content removed, a temporary restriction, or a permanent ban. You can check where you stand under Account standing in your profile."]],
-  Guide:[["Finding something to read","Head to Explore to filter by genre, type, tag, and status, or hit Ctrl+K and search across series, users, groups, lists, and characters."],["Tracking your library","On any series page, set where you are with it — Reading, Plan to Read, Completed, On Hold, Dropped, or Favorite — and it'll show up under Your Bookmarks."],["The reader","Open a chapter and the floating toolbar has the rest: settings for width, gap, mode, and auto-scroll, plus the chapter list, comments, likes, bookmarks, and your saved moments."],["Lists and groups","Make public or private lists from any series page, browse what other readers have put together, and join a group to find people with taste like yours."],["Uploading","Uploading is for admins and for members with the Uploader role or higher in a verified uploader or scanlator group. Every chapter is tied to a translation source — your uploader group, or Official / a translator credit if you're an admin — and the same chapter number can exist once per source. Adding a new series starts with a duplicate check (the Suica catalog, plus outside candidates); if it's already here, add your chapters to the existing series instead. Chapters can be dropped in as .cbz/.zip archives or folders, with numbers picked up from the file names, then saved as drafts, queued as Ready, scheduled, or published with one button. New uploaders go through admin review and have a daily cap; trusted uploaders publish straight away. Not in a group yet? You can request a series or start an uploader group from Upload."],["Scanlator groups & sources","Scanlator groups are verified teams an admin has approved, based on their name, external link, and what they translate. Inside a group the roles are Leader, Administrator, Uploader, and Member, and only Uploader and above can publish under the group's name. Follow a group to hear about new releases; joining is by invite, and you can switch invites off in Profile → Preferences. On a series page you can filter chapters by source, see how complete each source is in the Uploaders tab, vote for the translation you prefer, and switch source mid-read without losing your chapter. Uploader points grow as readers finish chapters."],["Leveling up","Reading, rating, commenting, and uploading all earn EXP, and your level and rank show up on the Leaderboard."]],
+  Guide:[["Finding something to read","Head to Explore to filter by genre, type, tag, and status, or hit Ctrl+K and search across series, users, groups, lists, and characters."],["Tracking your library","On any series page, set where you are with it — Reading, Plan to Read, Completed, On Hold, Dropped, or Favorite — and it'll show up under Your Bookmarks."],["The reader","Open a chapter and the floating toolbar has the rest: settings for width, gap, mode, and auto-scroll, plus the chapter list, comments, likes, bookmarks, and your saved moments."],["Lists and groups","Make public or private lists from any series page, browse what other readers have put together, and join a group to find people with taste like yours."],["Uploading","Uploading is for admins and for members with the Uploader role or higher in a verified uploader or scanlator group. Every chapter is tied to a translation source — your uploader group, or Official / a translator credit if you're an admin — and the same chapter number can exist once per source. Adding a new series starts with a duplicate check (the Suica catalog, plus outside candidates); if it's already here, add your chapters to the existing series instead. A new series opens in Edit Series first, where you can finish its details and add its characters (name, role, and an optional image) before uploading chapters; characters show on the series page, and the section stays hidden while there are none. Chapters can be dropped in as .cbz/.zip archives or folders, with numbers picked up from the file names, then saved as drafts, queued as Ready, scheduled, or published with one button. New uploaders go through admin review and have a daily cap; trusted uploaders publish straight away. Not in a group yet? You can request a series or start an uploader group from Upload."],["Scanlator groups & sources","Scanlator groups are verified teams an admin has approved, based on their name, external link, and what they translate. Inside a group the roles are Leader, Administrator, Uploader, and Member, and only Uploader and above can publish under the group's name. Follow a group to hear about new releases; joining is by invite, and you can switch invites off in Profile → Preferences. On a series page you can filter chapters by source, see how complete each source is in the Uploaders tab, vote for the translation you prefer, and switch source mid-read without losing your chapter. Uploader points grow as readers finish chapters."],["Leveling up","Reading, rating, commenting, and uploading all earn EXP, and your level and rank show up on the Leaderboard."]],
   Privacy:[["What we store","The basics the site needs to work: your username, email, profile, bookmarks, ratings, lists, comments, posts, reading history, and preferences."],["What we never do","We don't sell your data, and your email is never shown to other readers."],["Safe mode","Safe mode only shows series that aren't 18+. 18+ mode only shows series tagged 18+, and only after you've confirmed your age. Your choice is saved on your account and your device."],["Direct messages","Only you and the person you're talking to can see your messages."],["Deleting data","You can delete your own comments, lists, and bookmarks from your profile whenever you like. To remove your account altogether, ask an admin."]],
   Changelog:[["December 18, 2026 — Scanlator groups & translation sources","Verified scanlator/uploader groups with Leader, Administrator, Uploader, and Member roles; invite-only membership with an Allow group invites toggle and a 50-group cap; per-chapter sources (group, individual, Official, translator credit) with multi-source chapter numbers, source filtering, coverage, translation votes, and a reader source switcher; group Releases tabs, leader pings, thread pin/tag/close moderation, role-labeled profile chips, and uploader points from finished reads."],["December 18, 2026 — Reader & home refresh","The novel reader gained serif columns, themes, font choices, paragraph comments, listen mode, find-in-chapter, and saved passages. Home became customizable: reorder or hide any rail, and dismiss the announcement banner for good. Premium was rebuilt with gifting, and direct messages gained requests with a safety attestation."],["December 17, 2026 — Blue tone & motion","Suica's accent moved to blue across sliders, toggles, progress bars, and charts. Rails gained hover arrows, the hero became a swipeable carousel, modals and drawers animate in, and the reader chrome auto-hides while you scroll."],["December 16, 2026 — Community update","Browse Lists arrived with cover collages, alongside Groups, the Leaderboard, and a three-column Community with channels and direct messages. Uploads gained duplicate detection and follower notifications."],["December 15, 2026 — Account update","The full profile shell landed: statistics with charts and a reading heatmap, a notification preferences matrix, badges, moments, history, liked chapters, favorite characters, and blocked users."],["December 13, 2026 — Suica 1.0 launch","Home with Continue Reading, bookmarks, and trending; Explore with full filters and 18 sort orders; series pages with chapters, reviews, characters, and similar titles; and a black reader with settings, chapters, and comments drawers."]],
   Install:[["Add to home screen","Open Suica in your phone's browser, open the browser menu, and choose Add to Home Screen / Install app. After that it opens full-screen, like any other app."],["Desktop","In Chrome or Edge, click the install icon in the address bar, or use menu → Install Suica."],["Offline reading","Premium members can download chapters from the reader toolbar and read them offline."],["Trouble installing?","Make sure your browser is up to date and JavaScript is on, then reload the page and give it another go."]]};
@@ -6076,6 +7200,7 @@ export function App(){
        commentImageAttachmentsEnabled:f.commentImageAttachmentsEnabled!==false,
        adminTwoFactorRequired:!!f.adminTwoFactorRequired,
        emailVerificationRequired:!!f.emailVerificationRequired,
+       turnstileSiteKey:f.turnstileSiteKey??"",turnstileSecretKey:f.turnstileSecretKey??"",
        sessionLifetimeDays:f.sessionLifetimeDays??30}});}}>
      <section className="panel p-4"><h3 className="mb-3 font-bold">Identity &amp; SEO</h3>
       <div className="grid gap-3 sm:grid-cols-2">
@@ -6191,6 +7316,27 @@ export function App(){
       <div className="mt-3 grid gap-3 sm:grid-cols-2">
        {numField("Session lifetime (days)","sessionLifetimeDays",30,0,365,"Sign-ins expire this many days after login, including existing sessions. 0 = never expires.")}
       </div>
+      <h4 className="mb-1 mt-5 text-sm font-bold">Captcha (sign in &amp; register)</h4>
+      <p className="text-sm leading-relaxed" style={{color:"var(--dim)"}}>
+       Status: {set.captchaMode==="turnstile"
+        ?<b className="text-emerald-300">Cloudflare Turnstile active</b>
+        :<b className="text-amber-300">Slider verification fallback</b>}
+       {" "}— add both Turnstile keys to use Cloudflare Turnstile on sign-in and register.
+       Without both keys, readers slide / press-and-hold to verify instead.
+       The secret key is stored on the server only and shown masked.</p>
+      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+       {field("Turnstile site key",<input className="inp font-mono text-sm" aria-label="Turnstile site key"
+         placeholder="0x4AAAAAAA…" value={f.turnstileSiteKey??""}
+         onChange={e=>upd({turnstileSiteKey:e.target.value})}/>)}
+       {field("Turnstile secret key",<div className="flex gap-2">
+         <input className="inp flex-1 font-mono text-sm" type="password" autoComplete="off" aria-label="Turnstile secret key"
+          placeholder={set.turnstileSecretKey?.has?"Saved ••••"+set.turnstileSecretKey.last4+" — type to replace":"Not set"}
+          value={f.turnstileSecretKey||""} onChange={e=>upd({turnstileSecretKey:e.target.value})}/>
+         {set.turnstileSecretKey?.has&&<button type="button" className="ghost shrink-0 text-sm text-red-300"
+          onClick={()=>askConfirm("Clear Turnstile secret key?","The saved secret will be removed and the slider fallback will be used.",
+           ()=>adminAct("saveSettings",{patch:{turnstileSecretKeyClear:true}}))}>Clear</button>}
+        </div>)}
+      </div>
      </section>
      <section className="panel p-4"><h3 className="font-bold">Premium &amp; API</h3>
       <div className="divide-y" style={{borderColor:"var(--border-soft)"}}>
@@ -6219,27 +7365,29 @@ export function App(){
         <button className="w-11 shrink-0" onClick={()=>openSeries(x.id)} aria-label={`Open ${x.title}`}>{ser?<Cover s={ser} small/>:<span className="block rounded-lg" style={{aspectRatio:"2/3",background:"var(--border)"}}/>}</button>
         <div className="min-w-0 flex-1">
          <b className="block truncate text-sm">{x.title}</b>
-         <span className="block truncate text-xs" style={{color:"var(--dim)"}}>{x.type} · {x.status} · {x.chapterCount} ch · {fmt(x.views)} views · by {x.uploader}
+         <span className="block truncate text-xs" style={{color:"var(--dim)"}}>{x.type} · {x.status} · {x.chapterCount} ch · {fmt(x.views)} views · by {userLink(x.uploader)}
           {!x.approved&&<span className="ml-1.5 rounded bg-amber-500 px-1.5 py-0.5 font-bold text-black">Pending</span>}
           {x.hidden===1&&<span className="ml-1.5 rounded bg-red-500/20 px-1.5 py-0.5 font-bold text-red-300">Hidden (reports)</span>}
           {x.featured===1&&<span className="ml-1.5 text-sky-300">★ Featured</span>}
           {x.trendingPin===1&&<span className="ml-1.5 text-sky-300">📌 Pinned</span>}</span>
         </div>
        </div>
-       <div className="mt-2.5 flex flex-wrap gap-1.5">
-        {!x.approved&&<button className="btn !px-3 !py-1.5 text-sm" onClick={()=>adminAct("seriesUpdate",{id:x.id,fields:{approved:true}})}>Approve</button>}
-        {x.approved===1&&<button className="ghost !py-1.5 text-sm" onClick={()=>adminAct("seriesUpdate",{id:x.id,fields:{approved:false}})}>Hide (unapprove)</button>}
-        {x.hidden===1&&<button className="btn !px-3 !py-1.5 text-sm" onClick={()=>adminAct("seriesUpdate",{id:x.id,fields:{hidden:false}})}>Unhide series</button>}
-        <button className="ghost !py-1.5 text-sm" aria-pressed={x.featured===1} onClick={()=>adminAct("seriesUpdate",{id:x.id,fields:{featured:x.featured!==1}})}>{x.featured?"★ Featured":"☆ Feature"}</button>
-        <button className="ghost !py-1.5 text-sm" aria-pressed={x.trendingPin===1} onClick={()=>adminAct("seriesUpdate",{id:x.id,fields:{trendingPin:x.trendingPin!==1}})}>{x.trendingPin?"📌 Pinned":"Pin trending"}</button>
-        <Select className="inp !w-auto !py-1.5 text-sm" aria-label={`Status of ${x.title}`} value={x.status}
-         onChange={e=>adminAct("seriesUpdate",{id:x.id,fields:{status:e.target.value}})}>
-         {STATUSES.map(s2=><option key={s2}>{s2}</option>)}</Select>
-        <button className="ghost !py-1.5 text-sm" onClick={()=>pickArt(x.id,"cover")}>Cover</button>
-        <button className="ghost !py-1.5 text-sm" onClick={()=>pickArt(x.id,"banner")}>Banner</button>
-        <button className="ghost !py-1.5 text-sm" onClick={()=>setSeriesEdit(seriesEdit?.id===x.id?null:{...x})}>{seriesEdit?.id===x.id?"Close edit":"Edit"}</button>
-        <button className="ghost !py-1.5 text-sm" onClick={()=>{setChapterSeriesId(x.id);setAdminTab("Chapters");}}>Chapters</button>
-        <button className="ghost !py-1.5 text-sm text-red-300" onClick={()=>askConfirm("Delete series?","“"+x.title+"” and all its chapters, comments, and bookmarks will be deleted.",()=>adminAct("seriesDelete",{id:x.id}))}>Delete</button>
+       <div className="relative mt-2.5 flex justify-end">
+        <button className="flex h-10 w-10 items-center justify-center rounded-lg transition hover:bg-white/5" aria-label={`Series actions for ${x.title}`} aria-haspopup="menu" aria-expanded={adminSeriesMenuId===x.id} onClick={()=>setAdminSeriesMenuId(adminSeriesMenuId===x.id?null:x.id)}><Icon n="dots" size={19}/></button>
+        {adminSeriesMenuId===x.id&&<div className="panel dropdown-pop absolute right-0 top-11 z-40 w-60 max-w-[calc(100vw-2rem)] p-1.5 shadow-2xl" role="menu">
+         {!x.approved&&<button className="flex w-full rounded-lg px-2.5 py-2 text-left text-sm hover:bg-white/5" role="menuitem" onClick={()=>{setAdminSeriesMenuId(null);adminAct("seriesUpdate",{id:x.id,fields:{approved:true}});}}>Approve</button>}
+         {x.approved===1&&<button className="flex w-full rounded-lg px-2.5 py-2 text-left text-sm hover:bg-white/5" role="menuitem" onClick={()=>{setAdminSeriesMenuId(null);adminAct("seriesUpdate",{id:x.id,fields:{approved:false}});}}>Hide (unapprove)</button>}
+         {x.hidden===1&&<button className="flex w-full rounded-lg px-2.5 py-2 text-left text-sm hover:bg-white/5" role="menuitem" onClick={()=>{setAdminSeriesMenuId(null);adminAct("seriesUpdate",{id:x.id,fields:{hidden:false}});}}>Unhide series</button>}
+         <button className="flex w-full rounded-lg px-2.5 py-2 text-left text-sm hover:bg-white/5" role="menuitem" aria-pressed={x.featured===1} onClick={()=>{setAdminSeriesMenuId(null);adminAct("seriesUpdate",{id:x.id,fields:{featured:x.featured!==1}});}}>{x.featured?"★ Featured":"☆ Feature"}</button>
+         <button className="flex w-full rounded-lg px-2.5 py-2 text-left text-sm hover:bg-white/5" role="menuitem" aria-pressed={x.trendingPin===1} onClick={()=>{setAdminSeriesMenuId(null);adminAct("seriesUpdate",{id:x.id,fields:{trendingPin:x.trendingPin!==1}});}}>{x.trendingPin?"📌 Pinned":"Pin trending"}</button>
+         <label className="block px-2.5 py-1.5 text-sm">Status<Select className="inp mt-1 !py-1.5 text-sm" aria-label={`Status of ${x.title}`} value={x.status} onChange={e=>{setAdminSeriesMenuId(null);adminAct("seriesUpdate",{id:x.id,fields:{status:e.target.value}});}}>{STATUSES.map(s2=><option key={s2}>{s2}</option>)}</Select></label>
+         <button className="flex w-full rounded-lg px-2.5 py-2 text-left text-sm hover:bg-white/5" role="menuitem" onClick={()=>{setAdminSeriesMenuId(null);pickArt(x.id,"cover");}}>Cover</button>
+         <button className="flex w-full rounded-lg px-2.5 py-2 text-left text-sm hover:bg-white/5" role="menuitem" onClick={()=>{setAdminSeriesMenuId(null);pickArt(x.id,"banner");}}>Banner</button>
+         <button className="flex w-full rounded-lg px-2.5 py-2 text-left text-sm hover:bg-white/5" role="menuitem" onClick={()=>{setAdminSeriesMenuId(null);setSeriesEdit(seriesEdit?.id===x.id?null:{...x});}}>{seriesEdit?.id===x.id?"Close edit":"Edit"}</button>
+         <button className="flex w-full rounded-lg px-2.5 py-2 text-left text-sm hover:bg-white/5" role="menuitem" onClick={()=>{setAdminSeriesMenuId(null);openEditSeries(x.id);}}>Edit series &amp; characters</button>
+         <button className="flex w-full rounded-lg px-2.5 py-2 text-left text-sm hover:bg-white/5" role="menuitem" onClick={()=>{setAdminSeriesMenuId(null);setChapterSeriesId(x.id);setChapterSeriesQ(x.title);setAdminTab("Chapters");}}>Chapters</button>
+         <button className="flex w-full rounded-lg px-2.5 py-2 text-left text-sm text-red-300 hover:bg-white/5" role="menuitem" onClick={()=>{setAdminSeriesMenuId(null);askConfirm("Delete series?","“"+x.title+"” and all its chapters, comments, and bookmarks will be deleted.",()=>adminAct("seriesDelete",{id:x.id}));}}>Delete</button>
+        </div>}
        </div>
        {seriesEdit?.id===x.id&&<form className="mt-3 grid gap-3 border-t pt-3 sm:grid-cols-2" style={{borderColor:"var(--border-soft)"}}
         onSubmit={e=>{e.preventDefault();adminAct("seriesUpdate",{id:x.id,fields:{title:seriesEdit.title,type:seriesEdit.type,
@@ -6269,11 +7417,14 @@ export function App(){
     const chs=chapterSeriesId?chaptersOf(chapterSeriesId):[];
     const chapterSeriesIsNovel=adminData.series.find((x:D)=>x.id===chapterSeriesId)?.type==="Novel";
     content=<div>
-     <label className="mb-3 block text-sm"><span className="mb-1 block font-medium">Series</span>
-      <Select className="inp" aria-label="Chapter series" value={chapterSeriesId} onChange={e=>{setChapterSeriesId(Number(e.target.value));setChapterEdit(null);}}>
-       <option value={0}>Choose a series…</option>
-       {adminData.series.map((x:D)=><option key={x.id} value={x.id}>{x.title} ({x.chapterCount} ch)</option>)}
-      </Select></label>
+     <div className="mb-3 text-sm"><span className="mb-1 block font-medium">Series</span>
+      <span className="relative block"><span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2" style={{color:"var(--dim)"}}><Icon n="search" size={16}/></span>
+      <input className="inp !pl-9" placeholder="Search series…" aria-label="Search chapter series" value={chapterSeriesQ} onChange={e=>setChapterSeriesQ(e.target.value)}/></span>
+      {(()=>{const cq=chapterSeriesQ.trim().toLowerCase();const matches=adminData.series.filter((x:D)=>!cq||(x.title+" "+x.author+" "+x.type).toLowerCase().includes(cq)).slice(0,20);return <div className="mt-2 space-y-1.5" role="listbox" aria-label="Series results">
+       {matches.map((x:D)=><button key={x.id} role="option" aria-selected={chapterSeriesId===x.id} className="flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left text-sm transition hover:bg-white/5" style={chapterSeriesId===x.id?{background:"color-mix(in srgb,var(--accent) 18%,transparent)"}:undefined} onClick={()=>{setChapterSeriesId(x.id);setChapterSeriesQ(x.title);setChapterEdit(null);}}><span className="min-w-0 flex-1 truncate font-medium">{x.title}</span><span className="shrink-0 text-xs" style={{color:"var(--dim)"}}>{x.type} · {x.chapterCount} ch</span></button>)}
+       {matches.length===0&&<p className="py-2 text-sm" style={{color:"var(--dim)"}}>No series match that search.</p>}
+      </div>;})()}
+     </div>
      {!chapterSeriesId?empty("Pick a series above to manage its chapters.")
       :<div className="space-y-2">{chs.map((c:D)=>(
        <div key={c.id} className="panel p-3">
@@ -6282,23 +7433,19 @@ export function App(){
          <span className="min-w-0 flex-1 truncate text-sm">{c.title}</span>
          <span className="text-xs" style={{color:"var(--dim)"}}>{c.pages} pages · {fmt(c.views)} views · {ago(c.createdAt)}</span>
          <button className="ghost !py-1.5 text-sm" onClick={()=>openChapter(chapterSeriesId,c.id)}>Read</button>
-         <button className="ghost !py-1.5 text-sm" onClick={()=>setChapterEdit(chapterEdit?.id===c.id?null:{...c})}>{chapterEdit?.id===c.id?"Close":"Edit"}</button>
+         <button className="ghost !py-1.5 text-sm" onClick={()=>setChapterEdit(chapterEdit?.id===c.id?null:{id:c.id})}>{chapterEdit?.id===c.id?"Close":"Edit"}</button>
          <button className="ghost !py-1.5 text-sm text-red-300" onClick={()=>askConfirm("Delete chapter?","Chapter "+c.number+" “"+c.title+"” will be deleted.",()=>adminAct("chapterDelete",{id:c.id}))}>Delete</button>
         </div>
-        {chapterEdit?.id===c.id&&<form className="mt-3 grid gap-3 border-t pt-3 sm:grid-cols-3" style={{borderColor:"var(--border-soft)"}}
-         onSubmit={e=>{e.preventDefault();adminAct("chapterUpdate",{id:c.id,fields:{number:chapterEdit.number,title:chapterEdit.title,pages:chapterEdit.pages,content:chapterEdit.content}});setChapterEdit(null);}}>
-         {field("Number",<input type="number" step="0.5" min={0} className="inp" aria-label="Chapter number" value={chapterEdit.number} onChange={e=>setChapterEdit({...chapterEdit,number:Number(e.target.value)})}/>)}
-         {field("Title",<input className="inp" aria-label="Chapter title" value={chapterEdit.title} onChange={e=>setChapterEdit({...chapterEdit,title:e.target.value})}/>)}
-         {field(c.pageUrls?.length?"Pages (from images)":"Pages",<input type="number" min={1} max={site.chapterMaxPages} className="inp" aria-label="Pages" readOnly={!!c.pageUrls?.length} value={c.pageUrls?.length||chapterEdit.pages} onChange={e=>setChapterEdit({...chapterEdit,pages:Number(e.target.value)})}/>)}
-         <div className="sm:col-span-3">{chapterSeriesIsNovel
-          ?<div><span className="mb-1 block text-sm font-medium">Chapter text</span>
-           <NovelRichTextEditor value={chapterEdit.content||""} ariaLabel="Chapter content"
-            onChange={html=>setChapterEdit((q:D)=>q&&q.id===c.id?{...q,content:html}:q)}
-            onUploadImage={file=>uploadNovelImage(file,0)}/></div>
-          :field("Content (dialogue lines)",<textarea className="inp" rows={5} aria-label="Chapter content" value={chapterEdit.content} onChange={e=>setChapterEdit({...chapterEdit,content:e.target.value})}/>)}</div>
-         <div className="flex gap-2 sm:col-span-3"><button className="btn">Save chapter</button>
-          <button type="button" className="ghost" onClick={()=>setChapterEdit(null)}>Cancel</button></div>
-        </form>}
+        {chapterEdit?.id===c.id&&
+         <ChapterEditForm key={c.id} chapter={c} isNovel={chapterSeriesIsNovel}
+          maxPages={chapterMaxPages} pageMaxMb={chapterPageMaxMb} maxTotalMb={chapterMaxTotalMb}
+          onUploadPage={uploadChapterEditPage(c.id)}
+          onUploadNovelImage={file=>uploadNovelImage(file,0,c.id)}
+          onCancel={()=>setChapterEdit(null)}
+          onSave={async payload=>{
+           const err=await saveChapterEdit("admin",{id:c.id,fields:payload});
+           if(!err)setChapterEdit(null);
+           return err;}}/>}
        </div>))}
        {chs.length===0&&empty("This series doesn't have any chapters yet.")}
       </div>}
@@ -6306,7 +7453,7 @@ export function App(){
    }
    else if(adminTab==="Users"||adminTab==="Premium"){
     const q=adminQ.trim().toLowerCase();
-    let rows=adminData.users.filter((u:D)=>!q||(u.username+" "+u.email).toLowerCase().includes(q));
+    let rows=adminData.users.filter((u:D)=>!q||(u.username+" "+(u.profileName||"")+" "+u.email).toLowerCase().includes(q));
     if(adminTab==="Premium")rows=rows.filter((u:D)=>u.premium);
     content=<div>
      {adminTab==="Premium"&&<div className="panel mb-4 p-4">
@@ -6316,43 +7463,42 @@ export function App(){
        Payment gateway: {set.paymentProvider==="none"?"not connected — checkout is manual/admin grant only.":set.paymentProvider+" keys saved, but live charging is not connected in this hosted runtime."}
        {" "}<button className="font-semibold text-sky-300 hover:underline" onClick={()=>setAdminTab("Email & payment")}>Payment settings</button></p>
      </div>}
-     {resetCodeShown&&<div className="mb-4 flex flex-wrap items-center gap-3 rounded-2xl border border-sky-500/50 bg-sky-500/10 p-4">
-      <span className="text-sm">Reset code for <b>{resetCodeShown.username}</b>:</span>
-      <code className="rounded-lg px-3 py-1.5 font-mono text-lg font-bold tracking-[0.3em]" style={{background:"var(--surface-alt)"}}>{resetCodeShown.code}</code>
-      <button className="ghost text-sm" onClick={()=>{navigator.clipboard?.writeText(resetCodeShown.code);showToast("Reset code copied.");}}>Copy</button>
-      <span className="text-xs" style={{color:"var(--dim)"}}>Valid 10 minutes. They use Sign in → Forgot password.</span>
-      <button className="ml-auto !p-1.5" aria-label="Dismiss reset code" onClick={()=>setResetCodeShown(null)}><Icon n="x" size={16}/></button>
-     </div>}
-     <input className="inp mb-3" placeholder="Search username or email…" aria-label="Search users" value={adminQ} onChange={e=>setAdminQ(e.target.value)}/>
-     <div className="space-y-2">{rows.map((u:D)=>{const pub=userById(u.id);return(
-      <div key={u.id} className="panel p-3">
-       <div className="flex items-center gap-3">
-        <Avatar u={pub||{username:u.username,hue:212}} size={38}/>
-        <div className="min-w-0 flex-1">
-         <b className="block truncate text-sm">{u.username}
+     <input className="inp mb-3" placeholder="Search profile name, username, or email…" aria-label="Search users" value={adminQ} onChange={e=>setAdminQ(e.target.value)}/>
+     <div className="space-y-2">{rows.map((u:D)=>{const pub=userById(u.id);const open=!!adminUserOpen[u.id];return(
+      <div key={u.id} className="panel">
+       <div className="row-hover flex w-full cursor-pointer items-center gap-3 rounded-[13px] p-3 text-left"
+        onClick={()=>setAdminUserOpen(o=>({...o,[u.id]:!o[u.id]}))}>
+        {pub?userAvatarLink(pub,38):<Avatar u={{username:u.username,profileName:u.profileName,hue:212}} size={38}/>}
+        <span className="min-w-0 flex-1">
+         <span className="flex min-w-0 items-center">{userLink(pub,{fallback:u.profileName||u.username,className:"truncate text-sm font-bold"})}<span className="ml-1.5 shrink-0 text-xs" style={{color:"var(--dim)"}}>@{u.username}</span>
           {u.role==="admin"&&<span className="ml-1.5 rounded bg-red-500/20 px-1.5 py-0.5 text-[10px] font-bold text-red-300">ADMIN</span>}
           {u.banned===1&&<span className="ml-1.5 rounded bg-red-600 px-1.5 py-0.5 text-[10px] font-bold text-white">BANNED</span>}
           {u.premium&&<span className="ml-1.5 rounded bg-sky-500/25 px-1.5 py-0.5 text-[10px] font-bold text-sky-200">PREMIUM</span>}
-          {u.seeded&&<span className="ml-1.5 rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-bold" style={{color:"var(--dim)"}}>SEEDED</span>}</b>
+          {u.seeded&&<span className="ml-1.5 rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-bold" style={{color:"var(--dim)"}}>SEEDED</span>}</span>
          <span className="block truncate text-xs" style={{color:"var(--dim)"}}>{u.email} · Lv. {level(u.exp)} · {u.seriesCount} series · {u.commentCount} comments
           {u.totpEnabled?" · 2FA on":""}{u.premium?" · "+u.premium:""} · joined {new Date(u.createdAt).toLocaleDateString()}</span>
-        </div>
+        </span>
+        <button type="button" className="shrink-0 rounded-lg p-1" aria-expanded={open}
+         aria-label={`${open?"Collapse":"Expand"} options for ${u.profileName||u.username}`}
+         onClick={e=>{e.stopPropagation();setAdminUserOpen(o=>({...o,[u.id]:!o[u.id]}));}}>
+         <span className={`acc-chev block ${open?"open":""}`} style={{color:"var(--dim)"}} aria-hidden="true"><Icon n="chev" size={18}/></span></button>
        </div>
-       <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-        <Select className="inp !w-auto !py-1.5 text-sm" aria-label={`Role of ${u.username}`} value={u.role} disabled={u.id===me.id}
-         onChange={e=>adminAct("userRole",{id:u.id,role:e.target.value})}>
-         <option value="user">User</option><option value="admin">Admin</option></Select>
+       {open&&<div className="anim-fade mx-3 mb-3 flex flex-wrap items-center gap-1.5 border-t pt-2.5" style={{borderColor:"var(--border-soft)"}}>
+        <label className="flex items-center gap-1.5 text-xs font-medium" style={{color:"var(--dim)"}}>Role
+         <Select className="inp inp-role !w-auto !py-1.5 text-sm" aria-label={`Role of ${u.profileName||u.username}`} value={u.role} disabled={u.id===me.id}
+          onChange={e=>adminAct("userRole",{id:u.id,role:e.target.value})}>
+          <option value="user">User</option><option value="admin">Admin</option></Select></label>
         {u.id!==me.id&&(u.banned
-         ?<button className="ghost !py-1.5 text-sm" onClick={()=>adminAct("userBan",{id:u.id,banned:false})}>Unban</button>
-         :<button className="ghost !py-1.5 text-sm text-red-300" onClick={()=>askConfirm("Ban "+u.username+"?","They will be signed out everywhere, cannot sign in, and their comments and posts are hidden.",()=>adminAct("userBan",{id:u.id,banned:true}))}>Ban</button>)}
-        <button className="ghost !py-1.5 text-sm" onClick={()=>adminAct("userResetCode",{id:u.id,username:u.username})}>Reset password code</button>
-        <Select className="inp !w-auto !py-1.5 text-sm" aria-label={`Premium plan for ${u.username}`} value={premiumPlan[u.id]||"Monthly"}
-         onChange={e=>setPremiumPlan({...premiumPlan,[u.id]:e.target.value})}>
-         {["Monthly","Yearly","Lifetime"].map(pl=><option key={pl}>{pl}</option>)}</Select>
-        <button className="ghost !py-1.5 text-sm" onClick={()=>adminAct("premiumGrant",{id:u.id,plan:premiumPlan[u.id]||"Monthly"})}>Grant Premium</button>
-        {u.premium&&<button className="ghost !py-1.5 text-sm" onClick={()=>adminAct("premiumRevoke",{id:u.id})}>Revoke Premium</button>}
-        {u.id!==me.id&&<button className="ghost !py-1.5 text-sm text-red-300" onClick={()=>askConfirm("Delete "+u.username+"?","Their account, comments, posts, lists, and library are deleted. Their series stay, without an uploader.",()=>adminAct("userDelete",{id:u.id}))}>Delete user</button>}
-       </div>
+         ?<button className="ghost btn-unban !py-1.5 text-sm" onClick={()=>adminAct("userBan",{id:u.id,banned:false})}>Unban</button>
+         :<button className="ghost btn-danger !py-1.5 text-sm" onClick={()=>askConfirm("Ban "+(u.profileName||u.username)+" (@" +u.username+")?","They will be signed out everywhere, cannot sign in, and their comments and posts are hidden.",()=>adminAct("userBan",{id:u.id,banned:true}))}>Ban</button>)}
+        <label className="flex items-center gap-1.5 text-xs font-medium" style={{color:"var(--dim)"}}>Plan
+         <Select className="inp inp-plan !w-auto !py-1.5 text-sm" aria-label={`Premium plan for ${u.profileName||u.username}`} value={premiumPlan[u.id]||"Monthly"}
+          onChange={e=>setPremiumPlan({...premiumPlan,[u.id]:e.target.value})}>
+          {["Monthly","Yearly","Lifetime"].map(pl=><option key={pl}>{pl}</option>)}</Select></label>
+        <button className="ghost btn-grant !py-1.5 text-sm" onClick={()=>adminAct("premiumGrant",{id:u.id,plan:premiumPlan[u.id]||"Monthly"})}>Grant Premium</button>
+        {u.premium&&<button className="ghost btn-revoke !py-1.5 text-sm" onClick={()=>adminAct("premiumRevoke",{id:u.id})}>Revoke Premium</button>}
+        {u.id!==me.id&&<button className="ghost btn-danger !py-1.5 text-sm" onClick={()=>askConfirm("Delete "+(u.profileName||u.username)+" (@" +u.username+")?","Their account, comments, posts, lists, and library are deleted. Their series stay, without an uploader.",()=>adminAct("userDelete",{id:u.id}))}>Delete user</button>}
+       </div>}
       </div>);})}
       {rows.length===0&&empty(adminTab==="Premium"?"No Premium members yet. You can grant Premium from the Users tab.":"No users match that search.")}
      </div>
@@ -6368,7 +7514,7 @@ export function App(){
         <div className="flex flex-wrap items-baseline gap-x-2 text-sm">
          <b className="capitalize">{r.targetType} #{r.targetId}</b>
          {r.targetHidden&&<span className="rounded bg-red-500/20 px-1.5 py-0.5 text-[10px] font-bold text-red-300">AUTO-HIDDEN</span>}
-         <span style={{color:"var(--dim)"}}>reported by {r.reporter} · {ago(r.createdAt)}</span></div>
+         <span style={{color:"var(--dim)"}}>reported by {userLink(r.reporter)} · {ago(r.createdAt)}</span></div>
         {r.preview&&<p className="mt-1.5 rounded-lg p-2.5 text-sm" style={{background:"var(--surface-alt)",color:"var(--text-soft)"}}>{r.preview}</p>}
         {r.reason&&<p className="mt-1.5 text-sm"><span style={{color:"var(--dim)"}}>Reason:</span> {r.reason}</p>}
         <div className="mt-2.5 flex flex-wrap gap-1.5">
@@ -6390,14 +7536,14 @@ export function App(){
        <div className={`acc ${closedReportsOpen?"open":""}`}><div>
        <div className="mt-2 space-y-1.5">{closed.slice(0,20).map((r:D)=>(
         <div key={r.id} className="flex flex-wrap gap-x-2 rounded-lg border px-3 py-2 text-sm" style={{borderColor:"var(--border-soft)",color:"var(--dim)"}}>
-         <span className="capitalize">{r.targetType} #{r.targetId}</span><span>by {r.reporter}</span>
+         <span className="capitalize">{r.targetType} #{r.targetId}</span><span>by {userLink(r.reporter)}</span>
          <span className="ml-auto font-semibold">{r.status}</span></div>))}</div></div></div></div>}
      </section>
      <section><h3 className="mb-2 font-bold">Recent comments</h3>
       <div className="space-y-2">{adminData.comments.slice(0,30).map((c:D)=>(
        <div key={c.id} className="panel flex items-start gap-3 p-3">
         <div className="min-w-0 flex-1">
-         <b className="text-sm">{c.username}</b>
+         {userLink(c.username,{className:"text-sm font-bold"})}
          <span className="text-xs" style={{color:"var(--dim)"}}> · {c.kind}{c.seriesTitle?" · "+c.seriesTitle:""} · {ago(c.createdAt)} · ♥ {c.likes}</span>
          {c.hidden?<span className="ml-1.5 rounded bg-red-500/20 px-1.5 py-0.5 text-[10px] font-bold text-red-300">HIDDEN</span>:null}
          <p className="mt-1 line-clamp-3 text-sm">{c.body}</p></div>
@@ -6409,7 +7555,7 @@ export function App(){
       <div className="space-y-2">{adminData.posts.slice(0,30).map((post:D)=>(
        <div key={post.id} className="panel flex items-start gap-3 p-3">
         <div className="min-w-0 flex-1">
-         <b className="text-sm">{post.username}</b>
+         {userLink(post.username,{className:"text-sm font-bold"})}
          <span className="text-xs" style={{color:"var(--dim)"}}> · #{post.channel} · {ago(post.createdAt)} · ♥ {post.likes}</span>
          {post.hidden?<span className="ml-1.5 rounded bg-red-500/20 px-1.5 py-0.5 text-[10px] font-bold text-red-300">HIDDEN</span>:null}
          <p className="mt-1 line-clamp-3 text-sm">{post.body}</p></div>
@@ -6442,7 +7588,7 @@ export function App(){
        <div className="min-w-0 flex-1">
         <b className="block truncate">{r.title}</b>
         <span className="block text-xs" style={{color:"var(--dim)"}}>
-         {r.type}{r.author?" · "+r.author:""}{r.year?" · "+r.year:""} · requested by {r.username} · {ago(r.createdAt)}</span>
+         {r.type}{r.author?" · "+r.author:""}{r.year?" · "+r.year:""} · requested by {userLink(r.username)} · {ago(r.createdAt)}</span>
        </div>
        {statusPill(r.status)}
       </div>
@@ -6457,7 +7603,7 @@ export function App(){
        <Select id={"req-status-"+r.id} className="inp !w-auto !py-1.5 text-sm" value={r.status}
         onChange={e=>adminAct("seriesRequestReview",{id:r.id,status:e.target.value})}>
         {REQUEST_STATUSES.map(x=><option key={x}>{x}</option>)}</Select>
-       <span className="text-xs" style={{color:"var(--dim)"}}>Changing status notifies {r.username}.</span>
+       <span className="text-xs" style={{color:"var(--dim)"}}>Changing status notifies {r.profileName||r.username}.</span>
       </div>
      </div>);
     content=<div className="space-y-7">
@@ -6471,7 +7617,7 @@ export function App(){
         <span className="min-w-0 flex-1">
          <b className="block truncate text-sm">{x.title} <span className="font-normal" style={{color:"var(--dim)"}}>(new series)</span></b>
          <span className="block text-xs" style={{color:"var(--dim)"}}>
-          {x.type} · by {x.uploader}{x.group?" · "+x.group:""} · {x.chapterCount} chapters</span>
+          {x.type} · by {userLink(x.uploader)}{x.group?" · "+x.group:""} · {x.chapterCount} chapters</span>
         </span>
         <button className="btn !py-1.5 text-sm" disabled={adminMut.isPending}
          onClick={()=>adminAct("seriesUpdate",{id:x.id,fields:{approved:true}})}>Approve series</button>
@@ -6485,7 +7631,7 @@ export function App(){
          <div className="min-w-0 flex-1">
           <b className="block truncate text-sm">{c.seriesTitle} — Ch. {c.number}{c.title?" · "+c.title:""}</b>
           <span className="block text-xs" style={{color:"var(--dim)"}}>
-           {c.edition}{c.volume!=null?" · Vol. "+c.volume:""} · {c.pages} pages · by {c.uploader}
+           {c.edition}{c.volume!=null?" · Vol. "+c.volume:""} · {c.pages} pages · by {userLink(c.uploader)}
            {c.group?" · "+c.group:""} · {ago(c.createdAt)}
            {c.scheduledAt?" · scheduled "+new Date(c.scheduledAt).toLocaleString():""}
            {!c.seriesApproved?" · series not approved yet":""}</span>
@@ -6508,11 +7654,11 @@ export function App(){
        <div className="space-y-1.5">{uploaders.map((u:D)=>(
         <div key={u.id} className="flex flex-wrap items-center gap-3 rounded-lg border px-3 py-2 text-sm"
          style={{borderColor:"var(--border-soft)"}}>
-         <b className="min-w-0 flex-1 truncate">{u.username}</b>
+         {userLink(u,{className:"min-w-0 flex-1 truncate font-bold"})}
          <span style={{color:"var(--dim)"}}>{u.seriesCount} series · {u.chapterCount} chapters</span>
          {u.trustedUploader&&statusPill("Added")}
          <button className="ghost !py-1 text-xs" disabled={adminMut.isPending}
-          aria-label={(u.trustedUploader?"Remove trusted status from ":"Make ")+u.username+(u.trustedUploader?"":" a trusted uploader")}
+          aria-label={(u.trustedUploader?"Remove trusted status from ":"Make ")+(u.profileName||u.username)+(u.trustedUploader?"":" a trusted uploader")}
           onClick={()=>adminAct("trustedUploader",{id:u.id,trusted:!u.trustedUploader})}>
           {u.trustedUploader?"Remove trusted":"Make trusted"}</button>
         </div>))}</div>
@@ -6530,7 +7676,7 @@ export function App(){
          <div className="min-w-0 flex-1">
           <b className="block truncate">{a.name}</b>
           <span className="block text-xs" style={{color:"var(--dim)"}}>
-           Applied by {a.username} · {ago(a.createdAt)}</span>
+           Applied by {userLink(a.username)} · {ago(a.createdAt)}</span>
          </div>
          {statusPill(a.status)}
         </div>
@@ -6547,7 +7693,7 @@ export function App(){
           Approve & create group</button>
          <button className="ghost !py-2 text-sm text-red-300" disabled={adminMut.isPending}
           onClick={()=>askConfirm("Reject application?",
-           a.username+"'s group “"+a.name+"” will not be created. They can apply again later.",
+           (a.profileName||a.username)+"'s group “"+a.name+"” will not be created. They can apply again later.",
            ()=>adminAct("uploaderGroupReview",{id:a.id,decision:"reject"}))}>Reject</button>
         </div>
        </div>))}</div>
@@ -6557,7 +7703,7 @@ export function App(){
         <div key={a.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border px-3 py-2 text-sm"
          style={{borderColor:"var(--border-soft)",color:"var(--dim)"}}>
          <b className="min-w-0 flex-1 truncate" style={{color:"var(--text)"}}>{a.name}</b>
-         <span>by {a.username}</span>
+         <span>by {userLink(a.username)}</span>
          {a.group&&<span>group: {a.group}</span>}
          {statusPill(a.status)}
         </div>))}
@@ -6731,7 +7877,7 @@ export function App(){
       <h3 className="flex items-center gap-2 font-bold"><span className="text-sky-300"><Icon n="cloud" size={18}/></span>Cloud storage for uploads</h3>
       <p className="mt-1.5 rounded-xl border p-3 text-sm leading-relaxed" style={{borderColor:"var(--border-soft)",color:"var(--dim)"}}>
        Status: {sto.provider==="s3"
-        ?(sto.s3Configured?<><b className="text-emerald-300">S3-compatible storage active.</b> New uploads (series cover/banner, chapter pages, avatar, profile banner, group icon/banner and emojis, comment images, saved media) go to your bucket and the database stores the public URL.</>
+        ?(sto.s3Configured?<><b className="text-emerald-300">S3-compatible storage active.</b> New uploads (series cover/banner, chapter pages, avatar, profile banner, group icon/banner and emojis, character images, comment images, saved media) go to your bucket and the database stores the public URL.</>
           :<><b className="text-amber-300">S3 selected but incomplete.</b> Uploads fall back to local storage with a note until bucket, keys, and endpoint/region are saved.</>)
         :sto.provider==="bunny"
         ?(sto.bunnyConfigured?<><b className="text-emerald-300">Bunny Storage active.</b> New uploads go to your Bunny zone and are served from the CDN pull zone hostname.</>
@@ -6889,7 +8035,7 @@ export function App(){
   return <main className="mx-auto max-w-[1170px] px-4 pb-28 sm:px-4 lg:pb-6">
    <div className="mt-6 flex flex-wrap items-center gap-3">
     <h1 className="flex items-center gap-2 text-2xl font-black"><span className="text-sky-400"><Icon n="shield"/></span>Admin Dashboard</h1>
-    <span className="rounded-full bg-sky-500/15 px-2.5 py-1 text-xs font-bold text-sky-200">{siteName} · {me.username}</span>
+    <span className="rounded-full bg-sky-500/15 px-2.5 py-1 text-xs font-bold text-sky-200">{siteName} · {dname(me)}</span>
     {site.maintenance&&<span className="rounded-full bg-amber-500/20 px-2.5 py-1 text-xs font-bold text-amber-200">Maintenance ON</span>}
     <button className="ghost ml-auto inline-flex items-center gap-1.5 text-sm" onClick={()=>{adminQy.refetch();q.refetch();}}>
      <Icon n="reload" size={15}/>Refresh</button>
@@ -6913,6 +8059,120 @@ export function App(){
   </main>;
  };
 
+ // Profil publik user lain: hanya data bootstrap pub() (tanpa email).
+ const userProfilePage=(id:number)=>{
+  const u=userById(id);
+  if(!u)return notFoundPage("profile");
+  const isSelf=!!me&&me.id===id;
+  const visibleSeries=data.series.filter((x:D)=>isAdultSeries(x)!==safeMode);
+  const visibleIds=new Set(visibleSeries.map((x:D)=>x.id));
+  const uploadedSeries=visibleSeries.filter((x:D)=>x.uploaderId===id)
+   .sort((a:D,b:D)=>new Date(b.createdAt).getTime()-new Date(a.createdAt).getTime());
+  const uploadedChapters=data.chapters.filter((c:D)=>c.uploaderId===id
+   &&(!c.status||c.status==="published")&&visibleIds.has(c.seriesId));
+  const userComments=data.comments.filter((c:D)=>c.userId===id
+   &&(!c.seriesId||visibleIds.has(c.seriesId)));
+  const recentComments=[...userComments]
+   .sort((a:D,b:D)=>new Date(b.createdAt).getTime()-new Date(a.createdAt).getTime()).slice(0,5);
+  const publicLists=data.lists.filter((l:D)=>l.userId===id&&!!l.isPublic);
+  const links=(u.links||{}) as Record<string,string>;
+  const linkEntries=LINK_PROVIDERS.filter(([key])=>links[key]);
+  const memberSince=u.createdAt?new Date(u.createdAt).toLocaleDateString("en-US",
+   {month:"long",day:"numeric",year:"numeric"}):"";
+  const blocked=!!me&&data.blocked.includes(u.username);
+  return <main className="mx-auto w-full max-w-[900px] px-4 pb-10 sm:px-4">
+   <div className="relative mt-4 overflow-hidden rounded-2xl border"
+    style={{borderColor:"var(--border)",height:120,
+     ...(u.bannerUrl?{backgroundImage:`url(${u.bannerUrl})`,backgroundSize:"cover",backgroundPosition:"center"}
+      :{background:`linear-gradient(110deg,hsl(${u.hue??212} 65% 34%),hsl(${((u.hue??212)+70)%360} 70% 16%))`})}}
+    role="img" aria-label={`${dname(u)} profile banner`}>
+    {!u.bannerUrl&&<span className="absolute rounded-full opacity-30"
+     style={{width:240,height:240,right:-60,top:-120,
+      background:"radial-gradient(circle,var(--accent-soft),transparent 70%)"}}/>}
+   </div>
+   <div className="mt-4 flex flex-wrap items-start gap-3.5">
+    <span className="relative z-10 -mt-12 shrink-0 rounded-full"
+     style={{boxShadow:"0 0 0 4px var(--bg)"}}><Avatar u={u} size={84}/></span>
+    <div className="min-w-0 flex-1">
+     <h1 className="flex flex-wrap items-center gap-2 break-words text-2xl font-black leading-tight">
+      <span className="min-w-0 break-words">{dname(u)}</span>{userBadges(u)}{repPill(u)}
+      {u.role==="admin"&&<span className="rounded bg-red-500/20 px-1.5 py-0.5 text-[10px] font-bold text-red-300">ADMIN</span>}
+     </h1>
+     <p className="mt-0.5 text-sm" style={{color:"var(--dim)"}}>@{u.username}</p>
+     <p className="mt-1 text-sm" style={{color:"var(--dim)"}}>
+      Level {level(u.exp)} · {fmt(u.exp||0)} EXP
+      {(u.uploaderPoints||0)>0?` · ${fmt(u.uploaderPoints)} uploader pts`:""}
+      {memberSince?` · Member since ${memberSince}`:""}</p>
+    </div>
+    <div className="flex w-full shrink-0 sm:w-auto flex-wrap gap-1.5">
+     <button className="ghost inline-flex items-center gap-1.5 !rounded-full text-sm"
+      onClick={()=>void shareLink({name:"userProfile",id},dname(u))}>
+      <Icon n="share" size={14}/>Share</button>
+     {isSelf
+      ?<button className="ghost inline-flex items-center gap-1.5 !rounded-full text-sm"
+        onClick={()=>{setPubMode("Edit");go({name:"profile",section:"Public profile"});}}>
+        <Icon n="pencil" size={14}/>Edit profile</button>
+      :me?<>
+        {(site.dmEnabled||me.role==="admin")&&<button className="btn inline-flex items-center gap-1.5 !rounded-full text-sm"
+         onClick={()=>startDm(u.username)}><Icon n="msg" size={15}/>Message</button>}
+        <button className="ghost !rounded-full text-sm text-red-300"
+         onClick={()=>act("block",{name:u.username})}>{blocked?"Unblock":"Block"}</button></>
+      :<button className="btn !rounded-full text-sm" onClick={()=>setAuthOpen(true)}>Sign in to message</button>}
+    </div>
+   </div>
+   <p className="mt-3 whitespace-pre-wrap break-words text-sm leading-relaxed"
+    style={{color:u.bio?"var(--text-soft)":"var(--dim)"}}>
+    {u.bio||"This reader hasn't written a bio yet."}</p>
+   {linkEntries.length>0&&<div className="mt-3 flex flex-wrap gap-1.5">
+    {linkEntries.map(([key,label])=>{const url=linkUrl(key,links[key]!);return url
+     ?<a key={key} className="chip inline-flex max-w-full items-center gap-1.5 hover:border-sky-400"
+       href={url} target="_blank" rel="noreferrer">
+       <ProviderLogo provider={key} size={16}/><span className="truncate">{label}: {links[key]}</span></a>
+     :<span key={key} className="chip inline-flex max-w-full items-center gap-1.5">
+       <ProviderLogo provider={key} size={16}/><span className="truncate">{label}: {links[key]}</span></span>;})}
+   </div>}
+   <div className="panel mt-5 grid grid-cols-2 gap-2 p-4 text-center sm:grid-cols-4">
+    {[[fmt(uploadedSeries.length),"Series uploaded"],[fmt(uploadedChapters.length),"Chapters uploaded"],
+      [fmt(userComments.length),"Comments"],[fmt(publicLists.length),"Public lists"]]
+     .map(([v,label])=><div key={label} className="min-w-0 px-1 py-1">
+      <div className="text-xl font-black leading-tight">{v}</div>
+      <div className="mt-0.5 text-xs" style={{color:"var(--dim)"}}>{label}</div></div>)}
+   </div>
+   <section className="mt-6" aria-label="Groups">
+    <h2 className="mb-2 text-lg font-bold">Groups</h2>
+    {userGroupChips(id)||<p className="text-sm" style={{color:"var(--dim)"}}>
+     {dname(u)} hasn't joined any groups yet.</p>}
+   </section>
+   <section className="mt-6" aria-label="Uploaded series">
+    <h2 className="mb-3 text-lg font-bold">Uploaded series</h2>
+    {uploadedSeries.length?grid(uploadedSeries.slice(0,12))
+     :<p className="panel p-5 text-center text-sm" style={{color:"var(--dim)"}}>
+       No series uploaded yet{safeMode?" in Safe mode":" in 18+ mode"}.</p>}
+   </section>
+   <section className="mt-6" aria-label="Public lists">
+    <h2 className="mb-3 text-lg font-bold">Public lists</h2>
+    {publicLists.length
+     ?<div className="grid gap-4 md:grid-cols-2">{publicLists.map((l:D,i:number)=>listCard(l,i))}</div>
+     :<p className="panel p-5 text-center text-sm" style={{color:"var(--dim)"}}>
+       No public lists yet.</p>}
+   </section>
+   <section className="mt-6" aria-label="Recent comments">
+    <h2 className="mb-3 text-lg font-bold">Recent comments</h2>
+    {recentComments.length?<div className="space-y-3">{recentComments.map((c:D)=>{
+      const ser=c.seriesId?seriesById(c.seriesId):null;
+      return <article key={c.id} className="panel p-4">
+       <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">
+        {richText(String(c.body||"").replace(/^¶\d+ /,""),c.groupId||undefined)}</p>
+       <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs"
+        style={{color:"var(--dim)"}}>
+        <span>{ago(c.createdAt)} · ♥ {c.likes||0}{c.kind==="review"?" · Review":""}</span>
+        {ser&&<button className="min-w-0 truncate font-semibold text-sky-300 hover:underline"
+         onClick={()=>openSeries(ser.id)}>{ser.title}</button>}
+       </p></article>;})}</div>
+     :<p className="panel p-5 text-center text-sm" style={{color:"var(--dim)"}}>
+       No comments yet.</p>}
+   </section>
+  </main>;};
  const profilePage=(section:string)=>{
   if(!me)return <main className="mx-auto max-w-[1170px] px-4 py-10 sm:px-4">{needLogin("view your profile")}</main>;
   const DAY0=86400000;
@@ -7015,7 +8275,8 @@ export function App(){
     <div className="flex items-center gap-3.5">
      <Avatar u={me} size={56}/>
      <div className="min-w-0">
-      <div className="flex flex-wrap items-center gap-2"><h2 className="truncate text-lg font-bold">{me.username}</h2>{badgeChips()}</div>
+      <div className="flex flex-wrap items-center gap-2"><h2 className="truncate text-lg font-bold">{dname(me)}</h2>{badgeChips()}</div>
+      <p className="text-[13px]" style={{color:"var(--dim)"}}>@{me.username}</p>
       <p className="mt-0.5 text-[13px]" style={{color:"var(--dim)"}}>Member since {memberSince}</p>
       <div className="mt-2">{userGroupChips(me.id)}</div>
      </div></div>
@@ -7207,7 +8468,7 @@ export function App(){
     <div className="relative overflow-hidden rounded-2xl border" style={{borderColor:"var(--border)",height:92,
       ...(me.bannerUrl?{backgroundImage:`url(${me.bannerUrl})`,backgroundSize:"cover",backgroundPosition:"center"}
        :{background:`linear-gradient(110deg,hsl(${Number(data.prefs.bannerHue||212)} 65% 34%),hsl(${(Number(data.prefs.bannerHue||212)+70)%360} 70% 16%))`})}}
-     role="img" aria-label={me.bannerUrl?`${me.username} profile banner`:"Default profile banner"}>
+     role="img" aria-label={me.bannerUrl?`${dname(me)} profile banner`:"Default profile banner"}>
      {!me.bannerUrl&&<span className="absolute rounded-full opacity-30" style={{width:220,height:220,right:-60,top:-110,background:"radial-gradient(circle,var(--accent-soft),transparent 70%)"}}/>}
     </div>
     {editing&&<div>
@@ -7225,8 +8486,9 @@ export function App(){
       {editing&&<button className="absolute -bottom-1 -right-1 flex h-6 w-6 items-center justify-center rounded-full border" aria-label="Edit avatar"
        style={{background:"var(--input)",borderColor:"var(--border-strong)"}} onClick={()=>go({name:"profile",section:"Settings"})}><Icon n="pencil" size={12}/></button>}</span>
      <div className="min-w-0">
-      <div className="flex items-center gap-2"><h2 className="truncate text-xl font-bold">{me.username}</h2>
+      <div className="flex items-center gap-2"><h2 className="truncate text-xl font-bold">{dname(me)}</h2>
        <span style={{color:"var(--dim)"}}><Icon n="eye" size={16}/></span></div>
+      <p className="text-[13px]" style={{color:"var(--dim)"}}>@{me.username}</p>
       <div className="mt-1.5 flex flex-wrap items-center gap-1.5">{badgeChips()}
        {editing&&<button className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium"
         style={{borderColor:"var(--border-strong)",color:"var(--text-soft)"}} onClick={()=>go({name:"profile",section:"Badges"})}><Icon n="trophy" size={11}/>All badges</button>}</div>
@@ -7266,10 +8528,15 @@ export function App(){
      {editing&&<button className="ghost mt-2.5 inline-flex items-center gap-1.5 !rounded-full text-sm" aria-expanded={bioOpen}
        onClick={()=>setBioOpen(!bioOpen)}><Icon n="pencil" size={14}/>{me.bio?"Edit bio":"Create bio"}</button>}
      {editing&&bioOpen&&<form className="panel mt-3 p-4" onSubmit={e=>{e.preventDefault();act("profile",profileForm);setBioOpen(false);}}>
-      <label className="block text-sm font-medium">Bio
+      <label className="block text-sm font-medium">Profile name
+       <input className="inp mt-1" aria-label="Profile name" maxLength={40} value={profileForm.profileName}
+        onChange={e=>setProfileForm({...profileForm,profileName:e.target.value})}
+        placeholder={me.username}/></label>
+      <p className="mt-1 text-xs" style={{color:"var(--dim)"}}>Shown instead of your username everywhere. Blank resets it to @{me.username}.</p>
+      <label className="mt-3 block text-sm font-medium">Bio
        <textarea className="inp mt-1" rows={3} aria-label="Bio" value={profileForm.bio}
         onChange={e=>setProfileForm({...profileForm,bio:e.target.value})} placeholder="Tell other readers about your taste…"/></label>
-      <button className="btn mt-3">Save bio</button></form>}
+      <button className="btn mt-3">Save profile</button></form>}
     </div>
     <div className="flex overflow-x-auto rounded-full p-1 no-scrollbar" style={{background:"var(--input)"}} role="tablist" aria-label="Public profile tabs">
      {[["Overview","user"],["Wall","msg"],["Posts","list"],["Badges","trophy"]].map(([t="",icon=""])=>(
@@ -7290,8 +8557,8 @@ export function App(){
       <textarea id="wall-body" className="inp" rows={2} placeholder="Write something on your wall…" value={commentBody} onChange={e=>setCommentBody(e.target.value)}/>
       <div className="mt-2 text-right"><button className="btn" disabled={!commentBody.trim()}>Post to wall</button></div></form>
      {wallPosts.length?wallPosts.map((p:D)=>{const u=userById(p.userId);return(
-      <article key={p.id} className="panel p-4"><div className="flex items-center gap-2"><Avatar u={u} size={32}/>
-       <span><b className="text-sm">{u?.username||"reader"}</b>
+      <article key={p.id} className="panel p-4"><div className="flex items-center gap-2">{userAvatarLink(u,32)}
+       <span>{userLink(u,{className:"text-sm font-bold"})}
        <span className="block text-xs" style={{color:"var(--dim)"}}>{ago(p.createdAt)} · ♥ {p.likes}</span></span></div>
        <p className="mt-2 whitespace-pre-wrap text-sm">{richText(p.body)}</p></article>);})
       :emptyCard("msg","Your wall is quiet","Posts visitors leave here will collect on your wall.")}
@@ -7373,6 +8640,14 @@ export function App(){
      <p className="mt-3 text-xs leading-relaxed" style={{color:"var(--dim)"}}>JPG, PNG, WebP, or GIF up to 10 MB. You will crop it to a wide banner before it saves; animated GIFs up to 2 MB keep their animation. Your banner shows at the top of your public profile.</p>
      {bannerError&&!bannerCrop&&<p className="mt-2 text-sm text-red-300" role="alert">{bannerError}</p>}
     </div>
+    <form className="panel p-4" onSubmit={e=>{e.preventDefault();act("profile",profileForm);}}>
+     <h3 className="text-[15px] font-bold">Profile name</h3>
+     <p className="mt-1 text-sm leading-relaxed" style={{color:"var(--dim)"}}>The name other readers see in comments, groups, chat, and on your profile. Your @{me.username} handle stays your sign-in name. Leave blank to use your username.</p>
+     <label className={fieldLabel+" mt-3"} style={{color:"var(--dim)"}}>Profile name
+      <input className="inp mt-1 normal-case tracking-normal" aria-label="Profile name" maxLength={40}
+       placeholder={me.username} value={profileForm.profileName}
+       onChange={e=>setProfileForm({...profileForm,profileName:e.target.value})}/></label>
+     <button className="btn mt-3.5">Save profile name</button></form>
     <form className="panel p-4" onSubmit={e=>{e.preventDefault();act("changeEmail",{email:setForm.email||me.email,password:setForm.emailPw});}}>
      <h3 className="text-[15px] font-bold">Change email</h3>
      <p className="mt-1 text-sm leading-relaxed" style={{color:"var(--dim)"}}>Your password is required to update your email, you can only change it once every 24 hours. A verification link will be sent to your new email address.</p>
@@ -7395,7 +8670,7 @@ export function App(){
      <button className="btn mt-3.5">Update</button></form>
     <form className="panel p-4" onSubmit={e=>{e.preventDefault();
       if(setForm.newPw!==setForm.confirmPw){showToast("New passwords do not match.");return;}
-      act("changePassword",{oldPassword:setForm.oldPw,newPassword:setForm.newPw});}}>
+      act("changePassword",{oldPassword:setForm.oldPw,newPassword:setForm.newPw,confirmPassword:setForm.confirmPw});}}>
      <h3 className="text-[15px] font-bold">Change password</h3>
      <p className="mt-1 text-sm leading-relaxed" style={{color:"var(--dim)"}}>Changing your password will log out all sessions except the current one.</p>
      <label className={fieldLabel+" mt-3"} style={{color:"var(--dim)"}}>Old password
@@ -7404,10 +8679,15 @@ export function App(){
      <label className={fieldLabel+" mt-3"} style={{color:"var(--dim)"}}>New password
       <input className="inp mt-1 normal-case tracking-normal" type="password" aria-label="New password" placeholder="New password" value={setForm.newPw}
        onChange={e=>setSetForm({...setForm,newPw:e.target.value})} required minLength={8}/></label>
-     <label className={fieldLabel+" mt-3"} style={{color:"var(--dim)"}}>Confirm new password
+     <div className="mt-3"><PasswordMeter password={setForm.newPw}/></div>
+     <label className={fieldLabel+" mt-1"} style={{color:"var(--dim)"}}>Confirm new password
       <input className="inp mt-1 normal-case tracking-normal" type="password" aria-label="Confirm new password" placeholder="Confirm new password" value={setForm.confirmPw}
+       aria-invalid={!!setForm.confirmPw&&setForm.confirmPw!==setForm.newPw}
        onChange={e=>setSetForm({...setForm,confirmPw:e.target.value})} required minLength={8}/></label>
-     <button className="btn mt-3.5">Change password</button></form>
+     {setForm.confirmPw&&setForm.confirmPw!==setForm.newPw
+      ?<p className="mt-1.5 text-sm text-red-300" role="alert">Passwords do not match.</p>
+      :setForm.confirmPw?<p className="mt-1.5 text-sm text-emerald-300">Passwords match.</p>:null}
+     <button className="btn mt-3.5" disabled={!passwordStrong(setForm.newPw)||setForm.confirmPw!==setForm.newPw}>Change password</button></form>
     <div className="panel p-4">
      <h3 className="text-[15px] font-bold">Two-factor authentication (TOTP)</h3>
      {me.totpEnabled
@@ -7832,7 +9112,7 @@ export function App(){
    content=<div className="space-y-6">
     <div className="panel p-3">
      <div className="flex items-center gap-2.5 px-1 py-1"><Avatar u={me} size={26}/>
-      <b className="text-sm">{me.username}</b>{badgeChips()}</div>
+      <b className="text-sm">{dname(me)}</b>{badgeChips()}</div>
      {equipped.length?equipped.map((name:string)=>{const d=allDefs.find(x=>x.name===name);return(
       <div key={name} className="mt-2 flex items-center gap-2.5 rounded-[10px] px-2.5 py-2" style={{background:"var(--surface-alt)"}}>
        <span style={{color:"var(--faint)"}}><Icon n="grip" size={15}/></span>
@@ -8002,7 +9282,7 @@ export function App(){
        <span className="inline-flex items-center gap-1.5"><Icon n="thumb" size={15}/>0</span>
        <span className="inline-flex items-center gap-1.5"><Icon n="book" size={15}/>{items.length}</span>
        <span className="ml-auto inline-flex items-center gap-1.5 rounded-full py-0.5 pl-0.5 pr-2.5" style={{background:"var(--input)"}}>
-        <Avatar u={me} size={20}/><span className="max-w-[130px] truncate font-medium text-white">{me.username}</span></span>
+        <Avatar u={me} size={20}/><span className="max-w-[130px] truncate font-medium text-white">{dname(me)}</span></span>
       </span>
      </button></div>;
    };
@@ -8124,8 +9404,8 @@ export function App(){
     </div>
     <div className="mt-4">
      {savedTab==="Posts"&&(savedPosts.length&&savedKind!=="Reviews"?<div className="space-y-3">{savedPosts.map((x:D)=>{const u=userById(x.userId);return(
-       <article key={x.id} className="panel p-4"><div className="flex items-center gap-2"><Avatar u={u} size={32}/>
-        <span className="min-w-0 flex-1"><b className="text-sm">{u?.username||"reader"}</b>
+       <article key={x.id} className="panel p-4"><div className="flex items-center gap-2">{userAvatarLink(u,32)}
+        <span className="min-w-0 flex-1">{userLink(u,{className:"text-sm font-bold"})}
         <span className="block text-xs" style={{color:"var(--dim)"}}>#{x.channel} · {ago(x.createdAt)} · ♥ {x.likes}</span></span>
         <button className="ghost text-xs" onClick={()=>act("pref",{key:"savedPosts",value:savedPostIds.filter((id:string)=>id!==String(x.id)).join(",")})}>Unsave</button></div>
         <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed">{richText(x.body)}</p></article>);})}</div>
@@ -8152,8 +9432,8 @@ export function App(){
    const momentCard=(m:D)=>{const s=seriesById(m.seriesId);const u=userById(m.userId);if(!s)return null;return(
     <div key={m.id} className="panel flex gap-3 p-3"><button className="w-16 shrink-0" onClick={()=>openSeries(s.id)} aria-label={`Open ${s.title}`}><Cover s={s} small/></button>
      <div className="min-w-0 flex-1">
-      <div className="flex items-center gap-2"><Avatar u={u} size={22}/>
-       <span className="truncate text-xs" style={{color:"var(--dim)"}}>{m.userId===me.id?"You":u?.username||"reader"} · {ago(m.createdAt)}</span></div>
+      <div className="flex items-center gap-2">{userAvatarLink(u,22)}
+       <span className="truncate text-xs" style={{color:"var(--dim)"}}>{m.userId===me.id?userLink(me,{label:"You"}):userLink(u)} · {ago(m.createdAt)}</span></div>
       <b className="mt-1 block truncate">{s.title}</b>
       {m.imageUrl&&<img src={m.imageUrl} alt="" loading="lazy" className="mt-1.5 max-h-40 w-full rounded-xl object-cover"/>}
       <p className="line-clamp-3 text-sm" style={{color:"var(--dim)"}}>{m.note}</p>
@@ -8219,7 +9499,7 @@ export function App(){
   }
   else if(section==="History"){
    const rows=data.history.map((h:D)=>({...h,s:seriesById(h.seriesId),c:data.chapters.find((x:D)=>x.id===h.chapterId)}))
-    .filter((h:D)=>h.s&&h.c&&(!histQ||h.s.title.toLowerCase().includes(histQ.toLowerCase())));
+    .filter((h:D)=>h.s&&h.c&&(!histQ||(h.s.title+" chapter "+h.c.number).toLowerCase().includes(histQ.trim().toLowerCase())));
    const dayLabel=(d:string)=>{
     const dt=new Date(d);const today=new Date();const yest=new Date(Date.now()-DAY0);
     if(dt.toDateString()===today.toDateString())return "Today";
@@ -8251,9 +9531,9 @@ export function App(){
       <section key={label} aria-label={`History ${label}`}>
        <h3 className="mb-1 mt-5 text-sm font-semibold" style={{color:"var(--text-soft)"}}>{label}</h3>
        <div>{items.map((h:D)=>{
-        const chs=chaptersOf(h.seriesId);const last=chs[chs.length-1];
-        const caughtUp=last&&h.c.number>=last.number;
-        const pct=caughtUp?100:Math.max(4,Math.min(100,(h.progress||0)||(last?h.c.number/last.number*100:0)));
+        const m=contMeta({h,s:h.s,c:h.c});
+        const pct=m.caughtUp?100:Math.max(4,m.overall);
+        const progLabel=m.caughtUp?"Caught up":m.overall<=5?"Just started":m.overall+"%";
         return <div key={h.id} className="flex items-center gap-3 border-b py-3 last:border-0" style={{borderColor:"var(--border-soft)"}}>
          {histSelect&&<Checkbox className="h-5 w-5 shrink-0 accent-sky-500" aria-label={`Select ${h.s.title}`}
            checked={histPicked.includes(h.id)}
@@ -8263,14 +9543,13 @@ export function App(){
           <span className="flex items-baseline justify-between gap-2">
            <b className="truncate text-sm">{h.s.title}</b>
            <span className="shrink-0 text-xs" style={{color:"var(--faint)"}}>{ago(h.updatedAt)}</span></span>
-          <span className="mt-0.5 block text-xs" style={{color:"var(--dim)"}}>Ch. {h.c.number}</span>
+          <span className="mt-0.5 block text-xs" style={{color:"var(--dim)"}}>Chapter {h.c.number} / {m.lastNum}</span>
           <span className="mt-2 flex items-center gap-2.5">
            <span className="h-1 flex-1 overflow-hidden rounded-full" style={{background:"var(--border)"}}>
             <span className="progress-fill block h-full rounded-full" style={{width:pct+"%",background:"linear-gradient(90deg,var(--accent-deep),var(--accent2))"}}/></span>
            <span className="shrink-0 text-[11px]" style={{color:"var(--faint)"}}>
-            {caughtUp?<span className="inline-flex items-center gap-1.5">Finished
-              <span className="rounded px-1.5 py-0.5 font-semibold" style={{background:"var(--input)",color:"var(--dim)"}}>Caught up</span></span>
-             :`Chapter ${h.c.number} / ${last?.number??h.c.number}`}</span>
+            {m.caughtUp?<span className="rounded px-1.5 py-0.5 font-semibold" style={{background:"var(--input)",color:"var(--dim)"}}>Caught up</span>
+             :progLabel}</span>
           </span>
          </button>
          <button className="!p-1.5 shrink-0" aria-label={`Remove ${h.s.title} from history`} style={{color:"var(--faint)"}}
@@ -8278,6 +9557,7 @@ export function App(){
         </div>;})}
        </div>
       </section>))
+      :histQ.trim()?emptyCard("search","No history matches","Try a different title or chapter number.")
       :emptyCard("clock","No history yet","Chapters you read will collect here, sorted by day.","Explore series",()=>go({name:"explore"}))}
     </div>
    </div>;
@@ -8345,7 +9625,7 @@ export function App(){
         {ser?<button className="w-9 shrink-0" onClick={()=>openSeries(ser.id)} aria-label={`Open ${ser.title}`}><Cover s={ser} small/></button>
          :<span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-sky-300" style={{background:"color-mix(in srgb,var(--accent) 15%,transparent)"}}><Icon n="bell" size={17}/></span>}
         <div className="min-w-0 flex-1">
-         <p className="text-sm font-semibold leading-snug">{n.text}</p>
+         <p className="text-sm font-semibold leading-snug">{notifText(n)}</p>
          <p className="mt-1 flex flex-wrap items-center gap-1.5 text-xs" style={{color:"var(--faint)"}}>
           <span className="rounded-full px-2 py-0.5 font-bold"
            style={{background:"color-mix(in srgb,var(--accent) 18%,transparent)",color:"var(--accent-soft)"}}>
@@ -8425,8 +9705,8 @@ export function App(){
   else if(section==="Blocked users"){
    content=<div>
     {data.blocked.length?<div className="space-y-2">{data.blocked.map((name:string)=>(
-      <div key={name} className="panel flex items-center gap-3 p-3"><Avatar u={{username:name,hue:0}} size={36}/>
-       <b className="flex-1">{name}</b><button className="ghost text-sm" onClick={()=>act("block",{name})}>Unblock</button></div>))}</div>
+      <div key={name} className="panel flex items-center gap-3 p-3">{userAvatarLink(name,36)}
+       {userLink(name,{className:"flex-1 font-bold"})}<button className="ghost text-sm" onClick={()=>act("block",{name})}>Unblock</button></div>))}</div>
      :<div className="rounded-2xl border border-dashed px-5 py-12 text-center" style={{borderColor:"var(--border-strong)"}}>
        <p className="text-sm" style={{color:"var(--dim)"}}>You haven't blocked anyone.</p></div>}
     <form className="panel mt-4 flex gap-2 p-4" onSubmit={e=>{e.preventDefault();
@@ -8462,7 +9742,7 @@ export function App(){
    <div className="mt-2 grid gap-5 lg:mt-4 lg:grid-cols-[230px_1fr]">
     <aside className="hidden lg:sticky lg:top-20 lg:block lg:self-start">
      <div className="panel mb-3 flex items-center gap-3 p-3"><Avatar u={me} size={44}/>
-      <span className="min-w-0"><b className="block truncate">{me.username}</b>
+      <span className="min-w-0"><b className="block truncate">{dname(me)}</b>
       <span className="text-xs" style={{color:"var(--dim)"}}>Level {level(me.exp)} · {fmt(me.exp)} EXP</span></span></div>
      <nav className="panel flex max-h-[70vh] flex-col gap-0.5 overflow-y-auto p-2" aria-label="Profile sections">
       {PROFILE_SECTIONS.map(([label,icon])=>(
@@ -8496,6 +9776,9 @@ export function App(){
    <div className="mt-3 grid grid-cols-3 gap-3 sm:grid-cols-4 md:grid-cols-6">{[0,1,2,3,4,5].map(i=><div key={i}><div className="skeleton w-full" style={{aspectRatio:"2/3"}}/><div className="skeleton mt-2 h-4 w-4/5"/></div>)}</div>
    <p className="sr-only">Loading your library…</p></main></div>;
  if(q.error)return <div className="min-h-screen flex items-center justify-center p-6 text-center" style={{background:"var(--bg)"}}><div><p className="mb-3">Could not load Suica.</p><button className="btn" onClick={()=>q.refetch()}>Retry</button></div></div>;
+ // Deep link opaque yang belum ter-resolve: tampilkan loading sebentar
+ // (efek router me-resolve-nya), jangan kedip halaman 404.
+ if(needsResolve(view))return <div className="min-h-screen flex items-center justify-center p-6 text-center" style={{background:"var(--bg)",color:"var(--dim)"}} aria-busy="true">Loading…</div>;
  // ---------- Shell ----------
  if(site.maintenance&&me?.role!=="admin")return <div className="flex min-h-screen flex-col items-center justify-center p-6 text-center" style={{background:"var(--bg)",color:"var(--text)"}}>
   <SafeAreaTopScrim backgroundColor="var(--bg)"/>
@@ -8504,7 +9787,7 @@ export function App(){
   <h1 className="mt-2 text-2xl font-black">Under maintenance</h1>
   <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed" style={{color:"var(--dim)"}}>{site.maintenanceMessage||"We will be back soon."}</p>
   <div className="mt-6 flex gap-2">
-   {me?<button className="ghost" onClick={signOut}>Sign out ({me.username})</button>
+   {me?<button className="ghost" onClick={signOut}>Sign out ({dname(me)})</button>
     :<button className="btn" onClick={()=>{setAuthMode("login");setAuthOpen(true);}}>Admin sign in</button>}
    <button className="ghost" onClick={()=>q.refetch()}>Check again</button></div>
   {modals}
@@ -8519,6 +9802,7 @@ export function App(){
   {view.name==="explore"&&explorePage()}
   {view.name==="foryou"&&forYouPage()}
   {view.name==="series"&&seriesPage(view.id)}
+  {view.name==="seriesEdit"&&editSeriesPage(view.id)}
   {view.name==="reader"&&readerPage(view.seriesId,view.chapterId)}
   {view.name==="lists"&&listsPage()}
   {view.name==="list"&&listDetailPage(view.id)}
@@ -8532,8 +9816,9 @@ export function App(){
   {view.name==="premium"&&premiumPage()}
   {view.name==="doc"&&docPage(view.id)}
   {view.name==="profile"&&profilePage(view.section||"Overview")}
+  {view.name==="userProfile"&&userProfilePage(view.id)}
   {view.name==="admin"&&adminPage()}
-  {!["home","explore","foryou","series","reader","lists","list","groups","group","groupPost","leaderboard","community","upload","seriesRequest","premium","doc","profile","admin"].includes(view.name)&&notFoundPage("page")}
+  {!["home","explore","foryou","series","seriesEdit","reader","lists","list","groups","group","groupPost","leaderboard","community","upload","seriesRequest","premium","doc","profile","userProfile","admin"].includes(view.name)&&notFoundPage("page")}
   </div>
   {footer}
   {view.name!=="reader"&&view.name!=="premium"&&<>
@@ -8541,7 +9826,7 @@ export function App(){
    <nav className="tabbar fixed inset-x-3 bottom-safe-offset-3 z-40 md:hidden" aria-label="Main">
     <div className="mx-auto flex max-w-md items-stretch justify-around rounded-full border px-2 py-1.5 shadow-2xl" style={{background:"color-mix(in srgb,var(--surface) 96%,transparent)",borderColor:"var(--border-strong)",backdropFilter:"blur(12px)"}}>
      {[["home","Home","home",()=>go({name:"home"})],["compass","Explore","explore",()=>go({name:"explore"})],["bookmark","Library","profile",()=>me?go({name:"profile",section:"Bookmarks"}):setAuthOpen(true)],["msg","Community","community",()=>go({name:"community"})],["user","Profile","profile2",()=>me?go({name:"profile",section:"Overview"}):setAuthOpen(true)]].map(([icon,label,key,fn]:D)=>{
-      const active=(key==="home"&&view.name==="home")||(key==="explore"&&view.name==="explore")||(key==="community"&&view.name==="community")||(key==="profile"&&view.name==="profile"&&view.section==="Bookmarks")||(key==="profile2"&&view.name==="profile"&&view.section!=="Bookmarks");
+      const active=(key==="home"&&view.name==="home")||(key==="explore"&&view.name==="explore")||(key==="community"&&view.name==="community")||(key==="profile"&&view.name==="profile"&&view.section==="Bookmarks")||(key==="profile2"&&((view.name==="profile"&&view.section!=="Bookmarks")||view.name==="userProfile"));
       return <button key={key} aria-label={label} className="flex flex-1 items-center justify-center rounded-full py-2 transition-all duration-300"
        style={active?{color:"var(--on-raised)",transform:"scale(1.08)"}:{color:"var(--dim)"}} aria-current={active?"page":undefined} onClick={fn}>
        <Icon n={icon} size={24}/></button>;})}

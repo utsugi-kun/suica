@@ -1,6 +1,6 @@
 // Suica server actions: auth and all user interactions. Clean install: no dummy seed data.
 import { defineAction, z, type ActionsModule, type Ctx } from "./sdk";
-import { asc, desc, eq, and } from "drizzle-orm";
+import { asc, desc, eq, and, isNull, or } from "drizzle-orm";
 import * as s from "./schema";
 import {
   NOVEL_CONTENT_MAX, isNovelHtml, normalizeNovelContent, novelBlocks,
@@ -20,6 +20,26 @@ async function verifyPassword(stored:string,p:string):Promise<boolean>{
  try{return await Bun.password.verify(p,stored);}catch{return false;}}
 const DAY=86400000;
 const USERNAME_RE=/^[A-Za-z0-9_.-]{3,30}$/;
+// Aturan password baru (register/reset/change/installer): min 8 + huruf
+// besar + kecil + angka + simbol. Login TIDAK dicek aturan ini, jadi
+// password lama yang lemah tetap bisa masuk lalu diganti sendiri.
+export function passwordProblem(p:string):string|null{
+ const missing:string[]=[];
+ if(p.length<8)missing.push("at least 8 characters");
+ if(!/[A-Z]/.test(p))missing.push("an uppercase letter");
+ if(!/[a-z]/.test(p))missing.push("a lowercase letter");
+ if(!/[0-9]/.test(p))missing.push("a number");
+ if(!/[^A-Za-z0-9]/.test(p))missing.push("a symbol (e.g. ! ? - _)");
+ return missing.length?"Password must contain "+missing.join(", ")+".":null;}
+// Profile name = nama tampil (boleh spasi/unicode, tidak unik); username
+// tetap handle unik untuk login/@mention. Kosong -> username.
+const PROFILE_NAME_RE=/^[\p{L}\p{N}][\p{L}\p{N} ._'\u2019-]*$/u;
+export function cleanProfileName(raw:unknown,fallback:string):string|null{
+ const v=String(raw??"").replace(/[\u0000-\u001f\u007f]/g," ").replace(/\s+/g," ").trim();
+ if(!v)return fallback;
+ if(v.length>40||!PROFILE_NAME_RE.test(v))return null;
+ return v;}
+export const displayName=(u:{profileName?:string|null;username:string})=>u.profileName?.trim()||u.username;
 const CODE_TTL_MS=10*60000;
 const CODE_MAX_ATTEMPTS=5;
 // 6-digit account code from the CSPRNG (rejection sampling, no modulo bias).
@@ -27,6 +47,39 @@ function cryptoCode():string{
  const buf=new Uint32Array(1);
  do{crypto.getRandomValues(buf);}while(buf[0]!>=4294000000);
  return String(100000+(buf[0]!%900000));}
+// ID publik acak untuk URL shareable (/series/<publicId>, dst.): 16
+// karakter base62 dari CSPRNG (~95 bit, rejection sampling tanpa bias
+// modulo), dibuat sekali, disimpan di kolom public_id, tidak berubah.
+// Bukan turunan judul/id numerik, jadi tidak bisa ditebak dari URL lain.
+const PUBLIC_ID_ALPHABET="0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+export function newPublicId():string{
+ let out="";
+ while(out.length<16){
+  const buf=new Uint8Array(24);crypto.getRandomValues(buf);
+  for(const b of buf){if(b>=248)continue;out+=PUBLIC_ID_ALPHABET[b%62];if(out.length===16)break;}}
+ return out;}
+// Insert baris ber-public_id dengan retry bila tabrakan unique index
+// (peluangnya sangat kecil, tapi insert tidak boleh gagal karenanya).
+async function withPublicId<T>(insert:(publicId:string)=>Promise<T>):Promise<T>{
+ for(let attempt=0;;attempt++){
+  try{return await insert(newPublicId());}
+  catch(e){
+   if(attempt>=4||!/public_id|UNIQUE/i.test(String(e)))throw e;}}}
+// Backfill public_id baris lama (sebelum migrasi 0018) sekali per DB
+// per proses: baris yang sudah punya tidak disentuh, jadi URL stabil
+// antar-restart/reload. Baris baru selalu dibuat dengan public_id.
+const publicIdBackfilled=new WeakSet<object>();
+export async function ensurePublicIds(ctx:Ctx):Promise<void>{
+ const db=ctx.db<typeof s>();
+ if(publicIdBackfilled.has(db as object))return;
+ const tables=[s.series,s.chapters,s.groups,s.groupPosts,s.lists,s.users] as any[];
+ for(const table of tables){
+  const rows=await db.select({id:table.id}).from(table)
+   .where(or(isNull(table.publicId),eq(table.publicId,"")));
+  for(const row of rows)
+   await withPublicId(publicId=>db.update(table).set({publicId})
+    .where(eq(table.id,row.id)));}
+ publicIdBackfilled.add(db as object);}
 // In-memory sliding-window limiter for auth/code endpoints, keyed by
 // account + client IP (ctx.ip from the server; "unknown" in tests).
 // Single-process self-host: resets on restart, which is acceptable here.
@@ -46,6 +99,11 @@ const ipOf=(ctx:Ctx)=>ctx.ip||"unknown";
 const SECRET_PREF_KEYS=new Set(["verifyCode","verifyCodeExp","verifyAttempts",
  "resetCode","resetCodeExp","resetAttempts","apiKey","apiKeyHash",
  "totpSecret","twoFactor","passkey"]);
+// JSON preference blobs (content prefs, home layout, continue-reading) run
+// past the 500-char cap for plain prefs; they get a bigger cap plus a parse
+// check so a truncated blob can never be stored. Content prefs are display
+// filtering only — the adult gate above never reads them.
+const JSON_PREF_KEYS=new Set(["contentPrefs","homeLayout","continueReading"]);
 const publicPrefs=(rows:{key:string;value:string}[])=>
  Object.fromEntries(rows.filter(r=>!SECRET_PREF_KEYS.has(r.key)).map(r=>[r.key,r.value]));
 // Adult = flagged, or an 18+ rating/genre/tag token (client mirrors this).
@@ -69,7 +127,7 @@ async function me(ctx:Ctx,token:string){if(!token)return null;const db=ctx.db<ty
  if(site&&site.sessionLifetimeDays>0&&Date.now()-sess.createdAt.getTime()>site.sessionLifetimeDays*DAY){
   await db.delete(s.sessions).where(eq(s.sessions.token,token));return null;}
  const [u]=await db.select().from(s.users).where(eq(s.users.id,sess.userId));return u??null;}
-async function pub(ctx:Ctx,u:typeof s.users.$inferSelect){return{id:u.id,username:u.username,role:u.role,bio:u.bio,hue:u.hue,avatarUrl:u.avatarBlobKey?await ctx.blobs.getUrl(u.avatarBlobKey).catch(()=>null):null,bannerUrl:u.bannerBlobKey?await ctx.blobs.getUrl(u.bannerBlobKey).catch(()=>null):null,exp:u.exp,createdAt:u.createdAt.toISOString()};}
+async function pub(ctx:Ctx,u:typeof s.users.$inferSelect){return{id:u.id,publicId:u.publicId,username:u.username,profileName:displayName(u),role:u.role,bio:u.bio,hue:u.hue,avatarUrl:u.avatarBlobKey?await ctx.blobs.getUrl(u.avatarBlobKey).catch(()=>null):null,bannerUrl:u.bannerBlobKey?await ctx.blobs.getUrl(u.bannerBlobKey).catch(()=>null):null,exp:u.exp,createdAt:u.createdAt.toISOString()};}
 async function pubMe(ctx:Ctx,u:typeof s.users.$inferSelect){return{...(await pub(ctx,u)),email:u.email};}
 // Avatar upload: the client crops/compresses to a square first; the server still
 // validates the declared type, the size, and the file's magic bytes.
@@ -82,6 +140,53 @@ function sniffImage(b:Uint8Array):string|null{
  if(b.length>4&&b[0]===0x47&&b[1]===0x49&&b[2]===0x46&&b[3]===0x38)return"image/gif";
  if(b.length>12&&b[0]===0x52&&b[1]===0x49&&b[2]===0x46&&b[3]===0x46&&b[8]===0x57&&b[9]===0x45&&b[10]===0x42&&b[11]===0x50)return"image/webp";
  return null;}
+// Kandidat seri eksternal (cek duplikat saat tambah seri): cover hanya
+// boleh diambil server dari host katalog yang dikenal persis ini, lewat
+// https. Host lain (termasuk subdomain pstatic lain) ditolak supaya
+// candidateCoverUrl tidak jadi celah SSRF/fetch sembarang.
+export const CANDIDATE_COVER_HOSTS=["uploads.mangadex.org","covers.openlibrary.org","image-comic.pstatic.net"];
+export function allowedCandidateCoverUrl(raw:unknown):string{
+ try{const u=new URL(String(raw||""));
+  return u.protocol==="https:"&&CANDIDATE_COVER_HOSTS.includes(u.hostname)?u.toString():"";}
+ catch{return "";}}
+// Parse hasil search Naver Webtoon (metadata saja) jadi kandidat manhwa.
+// Bentuk respons bisa berubah, jadi semua field dibaca defensif dengan
+// beberapa nama kunci cadangan; baris tanpa id/judul dilewati, dan
+// kegagalan total menghasilkan [] (pencarian lain tetap jalan).
+const NAVER_GENRES:Record<string,string>={FANTASY:"Fantasy",ACTION:"Action",ROMANCE:"Romance",
+ MARTIAL_ARTS:"Martial Arts",DRAMA:"Drama",COMEDY:"Comedy",HORROR:"Horror",MYSTERY:"Mystery",
+ SF:"Sci-Fi",SCIENCE_FICTION:"Sci-Fi",SLICE_OF_LIFE:"Slice of Life",DAILY:"Slice of Life",
+ SCHOOL:"School",HISTORICAL:"Historical",ADVENTURE:"Adventure",SUPERNATURAL:"Supernatural",
+ "판타지":"Fantasy","액션":"Action","로맨스":"Romance","무협":"Martial Arts","드라마":"Drama",
+ "코미디":"Comedy","개그":"Comedy","공포":"Horror","미스터리":"Mystery","일상":"Slice of Life",
+ "학원":"School","역사":"Historical","모험":"Adventure","오컬트":"Supernatural"};
+export function parseNaverCandidates(json:any):any[]{
+ const root=json?.searchWebtoonResult??json;
+ const list=Array.isArray(root)?root
+  :root?.searchViewList||root?.titleList||root?.list||json?.titleList||json?.searchViewList||[];
+ if(!Array.isArray(list))return[];
+ const out:any[]=[];const seen=new Set<string>();
+ for(const t of list){
+  if(!t||typeof t!=="object")continue;
+  const externalId=String(t.titleId??t.id??t.contentId??"").trim();
+  const title=String(t.titleName??t.title??t.name??"").trim();
+  if(!externalId||!title||seen.has(externalId))continue;
+  seen.add(externalId);
+  const author=String(t.displayAuthor||t.author||t.writer
+   ||(Array.isArray(t.communityArtists)?t.communityArtists[0]?.name:"")||"").trim();
+  const genres=[...new Set((Array.isArray(t.genreList)?t.genreList:[])
+   .map((g:any)=>NAVER_GENRES[String(g?.type||"").toUpperCase()]
+    ||NAVER_GENRES[String(g?.description||"").trim()]).filter(Boolean))].slice(0,8);
+  out.push({source:"Naver",externalId,title,altTitles:"",
+   type:"Manhwa",format:"Comic",
+   status:(t.finished||t.finish||t.completed)?"Completed":"Ongoing",
+   author,artist:"",year:new Date().getFullYear(),
+   genres:(genres.length?genres:["Fantasy"]).join(","),tags:"",
+   synopsis:String(t.synopsis||t.description||"").replace(/\s+/g," ").trim().slice(0,2000),
+   adult:!!(t.adult||t.nineteen||t.isAdult),
+   coverUrl:allowedCandidateCoverUrl(t.thumbnailUrl||t.thumbnail||t.imageUrl||t.coverUrl||"")});
+  if(out.length>=8)break;}
+ return out;}
 // Admin notification switches: master + five categories. Verification/reset
 // codes pass force=true so an admin switch can never lock a reader out of
 // account recovery (the code may only exist in notifications when email is
@@ -293,6 +398,9 @@ type SiteSettings={
  storageBunnyZoneName:string;storageBunnyZonePassword:string;
  storageBunnyRegionEndpoint:string;storageBunnyCdnHostname:string;
  storageBunnyPathPrefix:string;
+ // Captcha login/register: Turnstile bila site+secret key terisi admin,
+ // selain itu slider/press-and-hold + honeypot + timing server.
+ turnstileSiteKey:string;turnstileSecretKey:string;
 };
 const SITE_DEFAULTS:SiteSettings={
  siteName:"Suica",tagline:"Manga, manhwa, manhua, and novels, all in one place — keep your library tidy, make lists you'll actually come back to, and hang out with other readers.",
@@ -324,6 +432,7 @@ const SITE_DEFAULTS:SiteSettings={
  storageBunnyZoneName:"",storageBunnyZonePassword:"",
  storageBunnyRegionEndpoint:"",storageBunnyCdnHostname:"",
  storageBunnyPathPrefix:"",
+ turnstileSiteKey:"",turnstileSecretKey:"",
 };
 // Must match HOME_SECTIONS in the client.
 const HOME_RAIL_IDS=["continue","updatesForYou","bookmarks","hotUpdates","updated","popular","rising","hotArrivals","mostBookmarked","recommended","because","community","spotlight","listsForYou","topLists","talked","added","rated","hotLists","hiddenGems","newLists","binge","oneSitting","polarizing"];
@@ -403,6 +512,7 @@ async function getSite(ctx:Ctx):Promise<SiteSettings>{
   storageBunnyZoneName:str("storageBunnyZoneName",""),storageBunnyZonePassword:str("storageBunnyZonePassword",""),
   storageBunnyRegionEndpoint:str("storageBunnyRegionEndpoint",""),
   storageBunnyCdnHostname:str("storageBunnyCdnHostname",""),storageBunnyPathPrefix:str("storageBunnyPathPrefix",""),
+  turnstileSiteKey:str("turnstileSiteKey",""),turnstileSecretKey:str("turnstileSecretKey",""),
  };
 }
 async function setSite(ctx:Ctx,key:string,value:string){
@@ -443,11 +553,66 @@ function publicSite(site:SiteSettings){
   emailVerificationRequired:site.emailVerificationRequired,
   sessionLifetimeDays:site.sessionLifetimeDays,
   emailConfigured:emailConfigured(site),
+  // Hanya mode + site key publik; secret Turnstile tidak pernah keluar.
+  captchaMode:turnstileConfigured(site)?"turnstile":"slider",
+  turnstileSiteKey:turnstileConfigured(site)?site.turnstileSiteKey:"",
   paymentConfigured:site.paymentProvider!=="none"&&!!site.paymentPublicKey};
 }
 async function audit(ctx:Ctx,adminId:number,action:string,detail:string){
  await ctx.db<typeof s>().insert(s.auditLog).values({adminId,action,detail:detail.slice(0,500)});
 }
+// ---------- Captcha login/register ----------
+// Turnstile aktif hanya bila admin mengisi site key DAN secret key.
+// Selain itu fallback non-math: slider drag-to-verify / press-and-hold
+// dengan challenge token diterbitkan server (kedaluwarsa 5 menit,
+// sekali pakai), honeypot field yang harus kosong, dan minimum fill
+// timing yang diukur server dari waktu token diterbitkan. Server
+// memverifikasi token + timing + honeypot + durasi drag/hold yang
+// masuk akal; state client saja tidak pernah cukup.
+const turnstileConfigured=(site:SiteSettings)=>!!site.turnstileSiteKey.trim()&&!!site.turnstileSecretKey.trim();
+const CAPTCHA_TTL_MS=5*60000;
+const CAPTCHA_MIN_FILL_MS=800;
+const captchaChallenges=new Map<string,{issuedAt:number;exp:number}>();
+function pruneCaptchaChallenges(){
+ const now=Date.now();
+ for(const[k,v]of captchaChallenges)if(v.exp<now)captchaChallenges.delete(k);
+ if(captchaChallenges.size>5000){let n=captchaChallenges.size-5000;
+  for(const k of captchaChallenges.keys()){if(n--<=0)break;captchaChallenges.delete(k);}}}
+function newCaptchaChallenge():{id:string}{
+ pruneCaptchaChallenges();
+ const id=crypto.randomUUID();const now=Date.now();
+ captchaChallenges.set(id,{issuedAt:now,exp:now+CAPTCHA_TTL_MS});
+ return{id};}
+// Verifikasi captcha auth. Fail closed: token hilang/kedaluwarsa/sudah
+// dipakai, honeypot terisi, submit terlalu cepat, drag/hold tidak
+// masuk akal, atau siteverify tidak terjangkau semuanya ditolak.
+async function verifyCaptcha(ctx:Ctx,site:SiteSettings,args:{captchaId?:string;captchaHoneypot?:string;captchaHoldMs?:number;turnstileToken?:string}):Promise<string|null>{
+ if(turnstileConfigured(site)){
+  const token=String(args.turnstileToken||"").trim();
+  if(!token)return"Complete the captcha check first.";
+  try{
+   const body=new URLSearchParams({secret:site.turnstileSecretKey,response:token});
+   if(ctx.ip)body.set("remoteip",ctx.ip);
+   const res=await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify",
+    {method:"POST",headers:{"content-type":"application/x-www-form-urlencoded"},body});
+   if(!res.ok)return"Captcha verification failed. Please try again.";
+   const data=await res.json().catch(()=>null) as {success?:boolean}|null;
+   return data?.success===true?null:"Captcha verification failed. Please try again.";
+  }catch{return"Captcha verification failed. Please try again.";}}
+ const id=String(args.captchaId||"");
+ const entry=captchaChallenges.get(id);
+ if(entry)captchaChallenges.delete(id); // sekali pakai
+ if(!entry||entry.exp<Date.now())
+  return"That verification expired. Slide to verify again and retry.";
+ if(String(args.captchaHoneypot||"").trim())
+  return"Verification failed. Please try again.";
+ if(Date.now()-entry.issuedAt<CAPTCHA_MIN_FILL_MS)
+  return"That was a little too fast. Slide to verify again and retry.";
+ const holdMs=Number(args.captchaHoldMs)||0;
+ if(holdMs<350||holdMs>30000)
+  return"Slide all the way to verify, then try again.";
+ return null;}
+
 // Real email only through Brevo's HTTPS API. SMTP credentials can be stored by
 // the admin, but this hosted runtime has no raw SMTP socket, so SMTP sending
 // honestly reports as not connected instead of pretending to deliver.
@@ -666,6 +831,92 @@ async function groupRoleOf(ctx:Ctx,group:typeof s.groups.$inferSelect,user:typeo
   .where(and(eq(s.groupMembers.groupId,group.id),eq(s.groupMembers.userId,user.id)));
  return mem?normRole(mem.role):"";
 }
+// Rilis grup yang sudah published: hanya leader grup chapter itu atau
+// user yang mengupload chapter tersebut (admin situs tetap bisa).
+// Administrator/Uploader lain di grup yang sama tidak ikut dapat izin.
+async function canManageReleaseChapter(ctx:Ctx,user:typeof s.users.$inferSelect,
+ ch:typeof s.chapters.$inferSelect):Promise<boolean>{
+ if(user.role==="admin"||ch.uploaderId===user.id)return true;
+ const db=ctx.db<typeof s>();
+ let groupId=ch.groupId;
+ if(groupId==null){
+  const [ser]=await db.select().from(s.series).where(eq(s.series.id,ch.seriesId));
+  groupId=ser?.groupId??null;}
+ if(groupId==null)return false;
+ const [group]=await db.select().from(s.groups).where(eq(s.groups.id,groupId));
+ if(!group)return false;
+ return await groupRoleOf(ctx,group,user)==="Leader";
+}
+// Edit halaman chapter komik yang sudah ter-upload — satu jalur yang sama
+// untuk edit rilis grup, edit antrean upload, dan edit Admin, supaya tidak
+// ada beda kemampuan antar-editor. Client mengirim urutan final sebagai
+// pageItems: {existingIdx} untuk halaman lama yang dipertahankan (idx baris
+// chapter_pages chapter ini, bukan blobKey, jadi key tidak pernah terekspos
+// atau bisa ditukar dengan halaman chapter lain) dan {key} untuk gambar
+// baru yang baru di-upload lewat chapterPageUpload (replace = slot lama
+// diganti {key}, remove = item dihilangkan, reorder = urutan diubah,
+// add = {key} baru disisipkan). Tanpa pageItems halaman tidak disentuh.
+type ChapterPageEdit={finalKeys:string[];removedKeys:string[]};
+async function resolveChapterPageEdit(ctx:Ctx,site:SiteSettings,uid:number,
+ ch:typeof s.chapters.$inferSelect,raw:unknown):
+ Promise<{ok:true;edit:ChapterPageEdit|null}|{ok:false;message:string}>{
+ if(raw===undefined)return{ok:true,edit:null};
+ if(!Array.isArray(raw))
+  return{ok:false,message:"That page list is not valid. Reload the editor and try again."};
+ if(raw.length===0)
+  return{ok:false,message:"A comic chapter needs at least one page image. Add a page, or cancel the edit."};
+ if(raw.length>site.chapterMaxPages)
+  return{ok:false,message:"A chapter can have at most "+site.chapterMaxPages+" pages."};
+ const db=ctx.db<typeof s>();
+ const rows=await db.select().from(s.chapterPages)
+  .where(eq(s.chapterPages.chapterId,ch.id));
+ const byIdx=new Map(rows.map(r=>[r.idx,r.blobKey]));
+ const finalKeys:string[]=[];const seenExisting=new Set<number>();
+ const seenNew=new Set<string>();const newKeys:string[]=[];
+ for(const item of raw){
+  if(!item||typeof item!=="object")
+   return{ok:false,message:"That page list is not valid. Reload the editor and try again."};
+  const hasExisting=(item as any).existingIdx!==undefined;
+  const hasKey=(item as any).key!==undefined;
+  if(hasExisting===hasKey)
+   return{ok:false,message:"That page list is not valid. Reload the editor and try again."};
+  if(hasExisting){
+   const idx=Number((item as any).existingIdx);
+   if(!Number.isInteger(idx)||!byIdx.has(idx)||seenExisting.has(idx))
+    return{ok:false,message:"One of those pages no longer belongs to this chapter. Reload the editor and try again."};
+   seenExisting.add(idx);finalKeys.push(byIdx.get(idx)!);
+  }else{
+   const key=String((item as any).key||"");
+   if(!pageKeyOk(site,uid,key)||seenNew.has(key))
+    return{ok:false,message:"Some page images did not upload correctly. Please save again."};
+   seenNew.add(key);newKeys.push(key);finalKeys.push(key);}}
+ // Batas total chapter yang sama seperti createChapter. Ukuran halaman
+ // baru wajib terbaca (bukti upload benar-benar tersimpan); halaman lama
+ // yang ukurannya tidak terbaca tidak memblokir edit metadata/halaman.
+ if(ctx.blobs.size){
+  let totalBytes=0;let allKnown=true;
+  for(const k of finalKeys){
+   const sz=await ctx.blobs.size(k).catch(()=>null);
+   if(sz===null||sz===undefined){
+    if(newKeys.includes(k))
+     return{ok:false,message:"Some page images did not upload correctly. Please save again."};
+    allKnown=false;continue;}
+   totalBytes+=sz;}
+  if(allKnown&&totalBytes>site.chapterMaxTotalMb*1000000)
+   return{ok:false,message:"This chapter's pages total "+(totalBytes/1000000).toFixed(1)
+    +" MB, over the "+site.chapterMaxTotalMb+" MB chapter limit. Compress the pages or split the chapter."};}
+ const kept=new Set(finalKeys);
+ const removedKeys=[...new Set(rows.map(r=>r.blobKey).filter(k=>!kept.has(k)))];
+ return{ok:true,edit:{finalKeys,removedKeys}};}
+// Terapkan urutan final: tulis ulang baris chapter_pages dengan idx rapat
+// 0..n-1, lalu hapus berkas halaman yang dibuang/diganti. Berkas yang
+// masih dipakai di urutan final tidak pernah dihapus.
+async function applyChapterPageEdit(ctx:Ctx,chapterId:number,edit:ChapterPageEdit){
+ const db=ctx.db<typeof s>();
+ await db.delete(s.chapterPages).where(eq(s.chapterPages.chapterId,chapterId));
+ for(let i=0;i<edit.finalKeys.length;i++)
+  await db.insert(s.chapterPages).values({chapterId,idx:i,blobKey:edit.finalKeys[i]!});
+ for(const k of edit.removedKeys)await ctx.blobs.delete(k).catch(()=>undefined);}
 async function uploadGroupsForUser(ctx:Ctx,user:typeof s.users.$inferSelect){
  const db=ctx.db<typeof s>();
  const [allGroups,memberships]=await Promise.all([
@@ -755,6 +1006,7 @@ async function deleteSeriesCascade(ctx:Ctx,id:number){
  await db.delete(s.moments).where(eq(s.moments.seriesId,id));
  await db.delete(s.history).where(eq(s.history.seriesId,id));
  const chars=await db.select().from(s.characters).where(eq(s.characters.seriesId,id));
+ await deleteStoredFiles(ctx,chars.map(c=>c.imageBlobKey));
  for(const c of chars)await db.delete(s.favChars).where(eq(s.favChars.characterId,c.id));
  await db.delete(s.characters).where(eq(s.characters.seriesId,id));
  await db.delete(s.sourceVotes).where(eq(s.sourceVotes.seriesId,id));
@@ -806,10 +1058,10 @@ async function deleteUserCascade(ctx:Ctx,id:number){
 type StorageRef={category:string;table:string;id:number;field:string;stored:string};
 async function collectStorageRefs(ctx:Ctx):Promise<StorageRef[]>{
  const db=ctx.db<typeof s>();
- const [users,series,pages,comments,emojis,groups,moments]=await Promise.all([
+ const [users,series,pages,comments,emojis,groups,moments,characters]=await Promise.all([
   db.select().from(s.users),db.select().from(s.series),db.select().from(s.chapterPages),
   db.select().from(s.comments),db.select().from(s.groupEmojis),db.select().from(s.groups),
-  db.select().from(s.moments)]);
+  db.select().from(s.moments),db.select().from(s.characters)]);
  const refs:StorageRef[]=[];
  const add=(category:string,table:string,id:number,field:string,stored:string|null)=>{
   if(stored)refs.push({category,table,id,field,stored});};
@@ -823,6 +1075,7 @@ async function collectStorageRefs(ctx:Ctx):Promise<StorageRef[]>{
  for(const g of groups){add("Group icons","groups",g.id,"iconBlobKey",g.iconBlobKey);
   add("Group banners","groups",g.id,"bannerBlobKey",g.bannerBlobKey);}
  for(const m of moments)add("Saved media / moments","moments",m.id,"imageBlobKey",m.imageBlobKey);
+ for(const c of characters)add("Character images","characters",c.id,"imageBlobKey",c.imageBlobKey);
  return refs;}
 const isCloudRef=(stored:string)=>/^https?:\/\//.test(stored);
 async function updateStorageRef(ctx:Ctx,ref:StorageRef,stored:string){
@@ -833,7 +1086,8 @@ async function updateStorageRef(ctx:Ctx,ref:StorageRef,stored:string){
  else if(ref.table==="comments")await db.update(s.comments).set(set).where(eq(s.comments.id,ref.id));
  else if(ref.table==="groupEmojis")await db.update(s.groupEmojis).set(set).where(eq(s.groupEmojis.id,ref.id));
  else if(ref.table==="groups")await db.update(s.groups).set(set).where(eq(s.groups.id,ref.id));
- else if(ref.table==="moments")await db.update(s.moments).set(set).where(eq(s.moments.id,ref.id));}
+ else if(ref.table==="moments")await db.update(s.moments).set(set).where(eq(s.moments.id,ref.id));
+ else if(ref.table==="characters")await db.update(s.characters).set(set).where(eq(s.characters.id,ref.id));}
 function storageCounts(refs:StorageRef[]){
  const byCategory:Record<string,{local:number;cloud:number}>={};
  let local=0,cloud=0;
@@ -844,7 +1098,7 @@ function storageCounts(refs:StorageRef[]){
 const ok=z.object({ok:z.boolean(),message:z.string(),token:z.string().optional(),data:z.string().optional()});
 export const Actions={
  bootstrap:defineAction({description:"Loads the full Suica catalog and the signed-in user's data.",request:z.object({token:z.string().max(200).default("")}),response:z.object({data:z.string()}),async handler(ctx,args){
-  await promoteScheduled(ctx);const db=ctx.db<typeof s>();const user=await me(ctx,args.token);const site=await getSite(ctx);
+  await promoteScheduled(ctx);await ensurePublicIds(ctx);const db=ctx.db<typeof s>();const user=await me(ctx,args.token);const site=await getSite(ctx);
   const [allSeries,allChapters,allUsers,allComments,allLists,allItems,allGroups,allChars,allPosts,allMoments,allGroupPosts,allGroupMembers,allGroupEmojis]=await Promise.all([
    db.select().from(s.series).orderBy(desc(s.series.updatedAt)),db.select().from(s.chapters).orderBy(asc(s.chapters.number)),
    db.select().from(s.users).orderBy(desc(s.users.exp)),db.select().from(s.comments).orderBy(desc(s.comments.createdAt)).limit(600),
@@ -952,9 +1206,10 @@ export const Actions={
    apiKeyCreated:await getPref(ctx,user.id,"apiKeyCreated"),
    apiKeyLastUsed:await getPref(ctx,user.id,"apiKeyLastUsed")}:null;
   const pageRows=await db.select().from(s.chapterPages).orderBy(asc(s.chapterPages.idx));
-  const pageMap=new Map<number,string[]>();
+  const pageMap=new Map<number,{idx:number;url:string}[]>();
   await Promise.all(pageRows.filter(r=>visibleChapterIds.has(r.chapterId)).map(async r=>{const url=await ctx.blobs.getUrl(r.blobKey).catch(()=>null);
-   if(url){const arr=pageMap.get(r.chapterId)||[];arr[r.idx]=url;pageMap.set(r.chapterId,arr);}}));
+   if(url){const arr=pageMap.get(r.chapterId)||[];arr.push({idx:r.idx,url});pageMap.set(r.chapterId,arr);}}));
+  for(const arr of pageMap.values())arr.sort((a,b)=>a.idx-b.idx);
   const groupEmojisOut=await Promise.all(allGroupEmojis.filter(e=>groupVisible(e.groupId)).map(async e=>({id:e.id,groupId:e.groupId,
    name:e.name,url:await ctx.blobs.getUrl(e.blobKey).catch(()=>null),mime:e.mime,
    width:e.width,height:e.height,animated:!!e.animated,createdBy:e.createdBy,createdAt:e.createdAt.toISOString()})));
@@ -966,12 +1221,21 @@ export const Actions={
   const novelSeriesIds=new Set(allSeries.filter(x=>x.type==="Novel").map(x=>x.id));
   return{data:JSON.stringify({me:pubMeUser,site:publicSite(site),series:seriesOut,
    chapters:allChapters.filter(c=>visibleChapterIds.has(c.id)).map(c=>({...c,
+    // Nama grup pengunggah per chapter untuk badge daftar chapter;
+    // null untuk Official/credit/uploader individu.
+    groupName:(c.sourceType==="group"||!c.sourceType)&&c.groupId
+     ?groupById.get(c.groupId)?.name||null:null,
     content:novelSeriesIds.has(c.seriesId)&&isNovelHtml(c.content)
      ?sanitizeNovelHtml(c.content,novelHtmlOpts(site)):c.content,
-    pageUrls:(pageMap.get(c.id)||[]).filter(Boolean)})),users:pubUsers,
+    // pageIdxs sejajar pageUrls: idx baris halaman untuk editor chapter
+    // (existingIdx), tanpa mengekspos blobKey ke client.
+    pageUrls:(pageMap.get(c.id)||[]).map(x=>x.url),
+    pageIdxs:(pageMap.get(c.id)||[]).map(x=>x.idx)})),users:pubUsers,
    comments:commentsOut,
    lists:visibleLists.filter(l=>!bannedIds.has(l.userId)),listItems:allItems.filter(i=>visibleListIds.has(i.listId)&&visibleSeriesIds.has(i.seriesId)),
-   groups:groupsOut,groupEmojis:groupEmojisOut,groupPosts:allGroupPosts.filter(x=>!bannedIds.has(x.userId)&&groupVisible(x.groupId)),groupMembers:allGroupMembers.filter(m=>!bannedIds.has(m.userId)).map(m=>({...m,role:normRole(m.role)})),characters:allChars.filter(c=>visibleSeriesIds.has(c.seriesId)),
+   groups:groupsOut,groupEmojis:groupEmojisOut,groupPosts:allGroupPosts.filter(x=>!bannedIds.has(x.userId)&&groupVisible(x.groupId)),groupMembers:allGroupMembers.filter(m=>!bannedIds.has(m.userId)).map(m=>({...m,role:normRole(m.role)})),characters:await Promise.all(allChars.filter(c=>visibleSeriesIds.has(c.seriesId))
+    .sort((a,b)=>a.id-b.id).map(async c=>({id:c.id,seriesId:c.seriesId,name:c.name,role:c.role,hue:c.hue,
+     imageUrl:c.imageBlobKey?await ctx.blobs.getUrl(c.imageBlobKey).catch(()=>null):null}))),
    posts:allPosts.filter(postVisible),
    allMoments:await Promise.all(allMoments.filter(m=>!bannedIds.has(m.userId)&&visibleSeriesIds.has(m.seriesId)).map(async m=>({...m,
     imageUrl:m.imageBlobKey?await ctx.blobs.getUrl(m.imageBlobKey).catch(()=>null):null}))),
@@ -983,12 +1247,26 @@ export const Actions={
    moments:await Promise.all((mine.moments||[]).filter((m:any)=>visibleSeriesIds.has(m.seriesId)).map(async (m:any)=>({...m,
     imageUrl:m.imageBlobKey?await ctx.blobs.getUrl(m.imageBlobKey).catch(()=>null):null})))})};
  }}),
- auth:defineAction({description:"Registers or signs in a Suica account; the first account becomes admin.",request:z.object({mode:z.enum(["register","login","reset"]),username:z.string().trim().min(1).max(30),email:z.string().trim().max(120).default(""),password:z.string().min(1).max(200),code:z.string().trim().max(10).default("")}),response:ok,async handler(ctx,args){
+ captchaChallenge:defineAction({description:"Issues a fresh slider verification challenge for sign-in/register (unused when Turnstile is configured).",request:z.object({}),response:z.object({ok:z.boolean(),message:z.string(),data:z.string().optional()}),async handler(ctx){
+  const site=await getSite(ctx);
+  if(turnstileConfigured(site))
+   return{ok:true,message:"",data:JSON.stringify({mode:"turnstile",siteKey:site.turnstileSiteKey})};
+  const key="captcha:"+ipOf(ctx);
+  if(rateExceeded(key,60,10*60000))
+   return{ok:false,message:"Too many captcha requests. Wait a few minutes and try again."};
+  rateRecord(key,10*60000);
+  const c=newCaptchaChallenge();
+  return{ok:true,message:"",data:JSON.stringify({mode:"slider",id:c.id})};
+ }}),
+ auth:defineAction({description:"Registers or signs in a Suica account; the first account becomes admin.",request:z.object({mode:z.enum(["register","login","reset"]),username:z.string().trim().min(1).max(30),profileName:z.string().trim().max(60).default(""),email:z.string().trim().max(120).default(""),password:z.string().min(1).max(200),confirmPassword:z.string().max(200).default(""),code:z.string().trim().max(10).default(""),captchaId:z.string().max(80).default(""),captchaHoneypot:z.string().max(200).default(""),captchaHoldMs:z.number().min(0).max(120000).default(0),turnstileToken:z.string().max(4000).default("")}),response:ok,async handler(ctx,args){
   const db=ctx.db<typeof s>();const site=await getSite(ctx);
   const acctKey=args.mode+":"+ipOf(ctx)+":"+args.username.toLowerCase();
   const ipKey=args.mode+":"+ipOf(ctx);
   if(args.mode==="reset"){
-   if(args.password.length<8)return{ok:false,message:"New password must be at least 8 characters."};
+   const pwProblem=passwordProblem(args.password);
+   if(pwProblem)return{ok:false,message:pwProblem};
+   if(args.confirmPassword!==args.password)
+    return{ok:false,message:"Passwords do not match."};
    if(rateExceeded(acctKey,5,15*60000)||rateExceeded(ipKey,20,15*60000))
     return{ok:false,message:"Too many reset attempts. Wait 15 minutes and try again."};
    const [u]=await db.select().from(s.users).where(eq(s.users.username,args.username));
@@ -1008,20 +1286,29 @@ export const Actions={
    await setPref(ctx,u.id,"resetAttempts","");rateClear(acctKey);
    await db.delete(s.sessions).where(eq(s.sessions.userId,u.id));
    const token=crypto.randomUUID();await db.insert(s.sessions).values({token,userId:u.id});
-   ctx.invalidateQueries();return{ok:true,message:"Password reset. Welcome back, "+u.username+"!",token};
+   ctx.invalidateQueries();return{ok:true,message:"Password reset. Welcome back, "+displayName(u)+"!",token};
   }
   if(args.mode==="register"){
    if(rateExceeded(ipKey,10,60*60000))
     return{ok:false,message:"Too many accounts created from here. Wait an hour and try again."};
    if(!USERNAME_RE.test(args.username))
     return{ok:false,message:"Username must be 3-30 characters: letters, numbers, dot, dash, or underscore."};
-   if(args.password.length<8)return{ok:false,message:"Password must be at least 8 characters."};
+   const pwProblem=passwordProblem(args.password);
+   if(pwProblem)return{ok:false,message:pwProblem};
+   if(args.confirmPassword!==args.password)
+    return{ok:false,message:"Passwords do not match."};
+   const profileName=cleanProfileName(args.profileName,args.username);
+   if(profileName===null)
+    return{ok:false,message:"Profile name must be 1-40 characters: letters, numbers, spaces, dot, dash, underscore, or apostrophe."};
+   const captchaProblem=await verifyCaptcha(ctx,site,args);
+   if(captchaProblem)return{ok:false,message:captchaProblem};
    const all=await db.select().from(s.users);const real=all.filter(u=>u.passHash!=="seeded-no-login");
    if(!site.registrationOpen&&real.length>0)return{ok:false,message:"Registration is currently closed by the admin."};
    if(all.some(u=>u.username.toLowerCase()===args.username.toLowerCase()))return{ok:false,message:"That username is taken."};
    if(!args.email.includes("@"))return{ok:false,message:"Enter a valid email address."};
    rateRecord(ipKey,60*60000);
-   const [u]=await db.insert(s.users).values({username:args.username,email:args.email,passHash:await hashPassword(args.password),role:real.length===0?"admin":"user",hue:265,exp:100}).returning();
+   const passHash=await hashPassword(args.password);
+   const [u]=await withPublicId(publicId=>db.insert(s.users).values({publicId,username:args.username,profileName,email:args.email,passHash,role:real.length===0?"admin":"user",hue:265,exp:100}).returning());
    if(!u)return{ok:false,message:"Registration failed."};
    const token=crypto.randomUUID();await db.insert(s.sessions).values({token,userId:u.id});
    await notify(ctx,u.id,real.length===0?"Welcome to Suica! You are the first account, so you have admin access.":"Welcome to Suica! Bookmark a series to start your library.","Account");
@@ -1037,6 +1324,8 @@ export const Actions={
   }
   if(rateExceeded(acctKey,10,15*60000)||rateExceeded(ipKey,30,15*60000))
    return{ok:false,message:"Too many sign-in attempts. Wait 15 minutes and try again."};
+  const captchaProblem=await verifyCaptcha(ctx,site,args);
+  if(captchaProblem)return{ok:false,message:captchaProblem};
   const [u]=await db.select().from(s.users).where(eq(s.users.username,args.username));
   if(!u||!await verifyPassword(u.passHash,args.password)){
    rateRecord(acctKey,15*60000);rateRecord(ipKey,15*60000);
@@ -1051,7 +1340,7 @@ export const Actions={
   if(isLegacyHash(u.passHash))
    await db.update(s.users).set({passHash:await hashPassword(args.password)}).where(eq(s.users.id,u.id));
   const token=crypto.randomUUID();await db.insert(s.sessions).values({token,userId:u.id});ctx.invalidateQueries();
-  return{ok:true,message:"Welcome back, "+u.username+"!",token};
+  return{ok:true,message:"Welcome back, "+displayName(u)+"!",token};
  }}),
  act:defineAction({description:"Performs a signed-in Suica interaction such as bookmarking, rating, commenting, listing, uploading, or joining a group.",request:z.object({token:z.string().max(200),kind:z.string().max(60),payload:z.string().max(40000000)}),response:ok,async handler(ctx,args){
   const user=await me(ctx,args.token);if(!user)return{ok:false,message:"Sign in first."};
@@ -1063,7 +1352,8 @@ export const Actions={
   // the code; reading, bookmarking, and verifying itself stay open.
   if(site.emailVerificationRequired&&emailConfigured(site)&&user.role!=="admin"
    &&["comment","post","groupPost","createGroup","requestUploaderGroup","requestSeries",
-    "createSeries","createChapter","chapterPageUpload","updateUploadChapter","publishReady"]
+    "createSeries","createChapter","chapterPageUpload","updateUploadChapter","publishReady",
+    "updateSeries","seriesCharacterSave","seriesCharacterDelete"]
     .includes(args.kind)
    &&await getPref(ctx,uid,"emailVerified")!=="1")
    return{ok:false,message:"Verify your email first (Profile, Developers). Posting, groups, series requests, and uploads need a verified email on this site."};
@@ -1130,8 +1420,8 @@ export const Actions={
      if(commentBody.length>site.commentMaxLength)
       return{ok:false,message:"Comments are limited to "+site.commentMaxLength+" characters (yours is "+commentBody.length+"). Shorten it and post again."};
      await db.insert(s.comments).values({userId:uid,seriesId,chapterId,listId,groupId,groupPostId,parentId:p.parentId??null,kind,body:commentBody,imageBlobKey}).returning();await addExp(ctx,uid,10);
-     if(p.parentId){const [parent]=await db.select().from(s.comments).where(eq(s.comments.id,p.parentId));if(parent&&parent.userId!==uid)await notify(ctx,parent.userId,user.username+" replied to your comment.","Social");}
-     if(listId){const [lst]=await db.select().from(s.lists).where(eq(s.lists.id,listId));if(lst&&lst.userId!==uid)await notify(ctx,lst.userId,user.username+" commented on your list “"+lst.name+"”.","Social");}
+     if(p.parentId){const [parent]=await db.select().from(s.comments).where(eq(s.comments.id,p.parentId));if(parent&&parent.userId!==uid)await notify(ctx,parent.userId,displayName(user)+" replied to your comment.","Social");}
+     if(listId){const [lst]=await db.select().from(s.lists).where(eq(s.lists.id,listId));if(lst&&lst.userId!==uid)await notify(ctx,lst.userId,displayName(user)+" commented on your list “"+lst.name+"”.","Social");}
      message=(kind==="review"?"Review":"Comment")+" posted."+imageNote;break;}
    case "listView":{const [lst]=await db.select().from(s.lists).where(eq(s.lists.id,p.id));if(lst&&(lst.isPublic||lst.userId===uid))await db.update(s.lists).set({views:lst.views+1}).where(eq(s.lists.id,p.id));message="View counted.";break;}
    case "likeList":{const [lst]=await db.select().from(s.lists).where(eq(s.lists.id,p.id));if(!lst||(!lst.isPublic&&lst.userId!==uid))return{ok:false,message:"That list no longer exists."};
@@ -1149,11 +1439,11 @@ export const Actions={
      message=on?"List saved to your library.":"Removed from saved lists.";break;}
    case "forkList":{const [src]=await db.select().from(s.lists).where(eq(s.lists.id,p.id));if(!src||(!src.isPublic&&src.userId!==uid))return{ok:false,message:"That list no longer exists."};
      if(src.userId===uid)return{ok:false,message:"This is already your list."};
-     const [copy]=await db.insert(s.lists).values({userId:uid,name:(src.name+" (fork)").slice(0,80),description:src.description,isPublic:1}).returning();
+     const [copy]=await withPublicId(publicId=>db.insert(s.lists).values({publicId,userId:uid,name:(src.name+" (fork)").slice(0,80),description:src.description,isPublic:1}).returning());
      if(copy){const items=await db.select().from(s.listItems).where(eq(s.listItems.listId,src.id));
       for(const it of items){const [iser]=await db.select().from(s.series).where(eq(s.series.id,it.seriesId));
        if(iser&&await canViewSeries(ctx,user,iser))await db.insert(s.listItems).values({listId:copy.id,seriesId:it.seriesId});}
-      await notify(ctx,src.userId,user.username+" forked your list “"+src.name+"”.","Social");await addExp(ctx,uid,15);}
+      await notify(ctx,src.userId,displayName(user)+" forked your list “"+src.name+"”.","Social");await addExp(ctx,uid,15);}
      message="Forked to your lists.";break;}
    case "likeComment":{const [c]=await db.select().from(s.comments).where(eq(s.comments.id,p.id));if(!c||!await canViewComment(ctx,user,c))return{ok:false,message:"That comment no longer exists."};
      const on=await toggleIdPref(ctx,uid,"likedComments",p.id);let delta=on?1:-1;
@@ -1175,7 +1465,7 @@ export const Actions={
      message="Deleted.";break;}
    case "createList":{if(p.seriesId){const [cser]=await db.select().from(s.series).where(eq(s.series.id,p.seriesId));
       if(!cser||!await canViewSeries(ctx,user,cser))return{ok:false,message:"That series is not available."};}
-     const [l]=await db.insert(s.lists).values({userId:uid,name:String(p.name).slice(0,80),description:String(p.description||"").slice(0,300),isPublic:p.isPublic?1:0}).returning();if(l&&p.seriesId)await db.insert(s.listItems).values({listId:l.id,seriesId:p.seriesId});message="List created.";break;}
+     const [l]=await withPublicId(publicId=>db.insert(s.lists).values({publicId,userId:uid,name:String(p.name).slice(0,80),description:String(p.description||"").slice(0,300),isPublic:p.isPublic?1:0}).returning());if(l&&p.seriesId)await db.insert(s.listItems).values({listId:l.id,seriesId:p.seriesId});message="List created.";break;}
    case "toggleListItem":{const [lst]=await db.select().from(s.lists).where(eq(s.lists.id,p.listId));
      if(!lst||lst.userId!==uid)return{ok:false,message:"That list no longer exists."};
      const [ex]=await db.select().from(s.listItems).where(and(eq(s.listItems.listId,p.listId),eq(s.listItems.seriesId,p.seriesId)));
@@ -1220,6 +1510,10 @@ export const Actions={
        genres:genres.join(","),tags:"",synopsis:String(a.description?.en||"").replace(/\[[^\]]*\]/g,"").trim().slice(0,2000),
        adult:a.contentRating==="erotica"||a.contentRating==="pornographic",
        coverUrl:coverFile?"https://uploads.mangadex.org/covers/"+m.id+"/"+coverFile+".512.jpg":""});}
+     // Manhwa: Naver Webtoon public search JSON (metadata only, no
+     // chapter scraping; failure just yields no Naver candidates).
+     const naver=await fetchJson("https://comic.naver.com/api/search/all?keyword="+encodeURIComponent(q));
+     out.push(...parseNaverCandidates(naver));
      // Novels/books: Open Library public search.
      const ol=await fetchJson("https://openlibrary.org/search.json?limit=5&title="+encodeURIComponent(q)
       +"&fields=key,title,author_name,first_publish_year,cover_i,subject");
@@ -1244,7 +1538,8 @@ export const Actions={
      const type=["Manga","Manhwa","Manhua","Novel"].includes(String(p.type))?String(p.type):"Manga";
      // Optional cover: uploaded with the form (cropped 2:3 + compressed in the
      // browser), or fetched once from the external candidate and stored as
-     // Suica's own blob. Only the two candidate hosts are allowed.
+     // Suica's own blob. Only the known candidate hosts are allowed
+     // (MangaDex, Open Library, Naver thumbnails; see CANDIDATE_COVER_HOSTS).
      let coverBytes:Uint8Array|null=null;let coverExt="";let coverMime="";
      const coverData=String(p.coverDataBase64||"");
      if(coverData){
@@ -1258,11 +1553,15 @@ export const Actions={
       coverExt=ext;coverMime=mime;}
      else if(p.candidateCoverUrl){
       try{
-       const u=new URL(String(p.candidateCoverUrl));
-       if(u.protocol!=="https:"||!["uploads.mangadex.org","covers.openlibrary.org"].includes(u.hostname))
-        throw new Error("host");
+       const allowed=allowedCandidateCoverUrl(p.candidateCoverUrl);
+       if(!allowed)throw new Error("host");
+       const u=new URL(allowed);
        const ctl=new AbortController();const timer=setTimeout(()=>ctl.abort(),9000);
-       const r=await fetch(u.toString(),{signal:ctl.signal});clearTimeout(timer);
+       // Thumbnail Naver menolak hotlink tanpa Referer comic.naver.com
+       // (403); host kandidat lain tidak perlu header tambahan.
+       const r=await fetch(u.toString(),{signal:ctl.signal,
+        headers:u.hostname==="image-comic.pstatic.net"?{referer:"https://comic.naver.com/"}:undefined});
+       clearTimeout(timer);
        if(!r.ok)throw new Error("fetch");
        const buf=new Uint8Array(await r.arrayBuffer());
        const mime=sniffImage(buf);
@@ -1271,29 +1570,48 @@ export const Actions={
       }catch{coverBytes=null;}}
      // New uploaders go through admin review; trusted uploaders publish directly.
      const needsApproval=!isTrustedUploader(user)||(site.uploadApproval&&user.role!=="admin");
-     const [row]=await db.insert(s.series).values({title,altTitles:String(p.altTitles||"").slice(0,300),type,
+     const [row]=await withPublicId(publicId=>db.insert(s.series).values({publicId,title,altTitles:String(p.altTitles||"").slice(0,300),type,
       status:["Ongoing","Completed","Hiatus"].includes(String(p.status))?String(p.status):"Ongoing",
       genres:String(p.genres||"Fantasy").slice(0,200),tags:String(p.tags||"").slice(0,200),
-      synopsis:String(p.synopsis||"").slice(0,2000),author:String(p.author||user.username).slice(0,80),
+      synopsis:String(p.synopsis||"").slice(0,2000),author:String(p.author||displayName(user)).slice(0,80),
       artist:type==="Novel"?"":String(p.artist||"").slice(0,80),
       year:Math.min(2100,Math.max(1900,Number(p.year)||new Date().getFullYear())),hue:212,rating:0,views:0,follows:0,
       adult:forcesAdult(p)?1:0,approved:needsApproval?0:1,uploaderId:uid,groupId:access.group?.id??null,
       aiAssistance:type==="Novel"?String(p.aiAssistance||"").slice(0,80):"",
-      externalSource:String(p.externalSource||"").slice(0,40),externalId:String(p.externalId||"").slice(0,80)}).returning();
+      externalSource:String(p.externalSource||"").slice(0,40),externalId:String(p.externalId||"").slice(0,80)}).returning());
      if(!row)return{ok:false,message:"The series could not be created. Try again."};
      let coverNote="";
      if(coverBytes){
       const put=await ctx.blobs.put("covers/"+row.id+"/"+crypto.randomUUID()+"."+coverExt,coverBytes,{contentType:coverMime});
       if(put.note)coverNote=" "+put.note;
       await db.update(s.series).set({coverBlobKey:put.stored}).where(eq(s.series.id,row.id));}
-     await db.insert(s.characters).values({seriesId:row.id,name:"Main Character",role:"Protagonist",hue:212});
+     // Karakter tidak dibuat otomatis: pengelola menambahkannya sendiri
+     // di Edit Series, jadi seri baru tampil tanpa section Characters.
      await addExp(ctx,uid,50);
-     if(needsApproval)await notifyAdmins(ctx,user.username+" submitted new series “"+title+"” for review.","Upload Reviews");
+     if(needsApproval)await notifyAdmins(ctx,displayName(user)+" submitted new series “"+title+"” for review.","Upload Reviews");
      return{ok:true,data:String(row.id),
-      message:(needsApproval?"Series submitted for admin review. You can already add chapters as drafts; they publish once the series is approved."
-       :"Series published"+(access.group?" under "+access.group.name:access.sourceType==="official"?" as Official":access.sourceType==="credit"?" with credit to "+access.sourceName:"")+". Now add its chapters.")+coverNote};}
-   case "chapterPageUpload":{const access=await requireUploadAccess(ctx,user,p.groupId);
-     if(!access.ok)return{ok:false,message:access.message};
+      message:(needsApproval?"Series submitted for admin review. Finish its details and characters in Edit Series; chapters can already be added as drafts and publish once the series is approved."
+       :"Series published"+(access.group?" under "+access.group.name:access.sourceType==="official"?" as Official":access.sourceType==="credit"?" with credit to "+access.sourceName:"")+". Finish its details and characters in Edit Series.")+coverNote};}
+   case "chapterPageUpload":{
+     // Upload halaman untuk chapter yang sudah ada (edit rilis grup /
+     // antrean / Admin, termasuk gambar di chapter novel): izinnya izin
+     // edit chapter itu sendiri — leader grup atau uploader chapter
+     // (admin tetap bisa) — bukan sekadar akses upload grup, supaya
+     // member lain tidak bisa menyiapkan halaman untuk chapter orang lain
+     // dan uploader yang rolenya turun tetap bisa memperbaiki rilisnya.
+     // Tanpa chapterId: upload chapter baru seperti semula.
+     if(p.chapterId!==undefined&&p.chapterId!==null&&p.chapterId!==""){
+      const [ch]=await db.select().from(s.chapters).where(eq(s.chapters.id,Number(p.chapterId)));
+      if(!ch)return{ok:false,message:"That chapter no longer exists."};
+      const allowed=ch.status==="published"
+       ?await canManageReleaseChapter(ctx,user,ch)
+       :(user.role==="admin"||ch.uploaderId===uid
+        ||(ch.groupId!=null&&(await uploadGroupsForUser(ctx,user)).some(g=>g.id===ch.groupId)));
+      if(!allowed)
+       return{ok:false,message:"Only the group leader or the user who uploaded this chapter can edit it."};}
+     else{
+      const access=await requireUploadAccess(ctx,user,p.groupId);
+      if(!access.ok)return{ok:false,message:access.message};}
      const mime=String(p.mimeType||"");const ext=AVATAR_TYPES[mime];
      if(!ext)return{ok:false,message:"Page images must be JPG, PNG, WebP, or GIF."};
      const uploadId=String(p.uploadId||"").replace(/[^a-zA-Z0-9-]/g,"").slice(0,64);
@@ -1345,15 +1663,15 @@ export const Actions={
        return{ok:false,message:"Daily cap reached: new uploaders can submit "+site.newUploaderDailyCap+" chapters per day ("+used+" today). Save it as a draft and publish tomorrow, or ask an admin for trusted uploader status."};}
      const pages=isNovel?Math.max(1,novelBlocks(content,novelHtmlOpts(site)).length):pageKeys.length;
      const status=intent==="draft"?"draft":intent==="ready"?"ready":publishLanding(user,scheduledAt,site);
-     const [ch]=await db.insert(s.chapters).values({seriesId:p.seriesId,number:Number(p.number)||1,
+     const [ch]=await withPublicId(publicId=>db.insert(s.chapters).values({publicId,seriesId:p.seriesId,number:Number(p.number)||1,
       title:String(p.title||"").slice(0,120),pages,content:isNovel?content:"",uploaderId:uid,
       groupId:access.group?.id??null,sourceType:access.sourceType,sourceName:access.sourceName,edition,volume,status,
       scheduledAt:status==="scheduled"||status==="review"?scheduledAt:null,
-      submittedAt:intent==="draft"?null:new Date()}).returning();
+      submittedAt:intent==="draft"?null:new Date()}).returning());
      if(!ch)return{ok:false,message:"The chapter could not be saved. Try again."};
      for(let i=0;i<pageKeys.length;i++)await db.insert(s.chapterPages).values({chapterId:ch.id,idx:i,blobKey:pageKeys[i]!});
      if(status==="published"){await publishChapterRow(ctx,ch);await addExp(ctx,uid,30);}
-     else if(status==="review")await notifyAdmins(ctx,user.username+" submitted "+ser0.title+" Ch. "+ch.number+" ("+edition+") for review.","Upload Reviews");
+     else if(status==="review")await notifyAdmins(ctx,displayName(user)+" submitted "+ser0.title+" Ch. "+ch.number+" ("+edition+") for review.","Upload Reviews");
      const siblings=await db.select().from(s.chapters).where(eq(s.chapters.seriesId,p.seriesId));
      const sameSource=(c:typeof ch)=>c.sourceType===ch.sourceType
       &&(ch.sourceType==="group"?c.groupId===ch.groupId
@@ -1373,14 +1691,21 @@ export const Actions={
       +(dup?" Note: this source already has a published "+edition+" Ch. "+ch.number+" on this series.":"")
       +(otherSources?" Ch. "+ch.number+" now has "+(otherSources+1)+" sources readers can switch between.":"")};}
    case "updateUploadChapter":{
-     const access=await requireUploadAccess(ctx,user,p.groupId);
-     if(!access.ok)return{ok:false,message:access.message};
      const [ch]=await db.select().from(s.chapters).where(eq(s.chapters.id,p.id));
      if(!ch)return{ok:false,message:"That upload no longer exists."};
-     if(user.role!=="admin"&&ch.uploaderId!==uid&&!(ch.groupId!=null&&(await uploadGroupsForUser(ctx,user)).some(g=>g.id===ch.groupId)))
-      return{ok:false,message:"You can only edit your own uploads."};
-     if(ch.status==="published")return{ok:false,message:"Published chapters are edited from the series page or Admin."};
-     const intent=["draft","ready","publish","keep"].includes(String(p.intent))?String(p.intent):"keep";
+     // Chapter published (rilis grup): edit hanya leader grup / uploader
+     // chapter itu, status tetap published. Antrean draft seperti semula.
+     const editingPublished=ch.status==="published";
+     if(editingPublished){
+      if(!await canManageReleaseChapter(ctx,user,ch))
+       return{ok:false,message:"Only the group leader or the user who uploaded this chapter can edit it."};}
+     else{
+      const access=await requireUploadAccess(ctx,user,p.groupId);
+      if(!access.ok)return{ok:false,message:access.message};
+      if(user.role!=="admin"&&ch.uploaderId!==uid&&!(ch.groupId!=null&&(await uploadGroupsForUser(ctx,user)).some(g=>g.id===ch.groupId)))
+       return{ok:false,message:"You can only edit your own uploads."};}
+     const intent=editingPublished?"keep"
+      :["draft","ready","publish","keep"].includes(String(p.intent))?String(p.intent):"keep";
      const scheduledAt=p.scheduledAt?new Date(String(p.scheduledAt)):ch.scheduledAt;
      if(scheduledAt&&Number.isNaN(scheduledAt.getTime()))return{ok:false,message:"That scheduled release time is not valid."};
      if(p.scheduledAt&&scheduledAt&&scheduledAt.getTime()>Date.now()&&!site.scheduledReleasesEnabled)
@@ -1400,8 +1725,14 @@ export const Actions={
       volume:p.volume===undefined?ch.volume:(p.volume===""||p.volume==null?null:Number(p.volume)),
       status,scheduledAt:status==="scheduled"||status==="review"?scheduledAt:null,
       submittedAt:intent==="draft"?ch.submittedAt:(ch.submittedAt||new Date())};
-     // Isi hanya diubah untuk chapter novel (HTML allowlist). Untuk komik,
-     // content dari client diabaikan supaya jumlah halaman gambar aman.
+     // Editor yang sama di semua jalur: novel = rich text HTML allowlist,
+     // komik = halaman gambar (pageItems) tanpa field content. Payload
+     // tanpa content tidak menyentuh kolom content (nilai lama
+     // dipertahankan); content hanya berubah bila dikirim eksplisit. Grup,
+     // uploader, dan source chapter tidak pernah diubah jalur ini, dan
+     // chapter published tetap published (intent dipaksa "keep" di atas,
+     // jadi tidak bisa di-unpublish dari editor).
+     let pageEdit:ChapterPageEdit|null=null;
      if(p.content!==undefined&&ser?.type==="Novel"){
       const rawContent=String(p.content||"");
       if(rawContent.length>NOVEL_CONTENT_MAX)
@@ -1410,11 +1741,18 @@ export const Actions={
       if(!novelContentToText(set.content)&&!/<img[\s>]/.test(set.content))
        return{ok:false,message:"Write the chapter text first."};
       set.pages=Math.max(1,novelBlocks(set.content,novelHtmlOpts(site)).length);}
+     else if(ser?.type!=="Novel"){
+      if(p.content!==undefined)set.content=String(p.content||"").slice(0,20000);
+      const resolved=await resolveChapterPageEdit(ctx,site,uid,ch,p.pageItems);
+      if(!resolved.ok)return{ok:false,message:resolved.message};
+      pageEdit=resolved.edit;
+      if(pageEdit)set.pages=pageEdit.finalKeys.length;}
      await db.update(s.chapters).set(set).where(eq(s.chapters.id,ch.id));
+     if(pageEdit)await applyChapterPageEdit(ctx,ch.id,pageEdit);
      if(status==="published"&&ch.status!=="published"){await publishChapterRow(ctx,{...ch,...set});await addExp(ctx,uid,30);}
      else if(status==="review"&&ch.status!=="review")
-      await notifyAdmins(ctx,user.username+" submitted "+(ser?.title||"a series")+" Ch. "+set.number+" ("+set.edition+") for review.","Upload Reviews");
-     message=status==="draft"?"Draft saved.":status==="ready"?"Moved to Ready to publish."
+      await notifyAdmins(ctx,displayName(user)+" submitted "+(ser?.title||"a series")+" Ch. "+set.number+" ("+set.edition+") for review.","Upload Reviews");
+     message=editingPublished?"Chapter updated.":status==="draft"?"Draft saved.":status==="ready"?"Moved to Ready to publish."
       :status==="review"?"Submitted for admin review.":status==="scheduled"?"Scheduled for release.":"Chapter published.";
      break;}
    case "publishReady":{
@@ -1435,19 +1773,28 @@ export const Actions={
       if(landing==="published"){await publishChapterRow(ctx,ch);published++;await addExp(ctx,uid,30);}
       else if(landing==="scheduled")scheduled++;
       else{review++;const [ser]=await db.select().from(s.series).where(eq(s.series.id,ch.seriesId));
-       await notifyAdmins(ctx,user.username+" submitted "+(ser?.title||"a series")+" Ch. "+ch.number+" ("+ch.edition+") for review.","Upload Reviews");}}
+       await notifyAdmins(ctx,displayName(user)+" submitted "+(ser?.title||"a series")+" Ch. "+ch.number+" ("+ch.edition+") for review.","Upload Reviews");}}
      const parts=[published?published+" published":"",scheduled?scheduled+" scheduled":"",review?review+" sent to admin review":""].filter(Boolean);
      message="Ready queue processed: "+parts.join(", ")+".";break;}
    case "deleteUploadChapter":{
      const [ch]=await db.select().from(s.chapters).where(eq(s.chapters.id,p.id));
      if(!ch)return{ok:false,message:"That upload no longer exists."};
-     if(user.role!=="admin"&&ch.uploaderId!==uid)return{ok:false,message:"You can only delete your own uploads."};
-     if(ch.status==="published")return{ok:false,message:"Published chapters cannot be deleted from the upload queue."};
+     // Published: hanya leader grup / uploader chapter itu. Draft antrean:
+     // pemilik upload seperti semula.
+     if(ch.status==="published"){
+      if(!await canManageReleaseChapter(ctx,user,ch))
+       return{ok:false,message:"Only the group leader or the user who uploaded this chapter can delete it."};}
+     else if(user.role!=="admin"&&ch.uploaderId!==uid)
+      return{ok:false,message:"You can only delete your own uploads."};
      const pageRows=await db.select().from(s.chapterPages).where(eq(s.chapterPages.chapterId,ch.id));
      for(const r of pageRows)await ctx.blobs.delete(r.blobKey).catch(()=>undefined);
      await db.delete(s.chapterPages).where(eq(s.chapterPages.chapterId,ch.id));
+     await db.delete(s.comments).where(eq(s.comments.chapterId,ch.id));
+     await db.delete(s.likedChapters).where(eq(s.likedChapters.chapterId,ch.id));
+     await db.delete(s.chapterReads).where(eq(s.chapterReads.chapterId,ch.id));
+     await db.delete(s.history).where(eq(s.history.chapterId,ch.id));
      await db.delete(s.chapters).where(eq(s.chapters.id,ch.id));
-     message="Upload deleted.";break;}
+     message=ch.status==="published"?"Chapter deleted.":"Upload deleted.";break;}
    case "deleteSeries":{const [ser]=await db.select().from(s.series).where(eq(s.series.id,p.id));
      if(ser&&await canManageSeries(ctx,user,ser)){await deleteSeriesCascade(ctx,p.id);message="Series deleted.";}
      else return{ok:false,message:"Only an uploader-group member who manages this series, or an admin, can delete it."};break;}
@@ -1469,7 +1816,7 @@ export const Actions={
      else if(await groupCountOf(ctx,uid)>=site.groupCapPerUser){
       return{ok:false,message:"You are already in "+site.groupCapPerUser+" groups, the maximum. Leave one before joining another."};}
      else{await db.insert(s.groupMembers).values({groupId:p.id,userId:uid,role:g.ownerId===uid?"Leader":"Member",joinedAt:new Date()});await db.update(s.groups).set({members:g.members+1}).where(eq(s.groups.id,p.id));await addExp(ctx,uid,5);
-      if(g.ownerId&&g.ownerId!==uid)await notify(ctx,g.ownerId,user.username+" joined your group "+g.name+".","Group Joins");
+      if(g.ownerId&&g.ownerId!==uid)await notify(ctx,g.ownerId,displayName(user)+" joined your group "+g.name+".","Group Joins");
       message="Joined "+g.name+".";}break;}
    case "followGroup":{const [g]=await db.select().from(s.groups).where(eq(s.groups.id,p.id));
      if(!g)return{ok:false,message:"That group no longer exists."};
@@ -1488,7 +1835,7 @@ export const Actions={
      const rawLink=String(p.link||"").trim().slice(0,300);
      const link=/^https:\/\/[^\s]+\.[^\s]+$/.test(rawLink)?rawLink:"";
      if(rawLink&&!link)return{ok:false,message:"External link must be a full https:// URL."};
-     const [g]=await db.insert(s.groups).values({name,description:String(p.description||"").slice(0,300),hue:Number(p.hue)||212,members:1,type,tag:String(p.tag||"").trim().slice(0,24),followers:0,link,verified:UPLOAD_GROUP_TYPES.includes(type)?1:0,translates:UPLOAD_GROUP_TYPES.includes(type)?String(p.description||"").slice(0,300):"",ownerId:uid}).returning();
+     const [g]=await withPublicId(publicId=>db.insert(s.groups).values({publicId,name,description:String(p.description||"").slice(0,300),hue:Number(p.hue)||212,members:1,type,tag:String(p.tag||"").trim().slice(0,24),followers:0,link,verified:UPLOAD_GROUP_TYPES.includes(type)?1:0,translates:UPLOAD_GROUP_TYPES.includes(type)?String(p.description||"").slice(0,300):"",ownerId:uid}).returning());
      if(g)await db.insert(s.groupMembers).values({groupId:g.id,userId:uid,role:"Leader",joinedAt:new Date()});
      await addExp(ctx,uid,25);message="Group created.";break;}
    case "requestUploaderGroup":{
@@ -1511,7 +1858,7 @@ export const Actions={
       return{ok:false,message:"A group with that name already exists. Choose another name."};
      await db.insert(s.uploaderGroupApplications).values({userId:uid,name,link,description});
      const admins=(await db.select().from(s.users)).filter(u=>u.role==="admin"&&!u.banned);
-     for(const a of admins)await notify(ctx,a.id,user.username+" applied to start uploader group “"+name+"”. Review it in Admin Dashboard → Uploader groups.","Group Applications");
+     for(const a of admins)await notify(ctx,a.id,displayName(user)+" applied to start uploader group “"+name+"”. Review it in Admin Dashboard → Uploader groups.","Group Applications");
      message="Application sent. An admin will review “"+name+"”; once approved you become its leader and can upload.";break;}
    case "requestSeries":{
      if(!site.seriesRequestsEnabled&&user.role!=="admin")
@@ -1533,7 +1880,7 @@ export const Actions={
      await db.insert(s.seriesRequests).values({userId:uid,title,type,link,note,status:"Open",
       altTitles:String(p.altTitles||"").slice(0,300),author:String(p.author||"").slice(0,80),
       year,genres:String(p.genres||"").slice(0,200)});
-     await notifyAdmins(ctx,user.username+" requested series “"+title+"” ("+type+"). Review it in Admin Dashboard → Uploader groups.","Upload Reviews");
+     await notifyAdmins(ctx,displayName(user)+" requested series “"+title+"” ("+type+"). Review it in Admin Dashboard → Uploader groups.","Upload Reviews");
      message="Series request sent for “"+title+"” (status: Open). You can track it under Your requests.";break;}
    case "groupAddMember":case "groupInvite":{
      const [g]=await db.select().from(s.groups).where(eq(s.groups.id,p.groupId));
@@ -1552,19 +1899,19 @@ export const Actions={
       return{ok:false,message:"Only the group leader can invite someone as Administrator."};
      const [ex]=await db.select().from(s.groupMembers)
       .where(and(eq(s.groupMembers.groupId,g.id),eq(s.groupMembers.userId,target.id)));
-     if(ex)return{ok:false,message:target.username+" is already a member of "+g.name+"."};
+     if(ex)return{ok:false,message:displayName(target)+" is already a member of "+g.name+"."};
      if(await getPref(ctx,target.id,"allowGroupInvites")==="0")
-      return{ok:false,message:target.username+" has turned off group invites (Allow group invites is off)."};
+      return{ok:false,message:displayName(target)+" has turned off group invites (Allow group invites is off)."};
      if(await groupCountOf(ctx,target.id)>=site.groupCapPerUser)
-      return{ok:false,message:target.username+" is already in "+site.groupCapPerUser+" groups, the maximum."};
+      return{ok:false,message:displayName(target)+" is already in "+site.groupCapPerUser+" groups, the maximum."};
      const [pending]=await db.select().from(s.groupInvites)
       .where(and(eq(s.groupInvites.groupId,g.id),eq(s.groupInvites.toUserId,target.id),eq(s.groupInvites.status,"pending")));
-     if(pending)return{ok:false,message:target.username+" already has a pending invite to "+g.name+"."};
+     if(pending)return{ok:false,message:displayName(target)+" already has a pending invite to "+g.name+"."};
      await db.insert(s.groupInvites).values({groupId:g.id,fromUserId:uid,toUserId:target.id,role});
-     await notify(ctx,target.id,user.username+" invited you to join "+g.name+" as "+role
+     await notify(ctx,target.id,displayName(user)+" invited you to join "+g.name+" as "+role
       +(UPLOAD_GROUP_TYPES.includes(g.type)&&roleRank(role)>=2?". Accepting lets you upload series and chapters under this group.":".")
       +" Accept or decline it from Groups or My groups.","Group Invitations");
-     message="Invite sent to "+target.username+" ("+role+"). They join once they accept.";break;}
+     message="Invite sent to "+displayName(target)+" ("+role+"). They join once they accept.";break;}
    case "groupInviteRespond":{
      const [inv]=await db.select().from(s.groupInvites).where(eq(s.groupInvites.id,p.id));
      if(!inv||inv.status!=="pending")return{ok:false,message:"That invite is no longer pending."};
@@ -1582,9 +1929,9 @@ export const Actions={
       await db.update(s.groups).set({members:g.members+1}).where(eq(s.groups.id,g.id));
       await db.update(s.groupInvites).set({status:"accepted"}).where(eq(s.groupInvites.id,inv.id));
       await addExp(ctx,uid,5);
-      if(g.ownerId&&g.ownerId!==uid)await notify(ctx,g.ownerId,user.username+" accepted the invite and joined "+g.name+" as "+normRole(inv.role)+".","Group Joins");
+      if(g.ownerId&&g.ownerId!==uid)await notify(ctx,g.ownerId,displayName(user)+" accepted the invite and joined "+g.name+" as "+normRole(inv.role)+".","Group Joins");
       if(inv.fromUserId!==uid&&inv.fromUserId!==g.ownerId)
-       await notify(ctx,inv.fromUserId,user.username+" accepted your invite to "+g.name+".","Group Joins");
+       await notify(ctx,inv.fromUserId,displayName(user)+" accepted your invite to "+g.name+".","Group Joins");
       message="Joined "+g.name+" as "+normRole(inv.role)+"."
        +(UPLOAD_GROUP_TYPES.includes(g.type)&&roleRank(inv.role)>=2?" You can now upload under this group.":"");
      }else{
@@ -1594,7 +1941,7 @@ export const Actions={
       await db.update(s.groupInvites).set({status:inv.toUserId===uid?"declined":"cancelled"})
        .where(eq(s.groupInvites.id,inv.id));
       if(inv.toUserId===uid&&inv.fromUserId!==uid)
-       await notify(ctx,inv.fromUserId,user.username+" declined the invite to "+g.name+".","Group Invitations");
+       await notify(ctx,inv.fromUserId,displayName(user)+" declined the invite to "+g.name+".","Group Invitations");
       message=inv.toUserId===uid?"Invite to "+g.name+" declined.":"Invite cancelled.";
      }break;}
    case "groupRemoveMember":{
@@ -1612,7 +1959,7 @@ export const Actions={
      await db.delete(s.groupMembers).where(eq(s.groupMembers.id,ex.id));
      await db.update(s.groups).set({members:Math.max(0,g.members-1)}).where(eq(s.groups.id,g.id));
      if(target)await notify(ctx,target.id,"You were removed from "+g.name+".");
-     message=(target?.username||"Member")+" kicked from "+g.name+".";break;}
+     message=(target?displayName(target):"Member")+" kicked from "+g.name+".";break;}
    case "groupPing":{
      const [g]=await db.select().from(s.groups).where(eq(s.groups.id,p.groupId));
      if(!g)return{ok:false,message:"That group no longer exists."};
@@ -1715,7 +2062,7 @@ export const Actions={
      const title=String(p.title||"").trim().slice(0,140);
      if(!title)return{ok:false,message:"Give your forum post a title first."};
      const category=["Discussion","Recommendations","Question","Announcement","Media","Memes","Spoilers"].includes(String(p.category))?String(p.category):"Discussion";
-     await db.insert(s.groupPosts).values({groupId:p.groupId,userId:uid,category,title,body:String(p.body||"").slice(0,4000),tag:String(p.tag||"").trim().slice(0,24)});
+     await withPublicId(publicId=>db.insert(s.groupPosts).values({publicId,groupId:p.groupId,userId:uid,category,title,body:String(p.body||"").slice(0,4000),tag:String(p.tag||"").trim().slice(0,24)}));
      await addExp(ctx,uid,10);message="Forum post published.";break;}
    case "groupPostLike":{const [post]=await db.select().from(s.groupPosts).where(eq(s.groupPosts.id,p.id));
      if(!post)return{ok:false,message:"That forum post no longer exists."};
@@ -1814,7 +2161,7 @@ export const Actions={
       const blocks=await db.select().from(s.blocked);
       if(blocks.some(b=>(b.userId===uid&&b.name.toLowerCase()===target.username.toLowerCase())
         ||(b.userId===target.id&&b.name.toLowerCase()===user.username.toLowerCase())))
-       return{ok:false,message:"Direct messages are unavailable between you and "+target.username+"."};}
+       return{ok:false,message:"Direct messages are unavailable between you and "+displayName(target)+"."};}
      else if(channel.startsWith("wall:")){
       if(channel!=="wall:"+user.username)
        return{ok:false,message:"You can only post on your own wall."};}
@@ -1851,8 +2198,14 @@ export const Actions={
      message="18+ mode on — only 18+ series are shown.";break;}
    case "dmAttest":{if(p.confirm!==true)return{ok:false,message:"Confirm the direct-message safety notice first."};
      await setPref(ctx,uid,"dmAttested","1");message="Direct messages unlocked.";break;}
-   case "pref":{if(["apiKey","apiKeyHash","apiKeyPrefix","apiKeyCreated","apiKeyLastUsed","twoFactor","passkey","premium","emailVerified","verifyCode","verifyCodeExp","verifyAttempts","resetCode","resetCodeExp","resetAttempts","adultOptIn","dmAttested","integrations"].includes(String(p.key)))return{ok:false,message:"That setting is managed by its own secure flow."};
-     await db.delete(s.prefs).where(and(eq(s.prefs.userId,uid),eq(s.prefs.key,String(p.key))));await db.insert(s.prefs).values({userId:uid,key:String(p.key).slice(0,60),value:String(p.value).slice(0,500)});message="Saved.";break;}
+   case "pref":{const key=String(p.key||"").slice(0,60);
+     if(["apiKey","apiKeyHash","apiKeyPrefix","apiKeyCreated","apiKeyLastUsed","twoFactor","passkey","premium","emailVerified","verifyCode","verifyCodeExp","verifyAttempts","resetCode","resetCodeExp","resetAttempts","adultOptIn","dmAttested","integrations"].includes(key))return{ok:false,message:"That setting is managed by its own secure flow."};
+     let value=String(p.value??"");
+     if(JSON_PREF_KEYS.has(key)){
+      if(value.length>6000)return{ok:false,message:"That preference is too large to save."};
+      if(value){try{JSON.parse(value);}catch{return{ok:false,message:"That preference could not be saved."};}}}
+     else value=value.slice(0,500);
+     await setPref(ctx,uid,key,value);message="Saved.";break;}
    case "moment":{
      const [mser]=await db.select().from(s.series).where(eq(s.series.id,p.seriesId));
      if(!mser||!await canViewSeries(ctx,user,mser))return{ok:false,message:"That series is not available."};
@@ -1882,7 +2235,13 @@ export const Actions={
      await db.delete(s.moments).where(eq(s.moments.id,m.id));
      message="Saved moment deleted.";break;}
    case "block":{const [ex]=await db.select().from(s.blocked).where(and(eq(s.blocked.userId,uid),eq(s.blocked.name,String(p.name))));if(ex){await db.delete(s.blocked).where(eq(s.blocked.id,ex.id));message="Unblocked "+p.name+".";}else{await db.insert(s.blocked).values({userId:uid,name:String(p.name).slice(0,60)});message="Blocked "+p.name+".";}break;}
-   case "profile":{await db.update(s.users).set({bio:String(p.bio??user.bio).slice(0,500),hue:Number(p.hue??user.hue)}).where(eq(s.users.id,uid));message="Profile updated.";break;}
+   case "profile":{
+     const patch:{bio:string;hue:number;profileName?:string}={bio:String(p.bio??user.bio).slice(0,500),hue:Number(p.hue??user.hue)};
+     if(p.profileName!==undefined){
+      const profileName=cleanProfileName(p.profileName,user.username);
+      if(profileName===null)return{ok:false,message:"Profile name must be 1-40 characters: letters, numbers, spaces, dot, dash, underscore, or apostrophe."};
+      patch.profileName=profileName;}
+     await db.update(s.users).set(patch).where(eq(s.users.id,uid));message="Profile updated.";break;}
    case "avatarUpload":{const mime=String(p.mimeType||"");const ext=AVATAR_TYPES[mime];
      if(!ext)return{ok:false,message:"Choose a JPG, PNG, WebP, or GIF image."};
      const data=String(p.dataBase64||"");
@@ -1958,9 +2317,14 @@ export const Actions={
      const name=String(p.username||"").trim();if(!USERNAME_RE.test(name))return{ok:false,message:"Username must be 3-30 characters: letters, numbers, dot, dash, or underscore."};
      const all=await db.select().from(s.users);
      if(all.some(u=>u.id!==uid&&u.username.toLowerCase()===name.toLowerCase()))return{ok:false,message:"That username is taken."};
-     await db.update(s.users).set({username:name}).where(eq(s.users.id,uid));message="Username updated to "+name+".";break;}
+     await db.update(s.users).set(displayName(user)===user.username
+      ?{username:name,profileName:name}:{username:name}).where(eq(s.users.id,uid));
+     message="Username updated to "+name+".";break;}
    case "changePassword":{if(!await verifyPassword(user.passHash,String(p.oldPassword||"")))return{ok:false,message:"Old password is incorrect."};
-     const np=String(p.newPassword||"");if(np.length<8)return{ok:false,message:"New password must be at least 8 characters."};
+     const np=String(p.newPassword||"");const pwProblem=passwordProblem(np);
+     if(pwProblem)return{ok:false,message:pwProblem};
+     if(String(p.confirmPassword||"")!==np)
+      return{ok:false,message:"Passwords do not match."};
      await db.update(s.users).set({passHash:await hashPassword(np)}).where(eq(s.users.id,uid));
      const sess=await db.select().from(s.sessions).where(eq(s.sessions.userId,uid));
      for(const x of sess)if(x.token!==args.token)await db.delete(s.sessions).where(eq(s.sessions.token,x.token));
@@ -2029,6 +2393,104 @@ export const Actions={
      if(old)await ctx.blobs.delete(old).catch(()=>undefined);
      await db.update(s.series).set(isCover?{coverBlobKey:null}:{bannerBlobKey:null}).where(eq(s.series.id,ser.id));
      message=(isCover?"Cover":"Banner")+" removed.";break;}
+   // Edit Series (halaman /series/<publicId>/edit): field metadata yang
+   // sama seperti form Edit di Admin, tapi izinnya canManageSeries
+   // (admin / anggota uploader grup pengelola seri / pengupload seri).
+   // Field khusus admin (approved/hidden/featured/trendingPin) tidak
+   // pernah disentuh jalur ini, apa pun yang dikirim client.
+   case "updateSeries":{
+     const [ser]=await db.select().from(s.series).where(eq(s.series.id,Number(p.id)));
+     if(!ser)return{ok:false,message:"Series not found."};
+     if(!await canManageSeries(ctx,user,ser))
+      return{ok:false,message:"Only an uploader-group member who manages this series, or an admin, can edit it."};
+     const title=String(p.title??ser.title).trim().slice(0,120);
+     if(title.length<2)return{ok:false,message:"Give the series a title first."};
+     const allSeriesRows=await db.select().from(s.series);
+     if(allSeriesRows.some(x=>x.id!==ser.id&&x.title.toLowerCase()===title.toLowerCase()))
+      return{ok:false,message:"“"+title+"” is already on Suica. Series titles must stay unique."};
+     const genres=String(p.genres??ser.genres).slice(0,300);
+     const tags=String(p.tags??ser.tags).slice(0,300);
+     await db.update(s.series).set({title,
+      type:["Manga","Manhwa","Manhua","Novel"].includes(String(p.type))?String(p.type):ser.type,
+      status:["Ongoing","Completed","Hiatus"].includes(String(p.status))?String(p.status):ser.status,
+      genres,tags,altTitles:String(p.altTitles??ser.altTitles).slice(0,300),
+      synopsis:String(p.synopsis??ser.synopsis).slice(0,2000),
+      author:String(p.author??ser.author).slice(0,80),
+      artist:String(p.artist??ser.artist).slice(0,80),
+      year:Math.min(2100,Math.max(1900,Number(p.year)||ser.year)),
+      adult:forcesAdult({genres,tags})?1:(p.adult===undefined?ser.adult:(p.adult?1:0)),
+      updatedAt:new Date()}).where(eq(s.series.id,ser.id));
+     message="Series updated.";break;}
+   // Karakter seri dari Edit Series: tambah (tanpa characterId) atau
+   // ubah nama/role/gambar karakter yang sudah ada. Nama wajib, gambar
+   // opsional (base64 JPG/PNG/WebP seperti cover, maks 4 MB); kirim
+   // removeImage untuk menghapus gambar tanpa menggantinya. Izin sama
+   // seperti edit seri, dicek ulang di server untuk setiap aksi.
+   case "seriesCharacterSave":{
+     const [ser]=await db.select().from(s.series).where(eq(s.series.id,Number(p.seriesId)));
+     if(!ser)return{ok:false,message:"Series not found."};
+     if(!await canManageSeries(ctx,user,ser))
+      return{ok:false,message:"Only an uploader-group member who manages this series, or an admin, can edit its characters."};
+     const name=String(p.name||"").trim().slice(0,80);
+     if(!name)return{ok:false,message:"Give the character a name first."};
+     const role=["Protagonist","Deuteragonist","Supporting"].includes(String(p.role))
+      ?String(p.role):"Supporting";
+     const existing=p.characterId
+      ?(await db.select().from(s.characters).where(eq(s.characters.id,Number(p.characterId))))[0]
+      :undefined;
+     if(p.characterId&&(!existing||existing.seriesId!==ser.id))
+      return{ok:false,message:"That character no longer belongs to this series. Reload Edit Series and try again."};
+     const siblings=await db.select().from(s.characters).where(eq(s.characters.seriesId,ser.id));
+     if(!existing&&siblings.length>=50)
+      return{ok:false,message:"A series can have at most 50 characters. Remove one before adding another."};
+     if(siblings.some(c=>c.id!==existing?.id&&c.name.toLowerCase()===name.toLowerCase()))
+      return{ok:false,message:"“"+name+"” is already a character on this series."};
+     // Gambar baru (opsional): validasi sama seperti cover seri.
+     let imageBytes:Uint8Array|null=null;let imageExt="";let imageMime="";
+     const imageData=String(p.imageDataBase64||"");
+     if(imageData){
+      const mime=String(p.imageMimeType||"");const ext=AVATAR_TYPES[mime];
+      if(!ext||mime==="image/gif")return{ok:false,message:"Character image must be a JPG, PNG, or WebP image."};
+      const maxBytes=4000000;
+      if(imageData.length>Math.ceil(maxBytes*4/3)+8)return{ok:false,message:"That character image is too large after compression. Try a smaller one."};
+      try{imageBytes=fromBase64(imageData);}catch{return{ok:false,message:"That character image could not be read. Try another file."};}
+      if(imageBytes.length>maxBytes)return{ok:false,message:"That character image is too large after compression. Try a smaller one."};
+      if(sniffImage(imageBytes)!==mime)return{ok:false,message:"That character file is not a valid image."};
+      imageExt=ext;imageMime=mime;}
+     let characterId=existing?.id??0;
+     if(existing){
+      await db.update(s.characters).set({name,role}).where(eq(s.characters.id,existing.id));
+     }else{
+      const [row]=await db.insert(s.characters)
+       .values({seriesId:ser.id,name,role,hue:ser.hue}).returning();
+      if(!row)return{ok:false,message:"The character could not be added. Try again."};
+      characterId=row.id;}
+     let imageNote="";
+     if(imageBytes){
+      const put=await ctx.blobs.put("characters/"+ser.id+"/"+characterId+"/"+crypto.randomUUID()+"."+imageExt,
+       imageBytes,{contentType:imageMime});
+      if(put.note)imageNote=" "+put.note;
+      const old=existing?.imageBlobKey;
+      await db.update(s.characters).set({imageBlobKey:put.stored}).where(eq(s.characters.id,characterId));
+      if(old&&old!==put.stored)await ctx.blobs.delete(old).catch(()=>undefined);}
+     else if(p.removeImage&&existing?.imageBlobKey){
+      await ctx.blobs.delete(existing.imageBlobKey).catch(()=>undefined);
+      await db.update(s.characters).set({imageBlobKey:null}).where(eq(s.characters.id,characterId));}
+     return{ok:true,data:String(characterId),
+      message:(existing?"Character updated: ":"Character added: ")+name+"."+imageNote};}
+   // Hapus karakter seri (beserta favorit pembaca + file gambarnya).
+   case "seriesCharacterDelete":{
+     const [ser]=await db.select().from(s.series).where(eq(s.series.id,Number(p.seriesId)));
+     if(!ser)return{ok:false,message:"Series not found."};
+     if(!await canManageSeries(ctx,user,ser))
+      return{ok:false,message:"Only an uploader-group member who manages this series, or an admin, can edit its characters."};
+     const [ch]=await db.select().from(s.characters).where(eq(s.characters.id,Number(p.characterId)));
+     if(!ch||ch.seriesId!==ser.id)
+      return{ok:false,message:"That character no longer belongs to this series. Reload Edit Series and try again."};
+     if(ch.imageBlobKey)await ctx.blobs.delete(ch.imageBlobKey).catch(()=>undefined);
+     await db.delete(s.favChars).where(eq(s.favChars.characterId,ch.id));
+     await db.delete(s.characters).where(eq(s.characters.id,ch.id));
+     message="Character removed: "+ch.name+".";break;}
    case "totpSetup":{
      if(user.totpEnabled)return{ok:false,message:"Two-factor authentication is already on. Turn it off first to re-set it up."};
      const secret=base32Encode(crypto.getRandomValues(new Uint8Array(20)));
@@ -2108,6 +2570,7 @@ export const Actions={
   const hiddenCommentIds=new Set(hiddenCommentRows.map(c=>c.id));
   const hiddenPostIds=new Set(hiddenPostRows.map(x=>x.id));
   const nameOf=(id:number|null|undefined)=>allUsers.find(u=>u.id===id)?.username||"—";
+  const displayOf=(id:number|null|undefined)=>{const u=allUsers.find(x=>x.id===id);return u?displayName(u):"—";};
   const weekAgo=Date.now()-7*DAY;
   const stats={
    users:allUsers.length,realUsers:allUsers.filter(u=>u.passHash!=="seeded-no-login").length,
@@ -2138,7 +2601,8 @@ export const Actions={
    storageS3PublicBaseUrl:site.storageS3PublicBaseUrl,storageS3PathPrefix:site.storageS3PathPrefix,
    storageBunnyZoneName:site.storageBunnyZoneName,storageBunnyZonePassword:mask(site.storageBunnyZonePassword),
    storageBunnyRegionEndpoint:site.storageBunnyRegionEndpoint,
-   storageBunnyCdnHostname:site.storageBunnyCdnHostname,storageBunnyPathPrefix:site.storageBunnyPathPrefix};
+   storageBunnyCdnHostname:site.storageBunnyCdnHostname,storageBunnyPathPrefix:site.storageBunnyPathPrefix,
+   turnstileSiteKey:site.turnstileSiteKey,turnstileSecretKey:mask(site.turnstileSecretKey)};
   const storageRefs=await collectStorageRefs(ctx);
   const lastTest=async(key:string)=>{try{
    const [row]=await db.select().from(s.siteSettings).where(eq(s.siteSettings.key,key));
@@ -2149,7 +2613,7 @@ export const Actions={
    counts:storageCounts(storageRefs),
    lastTestS3:await lastTest("storageLastTestS3"),
    lastTestBunny:await lastTest("storageLastTestBunny")};
-  const users=allUsers.map(u=>({id:u.id,username:u.username,email:u.email,role:u.role,banned:u.banned,
+  const users=allUsers.map(u=>({id:u.id,username:u.username,profileName:displayName(u),email:u.email,role:u.role,banned:u.banned,
    exp:u.exp,premium:premiumOf.get(u.id)||"",totpEnabled:u.totpEnabled,seeded:u.passHash==="seeded-no-login",
    trustedUploader:!!u.trustedUploader,createdAt:u.createdAt.toISOString(),
    seriesCount:allSeries.filter(x=>x.uploaderId===u.id).length,
@@ -2158,7 +2622,7 @@ export const Actions={
   const series=allSeries.map(x=>({id:x.id,title:x.title,type:x.type,status:x.status,genres:x.genres,tags:x.tags,
    synopsis:x.synopsis,author:x.author,artist:x.artist,year:x.year,adult:x.adult,featured:x.featured,
    trendingPin:x.trendingPin,approved:x.approved,hidden:x.hidden,views:x.views,rating:x.rating,follows:x.follows,
-   uploader:nameOf(x.uploaderId),groupId:x.groupId,
+   uploader:nameOf(x.uploaderId),uploaderProfileName:displayOf(x.uploaderId),groupId:x.groupId,
    group:allGroups.find(g=>g.id===x.groupId)?.name||"",
    chapterCount:allChapters.filter(c=>c.seriesId===x.id).length,
    hasCover:!!x.coverBlobKey,hasBanner:!!x.bannerBlobKey,updatedAt:x.updatedAt.toISOString()}));
@@ -2168,7 +2632,7 @@ export const Actions={
    if(r.targetType==="series")return allSeries.find(x=>x.id===r.targetId)?.title||"(deleted)";
    if(r.targetType==="user")return nameOf(r.targetId);
    return "";};
-  const reports=allReports.map(r=>({id:r.id,reporter:nameOf(r.userId),targetType:r.targetType,targetId:r.targetId,
+  const reports=allReports.map(r=>({id:r.id,reporter:nameOf(r.userId),reporterProfileName:displayOf(r.userId),targetType:r.targetType,targetId:r.targetId,
    reason:r.reason,status:r.status,preview:preview(r),createdAt:r.createdAt.toISOString(),
    targetHidden:r.targetType==="comment"?hiddenCommentIds.has(r.targetId)
     :r.targetType==="post"?hiddenPostIds.has(r.targetId)
@@ -2179,25 +2643,25 @@ export const Actions={
     counts.set(g,(counts.get(g)||0)+1);
    return[...counts.entries()].map(([name,count])=>({name,count})).sort((a,b)=>b.count-a.count);};
   return{ok:true,message:"",data:JSON.stringify({stats,settings,storage,users,series,reports,
-   comments:allComments.map(c=>({id:c.id,username:nameOf(c.userId),kind:c.kind,body:c.body,likes:c.likes,hidden:c.hidden,
+   comments:allComments.map(c=>({id:c.id,username:nameOf(c.userId),profileName:displayOf(c.userId),kind:c.kind,body:c.body,likes:c.likes,hidden:c.hidden,
     seriesTitle:c.seriesId?allSeries.find(x=>x.id===c.seriesId)?.title||"":"",createdAt:c.createdAt.toISOString()})),
-   posts:allPosts.filter(p=>!p.channel.startsWith("dm:")).map(p=>({id:p.id,username:nameOf(p.userId),channel:p.channel,body:p.body,likes:p.likes,hidden:p.hidden,createdAt:p.createdAt.toISOString()})),
-   groups:allGroups.map(g=>({id:g.id,name:g.name,description:g.description,link:g.link||"",members:g.members,owner:nameOf(g.ownerId),type:g.type,tag:g.tag||"",verified:!!g.verified,translates:g.translates||""})),
-   uploaderApplications:allGroupApps.map(a=>({id:a.id,username:nameOf(a.userId),name:a.name,link:a.link,description:a.description,
+   posts:allPosts.filter(p=>!p.channel.startsWith("dm:")).map(p=>({id:p.id,username:nameOf(p.userId),profileName:displayOf(p.userId),channel:p.channel,body:p.body,likes:p.likes,hidden:p.hidden,createdAt:p.createdAt.toISOString()})),
+   groups:allGroups.map(g=>({id:g.id,name:g.name,description:g.description,link:g.link||"",members:g.members,owner:nameOf(g.ownerId),ownerProfileName:displayOf(g.ownerId),type:g.type,tag:g.tag||"",verified:!!g.verified,translates:g.translates||""})),
+   uploaderApplications:allGroupApps.map(a=>({id:a.id,username:nameOf(a.userId),profileName:displayOf(a.userId),name:a.name,link:a.link,description:a.description,
     status:a.status,groupId:a.groupId,group:allGroups.find(g=>g.id===a.groupId)?.name||"",
     createdAt:a.createdAt.toISOString(),reviewedAt:a.reviewedAt?a.reviewedAt.toISOString():""})),
-   seriesRequests:allSeriesReqs.map(r=>({id:r.id,username:nameOf(r.userId),title:r.title,type:r.type,link:r.link,note:r.note,
+   seriesRequests:allSeriesReqs.map(r=>({id:r.id,username:nameOf(r.userId),profileName:displayOf(r.userId),title:r.title,type:r.type,link:r.link,note:r.note,
     altTitles:r.altTitles,author:r.author,year:r.year,genres:r.genres,adminNote:r.adminNote,
     status:r.status,createdAt:r.createdAt.toISOString(),reviewedAt:r.reviewedAt?r.reviewedAt.toISOString():""})),
    uploadReviews:allChapters.filter(c=>c.status==="review").map(c=>({id:c.id,seriesId:c.seriesId,
     seriesTitle:allSeries.find(x=>x.id===c.seriesId)?.title||"(deleted series)",
     seriesApproved:allSeries.find(x=>x.id===c.seriesId)?.approved??0,
     number:c.number,title:c.title,edition:c.edition,volume:c.volume,pages:c.pages,
-    uploader:nameOf(c.uploaderId),group:allGroups.find(g=>g.id===c.groupId)?.name||"",
+    uploader:nameOf(c.uploaderId),uploaderProfileName:displayOf(c.uploaderId),group:allGroups.find(g=>g.id===c.groupId)?.name||"",
     scheduledAt:c.scheduledAt?c.scheduledAt.toISOString():"",
     createdAt:c.createdAt.toISOString()})),
    genres:taxonomy("genres"),tags:taxonomy("tags"),
-   audit:allAudit.map(a=>({id:a.id,admin:nameOf(a.adminId),action:a.action,detail:a.detail,createdAt:a.createdAt.toISOString()}))})};
+   audit:allAudit.map(a=>({id:a.id,admin:nameOf(a.adminId),adminProfileName:displayOf(a.adminId),action:a.action,detail:a.detail,createdAt:a.createdAt.toISOString()}))})};
  }}),
  admin:defineAction({description:"Admin only: change site settings and manage series, chapters, users, moderation, groups, taxonomy, premium, and email.",request:z.object({token:z.string().max(200),kind:z.string().max(60),payload:z.string().max(2000000)}),response:ok,async handler(ctx,args){
   const user=await me(ctx,args.token);
@@ -2219,7 +2683,7 @@ export const Actions={
      storageProvider:10,storageS3Endpoint:300,storageS3Region:60,storageS3Bucket:120,
      storageS3PublicBaseUrl:500,storageS3PathPrefix:120,storageBunnyZoneName:120,
      storageBunnyRegionEndpoint:300,storageBunnyCdnHostname:300,storageBunnyPathPrefix:120,
-     footerText:500,rulesText:8000,defaultTheme:30,premiumPriceText:200,
+     footerText:500,rulesText:8000,defaultTheme:30,premiumPriceText:200,turnstileSiteKey:200,
      logoUrl:500,faviconUrl:500,footerLinks:2000,guideText:8000,premiumPerksText:2000};
     const boolKeys=["announcementOn","maintenance","registrationOpen","uploadApproval","commentsOpen",
      "dmEnabled","communityPostingEnabled","leaderboardEnabled","publicApiKeysEnabled",
@@ -2250,6 +2714,9 @@ export const Actions={
       const [label,url]=line.split("|").map(x=>x?.trim());
       if(!label||!url||!/^https:\/\/[^\s]+\.[^\s]+$/.test(url))
        return{ok:false,message:"Each footer link must look like: Label | https://example.com"};}}
+    if(patch.turnstileSiteKey!==undefined){const v=String(patch.turnstileSiteKey).trim();
+     if(v&&!/^[A-Za-z0-9_-]+$/.test(v))
+      return{ok:false,message:"Turnstile site key may only contain letters, numbers, - and _."};}
     if(patch.storageProvider!==undefined&&!["local","s3","bunny"].includes(String(patch.storageProvider)))
      return{ok:false,message:"Storage provider must be Local, S3-compatible, or Bunny Storage."};
     for(const k of["storageS3Endpoint","storageS3PublicBaseUrl","storageBunnyRegionEndpoint","storageBunnyCdnHostname"])
@@ -2285,7 +2752,7 @@ export const Actions={
       if(HOME_RAIL_IDS.includes(id)&&!seen.has(id)){seen.add(id);rails.push({id,on:x?.on!==false});}}
      await setSite(ctx,"homeRailsDefault",JSON.stringify(rails));changed.push("homeRailsDefault");}
     // Secrets: only overwritten when a new value is typed, or explicitly cleared.
-    for(const k of["emailApiKey","smtpPass","paymentSecretKey","storageS3AccessKey","storageS3SecretKey","storageBunnyZonePassword"]){
+    for(const k of["emailApiKey","smtpPass","paymentSecretKey","storageS3AccessKey","storageS3SecretKey","storageBunnyZonePassword","turnstileSecretKey"]){
      if(patch[k+"Clear"]){await setSite(ctx,k,"");changed.push(k+" (cleared)");}
      else if(typeof patch[k]==="string"&&patch[k].trim()){await setSite(ctx,k,patch[k].trim().slice(0,500));changed.push(k);}}
     if(!changed.length)return{ok:false,message:"Nothing to save."};
@@ -2391,24 +2858,37 @@ export const Actions={
     const f=p.fields||{};
     const [chSeries]=await db.select().from(s.series).where(eq(s.series.id,ch.seriesId));
     const isNovelChapter=chSeries?.type==="Novel";
-    // Chapter novel: HTML allowlist yang sama seperti upload grup.
-    // Chapter komik: teks dialog polos seperti sebelumnya.
+    // Editor Admin memakai komponen dan jalur halaman yang sama persis
+    // dengan edit rilis grup / antrean: novel rich text HTML allowlist,
+    // komik pageItems (replace/remove/reorder/add halaman) tanpa field
+    // content — fields tanpa content mempertahankan nilai tersimpan.
     let nextContent=ch.content;
     if(f.content!==undefined){
      if(isNovelChapter){
       if(String(f.content).length>NOVEL_CONTENT_MAX)
        return{ok:false,message:"That chapter is too long (max "+NOVEL_CONTENT_MAX.toLocaleString()+" characters). Split it into two chapters."};
       nextContent=normalizeNovelContent(String(f.content),novelHtmlOpts(siteNow));
+      if(!novelContentToText(nextContent)&&!/<img[\s>]/.test(nextContent))
+       return{ok:false,message:"Write the chapter text first."};
      }else nextContent=String(f.content).slice(0,20000);}
+    let pageEdit:ChapterPageEdit|null=null;
+    if(!isNovelChapter){
+     const resolved=await resolveChapterPageEdit(ctx,siteNow,user.id,ch,f.pageItems);
+     if(!resolved.ok)return{ok:false,message:resolved.message};
+     pageEdit=resolved.edit;}
     const pageCount=(await db.select().from(s.chapterPages).where(eq(s.chapterPages.chapterId,p.id))).length;
     await db.update(s.chapters).set({
      number:f.number!==undefined?Number(f.number)||ch.number:ch.number,
      title:f.title!==undefined?String(f.title).slice(0,120):ch.title,
-     pages:pageCount||(isNovelChapter&&f.content!==undefined
-      ?Math.max(1,novelBlocks(nextContent,novelHtmlOpts(siteNow)).length)
-      :(f.pages!==undefined?Math.min(siteNow.chapterMaxPages,Math.max(1,Number(f.pages)||ch.pages)):ch.pages)),
+     edition:EDITIONS.includes(String(f.edition))?String(f.edition):ch.edition,
+     volume:f.volume===undefined?ch.volume:(f.volume===""||f.volume==null?null:Number(f.volume)),
+     pages:pageEdit?pageEdit.finalKeys.length
+      :pageCount||(isNovelChapter&&f.content!==undefined
+       ?Math.max(1,novelBlocks(nextContent,novelHtmlOpts(siteNow)).length)
+       :(f.pages!==undefined?Math.min(siteNow.chapterMaxPages,Math.max(1,Number(f.pages)||ch.pages)):ch.pages)),
      content:nextContent,
     }).where(eq(s.chapters.id,p.id));
+    if(pageEdit)await applyChapterPageEdit(ctx,ch.id,pageEdit);
     return done("chapter.update","Chapter #"+p.id+" of series #"+ch.seriesId,"Chapter updated.");}
    case "chapterDelete":{
     const [ch]=await db.select().from(s.chapters).where(eq(s.chapters.id,p.id));
@@ -2426,14 +2906,14 @@ export const Actions={
     if(!target)return{ok:false,message:"User not found."};
     const role=p.role==="admin"?"admin":"user";
     if(role==="admin"&&siteNow.adminTwoFactorRequired&&!target.totpEnabled)
-     return{ok:false,message:target.username+" must turn on two-factor authentication before becoming an admin (it is required for admins on this site)."};
+     return{ok:false,message:displayName(target)+" must turn on two-factor authentication before becoming an admin (it is required for admins on this site)."};
     if(target.id===user.id&&role!=="admin")return{ok:false,message:"You cannot demote yourself."};
     if(target.role==="admin"&&role==="user"){
      const admins=(await db.select().from(s.users)).filter(u=>u.role==="admin");
      if(admins.length<=1)return{ok:false,message:"The site needs at least one admin."};}
     await db.update(s.users).set({role}).where(eq(s.users.id,p.id));
     await notify(ctx,target.id,role==="admin"?"You are now a Suica admin. The Admin Dashboard is in your account menu.":"Your admin access was removed.","Account");
-    return done("user.role",target.username+" → "+role,target.username+" is now "+role+".");}
+    return done("user.role",target.username+" → "+role,displayName(target)+" is now "+role+".");}
    case "userBan":{
     const [target]=await db.select().from(s.users).where(eq(s.users.id,p.id));
     if(!target)return{ok:false,message:"User not found."};
@@ -2441,7 +2921,7 @@ export const Actions={
     if(target.role==="admin")return{ok:false,message:"Demote this admin before banning them."};
     await db.update(s.users).set({banned:p.banned?1:0}).where(eq(s.users.id,p.id));
     if(p.banned)await db.delete(s.sessions).where(eq(s.sessions.userId,p.id));
-    return done(p.banned?"user.ban":"user.unban",target.username,target.username+(p.banned?" banned. Their content is hidden and sessions ended.":" unbanned."));}
+    return done(p.banned?"user.ban":"user.unban",target.username,displayName(target)+(p.banned?" banned. Their content is hidden and sessions ended.":" unbanned."));}
    case "userResetCode":{
     const [target]=await db.select().from(s.users).where(eq(s.users.id,p.id));
     if(!target)return{ok:false,message:"User not found."};
@@ -2454,7 +2934,7 @@ export const Actions={
      "Your "+site.siteName+" password reset code is "+code+". It expires in 10 minutes. Use Sign in → Forgot password to set a new password.");
     await notify(ctx,target.id,"An admin generated a password reset code for your account. It expires in 10 minutes.","Account");
     return done("user.resetCode",target.username+(sent.ok?" (emailed)":" (not emailed)"),
-     "Reset code for "+target.username+": "+code+" (valid 10 minutes). "+(sent.ok?"It was also emailed to them.":"Email is not connected, so give this code to them yourself."),code);}
+     "Reset code for "+displayName(target)+" (@"+target.username+"): "+code+" (valid 10 minutes). "+(sent.ok?"It was also emailed to them.":"Email is not connected, so give this code to them yourself."),code);}
    case "userDelete":{
     const [target]=await db.select().from(s.users).where(eq(s.users.id,p.id));
     if(!target)return{ok:false,message:"User not found."};
@@ -2463,7 +2943,7 @@ export const Actions={
      const admins=(await db.select().from(s.users)).filter(u=>u.role==="admin");
      if(admins.length<=1)return{ok:false,message:"The site needs at least one admin."};}
     await deleteUserCascade(ctx,p.id);
-    return done("user.delete",target.username,"User "+target.username+" deleted.");}
+    return done("user.delete",target.username,"User "+displayName(target)+" (@"+target.username+") deleted.");}
    case "commentDelete":{
     const [c]=await db.select().from(s.comments).where(eq(s.comments.id,p.id));
     if(!c)return{ok:false,message:"Comment not found."};
@@ -2542,8 +3022,8 @@ export const Actions={
       .set({status:"rejected",reviewedBy:user.id,reviewedAt:new Date()})
       .where(eq(s.uploaderGroupApplications.id,app.id));
      await notify(ctx,applicant.id,"Your uploader group application for “"+app.name+"” was not approved. You can apply again from Upload with more detail about your group.","Group Applications");
-     return done("uploaderGroup.reject",app.name+" by "+applicant.username,
-      "Rejected "+applicant.username+"'s uploader group application for “"+app.name+"”.");}
+     return done("uploaderGroup.reject",app.name+" by "+displayName(applicant),
+      "Rejected "+displayName(applicant)+"'s uploader group application for “"+app.name+"”.");}
     const allGroups=await db.select().from(s.groups);
     if(allGroups.some(g=>g.name.toLowerCase()===app.name.toLowerCase()))
      return{ok:false,message:"A group named “"+app.name+"” already exists, so this application cannot be approved with that name."};
@@ -2552,9 +3032,9 @@ export const Actions={
      :/^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+\/?[^\s]*$/.test(rawLink)?"https://"+rawLink:"";
     const description=(app.description+(rawLink&&!link?"\nSite / Discord / X: "+rawLink:"")).slice(0,1000);
     let hue=212;for(const c of app.name)hue=(hue*31+c.charCodeAt(0))%360;
-    const [g]=await db.insert(s.groups).values({name:app.name,description,hue,members:1,
+    const [g]=await withPublicId(publicId=>db.insert(s.groups).values({publicId,name:app.name,description,hue,members:1,
      type:"Uploader",tag:"Uploader",followers:0,link,verified:1,translates:app.description.slice(0,1000),
-     ownerId:applicant.id}).returning();
+     ownerId:applicant.id}).returning());
     if(!g)return{ok:false,message:"The group could not be created. Try approving again."};
     const [ex]=await db.select().from(s.groupMembers)
      .where(and(eq(s.groupMembers.groupId,g.id),eq(s.groupMembers.userId,applicant.id)));
@@ -2564,8 +3044,8 @@ export const Actions={
      .where(eq(s.uploaderGroupApplications.id,app.id));
     await addExp(ctx,applicant.id,50);
     await notify(ctx,applicant.id,"Your uploader group “"+g.name+"” was approved. You are its leader and can now upload series and chapters under it.","Group Applications");
-    return done("uploaderGroup.approve",g.name+" led by "+applicant.username,
-     "Approved. "+applicant.username+" now leads uploader group “"+g.name+"” and can upload.");}
+    return done("uploaderGroup.approve",g.name+" led by "+displayName(applicant),
+     "Approved. "+displayName(applicant)+" now leads uploader group “"+g.name+"” and can upload.");}
    case "seriesRequestReview":{
     const [req]=await db.select().from(s.seriesRequests).where(eq(s.seriesRequests.id,p.id));
     if(!req)return{ok:false,message:"Series request not found."};
@@ -2610,7 +3090,7 @@ export const Actions={
      ?"You are now a trusted uploader: your series and chapters publish without admin review and without the daily cap."
      :"Your trusted uploader status was removed. New uploads go through admin review again.","Upload Reviews");
     return done("uploader.trusted",target.username+" → "+(on?"trusted":"standard"),
-     target.username+(on?" is now a trusted uploader (skips review + daily cap).":" is back to standard uploader review."));}
+     displayName(target)+(on?" is now a trusted uploader (skips review + daily cap).":" is back to standard uploader review."));}
    case "taxonomy":{
     const kind=p.taxKind==="tags"?"tags":"genres";
     const site=await getSite(ctx);
@@ -2641,13 +3121,13 @@ export const Actions={
     const plan=["Monthly","Yearly","Lifetime"].includes(p.plan)?p.plan:"Monthly";
     await setPref(ctx,target.id,"premium",plan+" (admin grant)");
     await notify(ctx,target.id,"An admin granted you Suica Premium ("+plan+"). Enjoy!","Account");
-    return done("premium.grant",target.username+" ("+plan+")","Premium ("+plan+") granted to "+target.username+".");}
+    return done("premium.grant",target.username+" ("+plan+")","Premium ("+plan+") granted to "+displayName(target)+".");}
    case "premiumRevoke":{
     const [target]=await db.select().from(s.users).where(eq(s.users.id,p.id));
     if(!target)return{ok:false,message:"User not found."};
     await setPref(ctx,target.id,"premium","");
     await notify(ctx,target.id,"Your Suica Premium was removed by an admin.","Account");
-    return done("premium.revoke",target.username,"Premium revoked for "+target.username+".");}
+    return done("premium.revoke",target.username,"Premium revoked for "+displayName(target)+".");}
    default:return{ok:false,message:"Unknown admin action."};
   }}catch(e){return{ok:false,message:e instanceof Error?e.message:"Something went wrong."};}
  }}),

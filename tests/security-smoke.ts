@@ -6,7 +6,9 @@ import { drizzle } from "drizzle-orm/bun-sqlite";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Actions } from "../server/src/actions";
+import {
+  Actions, allowedCandidateCoverUrl, parseNaverCandidates,
+} from "../server/src/actions";
 import {
   assertStorageTestOverrides, cloudObjectSize, deleteCloudObject,
   storageConfigFromFields,
@@ -30,13 +32,14 @@ for (const f of readdirSync(join(ROOT, "drizzle")).filter((x) => x.endsWith(".sq
   }
 }
 const db = drizzle(sqlite);
+const deletedBlobs: string[] = [];
 const ctx: Ctx = {
   ip: "203.0.113.7",
   db: () => db as never,
   blobs: {
     async put(key) { return { stored: key, provider: "local" as const }; },
     async getUrl(stored) { return /^https?:\/\//.test(stored) ? stored : "/blobs/" + stored; },
-    async delete() { /* recorded nowhere; pageKeys must reject before this */ },
+    async delete(stored) { deletedBlobs.push(stored); },
     async size() { return 100; },
     storageConfig: () => storageConfigFromFields({}),
     async storageTest() { throw new Error("not used"); },
@@ -52,8 +55,20 @@ const call = async (action: string, args: unknown) =>
 const act = (token: string, kind: string, payload: unknown) =>
   call("act", { token, kind, payload: JSON.stringify(payload) });
 const boot = async (token = "") => JSON.parse((await call("bootstrap", { token })).data);
-const register = async (username: string) => {
-  const r = await call("auth", { mode: "register", username, email: username + "@example.com", password: "password-123", code: "" });
+const STRONG = "Password-123";
+// Slider captcha: minta challenge server, tunggu minimum fill timing,
+// lalu kirim token + durasi drag yang masuk akal + honeypot kosong.
+const solveCaptcha = async () => {
+  const r = await call("captchaChallenge", {});
+  const d = JSON.parse(r.data);
+  if (d.mode !== "slider" || !d.id) throw new Error("expected slider challenge, got " + r.data);
+  await Bun.sleep(850);
+  return { captchaId: d.id, captchaHoneypot: "", captchaHoldMs: 600, turnstileToken: "" };
+};
+const login = async (username: string, password = STRONG) =>
+  call("auth", { mode: "login", username, email: "", password, confirmPassword: "", code: "", ...(await solveCaptcha()) });
+const register = async (username: string, profileName = "") => {
+  const r = await call("auth", { mode: "register", username, profileName, email: username + "@example.com", password: STRONG, confirmPassword: STRONG, code: "", ...(await solveCaptcha()) });
   if (!r.ok) throw new Error("register " + username + ": " + r.message);
   return r.token as string;
 };
@@ -70,15 +85,18 @@ const hashOf = (u: string) =>
   (sqlite.query("SELECT pass_hash FROM users WHERE username = ?").get(u) as { pass_hash: string }).pass_hash;
 check("passwords stored as argon2id", hashOf("alice").startsWith("$argon2id$"));
 check("colon username rejected", !(await call("auth",
-  { mode: "register", username: "eve:alice", email: "e@example.com", password: "password-123", code: "" })).ok);
+  { mode: "register", username: "eve:alice", email: "e@example.com", password: STRONG, confirmPassword: STRONG, code: "" })).ok);
 check("short password rejected", !(await call("auth",
-  { mode: "register", username: "shorty", email: "s@example.com", password: "short", code: "" })).ok);
+  { mode: "register", username: "shorty", email: "s@example.com", password: "short", confirmPassword: "short", code: "" })).ok);
 function legacyHash(p: string) { let h = 5381; for (let i = 0; i < 200; i++) for (const c of p) h = ((h * 33) ^ c.charCodeAt(0)) >>> 0; return "h" + h.toString(36); }
 sqlite.query("INSERT INTO users (username,email,pass_hash,role,hue,exp,created_at) VALUES ('legacy','l@example.com',?,'user',265,0,?)")
   .run(legacyHash("legacy-pass"), Date.now());
-check("legacy djb2 login works once", (await call("auth",
-  { mode: "login", username: "legacy", email: "", password: "legacy-pass", code: "" })).ok);
+check("legacy djb2 login works once (weak old password still signs in)",
+  (await login("legacy", "legacy-pass")).ok);
 check("legacy hash upgraded to argon2id", hashOf("legacy").startsWith("$argon2id$"));
+check("profile name defaults/backfills to username",
+  (await boot(aliceTok)).me.profileName === "alice"
+  && (await boot()).users.find((u: any) => u.username === "legacy")?.profileName === "legacy");
 
 // --- adult gate ---
 sqlite.exec(`INSERT INTO series (id,title,type,status,genres,tags,synopsis,author,artist,year,hue,adult,approved,created_at,updated_at)
@@ -104,6 +122,36 @@ check("like on adult comment rejected before opt-in", !(await act(aliceTok, "lik
 await act(aliceTok, "adultOptIn", { confirm: true });
 data = await boot(aliceTok);
 check("adult opt-in reveals adult series", data.series.some((x: any) => x.id === 1));
+
+// --- content preferences prefs: long JSON round-trips, never grants adult ---
+const longPrefs = JSON.stringify({
+  types: { Manga: true, Manhwa: false, Manhua: true, OEL: true, Other: true },
+  format: { Comics: true, Novels: true },
+  rating: { Safe: true, Suggestive: true, Erotica: true, Pornographic: true },
+  excluded: Array.from({ length: 40 }, (_, i) => "Genre Number " + i),
+});
+check("contentPrefs fixture exceeds old 500-char pref cap", longPrefs.length > 500);
+check("long contentPrefs pref saves",
+  (await act(bobTok, "pref", { key: "contentPrefs", value: longPrefs })).ok);
+check("long contentPrefs round-trips untruncated",
+  (await boot(bobTok)).prefs.contentPrefs === longPrefs);
+check("adult ratings in contentPrefs do not reveal adult series without opt-in",
+  !(await boot(bobTok)).series.some((x: any) => x.id === 1)
+  && !(await boot(bobTok)).chapters.some((x: any) => x.id === 1));
+check("invalid JSON contentPrefs rejected",
+  !(await act(bobTok, "pref", { key: "contentPrefs", value: "{not json" })).ok
+  && (await boot(bobTok)).prefs.contentPrefs === longPrefs);
+const longLayout = JSON.stringify(Array.from({ length: 24 },
+  (_, i) => ({ id: "section-" + i, on: i % 2 === 0 })));
+check("long homeLayout pref round-trips untruncated",
+  (await act(bobTok, "pref", { key: "homeLayout", value: longLayout })).ok
+  && (await boot(bobTok)).prefs.homeLayout === longLayout);
+check("empty homeLayout pref clears the saved layout",
+  (await act(bobTok, "pref", { key: "homeLayout", value: "" })).ok
+  && !(await boot(bobTok)).prefs.homeLayout);
+check("adultOptIn still cannot be set via generic pref",
+  !(await act(bobTok, "pref", { key: "adultOptIn", value: "1" })).ok
+  && !(await boot(bobTok)).series.some((x: any) => x.id === 1));
 
 // createSeries forces adult from 18+ genre
 sqlite.exec(`INSERT INTO groups_tbl (id,name,description,hue,type,owner_id,created_at)
@@ -311,10 +359,410 @@ const bootNovel = (await boot()).chapters.find((c: any) => c.seriesId === novelS
 check("bootstrap sanitizes legacy raw novel HTML",
   !!bootNovel && !/script|onclick/i.test(bootNovel.content) && bootNovel.content.includes("Legacy"));
 
+// --- group release edit/delete: leader + uploader only ---
+sqlite.query("INSERT INTO group_members (group_id,user_id,role,joined_at) VALUES (1,?,'Uploader',?)").run(carolId, Date.now());
+sqlite.query("INSERT INTO group_members (group_id,user_id,role,joined_at) VALUES (1,?,'Administrator',?)").run(bobId, Date.now());
+sqlite.query("UPDATE users SET trusted_uploader=1 WHERE id=?").run(carolId);
+const carolChapter = await act(carolTok, "createChapter", {
+  seriesId: novelSeriesId, number: 5, title: "Carol release", groupId: 1, intent: "publish",
+  content: "<p>Carol text</p>",
+});
+const carolChapterId = Number(carolChapter.data);
+check("group uploader publishes release chapter",
+  carolChapter.ok && (sqlite.query("SELECT status,uploader_id FROM chapters WHERE id=?").get(carolChapterId) as any).status === "published");
+check("group Administrator (not leader/uploader) cannot edit release",
+  !(await act(bobTok, "updateUploadChapter",
+    { id: carolChapterId, intent: "keep", title: "Hijacked" })).ok);
+check("group Administrator (not leader/uploader) cannot delete release",
+  !(await act(bobTok, "deleteUploadChapter", { id: carolChapterId })).ok);
+const leaderEdit = await act(aliceTok, "updateUploadChapter",
+  { id: carolChapterId, intent: "keep", title: "Leader fixed title", content: "<p>Leader <strong>fix</strong></p><script>alert(1)</script>" });
+const leaderRow = sqlite.query("SELECT title,content,status,uploader_id FROM chapters WHERE id=?").get(carolChapterId) as any;
+check("group leader edits published release, stays published, sanitized",
+  leaderEdit.ok && leaderRow.title === "Leader fixed title" && leaderRow.status === "published"
+  && leaderRow.uploader_id === carolId && !/script/i.test(leaderRow.content));
+const uploaderEdit = await act(carolTok, "updateUploadChapter",
+  { id: carolChapterId, intent: "draft", title: "Uploader fixed title" });
+const uploaderRow = sqlite.query("SELECT title,status FROM chapters WHERE id=?").get(carolChapterId) as any;
+check("uploader edits own published release, cannot unpublish via intent",
+  uploaderEdit.ok && uploaderRow.title === "Uploader fixed title" && uploaderRow.status === "published");
+const carolChapter2 = await act(carolTok, "createChapter", {
+  seriesId: novelSeriesId, number: 6, title: "Delete me", groupId: 1, intent: "publish",
+  content: "<p>bye</p>",
+});
+const carolChapter2Id = Number(carolChapter2.data);
+sqlite.query("INSERT INTO comments (user_id,series_id,chapter_id,kind,body,created_at) VALUES (?,?,?,'comment','on release',?)")
+  .run(bobId, novelSeriesId, carolChapter2Id, Date.now());
+check("uploader deletes own published release with cascade",
+  (await act(carolTok, "deleteUploadChapter", { id: carolChapter2Id })).ok
+  && !sqlite.query("SELECT id FROM chapters WHERE id=?").get(carolChapter2Id)
+  && !sqlite.query("SELECT id FROM comments WHERE chapter_id=?").get(carolChapter2Id));
+check("group leader deletes member's published release",
+  (await act(aliceTok, "deleteUploadChapter", { id: carolChapterId })).ok
+  && !sqlite.query("SELECT id FROM chapters WHERE id=?").get(carolChapterId));
+
+
+// --- group release comic page edit: replace/remove/reorder/add, same
+// editor path as queue/admin; leader + uploader only, stays published ---
+const jpegB64 = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46]).toString("base64");
+const comicKeys = [0, 1, 2].map((i) => `chapter-pages/${carolId}/edit1/${i}.jpg`);
+const comicChapter = await act(carolTok, "createChapter", {
+  seriesId: 2, number: 7, title: "Comic release", groupId: 1, intent: "publish",
+  content: "", pageKeys: comicKeys,
+});
+const comicId = Number(comicChapter.data);
+const pageKeysOf = (id: number) =>
+  (sqlite.query("SELECT blob_key FROM chapter_pages WHERE chapter_id=? ORDER BY idx").all(id) as any[])
+    .map((r) => r.blob_key);
+check("group uploader publishes comic release with pages",
+  comicChapter.ok && pageKeysOf(comicId).join() === comicKeys.join());
+check("group Administrator cannot page-edit release (reorder denied)",
+  !(await act(bobTok, "updateUploadChapter", { id: comicId, intent: "keep",
+    pageItems: [{ existingIdx: 2 }, { existingIdx: 1 }, { existingIdx: 0 }] })).ok
+  && pageKeysOf(comicId).join() === comicKeys.join());
+check("group Administrator cannot upload pages for release chapter",
+  !(await act(bobTok, "chapterPageUpload", { chapterId: comicId, uploadId: "bobtry",
+    index: 0, mimeType: "image/jpeg", dataBase64: jpegB64 })).ok);
+// Leader replaces page 2, removes old page 2's neighbour order: final
+// [old 3, replacement, old 1] = reorder + replace + remove in one save,
+// while trying to unpublish / move group / change source (all ignored).
+const leaderUpload = await act(aliceTok, "chapterPageUpload", { chapterId: comicId,
+  uploadId: "leaderfix", index: 1, mimeType: "image/jpeg", dataBase64: jpegB64 });
+check("group leader uploads replacement page for member's release",
+  leaderUpload.ok && leaderUpload.data === `chapter-pages/${aliceId}/leaderfix/1.jpg`);
+const leaderPageEdit = await act(aliceTok, "updateUploadChapter", {
+  id: comicId, intent: "draft", groupId: 2, sourceType: "official", sourceName: "Official",
+  title: "Comic release fixed", content: "dialogue line",
+  pageItems: [{ existingIdx: 2 }, { key: leaderUpload.data }, { existingIdx: 0 }],
+});
+const comicRow = sqlite.query(
+  "SELECT title,content,pages,status,group_id,uploader_id,source_type,source_name FROM chapters WHERE id=?")
+  .get(comicId) as any;
+check("leader page edit: reorder+replace+remove applied, stays published, group/uploader/source unchanged",
+  leaderPageEdit.ok
+  && pageKeysOf(comicId).join() === [comicKeys[2], leaderUpload.data, comicKeys[0]].join()
+  && comicRow.pages === 3 && comicRow.status === "published"
+  && comicRow.group_id === 1 && comicRow.uploader_id === carolId
+  && comicRow.source_type === "group" && comicRow.title === "Comic release fixed"
+  && comicRow.content === "dialogue line");
+check("removed page blob deleted, kept pages not deleted",
+  deletedBlobs.includes(comicKeys[1]!)
+  && !deletedBlobs.includes(comicKeys[0]!) && !deletedBlobs.includes(comicKeys[2]!));
+// Uploader adds a page at the end.
+const uploaderUpload = await act(carolTok, "chapterPageUpload", { chapterId: comicId,
+  uploadId: "caroladd", index: 3, mimeType: "image/jpeg", dataBase64: jpegB64 });
+const uploaderPageEdit = await act(carolTok, "updateUploadChapter", { id: comicId,
+  intent: "keep",
+  pageItems: [{ existingIdx: 0 }, { existingIdx: 1 }, { existingIdx: 2 }, { key: uploaderUpload.data }] });
+check("uploader adds page to own published release",
+  uploaderUpload.ok && uploaderPageEdit.ok
+  && pageKeysOf(comicId).join() === [comicKeys[2], leaderUpload.data, comicKeys[0], uploaderUpload.data].join()
+  && (sqlite.query("SELECT pages,status FROM chapters WHERE id=?").get(comicId) as any).pages === 4);
+// Editor komik tidak lagi mengirim content: simpan tanpa content harus
+// diterima dan nilai content lama tidak terhapus.
+check("comic edit-save without content preserves stored content",
+  (sqlite.query("SELECT content FROM chapters WHERE id=?").get(comicId) as any).content === "dialogue line");
+// Invalid page lists are rejected without touching the chapter.
+const beforeInvalid = pageKeysOf(comicId).join();
+check("removing every page rejected",
+  !(await act(carolTok, "updateUploadChapter", { id: comicId, intent: "keep", pageItems: [] })).ok);
+check("duplicate existing page rejected",
+  !(await act(carolTok, "updateUploadChapter", { id: comicId, intent: "keep",
+    pageItems: [{ existingIdx: 0 }, { existingIdx: 0 }] })).ok);
+check("foreign existingIdx rejected",
+  !(await act(carolTok, "updateUploadChapter", { id: comicId, intent: "keep",
+    pageItems: [{ existingIdx: 99 }] })).ok);
+check("another user's new page key rejected",
+  !(await act(aliceTok, "updateUploadChapter", { id: comicId, intent: "keep",
+    pageItems: [{ key: `chapter-pages/${bobId}/evil/0.jpg` }] })).ok);
+check("pages intact after invalid page edits", pageKeysOf(comicId).join() === beforeInvalid);
+// Admin uses the same pageItems path (plus volume/edition metadata).
+const adminUpload = await act(adminTok, "chapterPageUpload", { chapterId: comicId,
+  uploadId: "adminfix", index: 0, mimeType: "image/jpeg", dataBase64: jpegB64 });
+check("admin uploads page for release chapter", adminUpload.ok);
+const adminPageEdit = await call("admin", { token: adminTok, kind: "chapterUpdate",
+  payload: JSON.stringify({ id: comicId, fields: { volume: 2, edition: "Color",
+    pageItems: [{ existingIdx: 3 }, { existingIdx: 2 }, { existingIdx: 1 }, { key: adminUpload.data }] } }) });
+const adminComicRow = sqlite.query("SELECT pages,volume,edition,status,content FROM chapters WHERE id=?")
+  .get(comicId) as any;
+check("admin chapter edit: same page replace/reorder path + volume/edition",
+  adminPageEdit.ok
+  && pageKeysOf(comicId).join() === [uploaderUpload.data, comicKeys[0], leaderUpload.data, adminUpload.data].join()
+  && adminComicRow.pages === 4 && adminComicRow.volume === 2
+  && adminComicRow.edition === "Color" && adminComicRow.status === "published");
+check("admin comic edit-save without content preserves stored content",
+  adminComicRow.content === "dialogue line");
+const bootComic = (await boot(aliceTok)).chapters.find((c: any) => c.id === comicId);
+check("bootstrap pageIdxs parallel pageUrls for the editor",
+  !!bootComic && bootComic.pageUrls.length === 4
+  && JSON.stringify(bootComic.pageIdxs) === "[0,1,2,3]");
+check("bootstrap chapter carries uploading group name (null when not group)",
+  !!bootComic && bootComic.groupName === "Alice Scans"
+  && (await boot()).chapters.find((c: any) => c.number === 9)?.groupName === null);
+
+// --- Edit Series + karakter seri: izin pengelola, gambar, hapus ---
+// Seri baru tidak lagi mendapat karakter placeholder otomatis.
+check("new series has no placeholder character",
+  (sqlite.query("SELECT COUNT(*) n FROM characters WHERE series_id=?").get(novelSeriesId) as any).n === 0);
+// Alice = leader grup pengelola novelSeries; Carol = Uploader grup yang
+// sama; Bob = Administrator grup yang sama tapi bukan pengupload seri
+// ini — canManageSeries: admin situs / uploaderId / anggota Uploader+
+// grup seri, jadi ketiganya boleh; Dave (tanpa grup) tidak.
+const charAdd = await act(aliceTok, "seriesCharacterSave",
+  { seriesId: novelSeriesId, name: "Aria Thornvale", role: "Protagonist",
+    imageDataBase64: jpegB64, imageMimeType: "image/jpeg" });
+const ariaId = Number(charAdd.data);
+const ariaRow = sqlite.query("SELECT name,role,image_blob_key FROM characters WHERE id=?")
+  .get(ariaId) as any;
+check("group leader adds character with image",
+  charAdd.ok && ariaRow.name === "Aria Thornvale" && ariaRow.role === "Protagonist"
+  && String(ariaRow.image_blob_key).startsWith(`characters/${novelSeriesId}/${ariaId}/`));
+const bootChars = (await boot()).characters.filter((c: any) => c.seriesId === novelSeriesId);
+check("bootstrap exposes character name + imageUrl, never blob key",
+  bootChars.length === 1 && bootChars[0].name === "Aria Thornvale"
+  && bootChars[0].imageUrl === "/blobs/" + ariaRow.image_blob_key
+  && !("imageBlobKey" in bootChars[0]));
+check("duplicate character name rejected (case-insensitive)",
+  !(await act(aliceTok, "seriesCharacterSave",
+    { seriesId: novelSeriesId, name: "aria thornvale" })).ok);
+check("blank character name rejected",
+  !(await act(aliceTok, "seriesCharacterSave",
+    { seriesId: novelSeriesId, name: "  " })).ok);
+check("non-image character file rejected",
+  !(await act(aliceTok, "seriesCharacterSave",
+    { seriesId: novelSeriesId, name: "Fake Image", imageDataBase64:
+      Buffer.from("not an image").toString("base64"), imageMimeType: "image/jpeg" })).ok);
+// Carol (Uploader grup pengelola) boleh mengubah; gambar lama diganti.
+const charEdit = await act(carolTok, "seriesCharacterSave",
+  { seriesId: novelSeriesId, characterId: ariaId, name: "Aria Thornvale II",
+    role: "Deuteragonist", imageDataBase64: jpegB64, imageMimeType: "image/jpeg" });
+const ariaRow2 = sqlite.query("SELECT name,role,image_blob_key FROM characters WHERE id=?")
+  .get(ariaId) as any;
+check("group Uploader edits character, old image blob deleted",
+  charEdit.ok && ariaRow2.name === "Aria Thornvale II" && ariaRow2.role === "Deuteragonist"
+  && ariaRow2.image_blob_key !== ariaRow.image_blob_key
+  && deletedBlobs.includes(ariaRow.image_blob_key));
+// Karakter seri lain tidak bisa diubah lewat seriesId yang salah.
+check("character of another series rejected via wrong seriesId",
+  !(await act(aliceTok, "seriesCharacterSave",
+    { seriesId: 2, characterId: ariaId, name: "Hijacked" })).ok
+  && (sqlite.query("SELECT name FROM characters WHERE id=?").get(ariaId) as any).name
+    === "Aria Thornvale II");
+// Dave belum terdaftar di titik ini; pakai user baru tanpa grup.
+const erinTok = await register("erin");
+check("outsider cannot add/edit/delete characters",
+  !(await act(erinTok, "seriesCharacterSave",
+    { seriesId: novelSeriesId, name: "Intruder" })).ok
+  && !(await act(erinTok, "seriesCharacterSave",
+    { seriesId: novelSeriesId, characterId: ariaId, name: "Hijacked" })).ok
+  && !(await act(erinTok, "seriesCharacterDelete",
+    { seriesId: novelSeriesId, characterId: ariaId })).ok);
+// Edit Series metadata: pengelola boleh, orang luar tidak, field admin
+// (approved/hidden/featured) tidak bisa diubah lewat jalur ini.
+const seriesEditOk = await act(carolTok, "updateSeries",
+  { id: novelSeriesId, title: "Rich Novel", synopsis: "Updated synopsis",
+    approved: false, hidden: true, featured: true });
+const novelRow = sqlite.query("SELECT synopsis,approved,hidden,featured FROM series WHERE id=?")
+  .get(novelSeriesId) as any;
+check("group Uploader edits series metadata, admin-only fields untouched",
+  seriesEditOk.ok && novelRow.synopsis === "Updated synopsis"
+  && novelRow.approved === 1 && novelRow.hidden === 0 && novelRow.featured === 0);
+check("outsider cannot edit series metadata",
+  !(await act(erinTok, "updateSeries", { id: novelSeriesId, title: "Hijacked" })).ok
+  && (sqlite.query("SELECT title FROM series WHERE id=?").get(novelSeriesId) as any).title
+    === "Rich Novel");
+check("edit series to an existing title rejected",
+  !(await act(aliceTok, "updateSeries", { id: novelSeriesId, title: "Safe Tale" })).ok);
+// Hapus gambar saja, lalu hapus karakter (favorit + file ikut bersih).
+check("removeImage clears character image and deletes blob",
+  (await act(aliceTok, "seriesCharacterSave",
+    { seriesId: novelSeriesId, characterId: ariaId, name: "Aria Thornvale II",
+      role: "Deuteragonist", removeImage: true })).ok
+  && (sqlite.query("SELECT image_blob_key FROM characters WHERE id=?").get(ariaId) as any)
+    .image_blob_key === null
+  && deletedBlobs.includes(ariaRow2.image_blob_key));
+sqlite.query("INSERT INTO fav_chars (user_id,character_id) VALUES (?,?)").run(bobId, ariaId);
+check("admin deletes character with favorites cascade",
+  (await act(adminTok, "seriesCharacterDelete",
+    { seriesId: novelSeriesId, characterId: ariaId })).ok
+  && !sqlite.query("SELECT id FROM characters WHERE id=?").get(ariaId)
+  && !sqlite.query("SELECT id FROM fav_chars WHERE character_id=?").get(ariaId));
+
+// --- password strength + confirm + profile name + captcha ---
+for (const [label, pw] of [["no uppercase", "password-123"], ["no lowercase", "PASSWORD-123"],
+  ["no number", "Password-abc"], ["no symbol", "Password123"], ["too short", "Pa-1"]] as const) {
+  const r = await call("auth", { mode: "register", username: "weakling", profileName: "",
+    email: "w@example.com", password: pw, confirmPassword: pw, code: "" });
+  check("weak password rejected (" + label + ")", !r.ok && /Password must contain/.test(r.message));
+}
+check("register confirm mismatch rejected server-side", !(await call("auth",
+  { mode: "register", username: "mismatch", profileName: "", email: "m@example.com",
+    password: STRONG, confirmPassword: "Password-124", code: "" })).ok);
+check("register invalid profile name rejected", !(await call("auth",
+  { mode: "register", username: "badname", profileName: "<script>alert(1)</script>",
+    email: "b@example.com", password: STRONG, confirmPassword: STRONG, code: "" })).ok);
+const daveTok = await register("dave", "Dave Reads");
+const daveId = userId("dave");
+check("profile name stored + shown in bootstrap (me + users, username kept)",
+  (sqlite.query("SELECT profile_name FROM users WHERE id=?").get(daveId) as any).profile_name === "Dave Reads"
+  && (await boot(daveTok)).me.profileName === "Dave Reads"
+  && (await boot()).users.find((u: any) => u.id === daveId)?.username === "dave");
+check("profile name edit works", (await act(daveTok, "profile",
+  { bio: "", profileName: "Dave the Reader" })).ok
+  && (await boot(daveTok)).me.profileName === "Dave the Reader");
+check("profile name invalid edit rejected",
+  !(await act(daveTok, "profile", { bio: "", profileName: "x".repeat(41) })).ok);
+check("blank profile name resets to username",
+  (await act(daveTok, "profile", { bio: "", profileName: "  " })).ok
+  && (await boot(daveTok)).me.profileName === "dave");
+await act(daveTok, "profile", { bio: "", profileName: "Dave Reads" });
+
+// slider captcha gates login
+check("login without captcha rejected", !(await call("auth",
+  { mode: "login", username: "dave", email: "", password: STRONG, code: "" })).ok);
+check("login with unknown captcha token rejected", !(await call("auth",
+  { mode: "login", username: "dave", email: "", password: STRONG, code: "",
+    captchaId: "nope", captchaHoneypot: "", captchaHoldMs: 600 })).ok);
+{
+  const fast = JSON.parse((await call("captchaChallenge", {})).data);
+  check("login submitted too fast after challenge rejected", !(await call("auth",
+    { mode: "login", username: "dave", email: "", password: STRONG, code: "",
+      captchaId: fast.id, captchaHoneypot: "", captchaHoldMs: 600 })).ok);
+  const honey = await solveCaptcha();
+  check("login with filled honeypot rejected", !(await call("auth",
+    { mode: "login", username: "dave", email: "", password: STRONG, code: "",
+      ...honey, captchaHoneypot: "https://spam.example" })).ok);
+  const noDrag = await solveCaptcha();
+  check("login without plausible drag/hold duration rejected", !(await call("auth",
+    { mode: "login", username: "dave", email: "", password: STRONG, code: "",
+      ...noDrag, captchaHoldMs: 10 })).ok);
+  const good = await solveCaptcha();
+  check("login with solved slider captcha works", (await call("auth",
+    { mode: "login", username: "dave", email: "", password: STRONG, code: "", ...good })).ok);
+  check("captcha challenge is single-use", !(await call("auth",
+    { mode: "login", username: "dave", email: "", password: STRONG, code: "", ...good })).ok);
+}
+check("register without captcha rejected", !(await call("auth",
+  { mode: "register", username: "nocaptcha", profileName: "", email: "n@example.com",
+    password: STRONG, confirmPassword: STRONG, code: "" })).ok);
+
+// change password: weak + mismatch rejected, strong + confirm works
+check("changePassword weak rejected",
+  !(await act(daveTok, "changePassword",
+    { oldPassword: STRONG, newPassword: "password-456", confirmPassword: "password-456" })).ok);
+check("changePassword confirm mismatch rejected server-side",
+  !(await act(daveTok, "changePassword",
+    { oldPassword: STRONG, newPassword: "Newpass-456", confirmPassword: "Newpass-457" })).ok);
+check("changePassword strong + confirm works",
+  (await act(daveTok, "changePassword",
+    { oldPassword: STRONG, newPassword: "Newpass-456", confirmPassword: "Newpass-456" })).ok
+  && (await login("dave", "Newpass-456")).ok);
+
+// reset: weak + mismatch rejected, strong + confirm works
+sqlite.query("INSERT INTO prefs (user_id,key,value) VALUES (?,'resetCode','654321'),(?,'resetCodeExp',?),(?,'resetAttempts','0')")
+  .run(daveId, daveId, String(Date.now() + 600000), daveId);
+check("reset weak password rejected", !(await call("auth",
+  { mode: "reset", username: "dave", email: "", password: "password-789",
+    confirmPassword: "password-789", code: "654321" })).ok);
+check("reset confirm mismatch rejected", !(await call("auth",
+  { mode: "reset", username: "dave", email: "", password: "Resetpass-789",
+    confirmPassword: "Resetpass-790", code: "654321" })).ok);
+check("reset strong + confirm works", (await call("auth",
+  { mode: "reset", username: "dave", email: "", password: "Resetpass-789",
+    confirmPassword: "Resetpass-789", code: "654321" })).ok);
+
+// Turnstile: admin keys -> mode turnstile, secret masked/never public,
+// siteverify mocked (real Cloudflare untested without keys)
+const saveTs = await call("admin", { token: adminTok, kind: "saveSettings",
+  payload: JSON.stringify({ patch: { turnstileSiteKey: "0x4AAAA-test-site",
+    turnstileSecretKey: "0x4AAAA-test-secret-9999" } }) });
+check("admin saves Turnstile keys", saveTs.ok);
+const bootTs = await boot();
+check("bootstrap exposes Turnstile mode + site key, never secret",
+  bootTs.site.captchaMode === "turnstile"
+  && bootTs.site.turnstileSiteKey === "0x4AAAA-test-site"
+  && !JSON.stringify(bootTs).includes("test-secret"));
+const adminTs = JSON.parse((await call("adminData", { token: adminTok })).data);
+check("adminData Turnstile secret masked (has + last4 only)",
+  adminTs.settings.turnstileSiteKey === "0x4AAAA-test-site"
+  && adminTs.settings.turnstileSecretKey.has === true
+  && adminTs.settings.turnstileSecretKey.last4 === "9999"
+  && !JSON.stringify(adminTs).includes("test-secret"));
+check("captchaChallenge reports turnstile mode",
+  JSON.parse((await call("captchaChallenge", {})).data).mode === "turnstile");
+const realFetch = globalThis.fetch;
+let siteverifyBody = "";
+globalThis.fetch = (async (url: any, init: any) => {
+  if (String(url).includes("challenges.cloudflare.com/turnstile/v0/siteverify")) {
+    siteverifyBody = String(init?.body || "");
+    const ok = siteverifyBody.includes("response=good-token");
+    return new Response(JSON.stringify({ success: ok }), { status: 200,
+      headers: { "content-type": "application/json" } });
+  }
+  return realFetch(url, init);
+}) as typeof fetch;
+try {
+  check("Turnstile login without token rejected (fail closed)", !(await call("auth",
+    { mode: "login", username: "dave", email: "", password: "Resetpass-789", code: "",
+      turnstileToken: "" })).ok);
+  check("Turnstile login with bad token rejected (mocked siteverify)", !(await call("auth",
+    { mode: "login", username: "dave", email: "", password: "Resetpass-789", code: "",
+      turnstileToken: "bad-token" })).ok);
+  check("Turnstile login with good token works (mocked siteverify)", (await call("auth",
+    { mode: "login", username: "dave", email: "", password: "Resetpass-789", code: "",
+      turnstileToken: "good-token" })).ok
+    && siteverifyBody.includes("secret=0x4AAAA-test-secret-9999"));
+} finally { globalThis.fetch = realFetch; }
+const clearTs = await call("admin", { token: adminTok, kind: "saveSettings",
+  payload: JSON.stringify({ patch: { turnstileSecretKeyClear: true } }) });
+check("clearing Turnstile secret falls back to slider",
+  clearTs.ok && (await boot()).site.captchaMode === "slider"
+  && (await boot()).site.turnstileSiteKey === "");
+
+// --- Naver manhwa candidates: parser defensif + allowlist cover ---
+{
+  const live = parseNaverCandidates({ searchWebtoonResult: { totalCount: 1, searchViewList: [{
+    titleId: 838432, titleName: "우렉 마지노", displayAuthor: "SIU",
+    thumbnailUrl: "https://image-comic.pstatic.net/webtoon/838432/thumbnail/x.jpg",
+    synopsis: "  외전   이야기 ", finished: false, adult: false, nineteen: true,
+    genreList: [{ type: "FANTASY", description: "판타지" }],
+  }] } });
+  check("naver candidate parsed (manhwa/comic, source, externalId)",
+    live.length === 1 && live[0].source === "Naver" && live[0].externalId === "838432"
+    && live[0].type === "Manhwa" && live[0].format === "Comic" && live[0].author === "SIU");
+  check("naver candidate status/adult/genre/synopsis/cover",
+    live[0].status === "Ongoing" && live[0].adult === true && live[0].genres === "Fantasy"
+    && live[0].synopsis === "외전 이야기"
+    && live[0].coverUrl === "https://image-comic.pstatic.net/webtoon/838432/thumbnail/x.jpg");
+  const variant = parseNaverCandidates({ searchWebtoonResult: { titleList: [
+    { id: 7, title: "Alt Shape", author: "A", thumbnail: "http://image-comic.pstatic.net/x.jpg",
+      finish: true, genreList: [{ description: "액션" }] },
+    { id: 7, title: "Duplicate id" }, { titleName: "No id" }, null, "junk",
+  ] } });
+  check("naver variant shape + dedupe + http cover dropped",
+    variant.length === 1 && variant[0].status === "Completed"
+    && variant[0].genres === "Action" && variant[0].coverUrl === "");
+  check("naver garbage/empty responses yield no candidates",
+    parseNaverCandidates(null).length === 0 && parseNaverCandidates({}).length === 0
+    && parseNaverCandidates({ searchWebtoonResult: { searchViewList: "nope" } }).length === 0);
+  check("candidate cover allowlist: known https hosts only",
+    allowedCandidateCoverUrl("https://image-comic.pstatic.net/a.jpg") !== ""
+    && allowedCandidateCoverUrl("https://uploads.mangadex.org/a.jpg") !== ""
+    && allowedCandidateCoverUrl("https://covers.openlibrary.org/a.jpg") !== ""
+    && allowedCandidateCoverUrl("http://image-comic.pstatic.net/a.jpg") === ""
+    && allowedCandidateCoverUrl("https://evil.pstatic.net/a.jpg") === ""
+    && allowedCandidateCoverUrl("https://image-comic.pstatic.net.evil.com/a.jpg") === ""
+    && allowedCandidateCoverUrl("not a url") === "");
+  const appSrc = readFileSync(join(ROOT, "client/src/App.tsx"), "utf8");
+  check("series page shows Source label, no Uploaded by",
+    !appSrc.includes("Uploaded by {") && appSrc.split("Source: {sourceLabel}").length === 3
+    && appSrc.includes('||"Manual"') && appSrc.includes("Naver for manhwa"));
+}
+
 // --- auth rate limiter (last: locks bob's login) ---
 for (let i = 0; i < 10; i++)
-  await call("auth", { mode: "login", username: "bob", email: "", password: "wrong-password", code: "" });
-const locked = await call("auth", { mode: "login", username: "bob", email: "", password: "password-123", code: "" });
+  await login("bob", "Wrong-password-1");
+const locked = await call("auth", { mode: "login", username: "bob", email: "", password: STRONG, code: "" });
 check("login rate limited after 10 failures", !locked.ok && /Too many/.test(locked.message));
 
 // --- real server: installer dbPath, headers, traversal ---
@@ -342,12 +790,17 @@ try {
   check("installer dbPath outside data dir rejected", badPath.ok === false);
   const badUser = await (await fetch(base + "/install/api/install", {
     method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ dbPath: "data/suica.db", siteName: "S", username: "a:b", email: "a@example.com", password: "password-123" }),
+    body: JSON.stringify({ dbPath: "data/suica.db", siteName: "S", username: "a:b", email: "a@example.com", password: STRONG }),
   })).json() as any;
   check("installer colon username rejected", badUser.ok === false);
-  const installed = await (await fetch(base + "/install/api/install", {
+  const weakInstall = await (await fetch(base + "/install/api/install", {
     method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ dbPath: "data/suica.db", siteName: "S", username: "rootadmin", email: "a@example.com", password: "password-123" }),
+  })).json() as any;
+  check("installer weak admin password rejected", weakInstall.ok === false);
+  const installed = await (await fetch(base + "/install/api/install", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ dbPath: "data/suica.db", siteName: "S", username: "rootadmin", email: "a@example.com", password: STRONG }),
   })).json() as any;
   check("installer happy path works", installed.ok === true);
   const home = await fetch(base + "/");
@@ -356,11 +809,25 @@ try {
     && home.headers.get("x-content-type-options") === "nosniff");
   const traversal = await fetch(base + "/blobs/..%2fsuica.config.json");
   check("blob traversal 404", traversal.status === 404);
-  const login = await (await fetch(base + "/actions", {
+  const challenge = await (await fetch(base + "/actions", {
     method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ action: "auth", args: { mode: "login", username: "rootadmin", email: "", password: "password-123", code: "" } }),
+    body: JSON.stringify({ action: "captchaChallenge", args: {} }),
   })).json() as any;
-  check("installed admin can sign in (argon2id)", login.ok === true);
+  const challengeData = JSON.parse(challenge.data);
+  check("installed site issues slider captcha challenge",
+    challengeData.mode === "slider" && !!challengeData.id);
+  const noCaptcha = await (await fetch(base + "/actions", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ action: "auth", args: { mode: "login", username: "rootadmin", email: "", password: STRONG, code: "" } }),
+  })).json() as any;
+  check("installed admin login without captcha rejected", noCaptcha.ok === false);
+  await Bun.sleep(850);
+  const loginRes = await (await fetch(base + "/actions", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ action: "auth", args: { mode: "login", username: "rootadmin", email: "", password: STRONG, code: "",
+      captchaId: challengeData.id, captchaHoneypot: "", captchaHoldMs: 600, turnstileToken: "" } }),
+  })).json() as any;
+  check("installed admin can sign in with slider captcha (argon2id)", loginRes.ok === true);
 } finally {
   proc.kill();
   rmSync(dataDir, { recursive: true, force: true });
