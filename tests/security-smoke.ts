@@ -198,6 +198,16 @@ check("non-owner toggleListItem rejected", !(await act(bobTok, "toggleListItem",
 check("non-owner deleteList rejected", !(await act(bobTok, "deleteList", { id: listId })).ok);
 check("list items intact after IDOR attempts",
   (sqlite.query("SELECT COUNT(*) n FROM list_items WHERE list_id=?").get(listId) as any).n === 1);
+// Picker "Add series" di halaman list memakai aksi toggleListItem yang
+// sama: owner bisa menambah ke list kosong, non-owner tetap ditolak.
+await act(aliceTok, "createList", { name: "Alice empty list", isPublic: true });
+const emptyListId = (sqlite.query("SELECT id FROM lists WHERE name='Alice empty list'").get() as any).id;
+check("non-owner add series to empty list rejected",
+  !(await act(bobTok, "toggleListItem", { listId: emptyListId, seriesId: 2 })).ok
+  && (sqlite.query("SELECT COUNT(*) n FROM list_items WHERE list_id=?").get(emptyListId) as any).n === 0);
+check("owner add series to empty list works",
+  (await act(aliceTok, "toggleListItem", { listId: emptyListId, seriesId: 2 })).ok
+  && (sqlite.query("SELECT COUNT(*) n FROM list_items WHERE list_id=? AND series_id=2").get(emptyListId) as any).n === 1);
 
 // --- premium ---
 check("self premium activation disabled", !(await act(aliceTok, "premium", { plan: "Monthly" })).ok);

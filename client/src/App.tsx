@@ -226,7 +226,10 @@ const BROWSE_MENU:[string,string,string][]=[
  ["Most talked about","msg","Series with the busiest comment sections."],
  ["Binge-worthy","timer","Completed series with plenty to marathon."],
  ["Read in one sitting","sofa","Short series you can finish today."],
- ["Hidden gems","gem","Loved by the few who found them."]];
+ ["Hidden gems","gem","Loved by the few who found them."],
+ ["Most polarizing","zap","Loved and argued over in equal measure."],
+ ["Novels","book","Light novels and web novels only."],
+ ["Random","shuffle","A shuffled shelf — roll again for a new mix."]];
 const SORTS = ["Most Popular","Trending Now","Highest Rated","Most Followed","Most Viewed","Recently Updated","Recently Added","Oldest Added","Title A–Z","Title Z–A","Most Chapters","Fewest Chapters","Newest Year","Oldest Year","Rating: Low to High","Views: Low to High","Follows: Low to High","Random"];
 const typeColor = (t:string)=> t==="Manga"?"var(--accent)":t==="Manhwa"?"#2f7de1":t==="Manhua"?"#e07b2a":"#14919b";
 const fmt=(n:number)=> n>=1e6?(n/1e6).toFixed(1)+"M":n>=1e3?(n/1e3).toFixed(1)+"K":String(n??0);
@@ -338,7 +341,7 @@ const EDITIONS=["Standard","Color","Volume","Uncensored"];
 const REQUEST_STATUSES=["Open","Looking into it","Queued","Added","Can't add","Duplicate"];
 const UPLOAD_STATUS_LABEL:Record<string,string>={draft:"Draft",ready:"Ready to publish",review:"In admin review",
  scheduled:"Scheduled",published:"Published",rejected:"Not approved"};
-const PATHS:Record<string,string>={menu:"M4 6h16M4 12h16M4 18h16",search:"M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14Zm10 17-4.3-4.3",bell:"M18 9a6 6 0 1 0-12 0c0 6-2 7-2 7h16s-2-1-2-7ZM10 20a2 2 0 0 0 4 0",bookmark:"M6 3h12v18l-6-4-6 4z",compass:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm3.5-12.5-2 5-5 2 2-5z",x:"M6 6l12 12M18 6L6 18",chev:"m9 6 6 6-6 6",star:"m12 3 2.7 5.6 6.1.8-4.5 4.2 1.1 6L12 16.7 6.6 19.6l1.1-6L3.2 9.4l6.1-.8z",heart:"M12 20.5S4 15.5 4 9.8A4.6 4.6 0 0 1 12 7a4.6 4.6 0 0 1 8 2.8c0 5.7-8 10.7-8 10.7Z",eye:"M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Zm10 3a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z",list:"M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01",users:"M16 19a4 4 0 0 0-8 0M12 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z",trophy:"M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0zM7 6H4a3 3 0 0 0 3 4M17 6h3a3 3 0 0 1-3 4",upload:"M12 16V4m0 0 4 4m-4-4L8 8M4 20h16",settings:"M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm7-3a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.3 1a7 7 0 0 0-2-1.2L14.2 3h-4l-.4 2.7a7 7 0 0 0-2 1.2l-2.3-1-2 3.4 2 1.5A7 7 0 0 0 5.4 12c0 .4 0 .8.1 1.2l-2 1.5 2 3.4 2.3-1a7 7 0 0 0 2 1.2l.4 2.7h4l.4-2.7a7 7 0 0 0 2-1.2l2.3 1 2-3.4-2-1.5c.1-.4.1-.8.1-1.2Z",msg:"M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5Z",home:"m3 11 9-8 9 8M5 10v10h14V10",clock:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-13v5l3 2",flame:"M12 22c4 0 7-2.7 7-6.5 0-3-2-5.5-3.5-7C14 6.7 13 5 13 2c-3 2-5 4.5-5 7-1-.5-1.7-1.3-2.2-2.5C5.3 8 5 10 5 12.5 5 18 8 22 12 22Z",crown:"m3 8 4 4 5-6 5 6 4-4v9H3z",book:"M4 19V5a2 2 0 0 1 2-2h14v16H6a2 2 0 0 0-2 2Zm0 0a2 2 0 0 0 2 2h14",play:"M6 4l14 8-14 8z",check:"m4 12 5 5L20 6",plus:"M12 5v14M5 12h14",filter:"M4 5h16l-6 7v5l-4 2v-7z",shield:"M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z",gift:"M4 11h16v9H4zM12 11v9M4 7h16v4H4zM12 7a3 3 0 1 1 3-3c0 2-3 3-3 3Zm0 0a3 3 0 1 0-3-3c0 2 3 3 3 3Z",code:"m8 8-4 4 4 4M16 8l4 4-4 4M13 4l-2 16",link:"M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1.5 1.5M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1.5-1.5",mail:"M3 6h18v12H3zM3 7l9 6 9-6",download:"M12 4v11m0 0 4-4m-4 4-4-4M4 20h16",headphones:"M4 15v-2a8 8 0 0 1 16 0v2M4 15h3v5H5a1 1 0 0 1-1-1zM20 15h-3v5h2a1 1 0 0 0 1-1z",pause:"M8 5v14M16 5v14",ban:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm-6.5-6.5 13-13",image:"M4 5h16v14H4zM4 16l5-5 3 3 3-3 5 5M9 9h.01",quote:"M7 7h4v4c0 3-2 5-4 6M15 7h4v4c0 3-2 5-4 6",sparkle:"M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 15l.9 2.6L22.5 18.5l-2.6.9L19 22l-.9-2.6-2.6-.9 2.6-.9z",zap:"M13 2 4 14h6l-1 8 9-12h-6z",moon:"M20 14A8 8 0 1 1 10 4a6.5 6.5 0 0 0 10 10Z",lock:"M6 11h12v10H6zM9 11V8a3 3 0 0 1 6 0v3",check2:"m4 12 5 5L20 6",thumb:"M7 11v9H4v-9h3Zm0 0 4.2-7.2c1.6 0 2.8 1.2 2.8 2.8L13.4 11H20a2 2 0 0 1 2 2.4l-1.2 5A2 2 0 0 1 18.8 20H7",thumbDown:"M7 13V4H4v9h3Zm0 0 4.2 7.2c1.6 0 2.8-1.2 2.8-2.8L13.4 13H20a2 2 0 0 0 2-2.4l-1.2-5A2 2 0 0 0 18.8 4H7",share:"M13 5.5 20 12l-7 6.5V15c-5 0-8 1.5-10 4.5C3.5 13 6.5 9 13 8.5z",fork:"M6 3v6a3 3 0 0 0 3 3h6a3 3 0 0 1 3 3v6M6 3a2 2 0 1 0 0 .01M18 3v6M18 3a2 2 0 1 0 0 .01M18 21a2 2 0 1 0 0 .01",sliders:"M5 7h9M18 7h1M5 17h3M12 17h7M16 4v6M10 14v6",crop:"M6 2v14a2 2 0 0 0 2 2h14M2 6h14a2 2 0 0 1 2 2v14",reload:"M20 12a8 8 0 1 1-2.3-5.6M20 3v4h-4",maximize:"M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5",battery:"M2 8h16v8H2zM20 11v2M5 11v2M9 11v2",gauge:"M5 19a9 9 0 1 1 14 0M12 14l4-4",contrast:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-18v18a9 9 0 0 0 0-18Z",hash:"M9 3 7 21M17 3l-2 18M4 8h17M3 16h17",tap:"M9 11V5a2 2 0 1 1 4 0v6l4 1c1 .3 1.6 1.2 1.4 2.3l-.7 4A3 3 0 0 1 14.7 21H11a5 5 0 0 1-4-2.2L4.6 15c-.5-.8-.2-1.8.6-2.2.7-.4 1.6-.1 2 .6L9 15",vibrate:"M8 4h8v16H8zM4 8v8M20 8v8",scrollbar:"M17 3v18M17 7h.01M17 17h.01M7 5h6M7 10h6M7 15h6",copy:"M9 9h11v11H9zM5 15H4V4h11v1",squareCheck:"M5 4h14v16H5zM9 12l2 2 4-4",palette:"M12 21a9 9 0 1 1 9-9c0 2-1.6 3-3.5 3H15a2.5 2.5 0 0 0-1.8 4c.4.5.3 2-1.2 2ZM7.5 10h.01M12 7h.01M16.5 10h.01",idcard:"M3 5h18v14H3zM8 10a2 2 0 1 0 0 .01M5.5 16c.7-1.4 4.3-1.4 5 0M14 9h4M14 13h4",history:"M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 8v4l3 2",user:"M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 10a7 7 0 0 1 14 0",android:"M7 10h10v7a2 2 0 0 1-2 2h-6a2 2 0 0 1-2-2zM7 10l-1.5-3M17 10l1.5-3M9.5 13h.01M14.5 13h.01M5 12v4M19 12v4",pencil:"M17 3a2.8 2.8 0 1 1 4 4L8 20l-5 1 1-5z",trash:"M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6",calendar:"M5 5h14v16H5zM5 10h14M8 3v4M16 3v4",chart:"M4 20V10M10 20V4M16 20v-8M22 20H2",globe:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3Z",phone:"M7 2h10v20H7zM11 18h2",key:"M14 10a4 4 0 1 0 4 4c.7 0 1.3-.2 1.9-.5L22 15v-3h-3v-3h-3l-1.4 1.4c-.3-.1-.6-.1-1-.1A4 4 0 0 0 14 10Zm-4 0h.01",grip:"M9 5h.01M9 12h.01M9 19h.01M15 5h.01M15 12h.01M15 19h.01",pin:"M12 21s-6-5.3-6-10a6 6 0 0 1 12 0c0 4.7-6 10-6 10Zm0-8a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z",logout:"M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9",dots:"M12 5h.01M12 12h.01M12 19h.01",grid:"M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",rows:"M4 6h16M4 12h16M4 18h16",arrowUp:"M12 19V5m0 0-6 6m6-6 6 6",info:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM12 11v6M12 7h.01",camera:"M4 8h3l2-3h6l2 3h3v11H4zM12 16a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z",cloud:"M7 18.5a4.5 4.5 0 1 1 .6-8.96A6 6 0 0 1 19.3 11 3.6 3.6 0 0 1 18 18.5H7Zm5-7.5v6m0-6-2.2 2.2M12 11l2.2 2.2",tag:"M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9zM7.5 7.5h.01",send:"M22 2 11 13M22 2l-7 20-4-9-9-4z",thumbtack:"M9 4h6l-1 7 3 3H7l3-3zM12 14v7",arrowDown:"M12 5v14m0 0 6-6m-6 6-6-6",smile:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM8.5 14.5c1 1.2 2.2 1.8 3.5 1.8s2.5-.6 3.5-1.8M9 9.5h.01M15 9.5h.01",paperclip:"m21 12.5-8.5 8.5a5.5 5.5 0 0 1-7.8-7.8L13 5a3.7 3.7 0 0 1 5.2 5.2l-8.2 8.2a1.85 1.85 0 0 1-2.6-2.6L14 9.2",megaphone:"m3 11 14-5v12L3 13zM7 13v5a2 2 0 0 0 4 0v-3.5",discord:"M5 6c4-1.5 10-1.5 14 0l1.5 10c-2 1.5-4 2.3-6 2.7l-1-2c1.5-.4 2.6-1 3.5-1.7-3 1.4-7 1.4-10 0 .9.7 2 1.3 3.5 1.7l-1 2c-2-.4-4-1.2-6-2.7zM8.5 14h.01M15.5 14h.01",trending:"M3 17l6-6 4 4 8-8M15 7h6v6",rocket:"M12 15c5-3 7-8 7-12-4 0-9 2-12 7l-3 7 7-3zM9 12l-4-1 2.5-2.5M12 15l1 4 2.5-2.5M14.5 9.5h.01",coffee:"M4 10h12v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5zM16 11h1.5a3 3 0 0 1 0 6H16M7.5 3v3M11.5 3v3",gem:"M7 3h10l4 6-9 12L3 9zM3 9h18M12 21 8.5 9 12 3l3.5 6z",timer:"M10 2h4M12 6v3l2.5 2.5M12 21a8 8 0 1 0 0-16 8 8 0 0 0 0 16Z",sofa:"M5 11V8a3 3 0 0 1 3-3h8a3 3 0 0 1 3 3v3M3 13a2 2 0 0 1 4 0v1h10v-1a2 2 0 0 1 4 0v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM5 18v2M19 18v2"};
+const PATHS:Record<string,string>={menu:"M4 6h16M4 12h16M4 18h16",search:"M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14Zm10 17-4.3-4.3",bell:"M18 9a6 6 0 1 0-12 0c0 6-2 7-2 7h16s-2-1-2-7ZM10 20a2 2 0 0 0 4 0",bookmark:"M6 3h12v18l-6-4-6 4z",compass:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm3.5-12.5-2 5-5 2 2-5z",x:"M6 6l12 12M18 6L6 18",chev:"m9 6 6 6-6 6",star:"m12 3 2.7 5.6 6.1.8-4.5 4.2 1.1 6L12 16.7 6.6 19.6l1.1-6L3.2 9.4l6.1-.8z",heart:"M12 20.5S4 15.5 4 9.8A4.6 4.6 0 0 1 12 7a4.6 4.6 0 0 1 8 2.8c0 5.7-8 10.7-8 10.7Z",eye:"M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Zm10 3a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z",list:"M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01",users:"M16 19a4 4 0 0 0-8 0M12 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z",trophy:"M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0zM7 6H4a3 3 0 0 0 3 4M17 6h3a3 3 0 0 1-3 4",upload:"M12 16V4m0 0 4 4m-4-4L8 8M4 20h16",settings:"M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm7-3a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.3 1a7 7 0 0 0-2-1.2L14.2 3h-4l-.4 2.7a7 7 0 0 0-2 1.2l-2.3-1-2 3.4 2 1.5A7 7 0 0 0 5.4 12c0 .4 0 .8.1 1.2l-2 1.5 2 3.4 2.3-1a7 7 0 0 0 2 1.2l.4 2.7h4l.4-2.7a7 7 0 0 0 2-1.2l2.3 1 2-3.4-2-1.5c.1-.4.1-.8.1-1.2Z",msg:"M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5Z",home:"m3 11 9-8 9 8M5 10v10h14V10",clock:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-13v5l3 2",flame:"M12 22c4 0 7-2.7 7-6.5 0-3-2-5.5-3.5-7C14 6.7 13 5 13 2c-3 2-5 4.5-5 7-1-.5-1.7-1.3-2.2-2.5C5.3 8 5 10 5 12.5 5 18 8 22 12 22Z",crown:"m3 8 4 4 5-6 5 6 4-4v9H3z",book:"M4 19V5a2 2 0 0 1 2-2h14v16H6a2 2 0 0 0-2 2Zm0 0a2 2 0 0 0 2 2h14",play:"M6 4l14 8-14 8z",check:"m4 12 5 5L20 6",plus:"M12 5v14M5 12h14",filter:"M4 5h16l-6 7v5l-4 2v-7z",shield:"M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z",gift:"M4 11h16v9H4zM12 11v9M4 7h16v4H4zM12 7a3 3 0 1 1 3-3c0 2-3 3-3 3Zm0 0a3 3 0 1 0-3-3c0 2 3 3 3 3Z",code:"m8 8-4 4 4 4M16 8l4 4-4 4M13 4l-2 16",link:"M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1.5 1.5M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1.5-1.5",mail:"M3 6h18v12H3zM3 7l9 6 9-6",download:"M12 4v11m0 0 4-4m-4 4-4-4M4 20h16",headphones:"M4 15v-2a8 8 0 0 1 16 0v2M4 15h3v5H5a1 1 0 0 1-1-1zM20 15h-3v5h2a1 1 0 0 0 1-1z",pause:"M8 5v14M16 5v14",ban:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm-6.5-6.5 13-13",image:"M4 5h16v14H4zM4 16l5-5 3 3 3-3 5 5M9 9h.01",quote:"M7 7h4v4c0 3-2 5-4 6M15 7h4v4c0 3-2 5-4 6",sparkle:"M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 15l.9 2.6L22.5 18.5l-2.6.9L19 22l-.9-2.6-2.6-.9 2.6-.9z",zap:"M13 2 4 14h6l-1 8 9-12h-6z",moon:"M20 14A8 8 0 1 1 10 4a6.5 6.5 0 0 0 10 10Z",lock:"M6 11h12v10H6zM9 11V8a3 3 0 0 1 6 0v3",check2:"m4 12 5 5L20 6",thumb:"M7 11v9H4v-9h3Zm0 0 4.2-7.2c1.6 0 2.8 1.2 2.8 2.8L13.4 11H20a2 2 0 0 1 2 2.4l-1.2 5A2 2 0 0 1 18.8 20H7",thumbDown:"M7 13V4H4v9h3Zm0 0 4.2 7.2c1.6 0 2.8-1.2 2.8-2.8L13.4 13H20a2 2 0 0 0 2-2.4l-1.2-5A2 2 0 0 0 18.8 4H7",share:"M13 5.5 20 12l-7 6.5V15c-5 0-8 1.5-10 4.5C3.5 13 6.5 9 13 8.5z",fork:"M6 3v6a3 3 0 0 0 3 3h6a3 3 0 0 1 3 3v6M6 3a2 2 0 1 0 0 .01M18 3v6M18 3a2 2 0 1 0 0 .01M18 21a2 2 0 1 0 0 .01",sliders:"M5 7h9M18 7h1M5 17h3M12 17h7M16 4v6M10 14v6",crop:"M6 2v14a2 2 0 0 0 2 2h14M2 6h14a2 2 0 0 1 2 2v14",reload:"M20 12a8 8 0 1 1-2.3-5.6M20 3v4h-4",maximize:"M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5",battery:"M2 8h16v8H2zM20 11v2M5 11v2M9 11v2",gauge:"M5 19a9 9 0 1 1 14 0M12 14l4-4",contrast:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-18v18a9 9 0 0 0 0-18Z",hash:"M9 3 7 21M17 3l-2 18M4 8h17M3 16h17",tap:"M9 11V5a2 2 0 1 1 4 0v6l4 1c1 .3 1.6 1.2 1.4 2.3l-.7 4A3 3 0 0 1 14.7 21H11a5 5 0 0 1-4-2.2L4.6 15c-.5-.8-.2-1.8.6-2.2.7-.4 1.6-.1 2 .6L9 15",vibrate:"M8 4h8v16H8zM4 8v8M20 8v8",scrollbar:"M17 3v18M17 7h.01M17 17h.01M7 5h6M7 10h6M7 15h6",copy:"M9 9h11v11H9zM5 15H4V4h11v1",squareCheck:"M5 4h14v16H5zM9 12l2 2 4-4",palette:"M12 21a9 9 0 1 1 9-9c0 2-1.6 3-3.5 3H15a2.5 2.5 0 0 0-1.8 4c.4.5.3 2-1.2 2ZM7.5 10h.01M12 7h.01M16.5 10h.01",idcard:"M3 5h18v14H3zM8 10a2 2 0 1 0 0 .01M5.5 16c.7-1.4 4.3-1.4 5 0M14 9h4M14 13h4",history:"M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 8v4l3 2",user:"M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 10a7 7 0 0 1 14 0",android:"M7 10h10v7a2 2 0 0 1-2 2h-6a2 2 0 0 1-2-2zM7 10l-1.5-3M17 10l1.5-3M9.5 13h.01M14.5 13h.01M5 12v4M19 12v4",pencil:"M17 3a2.8 2.8 0 1 1 4 4L8 20l-5 1 1-5z",trash:"M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6",calendar:"M5 5h14v16H5zM5 10h14M8 3v4M16 3v4",chart:"M4 20V10M10 20V4M16 20v-8M22 20H2",globe:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3Z",phone:"M7 2h10v20H7zM11 18h2",key:"M14 10a4 4 0 1 0 4 4c.7 0 1.3-.2 1.9-.5L22 15v-3h-3v-3h-3l-1.4 1.4c-.3-.1-.6-.1-1-.1A4 4 0 0 0 14 10Zm-4 0h.01",grip:"M9 5h.01M9 12h.01M9 19h.01M15 5h.01M15 12h.01M15 19h.01",pin:"M12 21s-6-5.3-6-10a6 6 0 0 1 12 0c0 4.7-6 10-6 10Zm0-8a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z",logout:"M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9",dots:"M12 5h.01M12 12h.01M12 19h.01",grid:"M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",rows:"M4 6h16M4 12h16M4 18h16",arrowUp:"M12 19V5m0 0-6 6m6-6 6 6",info:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM12 11v6M12 7h.01",camera:"M4 8h3l2-3h6l2 3h3v11H4zM12 16a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z",cloud:"M7 18.5a4.5 4.5 0 1 1 .6-8.96A6 6 0 0 1 19.3 11 3.6 3.6 0 0 1 18 18.5H7Zm5-7.5v6m0-6-2.2 2.2M12 11l2.2 2.2",tag:"M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9zM7.5 7.5h.01",send:"M22 2 11 13M22 2l-7 20-4-9-9-4z",thumbtack:"M9 4h6l-1 7 3 3H7l3-3zM12 14v7",arrowDown:"M12 5v14m0 0 6-6m-6 6-6-6",smile:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM8.5 14.5c1 1.2 2.2 1.8 3.5 1.8s2.5-.6 3.5-1.8M9 9.5h.01M15 9.5h.01",paperclip:"m21 12.5-8.5 8.5a5.5 5.5 0 0 1-7.8-7.8L13 5a3.7 3.7 0 0 1 5.2 5.2l-8.2 8.2a1.85 1.85 0 0 1-2.6-2.6L14 9.2",megaphone:"m3 11 14-5v12L3 13zM7 13v5a2 2 0 0 0 4 0v-3.5",discord:"M5 6c4-1.5 10-1.5 14 0l1.5 10c-2 1.5-4 2.3-6 2.7l-1-2c1.5-.4 2.6-1 3.5-1.7-3 1.4-7 1.4-10 0 .9.7 2 1.3 3.5 1.7l-1 2c-2-.4-4-1.2-6-2.7zM8.5 14h.01M15.5 14h.01",trending:"M3 17l6-6 4 4 8-8M15 7h6v6",rocket:"M12 15c5-3 7-8 7-12-4 0-9 2-12 7l-3 7 7-3zM9 12l-4-1 2.5-2.5M12 15l1 4 2.5-2.5M14.5 9.5h.01",coffee:"M4 10h12v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5zM16 11h1.5a3 3 0 0 1 0 6H16M7.5 3v3M11.5 3v3",gem:"M7 3h10l4 6-9 12L3 9zM3 9h18M12 21 8.5 9 12 3l3.5 6z",timer:"M10 2h4M12 6v3l2.5 2.5M12 21a8 8 0 1 0 0-16 8 8 0 0 0 0 16Z",sofa:"M5 11V8a3 3 0 0 1 3-3h8a3 3 0 0 1 3 3v3M3 13a2 2 0 0 1 4 0v1h10v-1a2 2 0 0 1 4 0v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM5 18v2M19 18v2",shuffle:"M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5",help:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm-1.5-12.5a1.8 1.8 0 1 1 2.6 1.6c-.7.3-1.1.8-1.1 1.9M12 17h.01"};
 function Icon({n,size=20}:{n:string;size?:number}){return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={PATHS[n]||PATHS.book}/></svg>;}
 /* Official provider logos, redrawn as inline SVG in each service's own
    shape and brand colors (Discord Clyde on blurple, AniList blue A on
@@ -885,7 +888,7 @@ export function App(){
  const [listFor,setListFor]=useState<number|null>(null); const [newListName,setNewListName]=useState("");
  // explore
  const [exQ,setExQ]=useState(""); const [exGenres,setExGenres]=useState<string[]>([]); const [exTypes,setExTypes]=useState<string[]>([]); const [exTags,setExTags]=useState<string[]>([]); const [exStatus,setExStatus]=useState<string[]>([]);
- const [exSort,setExSort]=useState("Most Popular"); const [exBrowse,setExBrowse]=useState(""); const [exAdv,setExAdv]=useState(false); const [exFiltersOpen,setExFiltersOpen]=useState(false); const [yearMin,setYearMin]=useState(""); const [yearMax,setYearMax]=useState(""); const [chMin,setChMin]=useState(""); const [chMax,setChMax]=useState(""); const [exCount,setExCount]=useState(18);
+ const [exSort,setExSort]=useState("Most Popular"); const [exRandomSeed,setExRandomSeed]=useState(1); const [exBrowse,setExBrowse]=useState(""); const [exAdv,setExAdv]=useState(false); const [exFiltersOpen,setExFiltersOpen]=useState(false); const [yearMin,setYearMin]=useState(""); const [yearMax,setYearMax]=useState(""); const [chMin,setChMin]=useState(""); const [chMax,setChMax]=useState(""); const [exCount,setExCount]=useState(18);
  // series / reader
  const [seriesTab,setSeriesTab]=useState("Comments"); const [chQ,setChQ]=useState(""); const [chSortAsc,setChSortAsc]=useState(false); const [chFilter,setChFilter]=useState("Overview");
  const [chSearchOpen,setChSearchOpen]=useState(false); const [chUploader,setChUploader]=useState("All");
@@ -947,6 +950,8 @@ export function App(){
  const commViewedRef=useRef<Set<number>>(new Set());
  const [listForm,setListForm]=useState({name:"",description:"",isPublic:true});
  const [listTab,setListTab]=useState("Series"); const [listSort,setListSort]=useState("Author's order"); const [hideBookmarked,setHideBookmarked]=useState(false);
+ // Picker "Add series" di halaman list (owner): sheet pencarian katalog.
+ const [listAddOpen,setListAddOpen]=useState(false); const [listAddQ,setListAddQ]=useState("");
  const [groupForm,setGroupForm]=useState({name:"",description:"",type:"Friends",tag:"",link:""});
  const [groupQ,setGroupQ]=useState(""); const [groupType,setGroupType]=useState("All"); const [groupSort,setGroupSort]=useState("Most rep");
  const [groupTab,setGroupTab]=useState("Forum"); const [groupTabQ,setGroupTabQ]=useState("");
@@ -1025,7 +1030,11 @@ export function App(){
  const [socialForm,setSocialForm]=useState({discord:"",twitter:"",website:""}); const [socialOpen,setSocialOpen]=useState(false); const [bioOpen,setBioOpen]=useState(false);
  const [speedResult,setSpeedResult]=useState(""); const [speedRunning,setSpeedRunning]=useState(false);
  const profileTabsRef=useRef<HTMLDivElement|null>(null);
- const [burgerOpen,setBurgerOpen]=useState(false); const [contentOpen,setContentOpen]=useState(false); const [footerOpen,setFooterOpen]=useState("");
+ const [burgerOpen,setBurgerOpen]=useState(false);
+ // Dropdown navbar desktop (>=md) dari tombol hamburger di kiri logo;
+ // drawer kanan (burgerOpen) khusus mobile, tidak berubah.
+ const [navMenuOpen,setNavMenuOpen]=useState(false);
+ const navMenuRef=useRef<HTMLDivElement|null>(null); const [contentOpen,setContentOpen]=useState(false); const [footerOpen,setFooterOpen]=useState("");
  const [contentView,setContentView]=useState<"main"|"excluded"|"sections">("main");
  const [excludedQ,setExcludedQ]=useState(""); const [dragSection,setDragSection]=useState<string|null>(null);
  const contentLoadedFor=useRef("");
@@ -1992,7 +2001,7 @@ export function App(){
    if(isSameView(current?resolveRouteView(current):null,v))window.history.replaceState(null,"",path);
    else window.history.pushState(null,"",path);
   }catch{/* URL gagal diperbarui tidak boleh menggagalkan navigasi */}
-  const apply=()=>{setView(v);setBurgerOpen(false);setAvatarMenu(false);setBellMenu(false);window.scrollTo({top:0,behavior:"instant" as ScrollBehavior});};
+  const apply=()=>{setView(v);setBurgerOpen(false);setNavMenuOpen(false);setAvatarMenu(false);setBellMenu(false);window.scrollTo({top:0,behavior:"instant" as ScrollBehavior});};
   const vt=(document as D).startViewTransition;
   if(vt&&!window.matchMedia("(prefers-reduced-motion: reduce)").matches){try{vt.call(document,apply);return;}catch{/* fall through */}}
   apply();};
@@ -2005,7 +2014,7 @@ export function App(){
    // Resolve opaque -> id numerik langsung bila data sudah ada, supaya
    // tidak ada kedipan halaman 404; sisanya diselesaikan efek di bawah.
    const next=resolveRouteView(parsed,dataRef.current)??parsed;
-   setView(next);setBurgerOpen(false);setAvatarMenu(false);setBellMenu(false);
+   setView(next);setBurgerOpen(false);setNavMenuOpen(false);setAvatarMenu(false);setBellMenu(false);
    setSeriesOverflowOpen(false);if(next.name==="reader")setPageIdx(0);
    window.scrollTo({top:0,behavior:"instant" as ScrollBehavior});};
   window.addEventListener("popstate",onPop);
@@ -2040,16 +2049,24 @@ export function App(){
   setEditLoadingId(seriesById(id)?0:id);
   setSeriesOverflowOpen(false);go({name:"seriesEdit",id});};
  const openSeries=(id:number)=>{setSeriesTab("Comments");setSeriesSection("Overview");setSeriesOverflowOpen(false);setChQ("");setChFilter("Overview");setChSearchOpen(false);setChUploader("All");setRateOpen(false);setTagsOpen(false);setGenresOpen(false);setSynOpen(false);setStatsOpen(false);setAltOpen(false);setMomentsShown(false);setReplyTo(null);go({name:"series",id});};
- const openListPage=(id:number)=>{setListTab("Series");setListSort("Author's order");setHideBookmarked(false);setReplyTo(null);go({name:"list",id});
+ const openListPage=(id:number)=>{setListTab("Series");setListSort("Author's order");setHideBookmarked(false);setListAddOpen(false);setListAddQ("");setReplyTo(null);go({name:"list",id});
   if(token)api.act({token,kind:"listView",payload:JSON.stringify({id})}).then(()=>qc.invalidateQueries({queryKey:["suica"]})).catch(()=>{});};
  const openChapter=(seriesId:number,chapterId:number,page=0)=>{setReplyTo(null);setReaderWidth(seriesById(seriesId)?.type==="Novel"?560:760);setFindQ("");stopTts();setPageIdx(page);setReaderDrawer("");setReaderChrome(true);setReaderProgress(0);setDragX(0);setZoom({scale:1,x:0,y:0});lastScrollY.current=0;go({name:"reader",seriesId,chapterId});
   if(token)api.act({token,kind:"history",payload:JSON.stringify({seriesId,chapterId,progress:0})}).then(()=>qc.invalidateQueries({queryKey:["suica"]})).catch(()=>{});};
 
  useEffect(()=>{const h=(e:D)=>{e.preventDefault();setInstallEvt(e);};window.addEventListener("beforeinstallprompt",h);return()=>window.removeEventListener("beforeinstallprompt",h);},[]);
  useEffect(()=>()=>{try{window.speechSynthesis?.cancel();}catch{/* noop */}},[view.chapterId]);
- useEffect(()=>{const h=(e:KeyboardEvent)=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="k"){e.preventDefault();setSearchOpen(true);}if(e.key==="Escape"){setSearchOpen(false);setBurgerOpen(false);setContentOpen(false);setNotifOpen(false);setAuthOpen(false);setSeriesOverflowOpen(false);setAgeConfirmOpen(false);}};window.addEventListener("keydown",h);return()=>window.removeEventListener("keydown",h);},[]);
+ useEffect(()=>{const h=(e:KeyboardEvent)=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="k"){e.preventDefault();setSearchOpen(true);}if(e.key==="Escape"){setSearchOpen(false);setBurgerOpen(false);setNavMenuOpen(false);setContentOpen(false);setNotifOpen(false);setAuthOpen(false);setSeriesOverflowOpen(false);setAgeConfirmOpen(false);setListAddOpen(false);}};window.addEventListener("keydown",h);return()=>window.removeEventListener("keydown",h);},[]);
  useEffect(()=>{if(!autoScroll)return;const t=window.setInterval(()=>{const el=scrollRef.current;if(el)el.scrollTop+=autoScroll;else window.scrollBy({top:autoScroll});},50);return()=>window.clearInterval(t);},[autoScroll]);
  useEffect(()=>{const onResize=()=>setViewportW(window.innerWidth);window.addEventListener("resize",onResize);return()=>window.removeEventListener("resize",onResize);},[]);
+ // Dropdown desktop: klik di luar panel/tombolnya menutup; menyusut ke
+ // lebar mobile juga menutup (di sana yang berlaku drawer kanan).
+ useEffect(()=>{
+  if(!navMenuOpen)return;
+  const onDown=(e:PointerEvent)=>{if(navMenuRef.current&&!navMenuRef.current.contains(e.target as Node))setNavMenuOpen(false);};
+  document.addEventListener("pointerdown",onDown);
+  return()=>document.removeEventListener("pointerdown",onDown);},[navMenuOpen]);
+ useEffect(()=>{if(viewportW<768)setNavMenuOpen(false);},[viewportW]);
  // Phone series page: keep the sticky section tabs in sync with scroll.
  useEffect(()=>{
   if(view.name!=="series"||viewportW>=768)return;
@@ -2273,6 +2290,7 @@ export function App(){
   setYearMin("");setYearMax("");setChMin("");setChMax("");setExCount(18);
   if(label==="Advanced search"){setExBrowse("");setExAdv(true);setExFiltersOpen(true);go({name:"explore"});return;}
   if(label==="For You"){setExBrowse("");go({name:"foryou"});return;}
+  if(label==="Random")setExRandomSeed(Math.floor(Math.random()*1e9)+1);
   setExBrowse(label);setExAdv(false);setExFiltersOpen(false);go({name:"explore"});};
  const rememberSearch=(q:string)=>{const t=q.trim();if(!t)return;const next=[t,...recentSearches.filter(x=>x.toLowerCase()!==t.toLowerCase())].slice(0,8);setRecentSearches(next);localStorage.setItem("suica-recent-searches",JSON.stringify(next));};
  const saveContentPrefs=(next:D)=>{const n=normalizeContentPrefs(next);setContentPrefs(n);
@@ -2399,11 +2417,90 @@ export function App(){
     <button className="ghost" onClick={()=>go({name:"explore"})}>Explore series</button>
     <button className="ghost" onClick={()=>setSearchOpen(true)}>Search Suica</button></div></main>);
 
+ // ---------- Dropdown navbar desktop ----------
+ // Panel dua kolom (~480px) menempel di bawah hamburger/logo, pola layout
+ // referensi: SUICA, BROWSE, ACCOUNT, lalu baris tema + Safe/18+.
+ // Hanya >=md; mobile tetap drawer kanan (burgerOpen) seperti sebelumnya.
+ const navRow=(label:string,icon:string,fn:()=>void,extra?:ReactNode)=>(
+  <button key={label} role="menuitem"
+   className="flex w-full items-center gap-2.5 rounded-lg px-2 py-[7px] text-left text-sm leading-5 transition-colors hover:bg-white/5"
+   onClick={()=>{setNavMenuOpen(false);fn();}}>
+   <span className="flex w-5 shrink-0 justify-center" style={{color:"var(--text-soft)"}}><Icon n={icon} size={16}/></span>
+   <span className="min-w-0 flex-1 truncate">{label}</span>{extra}</button>);
+ const navHead=(label:string)=>(
+  <h3 className="mb-1 px-2 text-[11px] font-bold uppercase tracking-[0.14em]" style={{color:"var(--dim)"}}>{label}</h3>);
+ const navDivider=<div className="my-2.5 border-t" style={{borderColor:"var(--border-soft)"}}/>;
+ // Item ACCOUNT: tamu diarahkan sign in dulu, anggota ke seksinya.
+ const navAccountRow=(label:string,icon:string,section:string,extra?:ReactNode)=>
+  navRow(label,icon,()=>{if(me)go({name:"profile",section});
+   else{setAuthMode("login");setAuthOpen(true);}},extra);
+ const navSuicaLeft:[string,string,()=>void][]=[
+  ["Home","home",()=>go({name:"home"})],
+  ["Community","msg",()=>{setCommMobileView("list");go({name:"community"});}],
+  ...(site.leaderboardEnabled?[["Leaderboard","trophy",()=>go({name:"leaderboard"})] as [string,string,()=>void]]:[]),
+  ["Guide","book",()=>go({name:"doc",id:"Guide"})],
+  // Send feedback: Community forum kategori Feedback (form-nya ikut kategori itu).
+  ["Send feedback","send",()=>{setCommMode("forums");setCommCat("Feedback");
+   setCommForm(f=>({...f,category:"Feedback"}));go({name:"community"});}]];
+ const navSuicaRight:[string,string,()=>void][]=[
+  ["User lists","list",()=>go({name:"lists"})],
+  ["Groups","users",()=>go({name:"groups"})],
+  ["Rules","shield",()=>go({name:"doc",id:"Rules"})],
+  ["Support","help",()=>go({name:"doc",id:"Guide"})]];
+ const desktopNavMenu=navMenuOpen&&(
+  <div className="panel dropdown-pop absolute left-0 top-[calc(100%+10px)] z-50 hidden max-h-[calc(100dvh-76px)] w-[480px] max-w-[calc(100vw-2rem)] overflow-y-auto p-3 shadow-2xl md:block"
+   style={{background:"var(--surface-deep)",borderColor:"var(--border)",borderRadius:16,transformOrigin:"top left"}}
+   role="menu" aria-label="Menu">
+   {navHead(siteName)}
+   <div className="grid grid-cols-2 gap-x-3">
+    <div>{navSuicaLeft.map(([label,icon,fn])=>navRow(label,icon,fn))}</div>
+    <div>{navSuicaRight.map(([label,icon,fn])=>navRow(label,icon,fn))}</div>
+   </div>
+   {navDivider}
+   {navHead("Browse")}
+   <div className="grid grid-cols-2 gap-x-3">
+    {BROWSE_MENU.map(([label,icon])=>navRow(label,icon,()=>openBrowse(label)))}
+   </div>
+   {navDivider}
+   {navHead("Account")}
+   <div className="grid grid-cols-2 gap-x-3">
+    {navAccountRow("Bookmarks","bookmark","Bookmarks")}
+    {navAccountRow("Notifications","bell","Notifications",
+      me&&unread>0?<span className="rounded-full px-2 py-0.5 text-[11px] font-bold"
+       style={{background:"color-mix(in srgb,var(--accent) 20%,transparent)",color:"var(--accent-soft)"}}>{unread>99?"99+":unread}</span>:undefined)}
+    {navAccountRow("Saved lists","heart","Saved lists")}
+    {navAccountRow("My lists","list","My lists")}
+   </div>
+   {navDivider}
+   {/* Baris bawah: tombol tema di kiri, toggle Safe/18+ di kanan.
+       requestSafe menjaga konfirmasi umur untuk 18+ seperti drawer. */}
+   <div className="flex items-center justify-between gap-3 px-1 pb-0.5">
+    <button className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm transition-colors hover:bg-white/5"
+     aria-label={`Theme: ${themeName}. Change theme`} title="Theme"
+     onClick={()=>{setNavMenuOpen(false);setThemePickerOpen(true);}}>
+     <span style={{color:"var(--text-soft)"}}><Icon n="palette" size={17}/></span>
+     <span className="text-xs" style={{color:"var(--dim)"}}>{themeName}</span></button>
+    <div className="flex w-[168px] rounded-full p-1" style={{background:"var(--input)"}}
+     role="tablist" aria-label="Content mode">
+     {([["Safe",true],["18+",false]] as [string,boolean][]).map(([label,isSafe])=>(
+      <button key={label} role="tab" aria-selected={safeMode===isSafe}
+       className="flex-1 rounded-full py-1 text-[13px] font-semibold transition-all duration-300"
+       style={safeMode===isSafe?{background:"var(--raised)",color:"var(--on-raised)",boxShadow:"0 2px 10px rgba(0,0,0,.4)"}:{color:"var(--dim)"}}
+       onClick={()=>requestSafe(isSafe)}>{label}</button>))}
+    </div>
+   </div>
+  </div>);
+
  // ---------- Header / footer / modals ----------
  const header=view.name!=="premium"&&view.name!=="reader"&&(
   <header className="sticky top-0 z-40 border-b pt-safe" style={{background:"color-mix(in srgb,var(--bg) 94%,transparent)",borderColor:"var(--border)",backdropFilter:"blur(10px)"}}>
    <div className="relative mx-auto flex h-14 max-w-[1170px] items-center gap-1 px-4 sm:gap-3">
-    <button className="ghost hidden !p-2 md:block" aria-label="Open menu" aria-expanded={burgerOpen} onClick={()=>{setBurgerOpen(true);setAvatarMenu(false);setBellMenu(false);}}><Icon n="menu"/></button>
+    <div className="relative hidden shrink-0 md:block" ref={navMenuRef}>
+     <button className="ghost !p-2" aria-label={navMenuOpen?"Close menu":"Open menu"} aria-haspopup="menu"
+      aria-expanded={navMenuOpen}
+      onClick={()=>{setNavMenuOpen(!navMenuOpen);setAvatarMenu(false);setBellMenu(false);}}><Icon n="menu"/></button>
+     {desktopNavMenu}
+    </div>
     {view.name==="series"&&<button className="inline-flex shrink-0 items-center gap-0.5 text-[17px] font-medium md:hidden"
      onClick={()=>go({name:"home"})} aria-label="Back to home">
      <span className="inline-flex" style={{transform:"rotate(180deg)"}}><Icon n="chev" size={20}/></span>Home</button>}
@@ -3248,10 +3345,23 @@ export function App(){
      const median=views.length?views[Math.floor(views.length/2)]!:0;
      const gems=list.filter((x:D)=>(x.views||0)<=median);
      return (gems.length?gems:list).sort((a:D,b:D)=>(b.rating-a.rating)||((a.views||0)-(b.views||0)));}
+    // Polarizing: rating menengah (dekat 7, bukan yang dicintai semua)
+    // tapi ramai dibaca/diikuti/dikomentari = banyak yang pro-kontra.
+    case "Most polarizing":{const score=(x:D)=>
+      (Math.log10((x.views||0)+10)+Math.log10((x.follows||0)+10)+talk(x)*0.5)
+      *Math.max(1,10-Math.abs(7-(x.rating||0))*2);
+     return list.sort((a:D,b:D)=>score(b)-score(a));}
+    case "Novels":return list.filter((x:D)=>x.type==="Novel")
+     .sort((a:D,b:D)=>(b.views-a.views)||(b.rating-a.rating));
+    // Random: hash id+seed, stabil selama halaman dibuka, beda tiap klik menu.
+    case "Random":{const hash=(x:D)=>{let h=(x.id^exRandomSeed)>>>0;
+      h=Math.imul(h^(h>>>16),2246822507);h=Math.imul(h^(h>>>13),3266489909);
+      return (h^(h>>>16))>>>0;};
+     return list.sort((a:D,b:D)=>hash(a)-hash(b));}
    }}
   const by:Record<string,(a:D,b:D)=>number>={"Most Popular":(a,b)=>b.views-a.views,"Trending Now":(a,b)=>b.follows-a.follows,"Highest Rated":(a,b)=>b.rating-a.rating,"Most Followed":(a,b)=>b.follows-a.follows,"Most Viewed":(a,b)=>b.views-a.views,"Recently Updated":(a,b)=>new Date(b.updatedAt).getTime()-new Date(a.updatedAt).getTime(),"Recently Added":(a,b)=>new Date(b.createdAt).getTime()-new Date(a.createdAt).getTime(),"Oldest Added":(a,b)=>new Date(a.createdAt).getTime()-new Date(b.createdAt).getTime(),"Title A–Z":(a,b)=>a.title.localeCompare(b.title),"Title Z–A":(a,b)=>b.title.localeCompare(a.title),"Most Chapters":(a,b)=>chaptersOf(b.id).length-chaptersOf(a.id).length,"Fewest Chapters":(a,b)=>chaptersOf(a.id).length-chaptersOf(b.id).length,"Newest Year":(a,b)=>b.year-a.year,"Oldest Year":(a,b)=>a.year-b.year,"Rating: Low to High":(a,b)=>a.rating-b.rating,"Views: Low to High":(a,b)=>a.views-b.views,"Follows: Low to High":(a,b)=>a.follows-b.follows,"Random":(a,b)=>((a.id*2654435761)%997)-((b.id*2654435761)%997)};
   return list.sort(by[exSort]||by["Most Popular"]);
- },[data,exQ,exGenres,exTypes,exTags,exStatus,exSort,exBrowse,yearMin,yearMax,chMin,chMax,safeMode,contentPrefs]); // eslint-disable-line
+ },[data,exQ,exGenres,exTypes,exTags,exStatus,exSort,exBrowse,exRandomSeed,yearMin,yearMax,chMin,chMax,safeMode,contentPrefs]); // eslint-disable-line
 
  const filterRow=(label:string,options:string[],sel:string[],set:(x:string[])=>void)=>(
   <div className="mb-3"><div className="mb-1.5 text-xs font-bold uppercase tracking-wider" style={{color:"var(--dim)"}}>{label}</div>
@@ -3386,6 +3496,19 @@ export function App(){
   else if(listSort==="Most viewed")shown=[...shown].sort((a:D,b:D)=>b.views-a.views);
   else if(listSort==="Recently updated")shown=[...shown].sort((a:D,b:D)=>new Date(b.updatedAt).getTime()-new Date(a.updatedAt).getTime());
   const listComments=data.comments.filter((c:D)=>c.listId===id&&!c.parentId);
+  // Kandidat picker "Add series" (owner): katalog yang sedang tampil
+  // (mode Safe/18+ + content prefs, sama seperti search global), dan
+  // series yang sudah ada dikeluarkan berdasarkan list_items mentah —
+  // bukan `items` yang terfilter mode — supaya klik picker tidak pernah
+  // men-toggle (menghapus) series yang sedang tersembunyi oleh mode.
+  // Tambahnya sendiri memakai aksi toggleListItem yang sama dengan
+  // "Add to list" di halaman series; server tetap mengecek owner.
+  const inListIds=new Set(data.listItems.filter((i:D)=>i.listId===id).map((i:D)=>i.seriesId));
+  const addQ=listAddQ.trim().toLowerCase();
+  const addCandidates=allSeries.filter((s:D)=>!inListIds.has(s.id)
+   &&(!addQ||(s.title+" "+(s.altTitles||"")+" "+s.author+" "+s.genres+" "+s.tags).toLowerCase().includes(addQ)))
+   .sort((a:D,b:D)=>(b.views||0)-(a.views||0)).slice(0,20);
+  const openAddPicker=()=>{setListAddQ("");setListAddOpen(true);};
   const shareList=async()=>{
    // Ringkasan list + URL shareable-nya (/list/:id) supaya penerima
    // bisa langsung membuka list ini, bukan cuma membaca daftar judul.
@@ -3448,6 +3571,7 @@ export function App(){
    </div>
    {listTab==="Series"?<>
     <div className="mt-4 flex flex-wrap items-center gap-2">
+     {mine&&<button className="btn inline-flex items-center gap-1.5 !py-2 text-sm" onClick={openAddPicker}><Icon n="plus" size={15}/>Add series</button>}
      <label className="inline-flex cursor-pointer items-center gap-2 rounded-[10px] border px-3.5 py-2 text-sm font-medium" style={{background:"var(--input)",borderColor:hideBookmarked?"var(--accent)":"var(--border-strong)"}}>
       <Checkbox className="h-4 w-4 accent-sky-500" checked={hideBookmarked} onChange={e=>setHideBookmarked(e.target.checked)}/>Hide bookmarked</label>
      <label className="sr-only" htmlFor="list-sort">Sort series</label>
@@ -3472,12 +3596,31 @@ export function App(){
        <button className="mt-2 block w-full text-left text-sm font-semibold leading-snug line-clamp-2 hover:text-sky-300" onClick={()=>openSeries(s.id)}>{s.title}</button>
       </div>);})}
     </div>:emptyState(2,"book",items.length?"Everything here is bookmarked":"This list is empty",
-      items.length?"Switch off Hide bookmarked and the whole list comes back.":mine?"Add series from any series page with Add to list, and they'll collect here.":"The curator hasn't added anything to this one yet.",
-      items.length?"Show all":undefined,items.length?()=>setHideBookmarked(false):undefined)}
+      items.length?"Switch off Hide bookmarked and the whole list comes back.":mine?"Search the catalog and add the first series to this list.":"The curator hasn't added anything to this one yet.",
+      items.length?"Show all":mine?"Add series":undefined,items.length?()=>setHideBookmarked(false):mine?openAddPicker:undefined)}
    </>:<div className="mt-4 space-y-3">
     {commentForm(null,null,"listcomment",id)}
     {listComments.length?listComments.map((c:D)=>commentBlock(c)):empty("No comments yet — tell the curator what you think of their picks.")}
    </div>}
+   {mine&&listAddOpen&&sheetShell("Add series to this list","Add series",()=>setListAddOpen(false),<>
+    <p className="text-sm" style={{color:"var(--dim)"}}>Search the catalog and tap a series to add it to “{l.name}”. Series already in this list don't show here, and the picker stays open so you can add a few in a row.</p>
+    <div className="mt-3 flex items-center gap-2 rounded-[10px] border px-3" style={{background:"var(--input)",borderColor:"var(--border)"}}>
+     <span style={{color:"var(--dim)"}}><Icon n="search" size={16}/></span>
+     <input autoFocus className="min-w-0 flex-1 bg-transparent py-2.5 text-base outline-none" placeholder="Search series…" aria-label="Search series to add" value={listAddQ} onChange={e=>setListAddQ(e.target.value)}/>
+     {listAddQ&&<button className="shrink-0 text-sm font-semibold text-sky-300" onClick={()=>setListAddQ("")}>Clear</button>}
+    </div>
+    <h4 className="mb-1 mt-4 text-sm font-bold">{addQ?"Results":"Popular series"}</h4>
+    {addCandidates.length?addCandidates.map((s:D)=>(
+     <button key={s.id} className="flex w-full items-center gap-3 rounded-xl p-2 text-left hover:bg-white/5 disabled:opacity-50" disabled={actMut.isPending}
+      aria-label={`Add ${s.title} to this list`} onClick={()=>act("toggleListItem",{listId:id,seriesId:s.id})}>
+      <span className="w-10 shrink-0"><Cover s={s} small/></span>
+      <span className="min-w-0 flex-1"><b className="block truncate">{s.title}</b>
+       <span className="block truncate text-xs" style={{color:"var(--dim)"}}>{s.type} · {s.status} · ★ {Number(s.rating||0).toFixed(1)} · {chaptersOf(s.id).length} chapters</span></span>
+      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white" style={{background:"var(--accent)"}}><Icon n="plus" size={16}/></span>
+     </button>))
+     :<p className="py-6 text-center text-sm" style={{color:"var(--dim)"}}>{addQ?`No series match “${listAddQ.trim()}” that aren't already in this list.`:`Every ${safeMode?"non-18+":"18+"} series is already in this list, or the catalog is empty in ${safeMode?"Safe":"18+"} mode.`}</p>}
+   </>,<div className="shrink-0 border-t px-5 py-3 pb-safe" style={{borderColor:"var(--border)"}}>
+    <button className="btn w-full" onClick={()=>setListAddOpen(false)}>Done</button></div>)}
   </main>;
  };
  const listsPage=()=>(

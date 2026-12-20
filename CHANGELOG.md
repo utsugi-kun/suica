@@ -8,6 +8,8 @@
 - Community page rebuilt as chat + forum: chat rooms with replies/reactions, forum categories with Hot/Top/New/Old sorting, active groups, and direct messages, with a mobile layout matching the reference (full-screen list, chat, and forum views).
 - Forum new posts use a rich text editor (bold/italic/heading/quote/list/link/image) with server-side sanitization; existing plain-text posts keep rendering.
 - Bunny/S3 storage Test Connection no longer false-fails on CDN propagation: the probe is read back through the provider API, the public URL check cache-busts and retries with backoff for about 20 seconds, and failures name the zone/hostname to check.
+- Desktop navbar: the hamburger beside the logo opens a two-column dropdown (Suica/Browse/Account sections, theme picker, Safe/18+ toggle); the mobile drawer is unchanged.
+- List pages: list owners get an "Add series" button (toolbar and empty state) with a catalog search picker to add several series at once; series already in the list are excluded and non-owners are rejected server-side.
 
 ### Perbaikan minor (Bahasa Indonesia)
 - Bar navigasi bawah versi HP sekarang muncul di self-host.
@@ -15,6 +17,8 @@
 - Halaman Community jadi chat + forum: chat rooms dengan reply/reaksi, kategori forum dengan sort Hot/Top/New/Old, active groups, dan DM, tampilan HP mengikuti referensi.
 - New post forum memakai rich text editor dengan sanitasi server; post teks polos lama tetap tampil.
 - Test Connection storage Bunny/S3 tidak lagi gagal palsu karena propagasi CDN: probe dibaca balik lewat API provider, cek public URL memakai cache-bust dan retry backoff sekitar 20 detik, dan pesan gagal menyebut zone/hostname yang perlu dicek.
+- Navbar desktop: hamburger di samping logo membuka dropdown dua kolom (section Suica/Browse/Account, pilihan tema, toggle Safe/18+); drawer HP tidak berubah.
+- Halaman list: pemilik list dapat tombol "Add series" (toolbar dan empty state) dengan picker pencarian katalog untuk menambah beberapa series sekaligus; series yang sudah ada di-exclude dan non-owner ditolak server.
 
 ## v1.3.0 — 2026-12-20
 
