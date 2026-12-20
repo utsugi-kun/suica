@@ -10,8 +10,8 @@ import {
   Actions, allowedCandidateCoverUrl, parseNaverCandidates,
 } from "../server/src/actions";
 import {
-  assertStorageTestOverrides, cloudObjectSize, deleteCloudObject,
-  storageConfigFromFields,
+  assertStorageTestOverrides, cacheBusted, cloudObjectSize, deleteCloudObject,
+  storageConfigFromFields, testProvider,
 } from "../server/src/storage";
 import type { Ctx } from "../server/src/sdk";
 import {
@@ -279,6 +279,44 @@ try {
   assertStorageTestOverrides({}, { storageS3Endpoint: "http://169.254.169.254", storageS3SecretKey: "x" });
 } catch { threw = true; }
 check("storageTest metadata host blocked", threw);
+check("cacheBusted appends probe query",
+  cacheBusted("https://cdn.example.com/a.txt").startsWith("https://cdn.example.com/a.txt?suica-probe=")
+  && cacheBusted("https://cdn.example.com/a.txt?x=1").includes("&suica-probe="));
+// Bunny probe: upload + authenticated read-back succeed, public CDN 404s
+// once (replication / cached 404) then serves — test must still pass and
+// every public fetch must be cache-busted.
+{
+  const realFetch = globalThis.fetch;
+  const publicFetches: string[] = [];
+  let probeBody = "";
+  globalThis.fetch = (async (input: any, init: any = {}) => {
+    const url = String(input);
+    const method = init.method || "GET";
+    if (url.startsWith("https://storage.bunnycdn.com/suica-uploads/storage-probe/")) {
+      if (method === "PUT") { probeBody = new TextDecoder().decode(init.body); return new Response("", { status: 201 }); }
+      if (method === "GET") return new Response(probeBody, { status: 200 });
+      if (method === "DELETE") return new Response("", { status: 200 });
+    }
+    if (url.startsWith("https://suica-uploads.b-cdn.net/storage-probe/")) {
+      publicFetches.push(url);
+      return publicFetches.length === 1
+        ? new Response("not found", { status: 404 })
+        : new Response(probeBody, { status: 200 });
+    }
+    throw new Error("unexpected fetch " + url);
+  }) as typeof fetch;
+  try {
+    const bunnyCfg = storageConfigFromFields({
+      storageProvider: "bunny", storageBunnyZoneName: "suica-uploads",
+      storageBunnyZonePassword: "pw", storageBunnyCdnHostname: "suica-uploads.b-cdn.net",
+    });
+    const result = await testProvider(bunnyCfg, "bunny");
+    check("bunny probe passes after one public 404 (cache-busted retry)",
+      result.ok && publicFetches.length === 2
+      && publicFetches.every((u) => u.includes("suica-probe="))
+      && result.steps.some((s) => s.includes("read back from Bunny zone")));
+  } finally { globalThis.fetch = realFetch; }
+}
 
 // --- novel rich text: sanitizer allowlist, plain lama, group-only ---
 const dirtyHtml = `<p onclick="alert(1)">Hi <strong>bold</strong> <em>it</em> <u>u</u> <s>s</s>`

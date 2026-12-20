@@ -7,12 +7,14 @@
 - Series Source field is editable when adding a series and in Edit Series (admin uses the same editor); manual series default to `Manual`, fetched series keep their catalog source (MangaDex/Naver/Open Library), and existing series with an empty source are migrated to `Manual`.
 - Community page rebuilt as chat + forum: chat rooms with replies/reactions, forum categories with Hot/Top/New/Old sorting, active groups, and direct messages, with a mobile layout matching the reference (full-screen list, chat, and forum views).
 - Forum new posts use a rich text editor (bold/italic/heading/quote/list/link/image) with server-side sanitization; existing plain-text posts keep rendering.
+- Bunny/S3 storage Test Connection no longer false-fails on CDN propagation: the probe is read back through the provider API, the public URL check cache-busts and retries with backoff for about 20 seconds, and failures name the zone/hostname to check.
 
 ### Perbaikan minor (Bahasa Indonesia)
 - Bar navigasi bawah versi HP sekarang muncul di self-host.
 - Field Source seri bisa diedit saat tambah series dan di Edit Series; series manual default `Manual`, hasil fetch tetap sumber katalognya, data lama yang source-nya kosong dimigrasi ke `Manual`.
 - Halaman Community jadi chat + forum: chat rooms dengan reply/reaksi, kategori forum dengan sort Hot/Top/New/Old, active groups, dan DM, tampilan HP mengikuti referensi.
 - New post forum memakai rich text editor dengan sanitasi server; post teks polos lama tetap tampil.
+- Test Connection storage Bunny/S3 tidak lagi gagal palsu karena propagasi CDN: probe dibaca balik lewat API provider, cek public URL memakai cache-bust dan retry backoff sekitar 20 detik, dan pesan gagal menyebut zone/hostname yang perlu dicek.
 
 ## v1.3.0 — 2026-12-20
 

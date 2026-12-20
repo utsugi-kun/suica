@@ -323,6 +323,13 @@ export async function cloudObjectSize(c: StorageConfig, stored: string): Promise
   return null;
 }
 
+// Cache-busting query so a CDN edge that cached a 404 for a just-uploaded
+// object (Bunny pull zones do this while replication catches up) cannot
+// mask the real origin answer during verification.
+export function cacheBusted(url: string): string {
+  return url + (url.includes("?") ? "&" : "?") + "suica-probe=" + crypto.randomUUID();
+}
+
 // Verify a public URL serves the object (HEAD, then GET). Used after
 // migration uploads before the local copy is removed.
 export async function verifyPublicUrl(url: string): Promise<boolean> {
@@ -332,13 +339,27 @@ export async function verifyPublicUrl(url: string): Promise<boolean> {
   } catch { return false; }
   for (const method of ["HEAD", "GET"] as const) {
     try {
-      const res = await fetch(url, { method, signal: AbortSignal.timeout(20000) });
+      const res = await fetch(cacheBusted(url), { method, signal: AbortSignal.timeout(20000) });
       const ok = res.ok;
       await res.body?.cancel().catch(() => undefined);
       if (ok) return true;
     } catch { /* try next */ }
   }
   return false;
+}
+
+// Authenticated read-back of a just-uploaded object, straight from the
+// provider API. Distinguishes "upload landed in the zone/bucket" from
+// "the public CDN hostname serves that zone/bucket".
+async function readBackFromProvider(
+  c: StorageConfig, p: "s3" | "bunny", key: string,
+): Promise<string | null> {
+  try {
+    const obj = objectKey(c, p, key);
+    const res = p === "s3" ? await s3Request(c, "GET", obj) : await bunnyRequest(c, "GET", obj);
+    if (!res.ok) { await res.body?.cancel().catch(() => undefined); return null; }
+    return await res.text();
+  } catch { return null; }
 }
 
 export interface StorageTestResult {
@@ -373,12 +394,27 @@ export async function testProvider(c: StorageConfig, p: "s3" | "bunny"): Promise
       message: label + " probe upload failed: " + (e instanceof Error ? e.message : String(e)),
     };
   }
+  // Read the probe back through the provider API first: if this succeeds
+  // the upload path/zone is right and any public failure is the CDN
+  // hostname not serving this zone (or replication still catching up).
+  const readBack = await readBackFromProvider(c, p, key);
+  const readBackOk = !!readBack && readBack.includes(token);
+  steps.push(readBackOk
+    ? "Probe read back from " + label + " " +
+      (p === "bunny" ? "zone \"" + c.bunny.zoneName + "\"" : "bucket \"" + c.s3.bucket + "\"") + "."
+    : "Probe could not be read back from " + label + " — check the " +
+      (p === "bunny" ? "zone name and region endpoint match the zone's main region."
+                     : "bucket and endpoint/region."));
   let publicOk = false;
   let publicDetail = "";
-  for (let attempt = 0; attempt < 3 && !publicOk; attempt++) {
-    if (attempt) await new Promise((r) => setTimeout(r, 1000));
+  // Bunny replication + pull-zone propagation can lag a few seconds after
+  // upload (or after Save Origin), and edges may cache the first 404 —
+  // cache-bust every attempt and back off for ~20s total.
+  for (const delayMs of [0, 1000, 3000, 6000, 10000]) {
+    if (publicOk) break;
+    if (delayMs) await new Promise((r) => setTimeout(r, delayMs));
     try {
-      const res = await fetch(publicUrl, { signal: AbortSignal.timeout(20000) });
+      const res = await fetch(cacheBusted(publicUrl), { signal: AbortSignal.timeout(20000) });
       const text = await res.text().catch(() => "");
       publicOk = res.ok && text.includes(token);
       publicDetail = res.ok
@@ -393,7 +429,11 @@ export async function testProvider(c: StorageConfig, p: "s3" | "bunny"): Promise
     : "Public URL check failed: " + publicDetail + " (" + publicUrl + "). " +
       (p === "s3"
         ? "Make the bucket public or set a Public base URL / CDN that serves the bucket (R2: enable the r2.dev subdomain or a custom domain)."
-        : "Check the CDN pull zone hostname points at this storage zone."));
+        : "The probe exists in zone \"" + c.bunny.zoneName + "\" but hostname \"" +
+          hostOf(c.bunny.cdnHostname) + "\" does not serve it. In Bunny, open that pull zone → Origin, " +
+          "set Origin type to Storage Zone \"" + c.bunny.zoneName + "\", click Save Origin, wait a minute, " +
+          "purge the pull zone cache, then test again. Also confirm the zone name above is exactly the " +
+          "storage zone the pull zone points at (not just the pull zone's name)."));
   try {
     await deleteCloudObject(c, publicUrl);
     steps.push("Probe object deleted.");
@@ -405,7 +445,7 @@ export async function testProvider(c: StorageConfig, p: "s3" | "bunny"): Promise
     ok: publicOk, provider: p, publicUrl, steps,
     message: publicOk
       ? label + " storage works: probe uploaded, public URL verified, probe deleted."
-      : label + " upload works, but the public URL is not readable yet. " + steps[1],
+      : label + " upload works, but the public URL is not readable yet. " + steps[2],
   };
 }
 
