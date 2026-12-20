@@ -42,7 +42,7 @@ export async function extractZipImages(file:File,opts?:{skipNonImages?:boolean;m
   let bytes:Uint8Array;
   if(e.method===0)bytes=data.slice();
   else if(e.method===8){
-   if(typeof DecompressionStream==="undefined")throw new Error("This browser cannot extract ZIP files. Upload the page images directly instead.");
+   if(typeof DecompressionStream==="undefined")throw new Error("This browser can't extract ZIP files. Upload the page images directly instead.");
    const stream=new Blob([data.slice() as unknown as BlobPart]).stream()
     .pipeThrough(new DecompressionStream("deflate-raw"));
    bytes=new Uint8Array(await new Response(stream).arrayBuffer());}

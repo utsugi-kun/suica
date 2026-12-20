@@ -49,7 +49,7 @@ export const PROFILE_SECTIONS = [
   "Overview", "Statistics", "Public profile", "Settings", "Integrations",
   "Developers", "Account standing", "Premium", "Preferences", "Experiments",
   "Badges", "Bookmarks", "My lists", "My groups", "Saved lists", "Saved",
-  "Moments", "Saved media", "History", "Liked chapters",
+  "Moments", "Saved media", "Offline library", "History", "Liked chapters",
   "Favorite characters", "Notifications", "My comments", "My posts",
   "Blocked users", "Sign out",
 ] as const;

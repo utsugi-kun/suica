@@ -976,6 +976,86 @@ check("clearing Turnstile secret falls back to slider",
       .get(safePost.id) as any).n === 0);
 }
 
+// --- Premium benefits: early chapters, badge flag, offline/listen gate,
+// priority requests, exclusive reader themes/fonts, 5x vault, ads toggle ---
+{
+  // bob is Premium (granted above); alice/carol are free.
+  const now = Date.now();
+  sqlite.exec(`INSERT INTO series (id,title,type,status,genres,tags,synopsis,author,artist,year,hue,adult,approved,created_at,updated_at)
+    VALUES (900,'Early Tale','Novel','Ongoing','Fantasy','','early','A','B',2026,1,0,1,${now},${now})`);
+  sqlite.query(`INSERT INTO chapters (id,series_id,number,title,pages,content,status,scheduled_at,uploader_id,created_at)
+    VALUES (900,900,1,'open ch',1,'<p>open text</p>','published',NULL,?,?),
+           (901,900,2,'early ch',1,'<p>early secret text</p>','scheduled',?,?,?)`)
+    .run(aliceId, now, now + 86400000, aliceId, now);
+  const guestBoot = await boot(), freeBoot = await boot(carolTok),
+    premBoot = await boot(bobTok), adminBoot = await boot(adminTok),
+    uploaderBoot = await boot(aliceTok);
+  check("early chapter hidden from guest + free, visible to premium/admin/uploader",
+    !guestBoot.chapters.some((c: any) => c.id === 901)
+    && !freeBoot.chapters.some((c: any) => c.id === 901)
+    && premBoot.chapters.some((c: any) => c.id === 901 && c.earlyAccess === true)
+    && adminBoot.chapters.some((c: any) => c.id === 901)
+    && uploaderBoot.chapters.some((c: any) => c.id === 901));
+  check("early chapter content never reaches free/guest bootstrap",
+    !JSON.stringify(freeBoot).includes("early secret text")
+    && !JSON.stringify(guestBoot).includes("early secret text"));
+  check("free cannot comment/like/history on early chapter, premium can comment",
+    !(await act(carolTok, "comment", { chapterId: 901, body: "hi" })).ok
+    && !(await act(carolTok, "likeChapter", { id: 901 })).ok
+    && !(await act(carolTok, "history", { seriesId: 900, chapterId: 901, progress: 50 })).ok
+    && (await act(bobTok, "comment", { chapterId: 901, body: "early!" })).ok);
+  check("public premium flag only on premium users (badge source)",
+    premBoot.users.find((u: any) => u.id === bobId)?.premium === true
+    && premBoot.users.find((u: any) => u.id === carolId)?.premium === false
+    && guestBoot.users.find((u: any) => u.id === bobId)?.premium === true);
+  check("offlineDownload premium-only + returns chapter payload",
+    !(await act(carolTok, "offlineDownload", { chapterId: 900 })).ok
+    && await (async () => { const r = await act(bobTok, "offlineDownload", { chapterId: 901 });
+      const d = JSON.parse(r.data || "{}");
+      return r.ok && d.chapterId === 901 && String(d.content).includes("early secret"); })());
+  check("listen premium-only",
+    !(await act(carolTok, "listen", { chapterId: 900 })).ok
+    && (await act(bobTok, "listen", { chapterId: 900 })).ok
+    && (await act(adminTok, "listen", { chapterId: 900 })).ok);
+  check("exclusive reader theme/font pref rejected for free, ok for premium",
+    !(await act(carolTok, "pref", { key: "reader", value: JSON.stringify({ novelTheme: "Velvet" }) })).ok
+    && !(await act(carolTok, "pref", { key: "reader", value: JSON.stringify({ novelFont: "Elegant" }) })).ok
+    && (await act(carolTok, "pref", { key: "reader", value: JSON.stringify({ novelTheme: "Sepia", novelFont: "Serif" }) })).ok
+    && (await act(bobTok, "pref", { key: "reader", value: JSON.stringify({ novelTheme: "Velvet", novelFont: "Elegant" }) })).ok);
+  // priority series requests: free first, premium later, admin sees premium first
+  await act(carolTok, "requestSeries", { title: "Free Requested Series", type: "Manga" });
+  const premReq = await act(bobTok, "requestSeries", { title: "Premium Requested Series", type: "Manga" });
+  const adminReqs = JSON.parse((await call("adminData", { token: adminTok })).data).seriesRequests;
+  check("premium series request flagged + sorted first for admin",
+    premReq.ok && /Premium priority/.test(premReq.message)
+    && adminReqs[0]?.title === "Premium Requested Series" && adminReqs[0]?.premium === true
+    && adminReqs.find((r: any) => r.title === "Free Requested Series")?.premium === false);
+  // saved media vault 5x: shrink base quota to 2, premium keeps 10, free keeps 2
+  await call("admin", { token: adminTok, kind: "saveSettings",
+    payload: JSON.stringify({ patch: { savedMediaQuota: 2 } }) });
+  for (let i = 0; i < 4; i++) {
+    await act(bobTok, "moment", { seriesId: 900, note: "prem moment " + i });
+    await act(carolTok, "moment", { seriesId: 900, note: "free moment " + i });
+  }
+  const countMoments = (uid: number) =>
+    (sqlite.query("SELECT COUNT(*) n FROM moments WHERE user_id=? AND series_id=900").get(uid) as any).n;
+  check("saved media vault quota 5x for premium (10 vs 2)",
+    countMoments(bobId) === 4 && countMoments(carolId) === 2
+    && (await boot(bobTok)).me.savedMediaQuota === 10
+    && (await boot(carolTok)).me.savedMediaQuota === 2);
+  await call("admin", { token: adminTok, kind: "saveSettings",
+    payload: JSON.stringify({ patch: { savedMediaQuota: 2000 } }) });
+  // ads: default off, admin toggle + text round-trip via public site settings
+  check("ads default off", (await boot()).site.adsEnabled === false);
+  await call("admin", { token: adminTok, kind: "saveSettings",
+    payload: JSON.stringify({ patch: { adsEnabled: true, adText: "Smoke ad" } }) });
+  check("ads toggle + ad text exposed to free/guest site settings",
+    (await boot()).site.adsEnabled === true && (await boot()).site.adText === "Smoke ad");
+  await call("admin", { token: adminTok, kind: "saveSettings",
+    payload: JSON.stringify({ patch: { adsEnabled: false, adText: "" } }) });
+  check("ads toggle off again", (await boot()).site.adsEnabled === false);
+}
+
 // --- auth rate limiter (last: locks bob's login) ---
 for (let i = 0; i < 10; i++)
   await login("bob", "Wrong-password-1");

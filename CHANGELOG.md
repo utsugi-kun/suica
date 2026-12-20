@@ -9,7 +9,11 @@
 - Forum new posts use a rich text editor (bold/italic/heading/quote/list/link/image) with server-side sanitization; existing plain-text posts keep rendering.
 - Bunny/S3 storage Test Connection no longer false-fails on CDN propagation: the probe is read back through the provider API, the public URL check cache-busts and retries with backoff for about 20 seconds, and failures name the zone/hostname to check.
 - Desktop navbar: the hamburger beside the logo opens a two-column dropdown (Suica/Browse/Account sections, theme picker, Safe/18+ toggle); the mobile drawer is unchanged.
+- Indonesian language: ID/EN toggle in the header/menu and Profile → Preferences/Settings, Bahasa Indonesia by default for new visitors, saved on the device and per account; UI text is translated, user content is not.
 - List pages: list owners get an "Add series" button (toolbar and empty state) with a catalog search picker to add several series at once; series already in the list are excluded and non-owners are rejected server-side.
+- Change username/email fields can now be cleared and retyped (they used to snap back to the current value); Favorites/Marinating list cards show cover previews again.
+- Premium benefits implemented: early access to scheduled chapters, Premium badge in comments/leaderboard, offline library downloads, priority series requests, exclusive reader themes/fonts, 5x saved-media quota, Premium-only listen mode, and an admin ads toggle (default off) shown only to free/guest visitors.
+- Synopsis auto-translate: series synopses follow the UI language with an "auto-translated / view original" toggle and local caching; page copy humanized in Indonesian and English.
 
 ### Perbaikan minor (Bahasa Indonesia)
 - Bar navigasi bawah versi HP sekarang muncul di self-host.
@@ -18,7 +22,11 @@
 - New post forum memakai rich text editor dengan sanitasi server; post teks polos lama tetap tampil.
 - Test Connection storage Bunny/S3 tidak lagi gagal palsu karena propagasi CDN: probe dibaca balik lewat API provider, cek public URL memakai cache-bust dan retry backoff sekitar 20 detik, dan pesan gagal menyebut zone/hostname yang perlu dicek.
 - Navbar desktop: hamburger di samping logo membuka dropdown dua kolom (section Suica/Browse/Account, pilihan tema, toggle Safe/18+); drawer HP tidak berubah.
+- Bahasa Indonesia: toggle ID/EN di header/menu dan Profil → Preferences/Settings, default Bahasa Indonesia untuk pengunjung baru, tersimpan di perangkat dan per akun; teks UI diterjemahkan, konten pengguna tidak.
 - Halaman list: pemilik list dapat tombol "Add series" (toolbar dan empty state) dengan picker pencarian katalog untuk menambah beberapa series sekaligus; series yang sudah ada di-exclude dan non-owner ditolak server.
+- Field ganti username/email sekarang bisa dikosongkan dan diketik ulang; kartu list Favorites/Marinating menampilkan preview cover lagi.
+- Benefit Premium diimplementasikan: akses awal chapter terjadwal, badge Premium di komentar/leaderboard, download offline library, request series prioritas, tema/font reader eksklusif, kuota saved media 5x, listen mode khusus Premium, dan toggle iklan admin (default off) hanya untuk pengunjung free/tamu.
+- Auto-translate sinopsis mengikuti bahasa UI dengan toggle lihat asli dan cache lokal; copy semua halaman di-humanize Bahasa Indonesia dan Inggris.
 
 ## v1.3.0 — 2026-12-20
 

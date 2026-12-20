@@ -182,9 +182,11 @@ const SECURITY_HEADERS: Record<string, string> = {
   "x-frame-options": "SAMEORIGIN",
   "cross-origin-opener-policy": "same-origin",
 };
+// connect-src juga mengizinkan dua API terjemahan sinopsis tanpa kunci
+// (MyMemory + cadangan Google gtx) yang dipanggil client saat bahasa = ID.
 const APP_CSP = "default-src 'self'; script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com; " +
   "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; " +
-  "media-src 'self' blob: https: http:; font-src 'self' data:; connect-src 'self' https://challenges.cloudflare.com; " +
+  "media-src 'self' blob: https: http:; font-src 'self' data:; connect-src 'self' https://challenges.cloudflare.com https://api.mymemory.translated.net https://translate.googleapis.com; " +
   "frame-src https://challenges.cloudflare.com; " +
   "object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'";
 const json = (data: unknown, status = 200) =>

@@ -5,6 +5,8 @@ const SafeAreaTopScrim = (_p:{backgroundColor?:string}) => null;
 import { api } from "./api";
 import { hashRoutePath, isSameView, parsePath, pathForView, viewFromLocation } from "./router";
 import { NovelRichTextEditor } from "./novel-editor";
+import { LANG_KEY, applyLanguage, initialLang, isLang, type Lang } from "./i18n";
+import { SynopsisText } from "./synopsis";
 import { isHttpsImageSrc, normalizeNovelContent, novelBlocks, novelContentToText, sanitizeNovelHtml } from "../../server/src/novel-html";
 /* Dummy catalog covers: original anime-style illustrations generated for
    Suica's seeded series (no copyrighted manga art). Stored as owned build
@@ -212,8 +214,8 @@ const CONT_DEFAULT={display:"Detail",statuses:["Reading","Rereading"]};
 // Menu Browse di panel kanan navbar: label + ikon + keterangan singkat yang
 // tampil sebagai subjudul halaman hasil. Urutan sesuai pola referensi layout.
 const BROWSE_MENU:[string,string,string][]=[
- ["Advanced search","compass","Filter by genre, type, status, tag, year, and chapter count."],
- ["For You","sparkle","Picks tuned to your bookmarks and favourite genres."],
+ ["Advanced search","compass","Narrow it down by genre, type, status, tag, year, or chapter count."],
+ ["For You","sparkle","Picks tuned to your bookmarks and favorite genres."],
  ["Popular","flame","The most-read series on Suica right now."],
  ["Trending","chart","What readers are flocking to at the moment."],
  ["Rising","trending","Gaining followers faster than anything else."],
@@ -337,6 +339,44 @@ async function clearDraftBatches(seriesId:number){
    tx.objectStore("batches").delete(seriesId);
    tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);});
   db.close();}catch{/* noop */}}
+/* Offline library (Premium): metadata + novel text in IndexedDB, page
+   images in Cache Storage. Download itself is authorized by the server
+   (act offlineDownload) before anything is stored here. */
+const offlineDb=()=>new Promise<IDBDatabase>((resolve,reject)=>{
+ const req=indexedDB.open("suica-offline",1);
+ req.onupgradeneeded=()=>{req.result.createObjectStore("chapters",{keyPath:"chapterId"});};
+ req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});
+async function saveOfflineChapter(entry:D){
+ const db=await offlineDb();
+ await new Promise<void>((resolve,reject)=>{
+  const tx=db.transaction("chapters","readwrite");
+  tx.objectStore("chapters").put(entry);
+  tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);});
+ db.close();
+ if("caches" in window&&(entry.pageUrls||[]).length){
+  try{const cache=await caches.open("suica-offline-pages");
+   await Promise.all(entry.pageUrls.map(async(url:string)=>{
+    try{const res=await fetch(url);if(res.ok)await cache.put(url,res);}catch{/* page stays remote-only */}}));
+  }catch{/* Cache Storage unavailable: metadata/text still saved */}}}
+async function loadOfflineChapters():Promise<D[]>{
+ try{const db=await offlineDb();
+  const rows=await new Promise<D[]>((resolve,reject)=>{
+   const req=db.transaction("chapters").objectStore("chapters").getAll();
+   req.onsuccess=()=>resolve(req.result||[]);req.onerror=()=>reject(req.error);});
+  db.close();
+  return rows.sort((a,b)=>String(b.downloadedAt).localeCompare(String(a.downloadedAt)));
+ }catch{return[];}}
+async function deleteOfflineChapter(chapterId:number,pageUrls:string[]=[]){
+ try{const db=await offlineDb();
+  await new Promise<void>((resolve,reject)=>{
+   const tx=db.transaction("chapters","readwrite");
+   tx.objectStore("chapters").delete(chapterId);
+   tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);});
+  db.close();}catch{/* noop */}
+ if("caches" in window){try{const cache=await caches.open("suica-offline-pages");
+  await Promise.all(pageUrls.map(url=>cache.delete(url).catch(()=>false)));}catch{/* noop */}}}
+const PREMIUM_NOVEL_THEMES=["Velvet","Ocean","Forest","Rose"];
+const PREMIUM_NOVEL_FONTS=["Elegant","Book","Humanist"];
 const EDITIONS=["Standard","Color","Volume","Uncensored"];
 const REQUEST_STATUSES=["Open","Looking into it","Queued","Added","Can't add","Duplicate"];
 const UPLOAD_STATUS_LABEL:Record<string,string>={draft:"Draft",ready:"Ready to publish",review:"In admin review",
@@ -617,8 +657,8 @@ function HeroSlider({items,onOpen,onExplore}:{items:D[];onOpen:(id:number)=>void
       <button className="group w-24 shrink-0 sm:w-32" onClick={()=>onOpen(hero.id)} aria-label={`Open ${hero.title}`} tabIndex={i===idx?0:-1}><Cover s={hero}/></button>
       <div className="min-w-0">
        <span className="chip on !py-1 text-xs font-bold">{hero.featured?"★ Featured":hero.trendingPin?"📌 Pinned trending":"Trending #"+(i+1)}</span>
-       <h1 className="mt-2 line-clamp-2 text-2xl font-black leading-tight sm:text-4xl">{hero.title}</h1>
-       <p className="mt-2 hidden max-w-xl text-sm line-clamp-2 sm:block" style={{color:"#cfcfcf"}}>{hero.synopsis}</p>
+       <h1 data-no-i18n className="mt-2 line-clamp-2 text-2xl font-black leading-tight sm:text-4xl">{hero.title}</h1>
+       <p data-no-i18n className="mt-2 hidden max-w-xl text-sm line-clamp-2 sm:block" style={{color:"#cfcfcf"}}>{hero.synopsis}</p>
        <div className="mt-3 flex flex-wrap gap-2">
         <button className="btn inline-flex items-center gap-2" onClick={()=>onOpen(hero.id)} tabIndex={i===idx?0:-1}><Icon n="play" size={16}/>Start reading</button>
         <button className="ghost" onClick={onExplore} tabIndex={i===idx?0:-1}>Explore all</button></div>
@@ -892,7 +932,7 @@ export function App(){
  // series / reader
  const [seriesTab,setSeriesTab]=useState("Comments"); const [chQ,setChQ]=useState(""); const [chSortAsc,setChSortAsc]=useState(false); const [chFilter,setChFilter]=useState("Overview");
  const [chSearchOpen,setChSearchOpen]=useState(false); const [chUploader,setChUploader]=useState("All");
- const [rateOpen,setRateOpen]=useState(false); const [tagsOpen,setTagsOpen]=useState(false); const [genresOpen,setGenresOpen]=useState(false); const [synOpen,setSynOpen]=useState(false); const [statsOpen,setStatsOpen]=useState(false); const [altOpen,setAltOpen]=useState(false);
+ const [rateOpen,setRateOpen]=useState(false); const [tagsOpen,setTagsOpen]=useState(false); const [genresOpen,setGenresOpen]=useState(false); const [statsOpen,setStatsOpen]=useState(false); const [altOpen,setAltOpen]=useState(false);
  const [seriesOverflowOpen,setSeriesOverflowOpen]=useState(false); const [seriesSection,setSeriesSection]=useState("Overview");
  const [commentSort,setCommentSort]=useState("Relevant"); const [momentsShown,setMomentsShown]=useState(false);
  const [commentBody,setCommentBody]=useState(""); const [replyTo,setReplyTo]=useState<number|null>(null);
@@ -1015,7 +1055,9 @@ export function App(){
  const [installEvt,setInstallEvt]=useState<D>(null); const [installTab,setInstallTab]=useState("Android");
  const [novelTheme,setNovelTheme]=useState("Midnight"); const [novelFont,setNovelFont]=useState("Serif");
  const [novelSize,setNovelSize]=useState(18); const [novelLine,setNovelLine]=useState(1.9);
- const [findQ,setFindQ]=useState(""); const [ttsOn,setTtsOn]=useState(false); const [paraIdx,setParaIdx]=useState(0); const [paraBody,setParaBody]=useState("");
+ const [findQ,setFindQ]=useState(""); const [ttsOn,setTtsOn]=useState(false);
+ const [offlineChapters,setOfflineChapters]=useState<D[]>([]);
+ const [offlineBusy,setOfflineBusy]=useState(0); const [offlineOpen,setOfflineOpen]=useState<D>(null); const [paraIdx,setParaIdx]=useState(0); const [paraBody,setParaBody]=useState("");
  const [newGroupOpen,setNewGroupOpen]=useState(false);
  const [genreMore,setGenreMore]=useState(false); const [pubMode,setPubMode]=useState("Edit"); const [pubTab,setPubTab]=useState("Overview");
  const [prefTab,setPrefTab]=useState("Notifications"); const [statHeatTab,setStatHeatTab]=useState("All"); const [statRange,setStatRange]=useState("12 months");
@@ -1026,7 +1068,8 @@ export function App(){
  const [contOpen,setContOpen]=useState(false); const [contPrefs,setContPrefs]=useState<D>(CONT_DEFAULT); const contLoadedFor=useRef("");
  const [notifTypeF,setNotifTypeF]=useState("All types");
  const [myPostKind,setMyPostKind]=useState("All"); const [myPostSort,setMyPostSort]=useState("Newest");
- const [setForm,setSetForm]=useState({email:"",emailPw:"",username:"",userPw:"",oldPw:"",newPw:"",confirmPw:"",deletePw:"",deleteOpen:false});
+ // email/username null = belum disentuh (tampil nilai akun); "" = dikosongkan, jangan revert ke nilai lama.
+ const [setForm,setSetForm]=useState<D>({email:null,emailPw:"",username:null,userPw:"",oldPw:"",newPw:"",confirmPw:"",deletePw:"",deleteOpen:false});
  const [socialForm,setSocialForm]=useState({discord:"",twitter:"",website:""}); const [socialOpen,setSocialOpen]=useState(false); const [bioOpen,setBioOpen]=useState(false);
  const [speedResult,setSpeedResult]=useState(""); const [speedRunning,setSpeedRunning]=useState(false);
  const profileTabsRef=useRef<HTMLDivElement|null>(null);
@@ -1042,6 +1085,7 @@ export function App(){
  const [appBannerGone,setAppBannerGone]=useState(()=>localStorage.getItem("suica-app-banner")==="1");
  const [recentSearches,setRecentSearches]=useState<string[]>(()=>{try{return JSON.parse(localStorage.getItem("suica-recent-searches")||"[]");}catch{return[];}});
  const [themeName,setThemeName]=useState(()=>{const saved=localStorage.getItem("suica-theme");return isTheme(saved)?saved!:"Classic";});
+ const [lang,setLang]=useState<Lang>(()=>initialLang());
  const [themePickerOpen,setThemePickerOpen]=useState(false);
  const [contentPrefs,setContentPrefs]=useState<D>(()=>{
   try{return normalizeContentPrefs(JSON.parse(localStorage.getItem("suica-content-prefs")||"null"));}
@@ -1130,7 +1174,7 @@ export function App(){
    if(pct>=98){const dur=performance.now()-captchaDragRef.current.startT;
     captchaDragRef.current=null;
     if(dur>=350)captchaComplete(dur);
-    else{setSliderValue(0);setAuthError("Slide a little slower so we can verify you.");}}}
+    else{setSliderValue(0);setAuthError("A bit slower — that slide was too fast to verify.");}}}
   else if(phase==="up"){captchaDragRef.current=null;if(!captcha.done)setSliderValue(0);}};
  const startHold=()=>{
   if(captcha.done||captchaHoldRef.current)return;
@@ -1147,7 +1191,7 @@ export function App(){
  const actMut=useMutation({mutationFn:(a:{kind:string;payload:D})=>api.act({token,kind:a.kind,payload:JSON.stringify(a.payload)}),
   onSuccess:(r)=>{showToast(r.message);qc.invalidateQueries({queryKey:["suica"]});},onError:(e)=>showToast(String(e))});
  const act=(kind:string,payload:D)=>{if(!token){setAuthOpen(true);showToast("Sign in to use this feature.");return;}
-  if(kind==="comment"&&data.site&&!data.site.commentsOpen&&data.me?.role!=="admin"){showToast("Comments are currently turned off by the admin.");return;}
+  if(kind==="comment"&&data.site&&!data.site.commentsOpen&&data.me?.role!=="admin"){showToast("Comments are off for now.");return;}
   actMut.mutate({kind,payload});};
  const adminMut=useMutation({mutationFn:(a:{kind:string;payload:D})=>api.admin({token,kind:a.kind,payload:JSON.stringify(a.payload)}),
   onSuccess:(r,a)=>{showToast(r.message);
@@ -1265,7 +1309,7 @@ export function App(){
    if(!r.ok){setStartGroupError(r.message);setStartGroupBusy(false);return;}
    showToast(r.message);qc.invalidateQueries({queryKey:["suica"]});
    setStartGroupOpen(false);setStartGroupForm({name:"",link:"",description:""});
-  }catch{setStartGroupError("Sending failed. Check your connection and try again.");}
+  }catch{setStartGroupError("That didn't send. Check your connection and try again.");}
   setStartGroupBusy(false);};
  const submitSeriesRequest=async()=>{
   if(seriesRequestBusy)return;
@@ -1282,7 +1326,7 @@ export function App(){
    if(!r.ok){setSeriesRequestError(r.message);setSeriesRequestBusy(false);return;}
    showToast(r.message);qc.invalidateQueries({queryKey:["suica"]});
    setSeriesRequestForm({format:"Comic",type:"Manga",link:"",note:"",altTitles:"",author:"",year:"",genres:""});
-  }catch{setSeriesRequestError("Sending failed. Check your connection and try again.");}
+  }catch{setSeriesRequestError("That didn't send. Check your connection and try again.");}
   setSeriesRequestBusy(false);};
  const openReport=(targetType:string,targetId:number,label:string)=>{
   if(!token){setAuthOpen(true);showToast("Sign in to report.");return;}
@@ -1301,7 +1345,7 @@ export function App(){
  // server mengecek izin edit chapter itu (leader/uploader/admin).
  const uploadNovelImage=async(file:File,groupId:number,chapterId?:number):Promise<string>=>{
   if(!token)throw new Error("Sign in to upload chapter images.");
-  if(file.size>25*1024*1024)throw new Error("That image is over 25 MB. Choose a smaller one.");
+  if(file.size>25*1024*1024)throw new Error("That image is over 25 MB. Pick a smaller one.");
   const prepared=await (await loadLazyTools()).compressPageImage(file,chapterPageMaxMb*1000000);
   if(prepared.blob.size>chapterPageMaxMb*1000000)
    throw new Error("That image is still over "+chapterPageMaxMb+" MB after compression. Choose a smaller one.");
@@ -1333,7 +1377,7 @@ export function App(){
    qc.invalidateQueries({queryKey:["suica"]});
    if(kind==="admin")qc.invalidateQueries({queryKey:["suica-admin"]});
    return null;
-  }catch{return "Saving failed. Check your connection and try again.";}};
+  }catch{return "That didn't save. Check your connection and try again.";}};
  // ----- comment image: choose -> compress in the browser -> attach to the form -----
  const clearCommentImage=()=>{if(commentImage?.url)URL.revokeObjectURL(commentImage.url);setCommentImage(null);setCommentImageError("");};
  const pickCommentImage=async(file:File|undefined)=>{
@@ -1341,15 +1385,15 @@ export function App(){
   setCommentImageError("");
   if(!Object.values(PAGE_MIME_BY_EXT).includes(file.type)&&!PAGE_MIME_BY_EXT[extOf(file.name)]){
    setCommentImageError("“"+file.name+"” is not an image. Comment images must be JPG, PNG, WebP, or GIF.");return;}
-  if(file.size>25*1024*1024){setCommentImageError("That image is over 25 MB. Choose a smaller one.");return;}
+  if(file.size>25*1024*1024){setCommentImageError("That image is over 25 MB. Pick a smaller one.");return;}
   setCommentImageBusy(true);
   try{
    const prepared=await (await loadLazyTools()).compressPageImage(file);
-   if(prepared.blob.size>2500000)throw new Error("That image is still too large after compression (max 2.5 MB). Choose a smaller one.");
+   if(prepared.blob.size>2500000)throw new Error("That image is still too big after compression (max 2.5 MB). Pick a smaller one.");
    if(commentImage?.url)URL.revokeObjectURL(commentImage.url);
    setCommentImage({name:file.name,url:URL.createObjectURL(prepared.blob),
     dataBase64:await blobToBase64(prepared.blob),mimeType:prepared.mime});
-  }catch(e){setCommentImageError(e instanceof Error?e.message:"That image could not be read. Try another file.");}
+  }catch(e){setCommentImageError(e instanceof Error?e.message:"We couldn't read that image. Try a different file.");}
   setCommentImageBusy(false);};
 
  // ----- group icon/banner upload (raw file, server validates type/size) -----
@@ -1357,7 +1401,7 @@ export function App(){
   if(!file)return;
   if(!["image/jpeg","image/png","image/webp","image/gif"].includes(file.type)){
    showToast("Group art must be JPG, PNG, WebP, or GIF.");return;}
-  if(file.size>4000000){showToast("That image is too large. Choose one under 4 MB.");return;}
+  if(file.size>4000000){showToast("That image is too big. Pick one under 4 MB.");return;}
   act("groupArtUpload",{groupId:g.id,artKind,mimeType:file.type,
    dataBase64:await blobToBase64(file)});};
  // ----- saved media / moment image upload -----
@@ -1366,7 +1410,7 @@ export function App(){
   if(!momentForm.seriesId){showToast("Choose a series for this saved media first.");return;}
   if(!["image/jpeg","image/png","image/webp","image/gif"].includes(file.type)){
    showToast("Saved media images must be JPG, PNG, WebP, or GIF.");return;}
-  if(file.size>2500000){showToast("That image is too large. Choose one under 2.5 MB.");return;}
+  if(file.size>2500000){showToast("That image is too big. Pick one under 2.5 MB.");return;}
   act("moment",{seriesId:momentForm.seriesId,note:momentForm.note.trim()||"Saved media",
    imageMimeType:file.type,imageBase64:await blobToBase64(file)});
   setMomentForm({seriesId:momentForm.seriesId,note:""});};
@@ -1479,7 +1523,7 @@ export function App(){
   window.setTimeout(()=>setEmojiProgress(null),1200);};
  // ----- upload workflow: duplicate search -> manual form -> chapter queue -----
  const openChapterUpload=(seriesId:number)=>{
-  const last=data.chapters.filter((c:D)=>c.seriesId===seriesId&&(!c.status||c.status==="published"))
+  const last=data.chapters.filter((c:D)=>c.seriesId===seriesId&&(!c.status||c.status==="published"||c.status==="scheduled"))
    .sort((a:D,b:D)=>a.number-b.number).slice(-1)[0];
   let savedContent="";
   try{savedContent=localStorage.getItem("suica-chapter-draft-"+seriesId)||"";}catch{/* private mode */}
@@ -1691,7 +1735,7 @@ export function App(){
   try{const r=await api.act({token,kind:"avatarUpload",payload:JSON.stringify({dataBase64,mimeType})});
    if(r.ok){showToast(r.message);closeAvatarCrop();qc.invalidateQueries({queryKey:["suica"]});}
    else setAvatarError(r.message);
-  }catch{setAvatarError("Upload failed. Check your connection and try again.");}
+  }catch{setAvatarError("The upload didn't go through. Check your connection and try again.");}
   setAvatarBusy(false);};
  const onAvatarFile=async(file:File|undefined)=>{
   if(!file)return;setAvatarError("");
@@ -1699,15 +1743,15 @@ export function App(){
   if(!okTypes.includes(file.type)){setAvatarError("Choose a JPG, PNG, WebP, or GIF image.");return;}
   if(file.type==="image/gif"){
    if(file.size>2*1024*1024){setAvatarError("Animated GIF avatars must be under 2 MB.");return;}
-   try{await uploadAvatar(await blobToBase64(file),"image/gif");}catch{setAvatarError("That GIF could not be read. Try another file.");}
+   try{await uploadAvatar(await blobToBase64(file),"image/gif");}catch{setAvatarError("We couldn't read that GIF. Try a different file.");}
    return;}
-  if(file.size>10*1024*1024){setAvatarError("That image is over 10 MB. Choose a smaller one.");return;}
+  if(file.size>10*1024*1024){setAvatarError("That image is over 10 MB. Pick a smaller one.");return;}
   const url=URL.createObjectURL(file);const img=new Image();
   img.onload=()=>{const crop={url,w:img.naturalWidth,h:img.naturalHeight};
-   if(!crop.w||!crop.h){URL.revokeObjectURL(url);setAvatarError("That image could not be read. Try another file.");return;}
+   if(!crop.w||!crop.h){URL.revokeObjectURL(url);setAvatarError("We couldn't read that image. Try a different file.");return;}
    setCropZoom(1);const sc=cropScale(crop,1);
    setCropPos({x:(AVATAR_BOX-crop.w*sc)/2,y:(AVATAR_BOX-crop.h*sc)/2});setAvatarCrop(crop);};
-  img.onerror=()=>{URL.revokeObjectURL(url);setAvatarError("That image could not be read. Try another file.");};
+  img.onerror=()=>{URL.revokeObjectURL(url);setAvatarError("We couldn't read that image. Try a different file.");};
   img.src=url;};
  const saveAvatarCrop=async()=>{
   if(!avatarCrop||avatarBusy)return;setAvatarBusy(true);setAvatarError("");
@@ -1719,7 +1763,7 @@ export function App(){
    const blob=await new Promise<Blob|null>(resolve=>canvas.toBlob(resolve,"image/jpeg",0.88));
    if(!blob)throw new Error("encode");
    setAvatarBusy(false);await uploadAvatar(await blobToBase64(blob),"image/jpeg");
-  }catch{setAvatarBusy(false);setAvatarError("That image could not be processed. Try another file.");}};
+  }catch{setAvatarBusy(false);setAvatarError("We couldn't process that image. Try a different file.");}};
  const removeAvatar=async()=>{
   if(avatarBusy)return;setAvatarBusy(true);setAvatarError("");
   try{const r=await api.act({token,kind:"avatarRemove",payload:"{}"});
@@ -1737,7 +1781,7 @@ export function App(){
   try{const r=await api.act({token,kind:"profileBannerUpload",payload:JSON.stringify({dataBase64,mimeType})});
    if(r.ok){showToast(r.message);closeBannerCrop();qc.invalidateQueries({queryKey:["suica"]});}
    else setBannerError(r.message);
-  }catch{setBannerError("Upload failed. Check your connection and try again.");}
+  }catch{setBannerError("The upload didn't go through. Check your connection and try again.");}
   setBannerBusy(false);};
  const onBannerFile=async(file:File|undefined)=>{
   if(!file)return;setBannerError("");
@@ -1745,15 +1789,15 @@ export function App(){
   if(!okTypes.includes(file.type)){setBannerError("Choose a JPG, PNG, WebP, or GIF image.");return;}
   if(file.type==="image/gif"){
    if(file.size>2*1024*1024){setBannerError("Animated GIF banners must be under 2 MB.");return;}
-   try{await uploadBanner(await blobToBase64(file),"image/gif");}catch{setBannerError("That GIF could not be read. Try another file.");}
+   try{await uploadBanner(await blobToBase64(file),"image/gif");}catch{setBannerError("We couldn't read that GIF. Try a different file.");}
    return;}
-  if(file.size>10*1024*1024){setBannerError("That image is over 10 MB. Choose a smaller one.");return;}
+  if(file.size>10*1024*1024){setBannerError("That image is over 10 MB. Pick a smaller one.");return;}
   const url=URL.createObjectURL(file);const img=new Image();
   img.onload=()=>{const crop={url,w:img.naturalWidth,h:img.naturalHeight};
-   if(!crop.w||!crop.h){URL.revokeObjectURL(url);setBannerError("That image could not be read. Try another file.");return;}
+   if(!crop.w||!crop.h){URL.revokeObjectURL(url);setBannerError("We couldn't read that image. Try a different file.");return;}
    setBannerZoom(1);const sc=bannerScale(crop,1);
    setBannerPos({x:(BANNER_BOX.w-crop.w*sc)/2,y:(BANNER_BOX.h-crop.h*sc)/2});setBannerCrop(crop);};
-  img.onerror=()=>{URL.revokeObjectURL(url);setBannerError("That image could not be read. Try another file.");};
+  img.onerror=()=>{URL.revokeObjectURL(url);setBannerError("We couldn't read that image. Try a different file.");};
   img.src=url;};
  const saveBannerCrop=async()=>{
   if(!bannerCrop||bannerBusy)return;setBannerBusy(true);setBannerError("");
@@ -1765,7 +1809,7 @@ export function App(){
    const blob=await new Promise<Blob|null>(resolve=>canvas.toBlob(resolve,"image/jpeg",0.86));
    if(!blob)throw new Error("encode");
    setBannerBusy(false);await uploadBanner(await blobToBase64(blob),"image/jpeg");
-  }catch{setBannerBusy(false);setBannerError("That image could not be processed. Try another file.");}};
+  }catch{setBannerBusy(false);setBannerError("We couldn't process that image. Try a different file.");}};
  const removeBanner=async()=>{
   if(bannerBusy)return;setBannerBusy(true);setBannerError("");
   try{const r=await api.act({token,kind:"profileBannerRemove",payload:"{}"});
@@ -1785,7 +1829,7 @@ export function App(){
  const onArtFile=(file:File|undefined)=>{
   const target=artTargetRef.current;if(!file||!target)return;setArtError("");
   if(!["image/jpeg","image/png","image/webp"].includes(file.type)){showToast("Choose a JPG, PNG, or WebP image.");return;}
-  if(file.size>12*1024*1024){showToast("That image is over 12 MB. Choose a smaller one.");return;}
+  if(file.size>12*1024*1024){showToast("That image is over 12 MB. Pick a smaller one.");return;}
   const url=URL.createObjectURL(file);const img=new Image();
   img.onload=()=>{const crop={...target,url,w:img.naturalWidth,h:img.naturalHeight};
    if(!crop.w||!crop.h){URL.revokeObjectURL(url);showToast("That image could not be read.");return;}
@@ -1814,7 +1858,7 @@ export function App(){
     payload:JSON.stringify({seriesId:artCrop.seriesId,dataBase64:await blobToBase64(blob),mimeType:"image/jpeg"})});
    if(r.ok){showToast(r.message);closeArtCrop();qc.invalidateQueries({queryKey:["suica"]});qc.invalidateQueries({queryKey:["suica-admin"]});}
    else setArtError(r.message);
-  }catch{setArtError("That image could not be processed. Try another file.");}
+  }catch{setArtError("We couldn't process that image. Try a different file.");}
   setArtBusy(false);};
  const submitNewSeries=async()=>{
   if(newSeriesBusy)return;
@@ -1840,7 +1884,7 @@ export function App(){
    // not the chapter upload step. The series may still be in review;
    // Edit Series works either way for its manager.
    if(seriesId)openEditSeries(seriesId);
-  }catch{setNewSeriesError("Publishing failed. Check your connection and try again.");}
+  }catch{setNewSeriesError("Publishing didn't go through. Check your connection and try again.");}
   setNewSeriesBusy(false);};
  // ----- Edit Series: simpan metadata + karakter -----
  // Simpan form metadata Edit Series; izin dicek ulang server
@@ -1855,7 +1899,7 @@ export function App(){
     {id:seriesId,...editForm,year:Number(editForm.year)||undefined,adult:!!editForm.adult})});
    if(!r.ok){setEditError(r.message);setEditBusy(false);return;}
    showToast(r.message);qc.invalidateQueries({queryKey:["suica"]});
-  }catch{setEditError("Saving failed. Check your connection and try again.");}
+  }catch{setEditError("That didn't save. Check your connection and try again.");}
   setEditBusy(false);};
  // Gambar karakter: potong tengah persegi + kompres di browser (pola
  // yang sama seperti avatar), lalu kirim base64 bersama nama karakter.
@@ -1863,7 +1907,7 @@ export function App(){
   if(!file)return;setCharError("");
   if(!["image/jpeg","image/png","image/webp"].includes(file.type)){
    setCharError("Choose a JPG, PNG, or WebP image for the character.");return;}
-  if(file.size>12*1024*1024){setCharError("That image is over 12 MB. Choose a smaller one.");return;}
+  if(file.size>12*1024*1024){setCharError("That image is over 12 MB. Pick a smaller one.");return;}
   try{
    const url=URL.createObjectURL(file);
    const img=await new Promise<HTMLImageElement>((resolve,reject)=>{
@@ -1880,7 +1924,7 @@ export function App(){
    setCharForm((f:D)=>{if(f.image?.url)URL.revokeObjectURL(f.image.url);
     return{...f,removeImage:false,
      image:{url:URL.createObjectURL(blob),dataBase64,mimeType:"image/jpeg"}};});
-  }catch{setCharError("That image could not be read. Try another file.");}};
+  }catch{setCharError("We couldn't read that image. Try a different file.");}};
  const clearCharacterImage=()=>{
   setCharForm((f:D)=>{if(f.image?.url)URL.revokeObjectURL(f.image.url);
    return{...f,image:null,removeImage:!!f.id};});};
@@ -1928,10 +1972,29 @@ export function App(){
     setAuthForm({username:"",profileName:"",email:"",password:"",confirmPassword:"",code:"",honeypot:""});}},
   onError:(e)=>{showToast(String(e));if(authMode!=="reset")void refreshCaptcha();}});
  const stopTts=()=>{try{window.speechSynthesis?.cancel();}catch{/* noop */}setTtsOn(false);};
- const speak=(text:string)=>{if(!("speechSynthesis" in window)){showToast("Text-to-speech is not available in this browser.");return;}
-  if(ttsOn){stopTts();return;} window.speechSynthesis.cancel();
+ const speak=async(text:string,chapterId?:number)=>{
+  if(ttsOn){stopTts();return;}
+  if(!("speechSynthesis" in window)){showToast("Text-to-speech is not available in this browser.");return;}
+  // Listen mode is Premium: the server authorizes before any speech.
+  if(!token){setAuthOpen(true);showToast("Listen mode is a Premium perk. Sign in first.");return;}
+  try{const r=await api.act({token,kind:"listen",payload:JSON.stringify({chapterId})});
+   if(!r.ok){showToast(r.message);return;}}
+  catch{showToast("Could not check Premium status. Try again.");return;}
+  window.speechSynthesis.cancel();
   const u=new SpeechSynthesisUtterance(text);u.rate=1;u.onend=()=>setTtsOn(false);u.onerror=()=>setTtsOn(false);
   window.speechSynthesis.speak(u);setTtsOn(true);};
+ const downloadOffline=async(chapterId:number)=>{
+  if(!token){setAuthOpen(true);showToast("Offline library is a Premium perk. Sign in first.");return;}
+  if(offlineBusy)return;setOfflineBusy(chapterId);
+  try{const r=await api.act({token,kind:"offlineDownload",payload:JSON.stringify({chapterId})});
+   if(!r.ok){showToast(r.message);return;}
+   const entry=JSON.parse(r.data||"{}");
+   await saveOfflineChapter(entry);
+   setOfflineChapters(await loadOfflineChapters());
+   showToast(r.message);}
+  catch{showToast("Download failed. Check your connection and storage, then try again.");}
+  finally{setOfflineBusy(0);}};
+ useEffect(()=>{void loadOfflineChapters().then(setOfflineChapters);},[]);
  const signOut=()=>{localStorage.removeItem("suica-token");setToken("");setAvatarMenu(false);setView({name:"home"});
   // Keluar akun selalu kembali ke beranda, termasuk URL-nya.
   if(window.location.pathname!=="/"||window.location.hash)window.history.pushState(null,"","/");
@@ -2048,7 +2111,7 @@ export function App(){
   setCharForm({id:0,name:"",role:"Supporting",image:null,removeImage:false});setCharError("");
   setEditLoadingId(seriesById(id)?0:id);
   setSeriesOverflowOpen(false);go({name:"seriesEdit",id});};
- const openSeries=(id:number)=>{setSeriesTab("Comments");setSeriesSection("Overview");setSeriesOverflowOpen(false);setChQ("");setChFilter("Overview");setChSearchOpen(false);setChUploader("All");setRateOpen(false);setTagsOpen(false);setGenresOpen(false);setSynOpen(false);setStatsOpen(false);setAltOpen(false);setMomentsShown(false);setReplyTo(null);go({name:"series",id});};
+ const openSeries=(id:number)=>{setSeriesTab("Comments");setSeriesSection("Overview");setSeriesOverflowOpen(false);setChQ("");setChFilter("Overview");setChSearchOpen(false);setChUploader("All");setRateOpen(false);setTagsOpen(false);setGenresOpen(false);setStatsOpen(false);setAltOpen(false);setMomentsShown(false);setReplyTo(null);go({name:"series",id});};
  const openListPage=(id:number)=>{setListTab("Series");setListSort("Author's order");setHideBookmarked(false);setListAddOpen(false);setListAddQ("");setReplyTo(null);go({name:"list",id});
   if(token)api.act({token,kind:"listView",payload:JSON.stringify({id})}).then(()=>qc.invalidateQueries({queryKey:["suica"]})).catch(()=>{});};
  const openChapter=(seriesId:number,chapterId:number,page=0)=>{setReplyTo(null);setReaderWidth(seriesById(seriesId)?.type==="Novel"?560:760);setFindQ("");stopTts();setPageIdx(page);setReaderDrawer("");setReaderChrome(true);setReaderProgress(0);setDragX(0);setZoom({scale:1,x:0,y:0});lastScrollY.current=0;go({name:"reader",seriesId,chapterId});
@@ -2123,7 +2186,20 @@ export function App(){
 
 
  const me=data.me;
- const site=data.site||{siteName:"Suica",tagline:"Manga, manhwa, manhua, and novels, all in one place — keep your library tidy, make lists you'll actually come back to, and hang out with other readers.",announcement:"",announcementOn:false,maintenance:false,maintenanceMessage:"",registrationOpen:true,uploadApproval:false,commentsOpen:true,defaultContent:"safe",customGenres:[],customTags:[],seoDescription:"",seoKeywords:"",footerText:"",rulesText:"",defaultTheme:"Classic",chapterMaxPages:200,newUploaderDailyCap:5,groupCapPerUser:50,groupChatReputationGate:10,dmEnabled:true,communityPostingEnabled:true,leaderboardEnabled:true,publicApiKeysEnabled:true,premiumPageEnabled:true,premiumPriceText:"",savedMediaQuota:2000,commentImageAttachmentsEnabled:true,adminTwoFactorRequired:false,logoUrl:"",faviconUrl:"",footerLinks:"",guideText:"",homeRailsDefault:[],chapterPageMaxMb:4,chapterMaxTotalMb:300,trustedAutoApprovedChapters:10,scheduledReleasesEnabled:true,seriesRequestsEnabled:true,groupCreationEnabled:true,commentMaxLength:2000,autoHideReportThreshold:0,notificationsEnabled:true,notifNewChaptersEnabled:true,notifUploadReviewsEnabled:true,notifGroupsEnabled:true,notifSocialEnabled:true,notifAccountEnabled:true,premiumPerksText:"",emailVerificationRequired:false,sessionLifetimeDays:30,emailConfigured:false,paymentConfigured:false,captchaMode:"slider",turnstileSiteKey:""};
+ const isPremium=!!data.prefs?.premium||me?.role==="admin";
+ const premiumBadge=(u:D)=>u?.premium
+  ?<span className="ml-1 inline-flex items-center gap-0.5 rounded border border-sky-400/50 bg-sky-500/15 px-1 py-px align-middle text-[10px] font-bold text-sky-200" title="Premium member"><Icon n="crown" size={10}/>PREMIUM</span>
+  :null;
+ const showAds=!!siteAdsEnabled(data)&&!isPremium;
+ function siteAdsEnabled(d:D){return d.site?.adsEnabled;}
+ const adSlot=(label:string)=>showAds
+  ?<aside aria-label="Advertisement" className="mx-auto my-4 w-full max-w-[720px] rounded-xl border border-dashed px-4 py-5 text-center" style={{borderColor:"var(--border-strong)",background:"var(--surface-alt)"}}>
+    <span className="block text-[10px] font-bold uppercase tracking-[0.2em]" style={{color:"var(--faint)"}}>Ad · {label}</span>
+    <span className="mt-1 block text-sm" style={{color:"var(--dim)"}}>{data.site?.adText||"Your ad here — Premium members never see ads."}</span>
+    <button className="mt-2 text-xs font-semibold text-sky-300 hover:underline" onClick={()=>go({name:"premium"})}>Remove ads with Premium</button>
+   </aside>
+  :null;
+ const site=data.site||{siteName:"Suica",tagline:"Manga, manhwa, manhua, and novels, all in one place — keep your library tidy, make lists you'll actually come back to, and hang out with other readers.",announcement:"",announcementOn:false,maintenance:false,maintenanceMessage:"",registrationOpen:true,uploadApproval:false,commentsOpen:true,defaultContent:"safe",customGenres:[],customTags:[],seoDescription:"",seoKeywords:"",footerText:"",rulesText:"",defaultTheme:"Classic",chapterMaxPages:200,newUploaderDailyCap:5,groupCapPerUser:50,groupChatReputationGate:10,dmEnabled:true,communityPostingEnabled:true,leaderboardEnabled:true,publicApiKeysEnabled:true,premiumPageEnabled:true,premiumPriceText:"",adsEnabled:false,adText:"",savedMediaQuota:2000,commentImageAttachmentsEnabled:true,adminTwoFactorRequired:false,logoUrl:"",faviconUrl:"",footerLinks:"",guideText:"",homeRailsDefault:[],chapterPageMaxMb:4,chapterMaxTotalMb:300,trustedAutoApprovedChapters:10,scheduledReleasesEnabled:true,seriesRequestsEnabled:true,groupCreationEnabled:true,commentMaxLength:2000,autoHideReportThreshold:0,notificationsEnabled:true,notifNewChaptersEnabled:true,notifUploadReviewsEnabled:true,notifGroupsEnabled:true,notifSocialEnabled:true,notifAccountEnabled:true,premiumPerksText:"",emailVerificationRequired:false,sessionLifetimeDays:30,emailConfigured:false,paymentConfigured:false,captchaMode:"slider",turnstileSiteKey:""};
  const siteName=site.siteName||"Suica";
  const allGenres:string[]=[...GENRES,...(site.customGenres||[]).filter((g:string)=>!GENRES.includes(g))];
  const adminQy=useQuery({queryKey:["suica-admin",token],queryFn:()=>api.adminData({token}),
@@ -2137,6 +2213,12 @@ export function App(){
  // The inline script in index.html already applied the device theme before
  // first paint; this keeps the DOM in sync if it ever drifts.
  useEffect(()=>{applyThemeDom(themeName);},[]); // eslint-disable-line
+ // Bahasa: terapkan ke DOM tiap berubah (instan, tanpa reload).
+ useEffect(()=>{applyLanguage(lang);},[lang]);
+ // Pref bahasa akun yang login menang atas pilihan perangkat (pola tema).
+ useEffect(()=>{const saved=data.prefs.language;
+  if(me&&isLang(saved)&&saved!==lang){setLang(saved);localStorage.setItem(LANG_KEY,saved);}
+ },[data.prefs.language,me?.id]); // eslint-disable-line
  // A signed-in account's saved theme wins over the device choice.
  useEffect(()=>{const saved=data.prefs.theme;
   if(me&&isTheme(saved)&&saved!==themeName){
@@ -2199,7 +2281,7 @@ export function App(){
   &&(tk===null||contentPrefs.types?.[tk]!==false)
   &&(s.type==="Novel"?contentPrefs.format?.Novels!==false:contentPrefs.format?.Comics!==false)
   &&!seriesTokens(s).some(g=>excludedLower.has(g.toLowerCase()));});
- const chaptersOf=(sid:number)=>data.chapters.filter((c:D)=>c.seriesId===sid&&(!c.status||c.status==="published")).sort((a:D,b:D)=>a.number-b.number);
+ const chaptersOf=(sid:number)=>data.chapters.filter((c:D)=>c.seriesId===sid&&(!c.status||c.status==="published"||c.status==="scheduled")).sort((a:D,b:D)=>a.number-b.number);
  const seriesById=(id:number)=>data.series.find((s:D)=>s.id===id);
  const userById=(id:number)=>data.users.find((u:D)=>u.id===id);
  // Username clickable: profil publik user lain. Hanya user yang ada di
@@ -2348,6 +2430,32 @@ export function App(){
   setThemeName(name);localStorage.setItem("suica-theme",name);applyThemeDom(name,true);
   if(token)actMut.mutate({kind:"pref",payload:{key:"theme",value:name}});
   else showToast("Theme: "+name);};
+ // Memilih bahasa: simpan di perangkat (tamu) dan ke akun bila login,
+ // lalu terjemahkan UI saat itu juga lewat applyLanguage di efek di atas.
+ const pickLang=(next:Lang)=>{
+  if(next===lang)return;
+  setLang(next);localStorage.setItem(LANG_KEY,next);
+  if(token)actMut.mutate({kind:"pref",payload:{key:"language",value:next}});
+  showToast(next==="id"?"Bahasa diubah ke Bahasa Indonesia.":"Language changed to English.");};
+ // Toggle ID/EN ringkas; data-no-i18n agar labelnya tidak ikut diterjemahkan.
+ const langToggle=(compact=false)=>(
+  <div data-no-i18n className="flex shrink-0 rounded-full p-0.5" style={{background:"var(--input)"}}
+   role="group" aria-label="Language / Bahasa">
+   {([["id","ID"],["en","EN"]] as [Lang,string][]).map(([value,label])=>(
+    <button key={value} aria-pressed={lang===value} aria-label={value==="id"?"Bahasa Indonesia":"English"}
+     className={`rounded-full font-semibold transition-all duration-300 ${compact?"px-2 py-1 text-[11px]":"px-3 py-1.5 text-[13px]"}`}
+     style={lang===value?{background:"var(--raised)",color:"var(--on-raised)",boxShadow:"0 2px 10px rgba(0,0,0,.4)"}:{color:"var(--dim)"}}
+     onClick={()=>pickLang(value)}>{label}</button>))}
+  </div>);
+ // Panel pilihan bahasa di Profil -> Preferences dan Settings.
+ const langPanel=(
+  <div className="panel flex items-center justify-between gap-3 p-3.5">
+   <span className="flex min-w-0 items-center gap-2.5">
+    <span style={{color:"var(--text-soft)"}}><Icon n="globe" size={18}/></span>
+    <span className="min-w-0"><b className="block text-sm">Language</b>
+     <span className="block text-xs" style={{color:"var(--dim)"}}>{lang==="id"?"Bahasa Indonesia":"English"}</span></span></span>
+   {langToggle()}
+  </div>);
  const themeCard=(t:(typeof THEMES)[number])=>{const on=themeName===t.name;return(
   <button key={t.name} role="radio" aria-checked={on} aria-label={`Theme ${t.name}`} className="text-left"
    onClick={()=>pickTheme(t.name)}>
@@ -2378,7 +2486,7 @@ export function App(){
      <span className="hidden items-center gap-0.5 px-1.5 min-[360px]:inline-flex" style={{background:"var(--accent-deep)"}}><Icon n="eye" size={10}/>{fmt(s.views||0)}</span>
     </span>
    </button>
-   <button className="mt-1.5 block w-full text-left text-sm font-medium leading-snug line-clamp-2 hover:text-sky-300" onClick={()=>openSeries(s.id)}>{s.title}</button>
+   <button data-no-i18n className="mt-1.5 block w-full text-left text-sm font-medium leading-snug line-clamp-2 hover:text-sky-300" onClick={()=>openSeries(s.id)}>{s.title}</button>
    {last&&<button className="mt-0.5 text-xs hover:text-sky-300" style={{color:"var(--dim)"}} onClick={()=>openChapter(s.id,last.id)}>{ago(last.createdAt)}</button>}
   </div>;
  }
@@ -2474,6 +2582,11 @@ export function App(){
    {navDivider}
    {/* Baris bawah: tombol tema di kiri, toggle Safe/18+ di kanan.
        requestSafe menjaga konfirmasi umur untuk 18+ seperti drawer. */}
+   <div className="flex items-center justify-between gap-3 px-1 pb-1">
+    <span className="flex items-center gap-2 px-2 py-1.5 text-sm">
+     <span style={{color:"var(--text-soft)"}}><Icon n="globe" size={17}/></span>Language</span>
+    {langToggle()}
+   </div>
    <div className="flex items-center justify-between gap-3 px-1 pb-0.5">
     <button className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm transition-colors hover:bg-white/5"
      aria-label={`Theme: ${themeName}. Change theme`} title="Theme"
@@ -2534,6 +2647,7 @@ export function App(){
      <button className="!p-2 md:hidden" aria-label="Search" onClick={()=>setSearchOpen(true)}><Icon n="search"/></button>
      <button className="!p-2 md:hidden" aria-label="Open menu" aria-expanded={burgerOpen} onClick={()=>setBurgerOpen(true)}>
       <span className="flex flex-col items-end gap-[7px]" aria-hidden="true"><span className="block h-[2px] w-6 rounded bg-current"/><span className="block h-[2px] w-6 rounded bg-current"/></span></button>
+     <span className="hidden md:block">{langToggle(true)}</span>
      <button className="ghost hidden !p-2 md:block" aria-label="Explore" data-tip="Explore" data-tip-pos="bottom" onClick={()=>go({name:"explore"})}><Icon n="compass"/></button>
      <button className="ghost hidden !p-2 md:block" aria-label="My bookmarks" data-tip="Bookmarks" data-tip-pos="bottom" onClick={()=>me?go({name:"profile",section:"Bookmarks"}):setAuthOpen(true)}><Icon n="bookmark"/></button>
      {me?<div className="relative hidden md:block">
@@ -2546,6 +2660,8 @@ export function App(){
         {me.role==="admin"&&<button className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm font-semibold text-sky-300 hover:bg-sky-500/10" onClick={()=>go({name:"admin"})}><Icon n="shield" size={16}/>Admin Dashboard</button>}
         <button className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm hover:bg-white/5" onClick={()=>{setAvatarMenu(false);setThemePickerOpen(true);}}>
          <Icon n="palette" size={16}/>Theme<span className="ml-auto text-xs" style={{color:"var(--dim)"}}>{themeName}</span></button>
+        <div className="flex items-center gap-2 rounded-lg px-2 py-2 text-sm">
+         <Icon n="globe" size={16}/>Language<span className="ml-auto">{langToggle(true)}</span></div>
         <button className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm text-red-300 hover:bg-white/5" onClick={signOut}><Icon n="x" size={16}/>Sign out</button>
        </div>}
       </div>
@@ -2657,12 +2773,12 @@ export function App(){
      </div>}
      {searchTab==="Series"&&(searchResults.series.length?searchResults.series.map((s:D)=>(
        <button key={s.id} className="flex w-full items-center gap-3 rounded-xl p-2 text-left hover:bg-white/5" onClick={()=>{rememberSearch(searchQ||s.title);setSearchOpen(false);openSeries(s.id);}}>
-        <span className="w-10 shrink-0"><Cover s={s} small/></span><span className="min-w-0"><b className="block truncate">{s.title}</b>
+        <span className="w-10 shrink-0"><Cover s={s} small/></span><span className="min-w-0"><b data-no-i18n className="block truncate">{s.title}</b>
         <span className="text-xs" style={{color:"var(--dim)"}}>{s.type} · {s.status} · ★ {Number(s.rating||0).toFixed(1)} · {chaptersOf(s.id).length} chapters</span></span></button>))
       :<p className="p-4 text-sm" style={{color:"var(--dim)"}}>{searchQ.trim()?`No series match “${searchQ}” in ${safeMode?"Safe":"18+"} mode.`:`No ${safeMode?"non-18+":"18+"} series to show in ${safeMode?"Safe":"18+"} mode.`}</p>)}
      {searchTab==="Users"&&searchResults.users.map((u:D)=>(<button key={u.id} className="flex w-full items-center gap-3 rounded-xl p-2 text-left hover:bg-white/5" onClick={()=>{rememberSearch(searchQ||u.username);setSearchOpen(false);openUserProfile(u);}}><Avatar u={u}/><span><b>{dname(u)}</b> <span className="text-xs" style={{color:"var(--dim)"}}>@{u.username}</span><span className="block text-xs" style={{color:"var(--dim)"}}>Level {level(u.exp)} · {fmt(u.exp)} EXP</span></span></button>))}
-     {searchTab==="Groups"&&searchResults.groups.map((g:D)=>(<button key={g.id} className="flex w-full items-center gap-3 rounded-xl p-2 text-left hover:bg-white/5" onClick={()=>{rememberSearch(searchQ||g.name);setSearchOpen(false);openGroup(g.id);}}><GroupIcon g={g} size={36}/><span><b>{g.name}</b><span className="block text-xs" style={{color:"var(--dim)"}}>{fmt(g.members)} members</span></span></button>))}
-     {searchTab==="Lists"&&searchResults.lists.map((l:D)=>(<button key={l.id} className="block w-full rounded-xl p-3 text-left hover:bg-white/5" onClick={()=>{rememberSearch(searchQ||l.name);setSearchOpen(false);openListPage(l.id);}}><b>{l.name}</b><span className="block text-xs" style={{color:"var(--dim)"}}>by {dname(userById(l.userId))} · {data.listItems.filter((i:D)=>i.listId===l.id).length} series</span></button>))}
+     {searchTab==="Groups"&&searchResults.groups.map((g:D)=>(<button key={g.id} className="flex w-full items-center gap-3 rounded-xl p-2 text-left hover:bg-white/5" onClick={()=>{rememberSearch(searchQ||g.name);setSearchOpen(false);openGroup(g.id);}}><GroupIcon g={g} size={36}/><span><b data-no-i18n>{g.name}</b><span className="block text-xs" style={{color:"var(--dim)"}}>{fmt(g.members)} members</span></span></button>))}
+     {searchTab==="Lists"&&searchResults.lists.map((l:D)=>(<button key={l.id} className="block w-full rounded-xl p-3 text-left hover:bg-white/5" onClick={()=>{rememberSearch(searchQ||l.name);setSearchOpen(false);openListPage(l.id);}}><b data-no-i18n>{l.name}</b><span className="block text-xs" style={{color:"var(--dim)"}}>by {dname(userById(l.userId))} · {data.listItems.filter((i:D)=>i.listId===l.id).length} series</span></button>))}
      {searchTab==="Characters"&&searchResults.characters.map((c:D)=>(<button key={c.id} className="flex w-full items-center gap-3 rounded-xl p-2 text-left hover:bg-white/5" onClick={()=>{rememberSearch(searchQ||c.name);setSearchOpen(false);openSeries(c.seriesId);}}><Avatar u={{username:c.name,hue:c.hue}} img={charPortrait(c,seriesById(c.seriesId)?.title)}/><span><b>{c.name}</b><span className="block text-xs" style={{color:"var(--dim)"}}>{c.role} · {seriesById(c.seriesId)?.title}</span></span></button>))}
     </div>
     <div className="hidden border-t px-3 py-2 text-xs sm:block" style={{borderColor:"var(--border)",color:"var(--faint)"}}>Press Esc to close · Ctrl+K anywhere to search</div>
@@ -2670,14 +2786,14 @@ export function App(){
   {authOpen&&<div className="modal-backdrop fixed inset-0 z-50 flex items-end justify-center bg-black/70 sm:items-center sm:p-3" onClick={()=>setAuthOpen(false)}>
    <form className="panel modal-panel max-h-[94dvh] w-full max-w-sm overflow-y-auto !rounded-b-none !rounded-t-[26px] p-5 pb-safe shadow-2xl sm:!rounded-[14px] sm:p-6" onClick={e=>e.stopPropagation()}
     onSubmit={e=>{e.preventDefault();setAuthError("");
-     if(authMode!=="login"&&!passwordStrong(authForm.password)){setAuthError("Password does not meet all the requirements below.");return;}
-     if(authMode!=="login"&&authForm.confirmPassword!==authForm.password){setAuthError("Passwords do not match.");return;}
+     if(authMode!=="login"&&!passwordStrong(authForm.password)){setAuthError("Your password doesn't tick every box below yet.");return;}
+     if(authMode!=="login"&&authForm.confirmPassword!==authForm.password){setAuthError("Those passwords don't match.");return;}
      if(authMode!=="reset"&&!captcha.done){setAuthError("Complete the verification first.");return;}
      authMut.mutate();}} role="dialog" aria-label="Account">
     <div className="mb-1 text-center text-2xl font-black tracking-[0.18em]">{siteName.toUpperCase()}</div>
-    <p className="mb-5 text-center text-sm" style={{color:"var(--dim)"}}>{authMode==="register"?"Create your account. The first account becomes admin.":authMode==="reset"?"Enter the reset code an admin gave you and choose a new password.":"Welcome back, reader."}</p>
+    <p className="mb-5 text-center text-sm" style={{color:"var(--dim)"}}>{authMode==="register"?"Create your account — the very first one becomes the admin.":authMode==="reset"?"Type in the reset code from an admin, then pick a new password.":"Welcome back, reader."}</p>
     {authMode!=="reset"&&<Segmented className="mb-4" ariaLabel="Account mode" options={["Sign in","Register"]} value={authMode==="login"?"Sign in":"Register"} onChange={v=>{setAuthMode(v==="Sign in"?"login":"register");setTotpNeeded(false);setAuthError("");}}/>}
-    {authMode==="register"&&!site.registrationOpen&&<p className="mb-4 rounded-xl border border-amber-500/50 bg-amber-500/10 p-3 text-sm text-amber-200">Registration is currently closed by the admin. Existing readers can still sign in.</p>}
+    {authMode==="register"&&!site.registrationOpen&&<p className="mb-4 rounded-xl border border-amber-500/50 bg-amber-500/10 p-3 text-sm text-amber-200">Sign-ups are closed for now. If you already have an account, you can still sign in.</p>}
     <label className="mb-1 block text-sm font-medium" htmlFor="auth-user">Username</label>
     <input id="auth-user" aria-label="Username" className="inp mb-3" autoComplete="username" {...FIELDS.auth.username} value={authForm.username} onChange={e=>setAuthForm({...authForm,username:e.target.value})} required/>
     {authMode==="register"&&<><label className="mb-1 block text-sm font-medium" htmlFor="auth-profile-name">Profile name <span style={{color:"var(--dim)"}}>(shown to other readers)</span></label>
@@ -2695,7 +2811,7 @@ export function App(){
      aria-invalid={!!authForm.confirmPassword&&authForm.confirmPassword!==authForm.password}
      value={authForm.confirmPassword} onChange={e=>setAuthForm({...authForm,confirmPassword:e.target.value})} required/>
     {authForm.confirmPassword&&authForm.confirmPassword!==authForm.password
-     ?<p className="mb-3 text-sm text-red-300" role="alert">Passwords do not match.</p>
+     ?<p className="mb-3 text-sm text-red-300" role="alert">Those passwords don't match.</p>
      :authForm.confirmPassword?<p className="mb-3 text-sm text-emerald-300">Passwords match.</p>:<p className="mb-3"/>}</>}
     {/* Honeypot: manusia tidak melihat/mengisi ini; bot yang mengisi ditolak server. */}
     <input type="text" name="website" aria-hidden="true" tabIndex={-1} autoComplete="off"
@@ -2718,7 +2834,7 @@ export function App(){
           if(next>=100){const dur=performance.now()-captchaDragRef.current.startT;
            captchaDragRef.current=null;
            if(dur>=350)captchaComplete(dur);
-           else{setSliderValue(0);setAuthError("Slide a little slower so we can verify you.");}}}
+           else{setSliderValue(0);setAuthError("A bit slower — that slide was too fast to verify.");}}}
          if(e.key==="ArrowLeft"||e.key==="ArrowDown"){e.preventDefault();setSliderValue(Math.max(0,sliderValue-10));}}}>
         <div className="absolute inset-y-0 left-0 transition-[width] duration-75"
          style={{width:sliderValue+"%",background:captcha.done?"rgba(52,211,153,.35)":"color-mix(in srgb,var(--accent) 35%,transparent)"}}/>
@@ -2743,7 +2859,7 @@ export function App(){
     {authError&&<p className="mb-3 rounded-xl border border-red-500/50 bg-red-500/10 p-3 text-sm text-red-200" role="alert">{authError}</p>}
     <button className="btn w-full" disabled={authMut.isPending||(authMode==="register"&&!site.registrationOpen)
      ||(authMode!=="reset"&&!captcha.done)
-     ||(authMode!=="login"&&(!passwordStrong(authForm.password)||authForm.confirmPassword!==authForm.password))}>{authMut.isPending?"Please wait…":authMode==="register"?"Create account":authMode==="reset"?"Reset password":totpNeeded?"Verify & sign in":"Sign in"}</button>
+     ||(authMode!=="login"&&(!passwordStrong(authForm.password)||authForm.confirmPassword!==authForm.password))}>{authMut.isPending?"One moment…":authMode==="register"?"Create account":authMode==="reset"?"Reset password":totpNeeded?"Verify & sign in":"Sign in"}</button>
     {authMode==="login"&&<button type="button" className="mt-2 w-full py-1.5 text-sm text-sky-300 hover:underline" onClick={()=>{setAuthMode("reset");setTotpNeeded(false);setAuthError("");}}>Forgot password? Use a reset code</button>}
     {authMode==="reset"&&<button type="button" className="mt-2 w-full py-1.5 text-sm text-sky-300 hover:underline" onClick={()=>setAuthMode("login")}>Back to sign in</button>}
     <button type="button" className="mt-1 w-full py-2 text-sm" style={{color:"var(--dim)"}} onClick={()=>setAuthOpen(false)}>Cancel</button>
@@ -2753,7 +2869,7 @@ export function App(){
     <h3 className="mb-3 font-bold">Add to list</h3>
     {data.lists.filter((l:D)=>me&&l.userId===me.id).map((l:D)=>{const has=data.listItems.some((i:D)=>i.listId===l.id&&i.seriesId===listFor);return(
      <button key={l.id} className="flex w-full items-center justify-between rounded-lg px-2 py-2 text-left text-sm hover:bg-white/5" onClick={()=>act("toggleListItem",{listId:l.id,seriesId:listFor})}>
-      <span>{l.name}</span>{has&&<span className="text-sky-300"><Icon n="check" size={16}/></span>}</button>);})}
+      <span data-no-i18n>{l.name}</span>{has&&<span className="text-sky-300"><Icon n="check" size={16}/></span>}</button>);})}
     {me&&data.lists.filter((l:D)=>l.userId===me.id).length===0&&<p className="text-sm" style={{color:"var(--dim)"}}>You have no lists yet. Create one below.</p>}
     <form className="mt-3 flex gap-2" onSubmit={e=>{e.preventDefault();if(newListName.trim()){act("createList",{name:newListName.trim(),description:"",isPublic:true,seriesId:listFor});setNewListName("");}}}>
      <input className="inp" placeholder="New list name" aria-label="New list name" value={newListName} onChange={e=>setNewListName(e.target.value)}/>
@@ -2764,7 +2880,7 @@ export function App(){
    <div className="panel modal-panel w-full max-w-sm p-6 shadow-2xl" onClick={e=>e.stopPropagation()} role="alertdialog" aria-modal="true" aria-labelledby="age-confirm-title" aria-describedby="age-confirm-desc">
     <span className="inline-flex rounded-lg bg-red-600 px-2 py-1 text-sm font-black text-white">18+</span>
     <h3 id="age-confirm-title" className="mt-3 text-lg font-bold">Are you 18 or older?</h3>
-    <p id="age-confirm-desc" className="mt-1 text-sm leading-relaxed" style={{color:"var(--dim)"}}>18+ mode shows only series tagged 18+ and hides everything else. Please confirm you are at least 18 years old to continue. You need to be signed in — the choice is saved to your account and enforced by the server.</p>
+    <p id="age-confirm-desc" className="mt-1 text-sm leading-relaxed" style={{color:"var(--dim)"}}>18+ mode shows only series tagged 18+ and hides everything else. Confirm you're at least 18 to continue. You'll need to be signed in — the choice is saved to your account and enforced by the server.</p>
     <div className="mt-5 flex gap-2">
      <button className="ghost flex-1" onClick={()=>setAgeConfirmOpen(false)}>Cancel</button>
      <button className="btn flex-1" autoFocus onClick={confirmAdultMode}>Confirm — I am 18+</button>
@@ -2797,12 +2913,15 @@ export function App(){
      </div>
      {burgerHead("Preferences")}
      {burgerRow("Theme","palette",()=>setThemePickerOpen(true),<span className="text-sm" style={{color:"var(--dim)"}}>{themeName}</span>)}
+     <div className="flex min-h-9 w-full items-center gap-2.5 rounded-lg px-2 py-[7px] text-[14px] leading-5 sm:gap-3.5 sm:rounded-xl sm:py-2.5 sm:text-[16px]">
+      <span className="flex w-5 shrink-0 justify-center sm:w-6" style={{color:"var(--text-soft)"}}><Icon n="globe" size={viewportW<640?17:21}/></span>
+      <span className="min-w-0 flex-1 truncate">Language</span>{langToggle(true)}</div>
      {burgerRow("Content","sliders",()=>{setBurgerOpen(false);openContentPrefs();})}
      <div className="my-2 border-t" style={{borderColor:"var(--border-soft)"}}/>
      {burgerHead("Account")}
      {me?<>
        <button className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left text-[14.5px] hover:bg-white/5 sm:gap-3.5 sm:rounded-xl sm:py-2.5 sm:text-[16px]" onClick={()=>go({name:"profile",section:"Overview"})}>
-        <Avatar u={me} size={30}/><span className="min-w-0 flex-1 truncate font-medium">{dname(me)}</span>
+        <Avatar u={me} size={30}/><span data-no-i18n className="min-w-0 flex-1 truncate font-medium">{dname(me)}</span>
         <span className="text-xs" style={{color:"var(--dim)"}}>Lv. {level(me.exp)}</span></button>
        {burgerRow("Bookmarks","bookmark",()=>go({name:"profile",section:"Bookmarks"}))}
        {burgerRow("Saved lists","heart",()=>go({name:"profile",section:"Saved lists"}))}
@@ -2992,7 +3111,7 @@ export function App(){
       onClick={async()=>{if(pushOn){setPushOn(false);localStorage.setItem("suica-push","0");showToast("Push notifications off.");return;}
        try{const perm=("Notification" in window)?await Notification.requestPermission():"denied";
         if(perm==="granted"){setPushOn(true);localStorage.setItem("suica-push","1");showToast("Push notifications enabled.");}
-        else showToast("Push permission was not granted in this browser.");}catch{showToast("Push is not available here.");}}}>
+        else showToast("This browser didn't allow push notifications.");}catch{showToast("Push is not available here.");}}}>
       <Icon n="bell" size={15}/>{pushOn?"In-app alerts on":"Enable in-app alerts"}</button>
      <button className="ghost text-sm" onClick={()=>{setNotifOpen(false);go({name:"profile",section:"Notifications"});}}>View all</button>
      {unread>0&&<button className="ml-auto text-sm font-semibold text-sky-300" onClick={()=>act("notifRead",{})}>Mark all read</button>}
@@ -3009,7 +3128,7 @@ export function App(){
         <span className="mt-2 h-2 w-2 shrink-0 rounded-full" style={{background:n.isRead?"transparent":"var(--accent)"}} aria-label={n.isRead?"Read":"Unread"}/>
         <span className="min-w-0 flex-1">
          <span className={`block text-[15px] leading-snug ${n.isRead?"":"font-semibold"}`}>{notifText(n)}</span>
-         <span className="mt-0.5 block text-sm" style={{color:"var(--dim)"}}>{catOf(n)==="New Chapters"?"A new chapter is now available!":catOf(n)}</span>
+         <span className="mt-0.5 block text-sm" style={{color:"var(--dim)"}}>{catOf(n)==="New Chapters"?"A new chapter just dropped!":catOf(n)}</span>
          <span className="mt-1 block text-[13px]" style={{color:"var(--faint)"}}>{ago(n.createdAt)}</span></span>
         {ser?<span className="w-11 shrink-0 overflow-hidden rounded-lg"><Cover s={ser} small/></span>
          :<span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-sky-300" style={{background:"var(--surface-alt)"}}><Icon n="bell" size={19}/></span>}
@@ -3028,7 +3147,7 @@ export function App(){
    <div className="panel modal-panel max-h-[88dvh] w-full max-w-lg overflow-y-auto p-5 shadow-2xl" onClick={e=>e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Choose a theme">
     <div className="flex items-start justify-between gap-3">
      <div><h3 className="flex items-center gap-2 font-bold"><span className="text-sky-300"><Icon n="palette" size={18}/></span>Theme</h3>
-      <p className="mt-0.5 text-sm" style={{color:"var(--dim)"}}>{me?"Saved to your account and this device.":"Saved on this device. Sign in to keep it on your account."}</p></div>
+      <p className="mt-0.5 text-sm" style={{color:"var(--dim)"}}>{me?"Saved to your account and this device.":"Saved on this device. Sign in to keep it saved to your account too."}</p></div>
      <button className="ghost shrink-0 !p-1.5" aria-label="Close theme picker" onClick={()=>setThemePickerOpen(false)}><Icon n="x" size={16}/></button></div>
     <div className="mt-4 grid grid-cols-3 gap-3" role="radiogroup" aria-label="Theme">
      {THEMES.map(themeCard)}
@@ -3047,7 +3166,7 @@ export function App(){
    <form className="panel modal-panel w-full max-w-sm p-5 shadow-2xl" onClick={e=>e.stopPropagation()} role="dialog" aria-label="Report"
     onSubmit={e=>{e.preventDefault();act("report",{targetType:reportFor.targetType,targetId:reportFor.targetId,reason:reportReason.trim()});setReportFor(null);}}>
     <h3 className="flex items-center gap-2 font-bold"><span className="text-sky-300"><Icon n="shield" size={18}/></span>Report {reportFor.label}</h3>
-    <p className="mt-1 text-sm" style={{color:"var(--dim)"}}>An admin will review this in the moderation queue.</p>
+    <p className="mt-1 text-sm" style={{color:"var(--dim)"}}>An admin will review this report in the moderation queue.</p>
     <label className="mt-3 block text-sm">Reason
      <textarea className="inp mt-1" rows={3} aria-label="Report reason" placeholder="Spam, harassment, wrong content rating…" value={reportReason} onChange={e=>setReportReason(e.target.value)}/></label>
     <div className="mt-4 flex gap-2">
@@ -3058,7 +3177,7 @@ export function App(){
    <div className="modal-backdrop fixed inset-0 z-[70] flex items-center justify-center bg-black/80 p-3" onClick={closeArtCrop}>
     <div className="panel modal-panel max-h-[92dvh] w-full max-w-md overflow-y-auto p-5 shadow-2xl" onClick={e=>e.stopPropagation()} role="dialog" aria-label={`Crop ${artCrop.kind}`}>
      <h3 className="font-bold">Crop {artCrop.kind} <span className="text-sm font-normal" style={{color:"var(--dim)"}}>({artCrop.kind==="cover"?"2:3 portrait":"wide banner"})</span></h3>
-     <p className="mt-1 text-sm" style={{color:"var(--dim)"}}>Drag to position, use the slider to zoom. It is compressed before upload.</p>
+     <p className="mt-1 text-sm" style={{color:"var(--dim)"}}>Drag to position, use the slider to zoom. It's compressed before upload.</p>
      <div className="relative mx-auto mt-4 touch-none overflow-hidden rounded-xl" role="img" aria-label={`${artCrop.kind} crop preview`}
       style={{width:box.w,height:box.h,maxWidth:"100%",background:"#111",cursor:"grab"}}
       onPointerDown={e=>{artDrag.current={x:e.clientX-artPos.x,y:e.clientY-artPos.y};(e.target as HTMLElement).setPointerCapture(e.pointerId);}}
@@ -3081,7 +3200,7 @@ export function App(){
     role="dialog" aria-modal="true" aria-label="Crop your profile banner">
     <div className="panel modal-panel w-full max-w-md p-5">
      <h3 className="text-base font-bold">Crop your profile banner</h3>
-     <p className="mt-1 text-sm" style={{color:"var(--dim)"}}>Drag to position, then zoom. The wide strip is how it will look on your profile.</p>
+     <p className="mt-1 text-sm" style={{color:"var(--dim)"}}>Drag to position, then zoom. The wide strip is how it'll look on your profile.</p>
      <div className="relative mx-auto mt-4 touch-none overflow-hidden rounded-xl" role="img" aria-label="Profile banner crop preview"
       style={{width:BANNER_BOX.w,height:BANNER_BOX.h,maxWidth:"100%",background:"#111",cursor:bannerDrag.current?"grabbing":"grab"}}
       onPointerDown={e=>{bannerDrag.current={id:e.pointerId,sx:e.clientX,sy:e.clientY,px:bannerPos.x,py:bannerPos.y};(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);}}
@@ -3151,7 +3270,7 @@ export function App(){
            <span className="absolute inset-x-0 bottom-0 block h-1" style={{background:"rgba(0,0,0,.55)"}} aria-hidden="true">
             <span className="progress-fill block h-full" style={{width:m.overall+"%",background:"linear-gradient(90deg,var(--accent-deep),var(--accent2))"}}/></span>
           </span>
-          <span className="mt-2 block text-sm font-medium leading-snug line-clamp-2">{s.title}</span>
+          <span data-no-i18n className="mt-2 block text-sm font-medium leading-snug line-clamp-2">{s.title}</span>
           <span className="mt-0.5 block truncate text-xs" style={{color:"var(--dim)"}}>{m.status} · {s.type}</span>
           <span className="block truncate text-xs" style={{color:"var(--dim)"}}>Chapter {c.number} / {m.lastNum}</span>
          </button>);})}
@@ -3163,7 +3282,7 @@ export function App(){
           style={{background:"var(--surface)"}} onClick={()=>openChapter(s.id,c.id)} aria-label={`Continue ${s.title} chapter ${c.number}, ${m.overall}% read`}>
           <span className="w-10 shrink-0"><Cover s={s} small/></span>
           <span className="min-w-0 flex-1">
-           <span className="block truncate text-sm font-medium">{s.title}</span>
+           <span data-no-i18n className="block truncate text-sm font-medium">{s.title}</span>
            <span className="mt-0.5 block truncate text-xs" style={{color:"var(--dim)"}}>Chapter {c.number} / {m.lastNum}</span>
           </span>
           <span className="relative flex h-10 w-10 shrink-0 items-center justify-center" aria-hidden="true">
@@ -3182,7 +3301,7 @@ export function App(){
           style={{background:"var(--surface)"}} onClick={()=>openChapter(s.id,c.id)} aria-label={`Continue ${s.title} chapter ${c.number}`}>
           <span className="w-12 shrink-0"><Cover s={s} small/></span>
           <span className="min-w-0 flex-1">
-           <span className="block truncate text-[16px] font-medium">{s.title}</span>
+           <span data-no-i18n className="block truncate text-[16px] font-medium">{s.title}</span>
            <span className="mt-0.5 block truncate text-[13.5px]" style={{color:"var(--dim)"}}>
             Chapter {c.number}{page?` · Page ${page}`:""} · {ago(h.updatedAt)}</span>
            <span className="mt-2 block h-1 overflow-hidden rounded-full" style={{background:"var(--border)"}} aria-hidden="true">
@@ -3258,12 +3377,12 @@ export function App(){
     <button className="shrink-0 !p-1.5" aria-label="Dismiss Android app banner" onClick={()=>{setAppBannerGone(true);localStorage.setItem("suica-app-banner","1");}}><Icon n="x" size={18}/></button></div>}
    {site.announcementOn&&site.announcement&&localStorage.getItem("suica-announce")!==site.announcement&&!announceGone&&<div className="anim-fade mt-4 flex items-center gap-3 rounded-2xl border px-4 py-3" style={{borderColor:"color-mix(in srgb,var(--accent2) 50%,transparent)",background:"linear-gradient(100deg,color-mix(in srgb,var(--accent-deep) 35%,transparent),color-mix(in srgb,var(--accent2) 12%,transparent))"}} role="region" aria-label="Announcement">
     <span className="shrink-0 text-sky-300"><Icon n="sparkle"/></span>
-    <p className="min-w-0 flex-1 text-sm">{site.announcement}</p>
+    <p data-no-i18n className="min-w-0 flex-1 text-sm">{site.announcement}</p>
     <button className="ghost shrink-0 !p-1.5" aria-label="Dismiss announcement" onClick={()=>{setAnnounceGone(true);localStorage.setItem("suica-announce",site.announcement);}}><Icon n="x" size={15}/></button></div>}
    {!modeEmpty&&allSeries.length===0&&data.series.some((s:D)=>isAdultSeries(s)!==safeMode)
     ?<div className="panel anim-fade mx-auto mt-8 max-w-lg p-6 text-center" role="status">
      <span style={{color:"var(--dim)"}}><Icon n="filter" size={28}/></span>
-     <h2 className="mt-2 text-lg font-bold">Your content preferences hide everything here</h2>
+     <h2 className="mt-2 text-lg font-bold">Your content preferences are hiding everything here</h2>
      <p className="mt-1 text-sm leading-relaxed" style={{color:"var(--dim)"}}>
       Types, format, rating, or excluded genres &amp; tags are filtering out every
       {safeMode?" safe":" 18+"} series. Loosen a toggle or two to see your shelves again.</p>
@@ -3416,7 +3535,7 @@ export function App(){
   const picks=[...allSeries].map((s:D)=>({s,score:String(s.genres).split(",").filter(g=>myGenres.has(g)||interests.includes(g)).length*10+s.rating})).sort((a,b)=>b.score-a.score).slice(0,18).map(x=>x.s);
   return <main className="mx-auto max-w-[1170px] px-4 pb-4 sm:px-4">
    <h1 className="mt-6 flex items-center gap-2 text-2xl font-black"><span className="text-sky-400"><Icon n="flame"/></span>For You</h1>
-   <p className="mt-1 text-sm" style={{color:"var(--dim)"}}>{me&&myGenres.size?"Based on the genres in your bookmarks, plus your interests below.":"Pick genres you love and we will tune these picks. Bookmark series to make them smarter."}</p>
+   <p className="mt-1 text-sm" style={{color:"var(--dim)"}}>{me&&myGenres.size?"Picked from the genres in your bookmarks and the interests below.":"Pick genres you love and we'll tune these picks to you. Bookmark a few series and they get smarter."}</p>
    <div className="my-4 flex flex-wrap gap-1.5">{allGenres.map(g=><button key={g} className={`chip ${interests.includes(g)?"on":""}`} aria-pressed={interests.includes(g)} onClick={()=>toggleIn(interests,g,setInterests)}>{g}</button>)}</div>
    {picks.length?grid(picks)
     :empty("No picks match your content preferences right now. Loosen a toggle or excluded genre/tag.","Open content preferences",openContentPrefs)}
@@ -3432,17 +3551,10 @@ export function App(){
     <span className="transition-transform duration-300 group-hover:translate-x-1" style={{color:"var(--dim)"}}><Icon n="chev" size={20}/></span>
    </button>
   </div>);
- // Wide list card: slanted cover-strip collage, big title overlay, stats footer.
- const listCard=(l:D,idx=0)=>{
-  const items=listItemsOf(l.id);
+ // Strip cover miring untuk kartu list (list biasa + Favorites/Marinating).
+ const coverStrips=(items:D[])=>{
   const strips=(items.length?items:[null,null,null,null,null,null,null,null]).slice(0,8);
-  const owner=userById(l.userId);
-  return <div key={l.id} className="anim-card" style={{animationDelay:Math.min(idx,9)*50+"ms"}}>
-   <div className="group block w-full rounded-[18px] border p-2 text-left transition-all duration-300 hover:-translate-y-1 hover:shadow-[0_18px_40px_rgba(0,0,0,.55)]"
-    style={{background:"var(--surface)",borderColor:"var(--border)"}}>
-    <button className="block w-full text-left" onClick={()=>openListPage(l.id)} aria-label={`Open list ${l.name} by ${dname(owner)}, ${items.length} series`}>
-    <span className="relative block overflow-hidden rounded-xl" style={{aspectRatio:"2.25/1",background:"var(--input)"}}>
-     <span className="absolute inset-0 flex transition-transform duration-500 group-hover:scale-[1.04]" aria-hidden="true">
+  return <span className="absolute inset-0 flex transition-transform duration-500 group-hover:scale-[1.04]" aria-hidden="true">
       {strips.map((s:D,i:number)=>{const h=s?.hue??(212+i*24);const art=coverSrc(s);return(
        <span key={i} className="relative block h-full flex-1 overflow-hidden" style={{transform:"skewX(-9deg) scale(1.18)",marginLeft:i?-6:0,background:`linear-gradient(165deg,hsl(${h} 68% 46%),hsl(${(h+70)%360} 72% 20%) 72%)`,boxShadow:"inset -8px 0 14px rgba(0,0,0,.45)"}}>
         {art
@@ -3451,11 +3563,22 @@ export function App(){
         <span className="absolute rounded-full border border-white/25" style={{width:"120%",aspectRatio:"1",left:"-45%",bottom:"16%"}}/>
         {s&&<span className="absolute left-1/2 top-[16%] -translate-x-1/2 font-black tracking-wide text-white/85 drop-shadow" style={{fontSize:15,transform:"translateX(-50%) skewX(9deg)"}}>{initials(s.title)}</span>}</>}
        </span>);})}
-     </span>
+     </span>;
+ };
+ // Wide list card: slanted cover-strip collage, big title overlay, stats footer.
+ const listCard=(l:D,idx=0)=>{
+  const items=listItemsOf(l.id);
+  const owner=userById(l.userId);
+  return <div key={l.id} className="anim-card" style={{animationDelay:Math.min(idx,9)*50+"ms"}}>
+   <div className="group block w-full rounded-[18px] border p-2 text-left transition-all duration-300 hover:-translate-y-1 hover:shadow-[0_18px_40px_rgba(0,0,0,.55)]"
+    style={{background:"var(--surface)",borderColor:"var(--border)"}}>
+    <button className="block w-full text-left" onClick={()=>openListPage(l.id)} aria-label={`Open list ${l.name} by ${dname(owner)}, ${items.length} series`}>
+    <span className="relative block overflow-hidden rounded-xl" style={{aspectRatio:"2.25/1",background:"var(--input)"}}>
+     {coverStrips(items)}
      <span className="absolute inset-0" style={{background:"linear-gradient(transparent 34%,rgba(0,0,0,.55) 62%,rgba(0,0,0,.88))"}} aria-hidden="true"/>
      {!l.isPublic&&<span className="absolute right-2.5 top-2.5 rounded-full px-2 py-0.5 text-[11px] font-bold text-white" style={{background:"rgba(0,0,0,.65)"}}>Private</span>}
      <span className="absolute inset-x-0 bottom-0 block p-3.5 sm:p-4">
-      <span className="block text-[19px] font-extrabold leading-[1.18] tracking-tight text-white line-clamp-2 sm:text-[22px]" style={{textShadow:"0 2px 14px rgba(0,0,0,.7)"}}>{l.name}</span>
+      <span data-no-i18n className="block text-[19px] font-extrabold leading-[1.18] tracking-tight text-white line-clamp-2 sm:text-[22px]" style={{textShadow:"0 2px 14px rgba(0,0,0,.7)"}}>{l.name}</span>
      </span>
     </span></button>
     <span className="flex items-center gap-4 px-1.5 pb-1 pt-2.5 text-[13px]" style={{color:"var(--text-soft)"}}>
@@ -3525,7 +3648,7 @@ export function App(){
      <span className="block text-xs" style={{color:"var(--dim)"}}>Level {level(owner?.exp||0)} · {l.isPublic?"Public list":"Private list"}</span></span>
     {mine&&<button className="ghost ml-auto shrink-0 text-sm text-red-300" onClick={()=>{act("deleteList",{id});go({name:"lists"});}}>Delete list</button>}
    </div>
-   <h1 className="mt-3 text-3xl font-black leading-tight tracking-tight sm:text-4xl">{l.name}</h1>
+   <h1 data-no-i18n className="mt-3 text-3xl font-black leading-tight tracking-tight sm:text-4xl">{l.name}</h1>
    {l.description&&<p className="mt-2 max-w-3xl text-sm leading-relaxed sm:text-base" style={{color:"var(--dim)"}}>{l.description}</p>}
    <section className="panel mt-5 p-4 sm:p-5" aria-label="List statistics">
     <div className="flex items-center gap-4 sm:gap-8">
@@ -3593,7 +3716,7 @@ export function App(){
        </button>
        {mine&&<button className="absolute right-1.5 top-8 flex h-7 w-7 items-center justify-center rounded-full text-white shadow transition-transform active:scale-90" style={{background:"rgba(0,0,0,.72)"}}
          aria-label={`Remove ${s.title} from this list`} onClick={()=>act("toggleListItem",{listId:id,seriesId:s.id})}><Icon n="x" size={14}/></button>}
-       <button className="mt-2 block w-full text-left text-sm font-semibold leading-snug line-clamp-2 hover:text-sky-300" onClick={()=>openSeries(s.id)}>{s.title}</button>
+       <button data-no-i18n className="mt-2 block w-full text-left text-sm font-semibold leading-snug line-clamp-2 hover:text-sky-300" onClick={()=>openSeries(s.id)}>{s.title}</button>
       </div>);})}
     </div>:emptyState(2,"book",items.length?"Everything here is bookmarked":"This list is empty",
       items.length?"Switch off Hide bookmarked and the whole list comes back.":mine?"Search the catalog and add the first series to this list.":"The curator hasn't added anything to this one yet.",
@@ -3614,7 +3737,7 @@ export function App(){
      <button key={s.id} className="flex w-full items-center gap-3 rounded-xl p-2 text-left hover:bg-white/5 disabled:opacity-50" disabled={actMut.isPending}
       aria-label={`Add ${s.title} to this list`} onClick={()=>act("toggleListItem",{listId:id,seriesId:s.id})}>
       <span className="w-10 shrink-0"><Cover s={s} small/></span>
-      <span className="min-w-0 flex-1"><b className="block truncate">{s.title}</b>
+      <span className="min-w-0 flex-1"><b data-no-i18n className="block truncate">{s.title}</b>
        <span className="block truncate text-xs" style={{color:"var(--dim)"}}>{s.type} · {s.status} · ★ {Number(s.rating||0).toFixed(1)} · {chaptersOf(s.id).length} chapters</span></span>
       <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white" style={{background:"var(--accent)"}}><Icon n="plus" size={16}/></span>
      </button>))
@@ -3655,7 +3778,7 @@ export function App(){
      <span className="flex items-center gap-3 pb-1 text-[13px] font-semibold" style={{color:"var(--dim)"}}>
       <span className="inline-flex items-center gap-1" title="Reputation"><Icon n="trophy" size={14}/>{fmt(g.rep||0)}</span>
       <span className="inline-flex items-center gap-1" title="Members"><Icon n="users" size={14}/>{fmt(g.members)}</span></span></div>
-    <h3 className="mt-2 flex items-center gap-1.5 truncate text-[17px] font-bold">{g.name}
+    <h3 data-no-i18n className="mt-2 flex items-center gap-1.5 truncate text-[17px] font-bold">{g.name}
      {!!g.verified&&<span className="shrink-0 text-sky-400" title="Verified scanlator/uploader group"><Icon n="check2" size={15}/></span>}</h3>
     <span className="mt-1.5 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium" style={{background:"var(--surface-alt)",color:"var(--dim)"}}><Icon n="tag" size={11}/>{g.tag||g.type||"Friends"}</span>
     {["Uploader","Scanlator"].includes(g.type)&&<span className="ml-1.5 mt-1.5 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium" style={{background:"color-mix(in srgb,var(--accent) 16%,transparent)",color:"var(--accent-soft)"}}>
@@ -3698,7 +3821,7 @@ export function App(){
     return <div key={i.id} className="flex flex-wrap items-center gap-3 rounded-xl border p-3" style={{borderColor:"var(--border-soft)"}}>
      {groupIcon(g,40)}
      <span className="min-w-0 flex-1">
-      <b className="block truncate text-sm">{g.name}</b>
+      <b data-no-i18n className="block truncate text-sm">{g.name}</b>
       <span className="block text-xs" style={{color:"var(--dim)"}}>
        {from?userLink(from):"A group admin"} invited you as <b style={{color:"var(--accent-soft)"}}>{normGroupRole(i.role)}</b>
        {["Uploader","Scanlator"].includes(g.type)&&normGroupRole(i.role)!=="Member"?" — you will be able to upload under this group":""}
@@ -3741,7 +3864,7 @@ export function App(){
    {newGroupOpen&&me&&(data.prefs.emailVerified!=="1"
     ?<div className="panel mt-4 flex flex-wrap items-center gap-3 border p-4" style={{borderColor:"color-mix(in srgb,var(--accent2) 50%,transparent)"}}>
       <span className="text-sky-300"><Icon n="mail"/></span>
-      <p className="min-w-0 flex-1 text-sm"><b>Creating a group needs a verified email.</b> <span style={{color:"var(--dim)"}}>Joining and following are open to everyone.</span></p>
+      <p className="min-w-0 flex-1 text-sm"><b>Creating a group needs a verified email.</b> <span style={{color:"var(--dim)"}}>Anyone can join or follow.</span></p>
       <button className="btn shrink-0" onClick={()=>go({name:"profile",section:"Developers"})}>Verify email</button></div>
     :createGroupForm(()=>setNewGroupOpen(false)))}
    {rows.length
@@ -3871,7 +3994,7 @@ export function App(){
      {c.hidden?<span className="rounded bg-red-500/20 px-1.5 py-0.5 text-[10px] font-bold text-red-300">HIDDEN — pending review</span>:null}
      <span className="text-xs" style={{color:"var(--dim)"}}>· {ago(c.createdAt)}</span></span></div>
    <div className="mt-1.5" style={{marginLeft:depth?38:44}}>
-    <p className="whitespace-pre-wrap text-[15px] leading-relaxed">{richText(c.body,ctx.groupId)}</p>
+    <p data-no-i18n className="whitespace-pre-wrap text-[15px] leading-relaxed">{richText(c.body,ctx.groupId)}</p>
     {c.imageUrl&&<img src={c.imageUrl} alt="Comment attachment"
      className="mt-2 max-h-72 w-auto max-w-full rounded-xl border object-contain" style={{borderColor:"var(--border)"}}/>}
     <div className="mt-1.5 flex flex-wrap items-center gap-4 text-[13px]" style={{color:"var(--dim)"}}>
@@ -3886,7 +4009,7 @@ export function App(){
        if(!ctx.canReply){showToast("Join the group to reply. Uploader groups are invite-only.");return;}
        setWallReplyTo(wallReplyTo===c.id?null:c.id);setWallReplyBody("");}}><Icon n="msg" size={14}/>Reply</button>
      {me&&(c.userId===me.id||me.role==="admin")&&<button className="text-red-300"
-      onClick={()=>askConfirm("Delete comment?","This comment will be removed.",()=>act("deleteComment",{id:c.id}))}>Delete</button>}
+      onClick={()=>askConfirm("Delete comment?","This comment will be deleted.",()=>act("deleteComment",{id:c.id}))}>Delete</button>}
      {me&&c.userId!==me.id&&<button className="hover:text-sky-300"
       onClick={()=>openReport("comment",c.id,"comment by "+dname(u))}>Report</button>}
     </div>
@@ -3910,7 +4033,7 @@ export function App(){
   const g=data.groups.find((x:D)=>x.id===id);
   if(!g)return <main className="mx-auto max-w-[760px] px-4 pb-4"><div className="panel mt-6 px-5 py-12 text-center">
    <h1 className="text-xl font-black">Group not found</h1>
-   <p className="mt-1 text-sm" style={{color:"var(--dim)"}}>It may have been deleted by its leader or an admin.</p>
+   <p className="mt-1 text-sm" style={{color:"var(--dim)"}}>It might have been deleted by its leader or an admin.</p>
    <button className="btn mt-4" onClick={()=>go({name:"groups"})}>Browse groups</button></div></main>;
   const leader=userById(g.ownerId);
   const joined=!!me&&(data.groupIds.includes(g.id)||g.ownerId===me.id);
@@ -3978,7 +4101,7 @@ export function App(){
    <div className="mt-4 flex items-start gap-3.5">
     {groupIcon(g,72)}
     <div className="min-w-0 flex-1 pt-0.5">
-     <h1 className="flex items-center gap-2 text-[26px] font-extrabold leading-tight">{g.name}
+     <h1 data-no-i18n className="flex items-center gap-2 text-[26px] font-extrabold leading-tight">{g.name}
       {!!g.verified&&<span className="shrink-0 text-sky-400" title="Verified scanlator/uploader group"><Icon n="check2" size={20}/></span>}</h1>
      <div className="mt-2 flex flex-wrap gap-1.5">
       {g.tag&&<span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[13px] font-medium"
@@ -4035,7 +4158,7 @@ export function App(){
    </div>}
    {leader&&<div className="mt-3 flex items-center gap-2 text-sm" style={{color:"var(--dim)"}}>
     {userAvatarLink(leader,22)}<span>Led by {userLink(leader,{className:"font-bold text-sky-300"})}</span></div>}
-   {g.description&&<p className="mt-3 whitespace-pre-wrap text-[15px] leading-relaxed" style={{color:"var(--text-soft)"}}>{g.description}</p>}
+   {g.description&&<p data-no-i18n className="mt-3 whitespace-pre-wrap text-[15px] leading-relaxed" style={{color:"var(--text-soft)"}}>{g.description}</p>}
    {!!me&&(me.role==="admin"||["Leader","Administrator"].includes(myRole))&&<div className="mt-3 flex flex-wrap items-center gap-2" aria-label="Group art">
     <span className="text-sm font-semibold" style={{color:"var(--text-soft)"}}>Group art</span>
     {(["icon","banner"] as const).map(kind=><span key={kind} className="inline-flex items-center gap-1.5">
@@ -4201,7 +4324,7 @@ export function App(){
        <div className="flex items-start gap-3">
         {userAvatarLink(u,38)}
         <div className="min-w-0 flex-1">
-         <h3 className="text-[16px] font-bold leading-snug">{x.title}</h3>
+         <h3 data-no-i18n className="text-[16px] font-bold leading-snug">{x.title}</h3>
          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px]" style={{color:"var(--dim)"}}>
           {authorName(u)}
           {x.pinned===1&&<span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold"
@@ -4237,7 +4360,7 @@ export function App(){
            <Icon n="lock" size={15}/>{x.closed?"Reopen thread":"Close thread"}</button>
           <button className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm text-red-300 hover:bg-white/5" role="menuitem"
            onClick={()=>{setForumMenuId(null);
-            askConfirm("Delete post?","“"+x.title+"” and its comments will be removed.",()=>act("groupPostDelete",{id:x.id}));}}>
+            askConfirm("Delete post?","“"+x.title+"” and its comments will be deleted.",()=>act("groupPostDelete",{id:x.id}));}}>
            <Icon n="trash" size={15}/>Delete post</button>
          </span>}
         </span>}
@@ -4285,7 +4408,7 @@ export function App(){
          {ago(c.createdAt)} · {c.pages} {ser?.type==="Novel"?"paragraphs":"pages"} · {fmt(c.views)} views
          {up?<>{' · uploaded by '}{userLink(up)}</>:null}</span>
        </div>
-       <span className="hidden shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold min-[480px]:inline-block"
+       <span data-no-i18n className="hidden shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold min-[480px]:inline-block"
         style={{background:"color-mix(in srgb,var(--accent) 20%,transparent)",color:"var(--accent-soft)"}}>{g.name}</span>
        {canManageRelease&&<span className="relative shrink-0">
         <button className="flex h-10 w-10 items-center justify-center rounded-lg transition hover:bg-white/5"
@@ -4300,7 +4423,7 @@ export function App(){
          <button className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm text-red-300 hover:bg-white/5" role="menuitem"
           onClick={()=>{setReleaseMenuId(null);
            askConfirm("Delete chapter?","“"+(ser?.title||"Series")+"” Ch. "+c.number
-            +(c.title?" · "+c.title:"")+" and its comments will be deleted. This cannot be undone.",
+            +(c.title?" · "+c.title:"")+" and its comments will be deleted. This can't be undone.",
             ()=>{if(releaseEdit?.id===c.id)setReleaseEdit(null);
              act("deleteUploadChapter",{id:c.id});});}}>
           <Icon n="trash" size={15}/>Delete chapter</button>
@@ -4379,7 +4502,7 @@ export function App(){
           <span className="text-xs" style={{color:"var(--dim)"}}>
            {new Date(x.createdAt).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"})}</span>
          </div>
-         <p className="mt-0.5 whitespace-pre-wrap text-[15px] leading-relaxed">{richText(x.body,g.id)}</p>
+         <p data-no-i18n className="mt-0.5 whitespace-pre-wrap text-[15px] leading-relaxed">{richText(x.body,g.id)}</p>
         </div>
        </div>);})
       :<p className="py-8 text-center text-sm" style={{color:"var(--dim)"}}>
@@ -4521,8 +4644,8 @@ export function App(){
        style={{background:"rgba(248,113,113,.14)",color:"var(--danger-soft)"}}><Icon n="lock" size={11}/>Closed</span>}
      </span>
     </div>
-    <h1 className="mt-4 text-[24px] font-extrabold leading-tight">{x.title}</h1>
-    {x.body&&<p className="mt-3 whitespace-pre-wrap text-[15px] leading-relaxed" style={{color:"var(--text-soft)"}}>{richText(x.body,x.groupId)}</p>}
+    <h1 data-no-i18n className="mt-4 text-[24px] font-extrabold leading-tight">{x.title}</h1>
+    {x.body&&<p data-no-i18n className="mt-3 whitespace-pre-wrap text-[15px] leading-relaxed" style={{color:"var(--text-soft)"}}>{richText(x.body,x.groupId)}</p>}
     <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm" style={{color:"var(--dim)"}}>
      <span className="inline-flex items-center gap-1.5">
       <button aria-label="Upvote post" aria-pressed={liked} style={liked?{color:"var(--accent2)"}:{}}
@@ -4558,7 +4681,7 @@ export function App(){
          <Icon n="shield" size={15}/>Report post</button>}
         {me&&(x.userId===me.id||canModerate)&&<button className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm text-red-300 hover:bg-white/5"
          onClick={()=>{setPostMenuOpen(false);
-          askConfirm("Delete post?","“"+x.title+"” and its comments will be removed.",
+          askConfirm("Delete post?","“"+x.title+"” and its comments will be deleted.",
            ()=>{act("groupPostDelete",{id:x.id});if(g)openGroup(g.id,"Forum");});}}>
          <Icon n="trash" size={15}/>Delete post</button>}
         {!me&&<button className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm hover:bg-white/5"
@@ -4592,7 +4715,7 @@ export function App(){
   if(!site.leaderboardEnabled)return <main className="mx-auto max-w-[720px] px-4 py-14 text-center">
    <span className="mx-auto flex h-16 w-16 items-center justify-center rounded-full text-sky-300" style={{background:"color-mix(in srgb,var(--accent) 16%,transparent)"}}><Icon n="trophy" size={30}/></span>
    <h1 className="mt-4 text-2xl font-black">Leaderboard is off</h1>
-   <p className="mx-auto mt-2 max-w-md text-sm" style={{color:"var(--dim)"}}>The admin has turned the leaderboard off for now.</p>
+   <p className="mx-auto mt-2 max-w-md text-sm" style={{color:"var(--dim)"}}>The leaderboard is off for now.</p>
    <button className="btn mt-6" onClick={()=>go({name:"home"})}>Back home</button></main>;
   const factor:Record<string,number>={"This Week":0.06,"This Month":0.24,"All Time":1,"Uploaders":0.5,"Commenters":0.35};
   const ranked=[...data.users].map((u:D)=>({...u,score:lbTab==="Uploaders"?(u.uploaderPoints||0)
@@ -4603,15 +4726,15 @@ export function App(){
    <div key={u.id} className="flex items-center gap-3 rounded-xl px-3 py-2.5" style={{background:me&&u.id===me.id?"color-mix(in srgb,var(--accent) 18%,transparent)":"transparent",border:sticky?"1px solid var(--accent)":"1px solid transparent"}}>
     <span className="w-8 text-center font-black" style={{color:i===0?"#fbbf24":i===1?"var(--text-soft)":i===2?"#d97706":"var(--dim)"}}>{i+1}</span>
     {userAvatarLink(u,36)}<span className="min-w-0 flex-1">{userLink(u,{className:"block truncate font-bold",suffix:me&&u.id===me.id?" (you)":""})}
-    <span className="text-xs" style={{color:"var(--dim)"}}>Level {level(u.exp)}{u.role==="admin"?" · Admin":""}</span></span>
-    <b className="font-mono">{fmt(u.score)} <span className="text-xs font-normal" style={{color:"var(--dim)"}}>{lbTab==="Uploaders"?"pts":"EXP"}</span></b></div>);
+    <span className="flex items-center gap-1 text-xs" style={{color:"var(--dim)"}}>Level {level(u.exp)}{u.role==="admin"?" · Admin":""}{premiumBadge(u)}</span></span>
+    <b className="shrink-0 font-mono">{fmt(u.score)} <span className="text-xs font-normal" style={{color:"var(--dim)"}}>{lbTab==="Uploaders"?"pts":"EXP"}</span></b></div>);
   return <main className="mx-auto max-w-[1170px] px-4 pb-4 sm:px-4">
    <h1 className="mt-6 flex items-center gap-2 text-2xl font-black"><span className="text-sky-400"><Icon n="trophy"/></span>Leaderboard</h1>
-   <div className="mt-4 grid gap-4 md:grid-cols-[200px_1fr]">
+   <div className="mt-4 grid min-w-0 gap-4 md:grid-cols-[200px_minmax(0,1fr)]">
     <nav className="mobile-sticky-nav panel flex gap-1 overflow-x-auto p-2 no-scrollbar md:flex-col" aria-label="Leaderboard categories">
      {Object.keys(factor).map(t=><button key={t} className="nav-btn whitespace-nowrap rounded-lg px-3 py-2 text-left text-sm font-medium" style={lbTab===t?{background:"var(--accent)",color:"var(--on-accent)"}:{color:"var(--dim)"}} onClick={()=>setLbTab(t)}>{t}</button>)}
     </nav>
-    <div className="panel p-2">{ranked.map((u:D,i:number)=>row(u,i))}
+    <div className="panel min-w-0 p-2">{ranked.map((u:D,i:number)=>row(u,i))}
      {me&&myRank>=0&&<div className="sticky bottom-3 mt-2 rounded-xl" style={{background:"var(--surface-alt)"}}>{row(ranked[myRank],myRank,true)}</div>}
      {!me&&<p className="p-3 text-sm" style={{color:"var(--dim)"}}>Sign in to see your own rank pinned here. <button className="text-sky-300 underline" onClick={()=>setAuthOpen(true)}>Sign in</button></p>}
     </div></div></main>;
@@ -4621,7 +4744,7 @@ export function App(){
  const commentBlock=(c:D,showSeries=false)=>{const u=userById(c.userId);const replies=data.comments.filter((x:D)=>x.parentId===c.id);return(
   <div key={c.id} className="panel p-3">
    <div className="flex items-center gap-2">{userAvatarLink(u,32)}
-    <span className="min-w-0 flex-1">{userLink(u,{className:"text-sm font-bold"})}{u?.role==="admin"&&<span className="ml-1 rounded bg-red-500/20 px-1 text-[10px] font-bold text-red-300">ADMIN</span>}
+    <span className="min-w-0 flex-1">{userLink(u,{className:"text-sm font-bold"})}{premiumBadge(u)}{u?.role==="admin"&&<span className="ml-1 rounded bg-red-500/20 px-1 text-[10px] font-bold text-red-300">ADMIN</span>}
     <span className="block text-xs" style={{color:"var(--dim)"}}>{ago(c.createdAt)}{showSeries&&c.seriesId?" · "+(seriesById(c.seriesId)?.title||""):""}{showSeries&&c.chapterId?" · Chapter "+(data.chapters.find((x:D)=>x.id===c.chapterId)?.number??""):""}{c.kind==="review"?" · Review":""}</span></span></div>
    {c.body&&<p className="mt-2 whitespace-pre-wrap text-sm">{/^¶\d+ /.test(c.body)?<><span className="mr-1.5 rounded bg-sky-500/20 px-1.5 py-0.5 text-[11px] font-bold text-sky-200">{c.body.split(" ")[0]}</span>{richText(c.body.replace(/^¶\d+ /,""),c.groupId||undefined)}</>:richText(c.body,c.groupId||undefined)}</p>}
    {c.imageUrl&&<img src={c.imageUrl} alt={`Image attached to ${dname(u)}'s comment`} loading="lazy"
@@ -4638,13 +4761,13 @@ export function App(){
    </div>
    {replies.map((r:D)=>{const ru=userById(r.userId);return <div key={r.id} className="ml-8 mt-3 border-l pl-3" style={{borderColor:"var(--border)"}}>
      <div className="flex items-center gap-2">{userAvatarLink(ru,24)}{userLink(ru,{className:"text-sm font-bold"})}<span className="text-xs" style={{color:"var(--dim)"}}>{ago(r.createdAt)}</span></div>
-     {r.body&&<p className="mt-1 whitespace-pre-wrap text-sm">{richText(r.body,r.groupId||c.groupId||undefined)}</p>}
+     {r.body&&<p data-no-i18n className="mt-1 whitespace-pre-wrap text-sm">{richText(r.body,r.groupId||c.groupId||undefined)}</p>}
      {r.imageUrl&&<img src={r.imageUrl} alt={`Image attached to ${dname(ru)}'s reply`} loading="lazy"
        className="mt-2 block max-h-[300px] w-auto max-w-full rounded-xl border object-contain" style={{borderColor:"var(--border)"}}/>}</div>;})}
   </div>);};
  const commentForm=(seriesId:number|null,chapterId:number|null,kind="comment",listId:number|null=null)=>(
   !site.commentsOpen&&me?.role!=="admin"
-   ?<div className="panel flex items-center gap-2.5 p-3.5 text-sm" style={{color:"var(--dim)"}}><span className="text-sky-300"><Icon n="lock" size={16}/></span>Comments are currently turned off by the admin.</div>
+   ?<div className="panel flex items-center gap-2.5 p-3.5 text-sm" style={{color:"var(--dim)"}}><span className="text-sky-300"><Icon n="lock" size={16}/></span>Comments are off for now.</div>
   :me?<form className="panel p-3" onSubmit={e=>{e.preventDefault();
     if(commentBody.trim()||commentImage){act("comment",{seriesId,chapterId,listId,parentId:replyTo,kind,body:commentBody.trim(),
      ...((site.commentImageAttachmentsEnabled||me?.role==="admin")&&commentImage?{imageBase64:commentImage.dataBase64,imageMimeType:commentImage.mimeType}:{})});
@@ -4667,7 +4790,7 @@ export function App(){
        onClick={()=>commentImageRef.current?.click()} aria-label="Attach image">
        {commentImageBusy?<span className="spinner" style={{width:15,height:15,borderWidth:2}}/>:<Icon n="image" size={16}/>}
        {commentImageBusy?"Preparing…":commentImage?"Replace image":"Add image"}</button>
-     :<span className="text-xs" style={{color:"var(--dim)"}}>Image attachments are turned off by the admin.</span>}
+     :<span className="text-xs" style={{color:"var(--dim)"}}>Image attachments are off for now.</span>}
     <button type="button" className="ghost inline-flex items-center gap-1.5 text-sm" aria-label="Emoji" title="Emoji"
      aria-expanded={emojiBarFor==="comment-form"}
      style={emojiBarFor==="comment-form"?{color:"var(--accent2)",borderColor:"var(--accent)"}:{}}
@@ -4891,17 +5014,22 @@ export function App(){
              {/* Sumber chapter: nama grup/credit/uploader teks biasa
                  tanpa badge (terpotong di mobile bila panjang);
                  hanya Official yang memakai badge. */}
+             {c.earlyAccess&&<span className="shrink-0 rounded border border-sky-400/50 bg-sky-500/15 px-1.5 py-px text-[10px] font-bold uppercase tracking-wide text-sky-200">Early · Premium{c.scheduledAt&&<span className="hidden sm:inline"> · {new Date(c.scheduledAt).toLocaleDateString()}</span>}</span>}
              {src.type==="official"
               ?<span className="shrink-0 rounded px-1.5 py-px text-[10px] font-bold uppercase tracking-wide"
                 style={{background:"color-mix(in srgb,var(--accent) 18%,transparent)",color:"var(--accent-soft)"}}>
                 Official</span>
-              :<span className="min-w-0 max-w-[36vw] truncate text-sm sm:max-w-[240px]"
+              :<span className={`min-w-0 max-w-[36vw] truncate text-sm sm:max-w-[240px] ${c.earlyAccess?"hidden sm:block":""}`}
                 title={src.label} style={{color:"var(--dim)"}}>{src.label}</span>}
             </span>
             <span className="block truncate text-xs" style={{color:"var(--faint)"}}>
              {c.title?c.title+" · ":""}{c.edition&&c.edition!=="Standard"?c.edition+" · ":""}{c.volume!=null?"Vol. "+c.volume+" · ":""}{c.pages} {s.type==="Novel"?"paragraphs":"pages"} · {fmt(c.views)} views{isRead?" · Read":""}</span>
            </button>
-           <span className="shrink-0 text-xs" style={{color:"var(--dim)"}}>{ago(c.createdAt)}</span>
+           <span className={`shrink-0 text-xs ${c.earlyAccess?"hidden sm:block":""}`} style={{color:"var(--dim)"}}>{ago(c.createdAt)}</span>
+           <button className="shrink-0 !p-1.5" aria-label={offlineChapters.some((x:D)=>x.chapterId===c.id)?`Chapter ${c.number} downloaded for offline reading`:`Download chapter ${c.number} for offline reading (Premium)`}
+            aria-pressed={offlineChapters.some((x:D)=>x.chapterId===c.id)} disabled={offlineBusy===c.id}
+            style={{color:offlineChapters.some((x:D)=>x.chapterId===c.id)?"#38bdf8":"var(--dim)"}}
+            onClick={()=>void downloadOffline(c.id)}><Icon n="download" size={16}/></button>
            <button className="hover-reveal hidden shrink-0 !p-1.5 sm:block" aria-label={`Like chapter ${c.number}`}
             aria-pressed={liked} style={liked?{color:"#f472b6"}:{color:"var(--dim)"}}
             onClick={()=>act("likeChapter",{id:c.id})}><Icon n="heart" size={16}/></button>
@@ -4911,7 +5039,7 @@ export function App(){
         </div>))
        :<div className="panel p-6 text-center text-sm" style={{color:"var(--dim)"}}>
          {chs.length===0?"No chapters yet — upload the first one and get this series going."
-          :chFilter==="Read"?"You have not marked any chapters as read yet."
+          :chFilter==="Read"?"You haven't marked any chapters as read yet."
           :chFilter==="Unread"?"Every chapter is read. Nice work."
           :"No chapters match your search."}
          {chs.length===0&&<div><button className="btn mt-3" onClick={goUploadChapter}>Upload chapter</button></div>}
@@ -5087,7 +5215,7 @@ export function App(){
              <p className="mt-2 text-sm" style={{color:"var(--text-soft)"}}>{m.note}</p>
             </div>);})
             :empty(me?"No moments saved yet. Grab one from the reader and it'll live here."
-              :"Sign in if you want to save moments from this series.",
+              :"Sign in to save moments from this series.",
               me?undefined:"Sign in",()=>setAuthOpen(true))}
           </>}
         </div>}
@@ -5183,7 +5311,7 @@ export function App(){
       maskImage:"linear-gradient(black,transparent)",
       WebkitMaskImage:"linear-gradient(black,transparent)"}}/>}
    <div className="relative mx-auto max-w-[1170px] px-4 pt-6">
-    <h1 className="text-[34px] font-extrabold leading-tight tracking-tight">{s.title}</h1>
+    <h1 data-no-i18n className="text-[34px] font-extrabold leading-tight tracking-tight">{s.title}</h1>
     <div className="mt-5 grid grid-cols-[228px_minmax(0,1fr)] gap-5 lg:gap-7">
      {/* ---- left column (desktop): sticky cover + actions ---- */}
      <aside className="no-scrollbar sticky top-[72px] max-h-[calc(100dvh-88px)] self-start overflow-y-auto pb-1">
@@ -5322,8 +5450,8 @@ export function App(){
       {altOpen&&altNames.length>0&&<ul className="anim-fade mt-2 space-y-1 text-sm" style={{color:"var(--text-soft)"}}>
        {altNames.map((n:string)=><li key={n}>{n}</li>)}</ul>}
       <div className="mt-4">
-       <p className="leading-relaxed"
-        style={{color:"var(--text-soft)"}}>{s.synopsis}</p>
+       <SynopsisText text={s.synopsis} lang={lang} className="leading-relaxed"
+        style={{color:"var(--text-soft)"}}/>
        <p className="mt-2 text-sm" style={{color:"var(--dim)"}}>
         Source: {sourceLabel} · Updated {ago(s.updatedAt)}</p>
       </div>
@@ -5346,7 +5474,7 @@ export function App(){
      <div className="mx-auto mb-2 h-1.5 w-11 rounded-full" style={{background:"var(--border-strong)"}} aria-hidden="true"/>
      <div className="flex items-center gap-3 pb-2">
       <div className="min-w-0 flex-1">
-       <h2 className="truncate text-lg font-bold">{s.title}</h2>
+       <h2 data-no-i18n className="truncate text-lg font-bold">{s.title}</h2>
        <p className="text-sm" style={{color:"var(--dim)"}}>{s.type} · {s.status} · {chs.length} chapters</p>
       </div>
       <button className="ghost shrink-0 !p-2" aria-label="Close series actions"
@@ -5533,11 +5661,8 @@ export function App(){
      {rateOpen&&<div className="panel anim-fade mt-3 p-3.5">{ratingStars}</div>}
 
      <div className="mt-4">
-      <p className={`text-[15px] leading-relaxed ${synOpen?"":"line-clamp-4"}`}
-       style={{color:"var(--text-soft)"}}>{s.synopsis}</p>
-      {String(s.synopsis||"").length>180&&<button className="mt-1 min-h-9 text-sm font-semibold text-sky-300"
-       aria-expanded={synOpen} onClick={()=>setSynOpen(!synOpen)}>
-       {synOpen?"Show less":"Show more"}</button>}
+      <SynopsisText text={s.synopsis} lang={lang} expandable className="text-[15px] leading-relaxed"
+       style={{color:"var(--text-soft)"}}/>
       <p className="mt-1 text-sm" style={{color:"var(--dim)"}}>
        Source: {sourceLabel} · Updated {ago(s.updatedAt)}</p>
      </div>
@@ -5904,7 +6029,11 @@ export function App(){
         <button className="ghost inline-flex items-center gap-2 text-sm" aria-pressed={data.likedChapterIds.includes(chapterId)} onClick={()=>act("likeChapter",{id:chapterId})}><Icon n="heart" size={15}/>{data.likedChapterIds.includes(chapterId)?"Liked":"Like chapter"}</button>
         <button className="ghost inline-flex items-center gap-2 text-sm" onClick={()=>act("bookmark",{seriesId,status:bookmarkOf(seriesId)?.status||"Reading"})}><Icon n="bookmark" size={15}/>Bookmark</button>
         <button className="ghost inline-flex items-center gap-2 text-sm" onClick={capturePage}><Icon n="star" size={15}/>Save moment</button>
-        {isNovel&&<button className="ghost inline-flex items-center gap-2 text-sm" aria-pressed={ttsOn} onClick={()=>speak(lines.join(". "))}><Icon n={ttsOn?"pause":"headphones"} size={15}/>{ttsOn?"Stop listening":"Listen"}</button>}
+        {isNovel&&<button className="ghost inline-flex items-center gap-2 text-sm" aria-pressed={ttsOn} onClick={()=>void speak(lines.join(". "),chapterId)}><Icon n={ttsOn?"pause":"headphones"} size={15}/>{ttsOn?"Stop listening":isPremium?"Listen":"Listen · Premium"}</button>}
+        <button className="ghost inline-flex items-center gap-2 text-sm" disabled={offlineBusy===chapterId}
+         aria-pressed={offlineChapters.some((x:D)=>x.chapterId===chapterId)}
+         onClick={()=>void downloadOffline(chapterId)}><Icon n="download" size={15}/>{offlineBusy===chapterId?"Downloading…":offlineChapters.some((x:D)=>x.chapterId===chapterId)?"Downloaded offline":"Download offline"+(isPremium?"":" · Premium")}</button>
+        {c.earlyAccess&&<span className="inline-flex items-center gap-1 rounded border border-sky-400/50 bg-sky-500/15 px-2 py-1 text-xs font-bold text-sky-200"><Icon n="zap" size={12}/>Early access{c.scheduledAt?" · publishes "+new Date(c.scheduledAt).toLocaleString():""}</span>}
        </div>
        {!paged&&<div className="mt-4"><div className="mb-1.5 text-sm">Auto-scroll</div>
         <div className="flex gap-1.5">{[[0,"Off"],[1,"Slow"],[2,"Medium"],[4,"Fast"]].map(([v,l]:D)=><button key={l} className={`chip ${autoScroll===v?"on":""}`} aria-pressed={autoScroll===v} onClick={()=>setAutoScroll(v)}>{l}</button>)}</div></div>}
@@ -5932,15 +6061,18 @@ export function App(){
       </>}
       {isNovel&&<>
        <div><div className="mb-2 text-sm font-medium">Theme</div>
-        <div className="flex gap-2">{[["Midnight","#111418"],["Black","#000"],["Sepia","#f3e9d2"],["Paper","#fafafa"]].map(([name,bg])=>(
-         <button key={name} aria-label={`${name} theme`} aria-pressed={novelTheme===name} data-tip={name} data-tip-pos="bottom"
-          className="h-10 w-10 rounded-full border-2 transition-transform hover:scale-110" style={{background:bg,borderColor:novelTheme===name?"var(--accent2)":"var(--border-strong)"}}
-          onClick={()=>setNovelTheme(name||"Midnight")}/>))}</div>
-        <div className="mt-1 text-xs" style={{color:"var(--dim)"}}>{novelTheme}</div></div>
+        <div className="flex flex-wrap gap-2">{[["Midnight","#111418"],["Black","#000"],["Sepia","#f3e9d2"],["Paper","#fafafa"],["Velvet","#2a1030"],["Ocean","#06283d"],["Forest","#0e2a1a"],["Rose","#3d1220"]].map(([name,bg])=>{const locked=PREMIUM_NOVEL_THEMES.includes(name||"")&&!isPremium;return(
+         <button key={name} aria-label={`${name} theme${locked?" (Premium)":""}`} aria-pressed={novelTheme===name} data-tip={locked?name+" · Premium":name} data-tip-pos="bottom"
+          className="relative h-10 w-10 rounded-full border-2 transition-transform hover:scale-110" style={{background:bg,borderColor:novelTheme===name?"var(--accent2)":"var(--border-strong)",opacity:locked?.55:1}}
+          onClick={()=>locked?showToast("The "+name+" reader theme is Premium-only."):setNovelTheme(name||"Midnight")}>
+          {locked&&<span className="absolute inset-0 flex items-center justify-center text-white"><Icon n="lock" size={13}/></span>}</button>);})}</div>
+        <div className="mt-1 text-xs" style={{color:"var(--dim)"}}>{novelTheme}{PREMIUM_NOVEL_THEMES.includes(novelTheme)?" · Premium theme":""}{!isPremium?" · Velvet, Ocean, Forest & Rose are Premium":""}</div></div>
        <div><div className="mb-1.5 text-sm font-medium">Font</div>
-        <div className="flex flex-wrap gap-1.5">{["Serif","Sans","Mono","Rounded"].map(f=>(
+        <div className="flex flex-wrap gap-1.5">{["Serif","Sans","Mono","Rounded","Elegant","Book","Humanist"].map(f=>{const locked=PREMIUM_NOVEL_FONTS.includes(f)&&!isPremium;return(
          <button key={f} className={`chip ${novelFont===f?"on":""}`} aria-pressed={novelFont===f}
-          style={{fontFamily:f==="Serif"?"Georgia,serif":f==="Mono"?"ui-monospace,monospace":"inherit"}} onClick={()=>setNovelFont(f)}>{f}</button>))}</div></div>
+          aria-label={`${f} font${locked?" (Premium)":""}`}
+          style={{fontFamily:f==="Serif"||f==="Book"?"Georgia,serif":f==="Elegant"?"Palatino,serif":f==="Mono"?"ui-monospace,monospace":"inherit",opacity:locked?.6:1}}
+          onClick={()=>locked?showToast("The "+f+" font is Premium-only."):setNovelFont(f)}>{f}{locked?" · Premium":""}</button>);})}</div></div>
        <label className="block text-sm font-medium">Text size — {novelSize}px
         <Slider min={14} max={26} step={1} className="range-pill mt-1 w-full" aria-label="Text size" value={novelSize} onChange={e=>setNovelSize(Number(e.target.value))}/></label>
        <label className="block text-sm font-medium">Line height — {novelLine.toFixed(1)}
@@ -6070,9 +6202,10 @@ export function App(){
     default:return null;
    }};
   const novelArticle=()=>{
-   const themes:Record<string,{bg:string;fg:string;dim:string}>={Midnight:{bg:"#111418",fg:"#e8e8e8",dim:"#9aa3ad"},Black:{bg:"#000",fg:"#f5f5f5",dim:"#a3a3a3"},Sepia:{bg:"#f3e9d2",fg:"#3d2f1e",dim:"#7a6a52"},Paper:{bg:"#fafafa",fg:"#1a1a1a",dim:"#666"}};
-   const th=themes[novelTheme]||themes.Midnight!;
-   const fonts:Record<string,string>={Serif:"Georgia,'Times New Roman',serif",Sans:"Inter,system-ui,sans-serif",Mono:"ui-monospace,Menlo,monospace",Rounded:"'Segoe UI',system-ui,sans-serif"};
+   const themes:Record<string,{bg:string;fg:string;dim:string}>={Midnight:{bg:"#111418",fg:"#e8e8e8",dim:"#9aa3ad"},Black:{bg:"#000",fg:"#f5f5f5",dim:"#a3a3a3"},Sepia:{bg:"#f3e9d2",fg:"#3d2f1e",dim:"#7a6a52"},Paper:{bg:"#fafafa",fg:"#1a1a1a",dim:"#666"},Velvet:{bg:"#2a1030",fg:"#f3e8ff",dim:"#c4a6d9"},Ocean:{bg:"#06283d",fg:"#e0f2fe",dim:"#8fc3dd"},Forest:{bg:"#0e2a1a",fg:"#e6f4ea",dim:"#9fc7ab"},Rose:{bg:"#3d1220",fg:"#ffe4ec",dim:"#e0a6b8"}};
+   const th=(PREMIUM_NOVEL_THEMES.includes(novelTheme)&&!isPremium?themes.Midnight:themes[novelTheme])||themes.Midnight!;
+   const fonts:Record<string,string>={Serif:"Georgia,'Times New Roman',serif",Sans:"Inter,system-ui,sans-serif",Mono:"ui-monospace,Menlo,monospace",Rounded:"'Segoe UI',system-ui,sans-serif",Elegant:"Palatino,'Palatino Linotype','Book Antiqua',serif",Book:"'Book Antiqua',Palatino,Georgia,serif",Humanist:"'Segoe UI',Verdana,Geneva,sans-serif"};
+   const fontFamily=PREMIUM_NOVEL_FONTS.includes(novelFont)&&!isPremium?fonts.Serif:fonts[novelFont];
    const blocks=novelBlockList.length?novelBlockList:[{html:"<p>The story continues.</p>",text:"The story continues."}];
    const paraComments=(i:number)=>data.comments.filter((x:D)=>x.chapterId===chapterId&&String(x.body).startsWith("¶"+(i+1)+" "));
    // Sorot hasil pencarian di dalam HTML tersanitasi tanpa merusak format:
@@ -6096,17 +6229,17 @@ export function App(){
       textNode.replaceWith(frag);}
      return doc.body.innerHTML;
     }catch{return html;}};
-   return <article className="novel-article mx-auto rounded-2xl px-5 py-8 transition-colors duration-300 sm:px-10" style={{maxWidth:Math.min(readerWidth,720),background:th.bg,color:th.fg,fontFamily:fonts[novelFont],fontSize:novelSize,lineHeight:novelLine}}>
+   return <article className="novel-article mx-auto rounded-2xl px-5 py-8 transition-colors duration-300 sm:px-10" style={{maxWidth:Math.min(readerWidth,720),background:th.bg,color:th.fg,fontFamily,fontSize:novelSize,lineHeight:novelLine}}>
     <p className="mb-1 text-center text-xs font-bold uppercase tracking-[0.25em]" style={{color:th.dim}}>{s.title}</p>
     <h1 className="mb-8 text-center text-2xl font-black">Chapter {c.number}{c.title?" — "+c.title:""}</h1>
     {blocks.map((block,i:number)=>{const pc=paraComments(i);const l=block.text;return(
      <div key={i} className="group relative">
       <div className="novel-reader-block mb-6 cursor-pointer rounded-lg px-2 py-1 transition-colors hover:bg-sky-500/10"
        onClick={e=>{if(!(e.target as HTMLElement).closest("a"))setParaIdx(i);}}>
-       <div className="novel-rich" dangerouslySetInnerHTML={{__html:highlightHtml(block.html)}}/>
+       <div data-no-i18n className="novel-rich" dangerouslySetInnerHTML={{__html:highlightHtml(block.html)}}/>
       </div>
       <div className={`para-actions absolute -right-1 top-0 flex gap-1 sm:-right-3 ${paraIdx===i?"show":""}`}>
-       <button className="ghost !p-1.5" data-tip="Listen" aria-label={`Listen to paragraph ${i+1}`} disabled={!l} onClick={()=>speak(l)}><Icon n="headphones" size={15}/></button>
+       <button className="ghost !p-1.5" data-tip="Listen" aria-label={`Listen to paragraph ${i+1}`} disabled={!l} onClick={()=>void speak(l,chapterId)}><Icon n="headphones" size={15}/></button>
        <button className="ghost !p-1.5" data-tip="Save passage" aria-label={`Save paragraph ${i+1} as a passage`} disabled={!l} onClick={()=>act("moment",{seriesId,chapterId,note:l.slice(0,280)})}><Icon n="bookmark" size={15}/></button>
        <button className="ghost relative !p-1.5" data-tip="Paragraph comments" aria-label={`Comments on paragraph ${i+1}`} onClick={()=>{setParaIdx(i);setReaderDrawer("paragraph");}}>
         <Icon n="msg" size={15}/>{pc.length>0&&<span className="absolute -right-1.5 -top-1.5 rounded-full bg-sky-500 px-1 text-[9px] font-bold text-white">{pc.length}</span>}</button>
@@ -6148,6 +6281,7 @@ export function App(){
        {next?<button className="btn py-3" onClick={()=>openChapter(seriesId,next.id)}>Next chapter — Ch. {next.number}</button>
         :<button className="btn py-3" onClick={()=>openSeries(seriesId)}>You are all caught up — back to series</button>}
        <button className="ghost py-2.5" onClick={()=>setReaderDrawer("comments")}>Chapter comments ({chapterCommentTotal})</button>
+       {adSlot("after chapter")}
       </div>
      </div>}
    {chrome}
@@ -6172,10 +6306,10 @@ export function App(){
  // Pola layout saja dari referensi; tanpa branding/konten referensi.
  const communityPage=(detailId?:number)=>{
   const rooms:[string,string,string,string][]=[
-   ["general","General","hash","Everyday chat about what you are reading."],
+   ["general","General","hash","Everyday chat about what you're reading."],
    ["recommendations","Recommendations","star","Ask for your next read, or share a hidden gem."],
-   ["manga","Manga","book","Manga talk, new chapters, and favourites."],
-   ["manhwa","Manhwa","book","Manhwa talk, new chapters, and favourites."],
+   ["manga","Manga","book","Manga talk, new chapters, and favorites."],
+   ["manhwa","Manhwa","book","Manhwa talk, new chapters, and favorites."],
    ["novels","Novels","book","Light novels and web novels, chapter by chapter."],
    ["spoilers","Spoilers","eye","Big reveals live here. Enter at your own risk."],
    ["art","Art","image","Fan art, covers, and illustration talk."],
@@ -6256,20 +6390,20 @@ export function App(){
    if(!file)return;setErr("");
    if(!["image/jpeg","image/png","image/webp","image/gif"].includes(file.type)){
     setErr("Images must be JPG, PNG, WebP, or GIF.");return;}
-   if(file.size>25*1024*1024){setErr("That image is over 25 MB. Choose a smaller one.");return;}
+   if(file.size>25*1024*1024){setErr("That image is over 25 MB. Pick a smaller one.");return;}
    setBusy(true);
    try{const prepared=await (await loadLazyTools()).compressPageImage(file);
-    if(prepared.blob.size>2500000)throw new Error("That image is still too large after compression (max 2.5 MB).");
+    if(prepared.blob.size>2500000)throw new Error("That image is still too big after compression (max 2.5 MB).");
     set({name:file.name,url:URL.createObjectURL(prepared.blob),
      dataBase64:await blobToBase64(prepared.blob),mimeType:prepared.mime});
-   }catch(e){setErr(e instanceof Error?e.message:"That image could not be read. Try another file.");}
+   }catch(e){setErr(e instanceof Error?e.message:"We couldn't read that image. Try a different file.");}
    setBusy(false);};
   const imgPayload=(img:D)=>img?{imageBase64:img.dataBase64,imageMimeType:img.mimeType}:{};
   const uploadForumImage=async(file:File):Promise<string>=>{
    if(!token)throw new Error("Sign in to upload images.");
-   if(file.size>25*1024*1024)throw new Error("That image is over 25 MB. Choose a smaller one.");
+   if(file.size>25*1024*1024)throw new Error("That image is over 25 MB. Pick a smaller one.");
    const prepared=await (await loadLazyTools()).compressPageImage(file);
-   if(prepared.blob.size>2500000)throw new Error("That image is still too large after compression (max 2.5 MB).");
+   if(prepared.blob.size>2500000)throw new Error("That image is still too big after compression (max 2.5 MB).");
    const r=await api.act({token,kind:"communityImageUpload",payload:JSON.stringify(
     {imageBase64:await blobToBase64(prepared.blob),imageMimeType:prepared.mime})});
    if(!r.ok||!r.data)throw new Error(r.message||"Image upload failed. Try again.");
@@ -6296,7 +6430,7 @@ export function App(){
   const startNewPost=(category?:string)=>{
    if(!me){setAuthOpen(true);return;}
    if(!site.communityPostingEnabled&&me.role!=="admin"){
-    showToast("Community posting is currently turned off by the admin.");return;}
+    showToast("Community posting is off for now.");return;}
    const cat=category&&cats.includes(category)?category
     :commCat!=="All"?commCat:"General";
    setCommForm(f=>({...f,category:cat}));setCommFormOpen(true);
@@ -6329,7 +6463,7 @@ export function App(){
     <button key={g.id} className="flex w-full items-center gap-2.5 rounded-xl px-2 py-1.5 text-left transition hover:bg-white/5"
      onClick={()=>openGroup(g.id)}>
      <GroupIcon g={g} size={30} round/>
-     <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">{g.name}</span>
+     <span className="min-w-0 flex-1"><span data-no-i18n className="block truncate text-sm font-semibold">{g.name}</span>
       <span className="block truncate text-xs" style={{color:"var(--dim)"}}>{fmt(g.members||0)} members · {fmt(g.rep||0)} rep</span></span>
     </button>)):<p className="px-2 py-1 text-sm" style={{color:"var(--dim)"}}>No groups yet.</p>}
    <div className="mt-2 border-t pt-2" style={{borderColor:"var(--border)"}}>
@@ -6415,7 +6549,7 @@ export function App(){
         {parent&&<div className="mb-1 max-w-full truncate rounded-lg border-l-2 px-2 py-1 text-xs"
          style={{borderColor:"#7c3aed",background:"var(--input)",color:"var(--dim)"}}>
          Replying to <b>{dname(userById(parent.userId))}</b>: {parent.body||"📷 Image"}</div>}
-        {p.body&&<p className="whitespace-pre-wrap break-words text-[15px] leading-relaxed">{richText(p.body)}</p>}
+        {p.body&&<p data-no-i18n className="whitespace-pre-wrap break-words text-[15px] leading-relaxed">{richText(p.body)}</p>}
         {p.imageUrl&&<img src={p.imageUrl} alt="Chat attachment" loading="lazy"
          className="mt-1.5 max-h-72 w-auto max-w-full rounded-xl border object-contain" style={{borderColor:"var(--border)"}}/>}
         <div className="mt-1 flex flex-wrap items-center gap-1.5">
@@ -6432,7 +6566,7 @@ export function App(){
          {me?.role==="admin"&&<button className="px-1 text-xs font-medium hover:text-sky-300" style={{color:"var(--dim)"}}
           onClick={()=>act("postPin",{id:p.id})}>{p.pinned?"Unpin":"Pin"}</button>}
          {me&&(p.userId===me.id||me.role==="admin")&&<button className="px-1 text-xs text-red-300"
-          onClick={()=>askConfirm("Delete message?","This message will be removed from the room.",()=>act("postDeleteOwn",{id:p.id}))}>Delete</button>}
+          onClick={()=>askConfirm("Delete message?","This message will be deleted from this room.",()=>act("postDeleteOwn",{id:p.id}))}>Delete</button>}
          {me&&p.userId!==me.id&&<button className="px-1 text-xs hover:text-red-300" style={{color:"var(--dim)"}}
           onClick={()=>openReport("post",p.id,"message by "+dname(u))}>Report</button>}
         </div>
@@ -6451,7 +6585,7 @@ export function App(){
      :channel==="announcements"&&me.role!=="admin"
       ?<p className="flex items-center gap-2 text-sm" style={{color:"var(--dim)"}}><Icon n="lock" size={15}/>Only admins can post in Announcements.</p>
      :!site.communityPostingEnabled&&me.role!=="admin"
-      ?<p className="flex items-center gap-2 text-sm" style={{color:"var(--dim)"}}><Icon n="lock" size={15}/>Community posting is currently turned off by the admin. You can still read.</p>
+      ?<p className="flex items-center gap-2 text-sm" style={{color:"var(--dim)"}}><Icon n="lock" size={15}/>Community posting is off for now. You can still read everything.</p>
      :<form onSubmit={e=>{e.preventDefault();
         if(!postBody.trim()&&!chatImage)return;
         act("post",{channel,body:postBody.trim(),parentId:commReplyTo?.id,...imgPayload(chatImage)});
@@ -6524,7 +6658,7 @@ export function App(){
     onClick={()=>{setCommMenuId(null);go({name:"communityPost",id:x.id});}}>
     <div className="flex items-start gap-2.5">{userAvatarLink(u,compact?32:38)}
      <span className="min-w-0 flex-1">
-      <h3 className={`break-words font-bold leading-snug ${compact?"text-[15px]":"text-[17px]"}`}>{x.title}</h3>
+      <h3 data-no-i18n className={`break-words font-bold leading-snug ${compact?"text-[15px]":"text-[17px]"}`}>{x.title}</h3>
       <span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs" style={{color:"var(--dim)"}}>
        {authorName(u)}
        <span aria-label={fmt(x.views||0)+" views"}>· {fmt(x.views||0)} views</span>
@@ -6728,7 +6862,7 @@ export function App(){
      {isMobile&&<button className="ghost !px-2.5 !py-1 text-xs" onClick={()=>setCommDmPicker(true)}>Change</button>}
     </div>
     <div className="max-h-[46dvh] space-y-2 overflow-y-auto pr-1">
-     {dmPosts.length?[...dmPosts].reverse().map((p:D)=>(<div key={p.id} className={`max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-3 py-2 text-sm ${p.userId===me.id?"ml-auto text-white":""}`} style={{background:p.userId===me.id?"var(--accent)":"var(--input)"}}>{richText(p.body)}</div>))
+     {dmPosts.length?[...dmPosts].reverse().map((p:D)=>(<div data-no-i18n key={p.id} className={`max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-3 py-2 text-sm ${p.userId===me.id?"ml-auto text-white":""}`} style={{background:p.userId===me.id?"var(--accent)":"var(--input)"}}>{richText(p.body)}</div>))
       :<p className="text-sm" style={{color:"var(--dim)"}}>No messages yet. Say hello and break the ice.</p>}</div>
     <form className="mt-2 flex gap-1.5" onSubmit={e=>{e.preventDefault();if(dmBody.trim()){act("post",{channel:dmChannelFor(dmUser),body:dmBody.trim()});setDmBody("");}}}>
      <input className="inp min-w-0 flex-1 !rounded-xl" placeholder="Message…" aria-label={`Message ${dmUser}`} value={dmBody} onChange={e=>setDmBody(e.target.value)}/>
@@ -6746,13 +6880,13 @@ export function App(){
       style={dmUser===u.username?{background:"color-mix(in srgb,var(--accent) 18%,transparent)"}:{}}
       onClick={()=>openDm(u.username)}>
       <Avatar u={u} size={32}/>
-      <span className="min-w-0 flex-1"><span className="block truncate font-semibold">{dname(u)}</span>
+      <span className="min-w-0 flex-1"><span data-no-i18n className="block truncate font-semibold">{dname(u)}</span>
        <span className="block truncate text-xs" style={{color:"var(--dim)"}}>@{u.username} · Level {level(u.exp)}</span></span>
       {dmRequests.includes(u.username)&&purpleBadge(1)}</button>))}
    </div></div>;
   const dmBody2=!me?needLogin("use direct messages")
    :!site.dmEnabled&&me.role!=="admin"
-    ?<p className="flex items-center gap-2.5 text-sm" style={{color:"var(--dim)"}}><Icon n="lock" size={16}/>Direct messages are currently turned off by the admin.</p>
+    ?<p className="flex items-center gap-2.5 text-sm" style={{color:"var(--dim)"}}><Icon n="lock" size={16}/>Direct messages are off for now.</p>
    :<>
      <Segmented className="mb-3 max-w-xs" ariaLabel="Message folders" options={["Chats","Requests"]} value={dmTab} onChange={setDmTab}/>
      {dmTab==="Requests"?dmRequestsList
@@ -6761,7 +6895,7 @@ export function App(){
         <div className="space-y-1">{data.users.filter((u:D)=>u.id!==me.id&&!data.blocked.includes(u.username)).slice(0,12).map((u:D)=>(
          <button key={u.id} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-white/5"
           style={dmUser===u.username?{background:"color-mix(in srgb,var(--accent) 18%,transparent)"}:{}} onClick={()=>openDm(u.username)}>
-          <Avatar u={u} size={28}/><span className="min-w-0 flex-1 truncate">{dname(u)}</span>
+          <Avatar u={u} size={28}/><span data-no-i18n className="min-w-0 flex-1 truncate">{dname(u)}</span>
           {dmRequests.includes(u.username)&&purpleBadge(1)}</button>))}</div>
         {dmThread}</div>}
     </>;
@@ -6784,7 +6918,7 @@ export function App(){
        <span className="text-xs" style={{color:"var(--dim)"}}>{ago(c.createdAt)}</span>
        {!!c.hidden&&chip("HIDDEN")}</span></div>
      <div className="min-w-0" style={{marginLeft:depth?38:44}}>
-      {c.body&&<p className="whitespace-pre-wrap break-words text-[15px] leading-relaxed">{richText(c.body)}</p>}
+      {c.body&&<p data-no-i18n className="whitespace-pre-wrap break-words text-[15px] leading-relaxed">{richText(c.body)}</p>}
       {c.imageUrl&&<img src={c.imageUrl} alt="Comment attachment" loading="lazy"
        className="mt-2 max-h-72 w-auto max-w-full rounded-xl border object-contain" style={{borderColor:"var(--border)"}}/>}
       <div className="mt-1 flex flex-wrap gap-3 text-[13px]" style={{color:"var(--dim)"}}>
@@ -6794,7 +6928,7 @@ export function App(){
        {me&&(!detail.closed||me.role==="admin")&&<button className="font-medium hover:text-sky-300"
         onClick={()=>{setCommCommentReplyTo(commCommentReplyTo===c.id?null:c.id);setCommCommentReplyBody("");}}>Reply</button>}
        {me&&(c.userId===me.id||me.role==="admin")&&<button className="text-red-300"
-        onClick={()=>askConfirm("Delete comment?","This comment will be removed.",()=>act("deleteComment",{id:c.id}))}>Delete</button>}
+        onClick={()=>askConfirm("Delete comment?","This comment will be deleted.",()=>act("deleteComment",{id:c.id}))}>Delete</button>}
        {me&&c.userId!==me.id&&<button className="hover:text-red-300"
         onClick={()=>openReport("comment",c.id,"comment by "+dname(cu))}>Report</button>}
       </div>
@@ -6834,7 +6968,7 @@ export function App(){
       {tagsOf(detail).map(t=><button key={t} className="rounded-full border px-2 py-0.5 text-xs font-semibold hover:bg-white/5" style={{borderColor:"var(--border)",color:"var(--dim)",minHeight:0}}
         onClick={()=>{setCommCat(detail.category);setCommTagFilter(t);
          if(isMobile)setCommMobileView("forumCategory");go({name:"community"});}}>#{t}</button>)}</div>}
-     {detail.body&&<div className="novel-rich mt-3 break-words text-[15px] leading-relaxed"
+     {detail.body&&<div data-no-i18n className="novel-rich mt-3 break-words text-[15px] leading-relaxed"
        dangerouslySetInnerHTML={{__html:bodyHtml(detail)}}/>}
      {detail.imageUrl&&<img src={detail.imageUrl} alt="" className="mt-3 max-h-[480px] w-full rounded-xl border object-contain" style={{borderColor:"var(--border)"}}/>}
      <div className="mt-4 flex flex-wrap items-center gap-1.5 border-t pt-3 text-sm" style={{borderColor:"var(--border)",color:"var(--dim)"}}>
@@ -6868,7 +7002,7 @@ export function App(){
     </div>
    </section>;})()
   :<section className="min-w-0">{emptyState(2,"msg","Post not found",
-     "This forum post may have been deleted, hidden, or is 18+ and not visible in your current mode.",
+     "This post might have been deleted or hidden — or it's 18+ and your current mode can't show it.",
      "Back to Community",()=>go({name:"community"}))}</section>;
   // ----- Mobile: daftar full-screen + layar turunan -----
   const mobileHead=(label:string,plusLabel:string|null,onPlus:(()=>void)|null)=>(
@@ -7355,7 +7489,7 @@ export function App(){
         onClick={()=>act("updateUploadChapter",{id:c.id,intent:"publish",groupId:selectedUploadGroupId(chapterForm.groupId)})}>
         {stats.trusted?"Publish now":"Submit for review"}</button>
        <button className="ghost !py-1.5 text-sm text-red-300"
-        onClick={()=>askConfirm("Delete this upload?","The queued chapter and its pages will be deleted.",
+        onClick={()=>askConfirm("Delete this upload?","This queued chapter and its pages will be deleted.",
          ()=>act("deleteUploadChapter",{id:c.id}))}>Delete</button>
       </div>}
       {queueEdit?.id===c.id&&
@@ -7439,7 +7573,7 @@ export function App(){
       <div key={s.id} className="flex items-center gap-3 px-4 py-2.5">
        <button className="w-9 shrink-0" onClick={()=>openSeries(s.id)} aria-label={`Open ${s.title}`}><Cover s={s} small/></button>
        <span className="min-w-0 flex-1">
-        <b className="block truncate text-sm">{s.title}</b>
+        <b data-no-i18n className="block truncate text-sm">{s.title}</b>
         <span className="block truncate text-xs" style={{color:"var(--dim)"}}>
          {s.type} · {chaptersOf(s.id).length} chapters · {s.status}{!s.approved?" · in review":""}</span>
        </span>
@@ -7489,7 +7623,7 @@ export function App(){
     <h1 className="text-xl font-black">New series</h1>
     {uploadForm.externalSource&&uploadForm.externalSource!=="Manual"&&<p className="mt-1 text-sm" style={{color:"var(--dim)"}}>
      These details came from {uploadForm.externalSource} — give them a once-over, then create the series on Suica.
-     {uploadForm.candidateCoverUrl&&!newCover?" The cover it found will be saved with the series.":""}</p>}
+     {uploadForm.candidateCoverUrl&&!newCover?" The cover we found will be saved with the series.":""}</p>}
     <form className="panel mt-4 p-4 sm:p-5" onSubmit={e=>{e.preventDefault();void submitNewSeries();}}>
      <div className="flex items-start gap-4">
       <div className="w-24 shrink-0 sm:w-28">
@@ -7635,7 +7769,7 @@ export function App(){
        <input type="datetime-local" className="inp mt-1" aria-label="Scheduled release time"
         value={chapterForm.scheduledAt} disabled={chapterBusy||!site.scheduledReleasesEnabled}
         onChange={e=>setChapterForm({...chapterForm,scheduledAt:e.target.value})}/>
-       {!site.scheduledReleasesEnabled&&<span className="mt-1 block text-xs text-amber-200">The admin has scheduled releases switched off.</span>}</label>
+       {!site.scheduledReleasesEnabled&&<span className="mt-1 block text-xs text-amber-200">Scheduled releases are off for now.</span>}</label>
      </div>
      <p className="mt-2 text-xs" style={{color:"var(--dim)"}} aria-live="polite">
       {draftSavedAt?"Your draft was autosaved on this device at "+draftSavedAt+". ":"Drafts save themselves on this device as you type. "}
@@ -7792,7 +7926,7 @@ export function App(){
        <div className="flex min-w-0 items-center gap-3 sm:flex-1">
         <button className="w-9 shrink-0" onClick={()=>openSeries(s.id)} aria-label={`Open ${s.title}`}><Cover s={s} small/></button>
         <button className="min-w-0 flex-1 text-left" onClick={()=>openSeries(s.id)}>
-         <b className="block truncate text-sm">{s.title}</b>
+         <b data-no-i18n className="block truncate text-sm">{s.title}</b>
          <span className="block truncate text-xs" style={{color:"var(--dim)"}}>
           {s.type} · {chaptersOf(s.id).length} chapters · {fmt(s.views)} views
           {data.groups.find((g:D)=>g.id===s.groupId)?" · "+data.groups.find((g:D)=>g.id===s.groupId).name:""}
@@ -7847,7 +7981,7 @@ export function App(){
       onClick={()=>openSeries(s.id)} aria-label={`Open ${s.title}`}>
       <span className="w-9 shrink-0"><Cover s={s} small/></span>
       <span className="min-w-0 flex-1">
-       <b className="block truncate text-sm">{s.title}</b>
+       <b data-no-i18n className="block truncate text-sm">{s.title}</b>
        <span className="block truncate text-xs" style={{color:"var(--dim)"}}>
         {s.type} · {chaptersOf(s.id).length} chapters · {s.status}</span>
       </span>
@@ -7923,12 +8057,12 @@ export function App(){
   if(!site.premiumPageEnabled)return <main className="mx-auto max-w-[720px] px-4 py-14 text-center">
    <span className="mx-auto flex h-16 w-16 items-center justify-center rounded-full text-sky-300" style={{background:"color-mix(in srgb,var(--accent) 16%,transparent)"}}><Icon n="crown" size={30}/></span>
    <h1 className="mt-4 text-2xl font-black">Premium is off</h1>
-   <p className="mx-auto mt-2 max-w-md text-sm" style={{color:"var(--dim)"}}>Premium is switched off for now, but if you already have it, your perks are still yours.</p>
+   <p className="mx-auto mt-2 max-w-md text-sm" style={{color:"var(--dim)"}}>Premium is off for now, but if you already have it, your perks are still yours.</p>
    <button className="btn mt-6" onClick={()=>go({name:"home"})}>Back home</button></main>;
   const customPerks=String(site.premiumPerksText||"").split("\n").map((x:string)=>x.trim()).filter(Boolean)
    .map((line:string)=>{const [title,...rest]=line.split("|").map((y:string)=>y.trim());
     return["sparkle",title||line,rest.join(" | ")] as [string,string,string];});
-  const perks:[string,string,string][]=customPerks.length?customPerks:[["ban","No ads, ever","Just you and the story, from the first panel to the last — no ads in between."],["zap","Early chapters","New chapters land for you before they open up to everyone else."],["crown","Premium badge","A little badge next to your name in comments and on the leaderboard."],["download","Offline library","Take chapters with you and read wherever, connection or not."],["sparkle","Priority requests","Ask for a series and your request goes to the front of the line."],["moon","Exclusive reader themes","Extra novel themes and fonts you won't find on the free side."],["image","Saved media vault","More room for the moments and passages you want to keep."],["headphones","Listen mode","Have novel chapters read aloud to you, hands-free."]];
+  const perks:[string,string,string][]=customPerks.length?customPerks:[["ban","No ads, ever","Just you and the story, from the first panel to the last — no ads in between."],["zap","Early chapters","New chapters land for you before they open up to everyone else."],["crown","Premium badge","A little badge next to your name in comments and on the leaderboard."],["download","Offline library","Take chapters with you and read wherever, connection or not."],["sparkle","Priority requests","Ask for a series and your request goes to the front of the line."],["moon","Exclusive reader themes","Extra novel themes and fonts you won't find on the free side."],["image","Saved media vault","More room for the moments and passages you want to keep."],["headphones","Listen mode","Listen to novel chapters read aloud, hands-free."]];
   const faqs:[string,string][]=[["Can I cancel anytime?","Yep, whenever you like. Premium runs until the end of the period you've paid for, and your library stays yours either way."],["Does Premium unlock 18+ content?","No — that's separate. Adult content is handled by the Safe / 18+ toggle in the menu."],["Is my library kept if I cancel?","Of course. Your bookmarks, lists, history, moments, and ratings all stay on your account."],["Can I gift Premium?","Not yet — checkout and gifting open once a payment gateway is connected. Until then only an admin can grant Premium."],["Which devices are supported?","Wherever you read. Premium follows your account across phone, tablet, and desktop, including the installed app (PWA)."]];
   return <main className="min-h-screen" style={{background:"radial-gradient(1000px 560px at 50% -12%,color-mix(in srgb,var(--accent2) 40%,transparent),transparent),radial-gradient(700px 420px at 85% 30%,color-mix(in srgb,var(--accent-deep) 18%,transparent),transparent),#101418"}}>
    <div className="mx-auto max-w-[900px] px-4 pb-16 pt-safe">
@@ -7940,7 +8074,7 @@ export function App(){
      {site.premiumPriceText?.trim()&&<p className="mx-auto mt-4 w-fit max-w-full whitespace-pre-wrap rounded-full border border-sky-400/60 bg-sky-500/10 px-4 py-1.5 text-sm font-semibold text-sky-200">{site.premiumPriceText}</p>}
      {data.prefs.premium&&<p className="mt-5 inline-block rounded-full border border-sky-400 px-4 py-1.5 text-sm text-sky-200">Premium ({data.prefs.premium}) is active on your account</p>}
     <p className="mx-auto mt-4 max-w-md rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-sm text-amber-200">
-     Checkout is not available yet — no payment gateway is connected, so plans cannot be bought or gifted here. An admin can grant Premium from the dashboard meanwhile.</p>
+     Checkout isn't available yet — no payment gateway is connected, so plans can't be bought or gifted here. An admin can grant Premium from the dashboard in the meantime.</p>
     </div>
     <div className="grid gap-4 sm:grid-cols-3">
      {[["Monthly","Pay as you go, month by month"],["Yearly","The best deal if you read most days"],["Lifetime","Pay once and Premium is yours for good"]].map(([plan,note],i)=>(
@@ -7973,7 +8107,7 @@ export function App(){
 
 
  const DOCS:Record<string,[string,string][]>={
-  Rules:[["Be kind","Be decent to each other — readers, uploaders, and translators alike. Harassment, hate speech, and picking on someone will get removed, and it can get you banned."],["No spam","Posting the same thing over and over, dropping scam links, or promoting yourself outside the places meant for it will get removed."],["Spoilers","Keep big reveals in the #spoilers channel, or mark them clearly. Unmarked major spoilers in general areas will be taken down."],["Uploads","Uploading is only for admins and for members with the Uploader role or higher in a verified uploader/scanlator group. Please only share series and chapters you actually have the right to share. And before you publish, check the duplicate warning — duplicate series should be merged into one."],["Adult content","If a series is 18+, tag it that way. Unmarked adult content gets hidden, and doing it repeatedly costs you your upload access."],["Enforcement","Depending on how serious it is and whether it's happened before, that can mean a warning, having content removed, a temporary restriction, or a permanent ban. You can check where you stand under Account standing in your profile."]],
+  Rules:[["Be kind","Be decent to each other — readers, uploaders, and translators alike. Harassment, hate speech, and picking on someone gets removed, and repeat offenders can be banned."],["No spam","Posting the same thing over and over, dropping scam links, or promoting yourself outside the places meant for it gets removed."],["Spoilers","Keep big reveals in the #spoilers channel, or mark them clearly. Unmarked major spoilers in general areas will be taken down."],["Uploads","Uploading is only for admins and for members with the Uploader role or higher in a verified uploader/scanlator group. Only share series and chapters you actually have the right to share. And before you publish, check the duplicate warning — duplicate series should be merged into one."],["Adult content","If a series is 18+, tag it that way. Unmarked adult content gets hidden, and doing it repeatedly costs you your upload access."],["Enforcement","Depending on how serious it is and whether it's happened before, that can mean a warning, having content removed, a temporary restriction, or a permanent ban. You can check where you stand under Account standing in your profile."]],
   Guide:[["Finding something to read","Head to Explore to filter by genre, type, tag, and status, or hit Ctrl+K and search across series, users, groups, lists, and characters."],["Tracking your library","On any series page, set where you are with it — Reading, Plan to Read, Completed, On Hold, Dropped, or Favorite — and it'll show up under Your Bookmarks."],["The reader","Open a chapter and the floating toolbar has the rest: settings for width, gap, mode, and auto-scroll, plus the chapter list, comments, likes, bookmarks, and your saved moments."],["Lists and groups","Make public or private lists from any series page, browse what other readers have put together, and join a group to find people with taste like yours."],["Uploading","Uploading is for admins and for members with the Uploader role or higher in a verified uploader or scanlator group. Every chapter is tied to a translation source — your uploader group, or Official / a translator credit if you're an admin — and the same chapter number can exist once per source. Adding a new series starts with a duplicate check (the Suica catalog, plus outside candidates); if it's already here, add your chapters to the existing series instead. A new series opens in Edit Series first, where you can finish its details and add its characters (name, role, and an optional image) before uploading chapters; characters show on the series page, and the section stays hidden while there are none. Chapters can be dropped in as .cbz/.zip archives or folders, with numbers picked up from the file names, then saved as drafts, queued as Ready, scheduled, or published with one button. New uploaders go through admin review and have a daily cap; trusted uploaders publish straight away. Not in a group yet? You can request a series or start an uploader group from Upload."],["Scanlator groups & sources","Scanlator groups are verified teams an admin has approved, based on their name, external link, and what they translate. Inside a group the roles are Leader, Administrator, Uploader, and Member, and only Uploader and above can publish under the group's name. Follow a group to hear about new releases; joining is by invite, and you can switch invites off in Profile → Preferences. On a series page you can filter chapters by source, see how complete each source is in the Uploaders tab, vote for the translation you prefer, and switch source mid-read without losing your chapter. Uploader points grow as readers finish chapters."],["Leveling up","Reading, rating, commenting, and uploading all earn EXP, and your level and rank show up on the Leaderboard."]],
   Privacy:[["What we store","The basics the site needs to work: your username, email, profile, bookmarks, ratings, lists, comments, posts, reading history, and preferences."],["What we never do","We don't sell your data, and your email is never shown to other readers."],["Safe mode","Safe mode only shows series that aren't 18+. 18+ mode only shows series tagged 18+, and only after you've confirmed your age. Your choice is saved on your account and your device."],["Direct messages","Only you and the person you're talking to can see your messages."],["Deleting data","You can delete your own comments, lists, and bookmarks from your profile whenever you like. To remove your account altogether, ask an admin."]],
   Changelog:[["December 18, 2026 — Scanlator groups & translation sources","Verified scanlator/uploader groups with Leader, Administrator, Uploader, and Member roles; invite-only membership with an Allow group invites toggle and a 50-group cap; per-chapter sources (group, individual, Official, translator credit) with multi-source chapter numbers, source filtering, coverage, translation votes, and a reader source switcher; group Releases tabs, leader pings, thread pin/tag/close moderation, role-labeled profile chips, and uploader points from finished reads."],["December 18, 2026 — Reader & home refresh","The novel reader gained serif columns, themes, font choices, paragraph comments, listen mode, find-in-chapter, and saved passages. Home became customizable: reorder or hide any rail, and dismiss the announcement banner for good. Premium was rebuilt with gifting, and direct messages gained requests with a safety attestation."],["December 17, 2026 — Blue tone & motion","Suica's accent moved to blue across sliders, toggles, progress bars, and charts. Rails gained hover arrows, the hero became a swipeable carousel, modals and drawers animate in, and the reader chrome auto-hides while you scroll."],["December 16, 2026 — Community update","Browse Lists arrived with cover collages, alongside Groups, the Leaderboard, and a three-column Community with channels and direct messages. Uploads gained duplicate detection and follower notifications."],["December 15, 2026 — Account update","The full profile shell landed: statistics with charts and a reading heatmap, a notification preferences matrix, badges, moments, history, liked chapters, favorite characters, and blocked users."],["December 13, 2026 — Suica 1.0 launch","Home with Continue Reading, bookmarks, and trending; Explore with full filters and 18 sort orders; series pages with chapters, reviews, characters, and similar titles; and a black reader with settings, chapters, and comments drawers."]],
@@ -8011,7 +8145,7 @@ export function App(){
      <div className="min-w-0 flex-1"><b className="text-lg">Suica</b>
       <p className="text-sm" style={{color:"var(--dim)"}}>{installEvt?"Your browser is ready — you can install Suica right now.":"If there's no install button here, just follow the steps for your device below."}</p></div>
      <button className="btn shrink-0" disabled={!installEvt} style={{opacity:installEvt?1:.5}}
-      onClick={async()=>{if(!installEvt)return;installEvt.prompt();const r=await installEvt.userChoice;showToast(r?.outcome==="accepted"?"Suica installed. Happy reading!":"Install dismissed — you can try again anytime.");setInstallEvt(null);}}>
+      onClick={async()=>{if(!installEvt)return;installEvt.prompt();const r=await installEvt.userChoice;showToast(r?.outcome==="accepted"?"Suica installed. Happy reading!":"Install dismissed — you can try again any time.");setInstallEvt(null);}}>
       {installEvt?"Install Suica":"Install unavailable here"}</button></div>
     <div className="mt-5"><Segmented ariaLabel="Install platform" options={["Android","iOS","Desktop"]} value={installTab} onChange={setInstallTab}/></div>
     <ol className="mt-4 space-y-2">{(steps[installTab]||[]).map((step,i)=>(
@@ -8069,7 +8203,7 @@ export function App(){
  };
 
  // ---------- Profile shell ----------
- const PROFILE_SECTIONS:[string,string][]=[["Overview","user"],["Statistics","chart"],["Public profile","idcard"],["Settings","settings"],["Integrations","link"],["Developers","code"],["Account standing","shield"],["Premium","crown"],["Preferences","sliders"],["Experiments","sparkle"],["Badges","trophy"],["Bookmarks","bookmark"],["My lists","list"],["My groups","users"],["Saved lists","heart"],["Saved","bookmark"],["Moments","camera"],["Saved media","star"],["History","clock"],["Liked chapters","arrowUp"],["Favorite characters","users"],["Notifications","bell"],["My comments","msg"],["My posts","msg"],["Blocked users","ban"],["Sign out","logout"]];
+ const PROFILE_SECTIONS:[string,string][]=[["Overview","user"],["Statistics","chart"],["Public profile","idcard"],["Settings","settings"],["Integrations","link"],["Developers","code"],["Account standing","shield"],["Premium","crown"],["Preferences","sliders"],["Experiments","sparkle"],["Badges","trophy"],["Bookmarks","bookmark"],["My lists","list"],["My groups","users"],["Saved lists","heart"],["Saved","bookmark"],["Moments","camera"],["Saved media","star"],["Offline library","download"],["History","clock"],["Liked chapters","arrowUp"],["Favorite characters","users"],["Notifications","bell"],["My comments","msg"],["My posts","msg"],["Blocked users","ban"],["Sign out","logout"]];
  const GENRE_COLORS=["#e5484d","var(--accent)","#a3d635","#e93d82","#f59e0b","#14b8a6","#8b7cf6","var(--accent2)","#fb7185","#84cc16","#f97316","#06b6d4","#c084fc","#facc15","#34d399","#f472b6"];
  const prefBool=(key:string,def=false)=>data.prefs[key]!==undefined?data.prefs[key]==="1":def;
  const switchBtn=(on:boolean,label:string,onClick:()=>void)=>(
@@ -8088,7 +8222,7 @@ export function App(){
   if(me.role!=="admin")return <main className="mx-auto max-w-[1170px] px-4 py-14 text-center sm:px-4">
    <span className="mx-auto flex h-16 w-16 items-center justify-center rounded-full text-red-300" style={{background:"rgba(248,113,113,.14)"}}><Icon n="lock" size={30}/></span>
    <h1 className="mt-4 text-2xl font-black">Admin access only</h1>
-   <p className="mx-auto mt-2 max-w-md text-sm" style={{color:"var(--dim)"}}>This dashboard is for site admins. The server rejects admin actions from regular accounts, so there is nothing to unlock here.</p>
+   <p className="mx-auto mt-2 max-w-md text-sm" style={{color:"var(--dim)"}}>This dashboard is for site admins. The server rejects admin actions from regular accounts, so there's nothing to unlock here.</p>
    <button className="btn mt-6" onClick={()=>go({name:"home"})}>Back home</button></main>;
   if(site.adminTwoFactorRequired&&!me.totpEnabled)return <main className="mx-auto max-w-[720px] px-4 py-14 text-center">
    <span className="mx-auto flex h-16 w-16 items-center justify-center rounded-full text-sky-300" style={{background:"color-mix(in srgb,var(--accent) 16%,transparent)"}}><Icon n="shield" size={30}/></span>
@@ -8220,6 +8354,7 @@ export function App(){
        notifAccountEnabled:f.notifAccountEnabled!==false,
        publicApiKeysEnabled:f.publicApiKeysEnabled!==false,
        premiumPageEnabled:f.premiumPageEnabled!==false,premiumPriceText:f.premiumPriceText??"",
+       adsEnabled:!!f.adsEnabled,adText:f.adText??"",
        premiumPerksText:f.premiumPerksText??"",
        savedMediaQuota:f.savedMediaQuota??2000,
        commentImageAttachmentsEnabled:f.commentImageAttachmentsEnabled!==false,
@@ -8307,7 +8442,7 @@ export function App(){
        {numField("Group cap per user","groupCapPerUser",50,1,500,"Most groups one account may join, create, or accept invites into.")}
        {numField("Group chat reputation gate","groupChatReputationGate",10,0,100000,"Readers need more than this reputation (EXP) to chat in a group.")}
        {numField("Comment max length (characters)","commentMaxLength",2000,50,10000,"Longest comment, review, wall post, or forum reply. Longer posts are rejected, not trimmed.")}
-       {numField("Saved media quota","savedMediaQuota",2000,1,100000,"Moments/passages kept per reader; saving past it drops the oldest.")}
+       {numField("Saved media quota","savedMediaQuota",2000,1,100000,"Moments/passages kept per free reader (Premium gets 5x); saving past it drops the oldest.")}
       </div>
       <div className="divide-y" style={{borderColor:"var(--border-soft)"}}>
        {toggle("Direct messages","Allow readers to send DMs from Community (admins can always message).",f.dmEnabled!==false,v=>upd({dmEnabled:v}))}
@@ -8358,13 +8493,16 @@ export function App(){
           placeholder={set.turnstileSecretKey?.has?"Saved ••••"+set.turnstileSecretKey.last4+" — type to replace":"Not set"}
           value={f.turnstileSecretKey||""} onChange={e=>upd({turnstileSecretKey:e.target.value})}/>
          {set.turnstileSecretKey?.has&&<button type="button" className="ghost shrink-0 text-sm text-red-300"
-          onClick={()=>askConfirm("Clear Turnstile secret key?","The saved secret will be removed and the slider fallback will be used.",
+          onClick={()=>askConfirm("Clear Turnstile secret key?","The saved secret will be removed and the slider fallback will take over.",
            ()=>adminAct("saveSettings",{patch:{turnstileSecretKeyClear:true}}))}>Clear</button>}
         </div>)}
       </div>
      </section>
      <section className="panel p-4"><h3 className="font-bold">Premium &amp; API</h3>
       <div className="divide-y" style={{borderColor:"var(--border-soft)"}}>
+       {toggle("Ads","Show ad slots to free and guest readers. Premium members never see ads. Default off.",!!f.adsEnabled,v=>upd({adsEnabled:v}))}
+       {field("Ad text (placeholder shown in ad slots; empty = default)",
+        <input className="inp" aria-label="Ad text" maxLength={300} placeholder="Your ad here" value={f.adText??""} onChange={e=>upd({adText:e.target.value})}/>)}
        {toggle("Premium page","Show the Premium page and plan links. Checkout and gifting stay disabled until a payment gateway is connected; admin grants from this dashboard still work when off.",f.premiumPageEnabled!==false,v=>upd({premiumPageEnabled:v}))}
        {toggle("Public API keys","Allow creating API keys in Profile → Developers and calling the read-only public API. Turning this off stops existing keys too.",f.publicApiKeysEnabled!==false,v=>upd({publicApiKeysEnabled:v}))}
       </div>
@@ -8389,7 +8527,7 @@ export function App(){
        <div className="flex items-center gap-3">
         <button className="w-11 shrink-0" onClick={()=>openSeries(x.id)} aria-label={`Open ${x.title}`}>{ser?<Cover s={ser} small/>:<span className="block rounded-lg" style={{aspectRatio:"2/3",background:"var(--border)"}}/>}</button>
         <div className="min-w-0 flex-1">
-         <b className="block truncate text-sm">{x.title}</b>
+         <b data-no-i18n className="block truncate text-sm">{x.title}</b>
          <span className="block truncate text-xs" style={{color:"var(--dim)"}}>{x.type} · {x.status} · {x.chapterCount} ch · {fmt(x.views)} views · by {userLink(x.uploader)}
           {!x.approved&&<span className="ml-1.5 rounded bg-amber-500 px-1.5 py-0.5 font-bold text-black">Pending</span>}
           {x.hidden===1&&<span className="ml-1.5 rounded bg-red-500/20 px-1.5 py-0.5 font-bold text-red-300">Hidden (reports)</span>}
@@ -8552,7 +8690,7 @@ export function App(){
          <button className="ghost !py-1.5 text-sm" onClick={()=>adminAct("reportAction",{id:r.id,action:"dismiss"})}>Dismiss</button>
         </div>
        </div>))}</div>
-       :emptyState(3,"shield","No open reports","When readers report something, it'll wait here for a look.")}
+       :emptyState(3,"shield","No open reports","Reports from readers will wait here for you to look at.")}
       {closed.length>0&&<div className="mt-3">
        <button type="button" className="flex items-center gap-1.5 text-sm font-semibold" style={{color:"var(--dim)"}}
         aria-expanded={closedReportsOpen} onClick={()=>setClosedReportsOpen(o=>!o)}>
@@ -8611,7 +8749,7 @@ export function App(){
      <div key={r.id} className="panel p-4">
       <div className="flex flex-wrap items-start gap-3">
        <div className="min-w-0 flex-1">
-        <b className="block truncate">{r.title}</b>
+        <b className="block truncate">{r.title}{r.premium&&<span className="ml-2 rounded border border-sky-400/50 bg-sky-500/15 px-1.5 py-0.5 align-middle text-[10px] font-bold text-sky-200">PREMIUM PRIORITY</span>}</b>
         <span className="block text-xs" style={{color:"var(--dim)"}}>
          {r.type}{r.author?" · "+r.author:""}{r.year?" · "+r.year:""} · requested by {userLink(r.username)} · {ago(r.createdAt)}</span>
        </div>
@@ -8737,7 +8875,7 @@ export function App(){
      <section aria-label="Series requests">
       <h3 className="mb-1 font-bold">Series requests {badge(openReqs.length)}</h3>
       <p className="mb-3 text-sm leading-relaxed" style={{color:"var(--dim)"}}>
-       Reader requests move Open → Looking into it → Queued → Added, or Can't add / Duplicate.
+       Premium requests are flagged and sorted first. Reader requests move Open → Looking into it → Queued → Added, or Can't add / Duplicate.
        Marking Added does not create the series by itself — an uploader group still uploads it.</p>
       {openReqs.length?<div className="space-y-2">{openReqs.map(reqRow)}</div>
        :emptyState(3,"book","No open series requests","Series requests readers send from Upload → New series wait here.")}
@@ -8750,12 +8888,12 @@ export function App(){
      <div key={g.id} className="panel p-3">
       <div className="flex flex-wrap items-center gap-3">
        <GroupIcon g={g} size={38}/>
-       <div className="min-w-0 flex-1"><b className="block truncate text-sm">{g.name}</b>
+       <div className="min-w-0 flex-1"><b data-no-i18n className="block truncate text-sm">{g.name}</b>
         <span className="block truncate text-xs" style={{color:"var(--dim)"}}>{g.type||"Friends"} · {fmt(g.members)} members · owner {g.owner}</span></div>
        <button className="ghost shrink-0 !py-1.5 text-sm" onClick={()=>setGroupEdit(groupEdit?.id===g.id?null:{...g})}>{groupEdit?.id===g.id?"Close":"Edit"}</button>
        <button className="ghost shrink-0 !py-1.5 text-sm text-red-300" onClick={()=>askConfirm("Delete group?","“"+g.name+"” and its memberships will be deleted.",()=>adminAct("groupDelete",{id:g.id}))}>Delete</button>
       </div>
-      <p className="mt-1.5 text-sm" style={{color:"var(--dim)"}}>{g.description}</p>
+      <p data-no-i18n className="mt-1.5 text-sm" style={{color:"var(--dim)"}}>{g.description}</p>
       {groupEdit?.id===g.id&&<form className="mt-3 grid gap-3 border-t pt-3" style={{borderColor:"var(--border-soft)"}}
        onSubmit={e=>{e.preventDefault();adminAct("groupUpdate",{id:g.id,name:groupEdit.name,description:groupEdit.description,link:groupEdit.link||""});setGroupEdit(null);}}>
        {field("Group name",<input className="inp" aria-label="Group name" value={groupEdit.name} onChange={e=>setGroupEdit({...groupEdit,name:e.target.value})} required/>)}
@@ -8866,7 +9004,7 @@ export function App(){
        placeholder={masked?.has?"Saved ••••"+masked.last4+" — type to replace":"Not set"}
        value={f[key]||""} onChange={e=>upd({[key]:e.target.value})}/>
       {masked?.has&&<button type="button" className="ghost shrink-0 text-sm text-red-300"
-       onClick={()=>askConfirm("Clear "+label+"?","The saved secret will be removed. Uploads to that provider will stop until a new one is saved.",
+       onClick={()=>askConfirm("Clear "+label+"?","The saved secret will be removed. Uploads to that provider will stop until you save a new one.",
         ()=>adminAct("saveSettings",{patch:{[key+"Clear"]:true}}))}>Clear</button>}
      </div>);
     const storagePatch=()=>({storageProvider:f.storageProvider||"local",
@@ -9120,7 +9258,7 @@ export function App(){
      style={{boxShadow:"0 0 0 4px var(--bg)"}}><Avatar u={u} size={84}/></span>
     <div className="min-w-0 flex-1">
      <h1 className="flex flex-wrap items-center gap-2 break-words text-2xl font-black leading-tight">
-      <span className="min-w-0 break-words">{dname(u)}</span>{userBadges(u)}{repPill(u)}
+      <span data-no-i18n className="min-w-0 break-words">{dname(u)}</span>{userBadges(u)}{repPill(u)}
       {u.role==="admin"&&<span className="rounded bg-red-500/20 px-1.5 py-0.5 text-[10px] font-bold text-red-300">ADMIN</span>}
      </h1>
      <p className="mt-0.5 text-sm" style={{color:"var(--dim)"}}>@{u.username}</p>
@@ -9255,7 +9393,7 @@ export function App(){
      {genreList.length>4&&<button className="mt-2 inline-flex items-center gap-1 text-[11px] font-bold tracking-wider" style={{color:"var(--dim)"}}
        aria-expanded={genreMore} onClick={()=>setGenreMore(!genreMore)}>{genreMore?"SHOW LESS":"SHOW MORE"}
        <span className="inline-block transition-transform" style={{transform:genreMore?"rotate(-90deg)":"rotate(90deg)"}}><Icon n="chev" size={12}/></span></button>}
-    </>:<p className="text-sm" style={{color:"var(--dim)"}}>Bookmark a few series and your favourite genres will start showing up here.</p>}
+    </>:<p className="text-sm" style={{color:"var(--dim)"}}>Bookmark a few series and your favorite genres will start showing up here.</p>}
    </div>;
   };
   const emptyCard=(icon:string,title:string,msg:string,btn?:string,onBtn?:()=>void)=>(
@@ -9292,7 +9430,7 @@ export function App(){
    content=<div className="space-y-6">
     {!verified&&<div className="panel p-4">
      <h2 className="flex items-center gap-2 text-[15px] font-bold"><span className="text-sky-300"><Icon n="pin" size={17}/></span>Verify your email address</h2>
-     <p className="mt-1.5 text-sm leading-relaxed" style={{color:"var(--dim)"}}>Your account needs to be verified before you can continue.</p>
+     <p className="mt-1.5 text-sm leading-relaxed" style={{color:"var(--dim)"}}>Verify your account first, then you can carry on.</p>
      <div className="mt-3 flex flex-wrap items-center gap-2">
       <button className="btn" onClick={()=>act("verifySend",{})}>Send verification email</button>
       <button className="text-sm font-medium text-sky-300 hover:underline" onClick={()=>go({name:"profile",section:"Developers"})}>Enter code</button>
@@ -9312,7 +9450,7 @@ export function App(){
       <ProviderLogo provider="discord" size={44}/>
       <div className="min-w-0 pr-5">
        <h3 className="text-[15px] font-bold">Link your Discord</h3>
-       <p className="mt-1 text-sm leading-relaxed" style={{color:"var(--dim)"}}>Connect your Discord account to show it on your profile and use Suica bot commands as a verified member.</p>
+       <p className="mt-1 text-sm leading-relaxed" style={{color:"var(--dim)"}}>Connect your Discord account so it shows on your profile and you can use Suica bot commands as a verified member.</p>
        <button className="btn mt-3 inline-flex items-center gap-1.5" onClick={()=>go({name:"profile",section:"Integrations"})}><ProviderLogo provider="discord" size={17}/>Link Discord</button>
       </div></div></div>}
     <section aria-label="Statistics summary">
@@ -9549,7 +9687,7 @@ export function App(){
       <button className="btn">Save social media</button></form>}
     </div>}
     <div>
-     <p className="text-sm leading-relaxed" style={{color:me.bio?"var(--text-soft)":"var(--dim)"}}>{me.bio||"Create a short bio for your profile visitors."}</p>
+     <p className="text-sm leading-relaxed" style={{color:me.bio?"var(--text-soft)":"var(--dim)"}}>{me.bio||"Write a short bio for people visiting your profile."}</p>
      {editing&&<button className="ghost mt-2.5 inline-flex items-center gap-1.5 !rounded-full text-sm" aria-expanded={bioOpen}
        onClick={()=>setBioOpen(!bioOpen)}><Icon n="pencil" size={14}/>{me.bio?"Edit bio":"Create bio"}</button>}
      {editing&&bioOpen&&<form className="panel mt-3 p-4" onSubmit={e=>{e.preventDefault();act("profile",profileForm);setBioOpen(false);}}>
@@ -9585,12 +9723,12 @@ export function App(){
       <article key={p.id} className="panel p-4"><div className="flex items-center gap-2">{userAvatarLink(u,32)}
        <span>{userLink(u,{className:"text-sm font-bold"})}
        <span className="block text-xs" style={{color:"var(--dim)"}}>{ago(p.createdAt)} · ♥ {p.likes}</span></span></div>
-       <p className="mt-2 whitespace-pre-wrap text-sm">{richText(p.body)}</p></article>);})
+       <p data-no-i18n className="mt-2 whitespace-pre-wrap text-sm">{richText(p.body)}</p></article>);})
       :emptyCard("msg","Your wall is quiet","Posts visitors leave here will collect on your wall.")}
     </div>}
     {pubTab==="Posts"&&(myPosts.length?<div className="space-y-3">{myPosts.map((p:D)=>(
       <article key={p.id} className="panel p-4"><span className="text-xs" style={{color:"var(--dim)"}}>#{p.channel} · {ago(p.createdAt)} · ♥ {p.likes}</span>
-       <p className="mt-1 whitespace-pre-wrap text-sm">{richText(p.body)}</p></article>))}</div>
+       <p data-no-i18n className="mt-1 whitespace-pre-wrap text-sm">{richText(p.body)}</p></article>))}</div>
      :emptyCard("msg","No posts yet","Posts and reviews you write in the forums will collect here."))}
     {pubTab==="Badges"&&(earnedBadges.length?<div className="grid gap-3 sm:grid-cols-2">{earnedBadges.map(([name,desc])=>(
       <div key={name} className="panel flex items-center gap-3 p-4">
@@ -9602,6 +9740,7 @@ export function App(){
   else if(section==="Settings"){
    const fieldLabel="block text-[11px] font-semibold uppercase tracking-wider";
    content=<div className="space-y-4">
+    {langPanel}
     <div className="panel p-4">
      <h3 className="text-[15px] font-bold">Avatar</h3>
      <p className="mt-0.5 text-sm" style={{color:"var(--dim)"}}>Tap below to upload your avatar</p>
@@ -9625,7 +9764,7 @@ export function App(){
        role="dialog" aria-modal="true" aria-label="Crop your avatar">
       <div className="panel w-full max-w-sm p-5">
        <h3 className="text-base font-bold">Crop your avatar</h3>
-       <p className="mt-1 text-sm" style={{color:"var(--dim)"}}>Drag to position, then zoom. This is how it will look everywhere.</p>
+       <p className="mt-1 text-sm" style={{color:"var(--dim)"}}>Drag to position, then zoom. This is how it'll look everywhere.</p>
        <div className="relative mx-auto mt-4 overflow-hidden rounded-full touch-none"
         style={{width:AVATAR_BOX,height:AVATAR_BOX,background:"#111",cursor:cropDrag.current?"grabbing":"grab"}}
         onPointerDown={e=>{cropDrag.current={id:e.pointerId,sx:e.clientX,sy:e.clientY,px:cropPos.x,py:cropPos.y};(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);}}
@@ -9673,31 +9812,31 @@ export function App(){
        placeholder={me.username} value={profileForm.profileName}
        onChange={e=>setProfileForm({...profileForm,profileName:e.target.value})}/></label>
      <button className="btn mt-3.5">Save profile name</button></form>
-    <form className="panel p-4" onSubmit={e=>{e.preventDefault();act("changeEmail",{email:setForm.email||me.email,password:setForm.emailPw});}}>
+    <form className="panel p-4" onSubmit={e=>{e.preventDefault();act("changeEmail",{email:setForm.email??me.email,password:setForm.emailPw});}}>
      <h3 className="text-[15px] font-bold">Change email</h3>
-     <p className="mt-1 text-sm leading-relaxed" style={{color:"var(--dim)"}}>Your password is required to update your email, you can only change it once every 24 hours. A verification link will be sent to your new email address.</p>
+     <p className="mt-1 text-sm leading-relaxed" style={{color:"var(--dim)"}}>Enter your password to change your email. You can only change it once every 24 hours, and we'll send a verification link to the new address.</p>
      <label className={fieldLabel+" mt-3"} style={{color:"var(--dim)"}}>Email
-      <input className="inp mt-1 normal-case tracking-normal" type="email" aria-label="Email" value={setForm.email||me.email}
+      <input className="inp mt-1 normal-case tracking-normal" type="email" aria-label="Email" value={setForm.email??me.email}
        onChange={e=>setSetForm({...setForm,email:e.target.value})} required/></label>
      <label className={fieldLabel+" mt-3"} style={{color:"var(--dim)"}}>Password
       <input className="inp mt-1 normal-case tracking-normal" type="password" aria-label="Password for email change" value={setForm.emailPw}
        onChange={e=>setSetForm({...setForm,emailPw:e.target.value})} required/></label>
      <button className="btn mt-3.5">Update</button></form>
-    <form className="panel p-4" onSubmit={e=>{e.preventDefault();act("changeUsername",{username:setForm.username||me.username,password:setForm.userPw});}}>
+    <form className="panel p-4" onSubmit={e=>{e.preventDefault();act("changeUsername",{username:setForm.username??me.username,password:setForm.userPw});}}>
      <h3 className="text-[15px] font-bold">Change username</h3>
-     <p className="mt-1 text-sm leading-relaxed" style={{color:"var(--dim)"}}>Your password is required to change your username, you can only change it once every 24 hours.</p>
+     <p className="mt-1 text-sm leading-relaxed" style={{color:"var(--dim)"}}>Enter your password to change your username. You can only change it once every 24 hours.</p>
      <label className={fieldLabel+" mt-3"} style={{color:"var(--dim)"}}>Username
-      <input className="inp mt-1 normal-case tracking-normal" aria-label="Username" value={setForm.username||me.username}
+      <input className="inp mt-1 normal-case tracking-normal" aria-label="Username" value={setForm.username??me.username}
        onChange={e=>setSetForm({...setForm,username:e.target.value})} required minLength={3} maxLength={30}/></label>
      <label className={fieldLabel+" mt-3"} style={{color:"var(--dim)"}}>Password
       <input className="inp mt-1 normal-case tracking-normal" type="password" aria-label="Password for username change" value={setForm.userPw}
        onChange={e=>setSetForm({...setForm,userPw:e.target.value})} required/></label>
      <button className="btn mt-3.5">Update</button></form>
     <form className="panel p-4" onSubmit={e=>{e.preventDefault();
-      if(setForm.newPw!==setForm.confirmPw){showToast("New passwords do not match.");return;}
+      if(setForm.newPw!==setForm.confirmPw){showToast("Those new passwords don't match.");return;}
       act("changePassword",{oldPassword:setForm.oldPw,newPassword:setForm.newPw,confirmPassword:setForm.confirmPw});}}>
      <h3 className="text-[15px] font-bold">Change password</h3>
-     <p className="mt-1 text-sm leading-relaxed" style={{color:"var(--dim)"}}>Changing your password will log out all sessions except the current one.</p>
+     <p className="mt-1 text-sm leading-relaxed" style={{color:"var(--dim)"}}>Changing your password signs you out everywhere else. This session stays signed in.</p>
      <label className={fieldLabel+" mt-3"} style={{color:"var(--dim)"}}>Old password
       <input className="inp mt-1 normal-case tracking-normal" type="password" aria-label="Old password" placeholder="Old password" value={setForm.oldPw}
        onChange={e=>setSetForm({...setForm,oldPw:e.target.value})} required/></label>
@@ -9710,13 +9849,13 @@ export function App(){
        aria-invalid={!!setForm.confirmPw&&setForm.confirmPw!==setForm.newPw}
        onChange={e=>setSetForm({...setForm,confirmPw:e.target.value})} required minLength={8}/></label>
      {setForm.confirmPw&&setForm.confirmPw!==setForm.newPw
-      ?<p className="mt-1.5 text-sm text-red-300" role="alert">Passwords do not match.</p>
+      ?<p className="mt-1.5 text-sm text-red-300" role="alert">Those passwords don't match.</p>
       :setForm.confirmPw?<p className="mt-1.5 text-sm text-emerald-300">Passwords match.</p>:null}
      <button className="btn mt-3.5" disabled={!passwordStrong(setForm.newPw)||setForm.confirmPw!==setForm.newPw}>Change password</button></form>
     <div className="panel p-4">
      <h3 className="text-[15px] font-bold">Two-factor authentication (TOTP)</h3>
      {me.totpEnabled
-      ?<><p className="mt-1 inline-flex items-center gap-1.5 text-sm font-medium text-emerald-300"><Icon n="check" size={15}/>Two-factor authentication is on. Sign-in asks for your authenticator code.</p>
+      ?<><p className="mt-1 inline-flex items-center gap-1.5 text-sm font-medium text-emerald-300"><Icon n="check" size={15}/>Two-factor authentication is on. You'll be asked for your authenticator code when you sign in.</p>
         <form className="mt-3 grid gap-2.5 sm:grid-cols-2" onSubmit={e=>{e.preventDefault();
           act("totpDisable",totpDisableForm);setTotpDisableForm({password:"",code:""});}}>
          <label className="block text-sm">Password
@@ -9729,7 +9868,7 @@ export function App(){
         </form></>
       :totpSetup
        ?<div className="mt-3">
-         <p className="text-sm leading-relaxed" style={{color:"var(--dim)"}}>Scan this QR code with Google Authenticator, Authy, or any TOTP app — or type the secret manually. Then enter a code to confirm.</p>
+         <p className="text-sm leading-relaxed" style={{color:"var(--dim)"}}>Scan this QR code with Google Authenticator, Authy, or any TOTP app — or type the secret in by hand. Then enter a code to confirm.</p>
          <div className="mt-3 flex flex-wrap items-start gap-4">
           <Suspense fallback={<div className="spinner" aria-label="Loading QR code"/>}><QrCode text={totpSetup.uri}/></Suspense>
           <div className="min-w-0 flex-1">
@@ -9776,7 +9915,7 @@ export function App(){
     </div>
     <div className="panel p-4">
      <h3 className="text-[15px] font-bold">Theme</h3>
-     <p className="mt-0.5 text-sm" style={{color:"var(--dim)"}}>Recolors all of Suica right away and saves to your account.</p>
+     <p className="mt-0.5 text-sm" style={{color:"var(--dim)"}}>Recolors Suica instantly and saves to your account.</p>
      <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3" role="radiogroup" aria-label="Theme">
       {THEMES.map(themeCard)}
      </div>
@@ -9809,7 +9948,7 @@ export function App(){
     </div>
     <div className="panel p-4">
      <h3 className="text-[15px] font-bold">Delete account</h3>
-     <p className="mt-1 text-sm leading-relaxed" style={{color:"var(--dim)"}}>Bookmarks, reading history, lists, notifications and preferences are erased and cannot be brought back. Comments, posts and messages stay where they are, under Deleted user.</p>
+     <p className="mt-1 text-sm leading-relaxed" style={{color:"var(--dim)"}}>Bookmarks, reading history, lists, notifications, and preferences are deleted for good and can't be restored. Comments, posts, and messages stay, under Deleted user.</p>
      {!setForm.deleteOpen
       ?<button className="mt-3 inline-flex items-center gap-1.5 rounded-[10px] border px-4 py-2 text-sm font-semibold transition-transform active:scale-95"
         style={{background:"rgba(185,28,28,.16)",borderColor:"rgba(248,113,113,.35)",color:"var(--danger-soft)"}}
@@ -9880,7 +10019,7 @@ export function App(){
     ["genres","Genre names with series counts."],
     ["stats","Site name, series/chapter counts, total views."]];
    const createKey=async()=>{
-    if(!site.publicApiKeysEnabled){showToast("Public API keys are currently turned off by the admin.");return;}
+    if(!site.publicApiKeysEnabled){showToast("Public API keys are off for now.");return;}
     try{const r=await api.act({token,kind:"apiKeyCreate",payload:"{}"});
      showToast(r.message);
      if(r.ok&&r.data){setApiKeyShown(r.data);setApiTest({...apiTest,key:r.data});qc.invalidateQueries({queryKey:["suica"]});}}
@@ -9894,7 +10033,7 @@ export function App(){
     </div>
     {devTab==="Applications"&&<div className="space-y-4">
      {!site.publicApiKeysEnabled&&<div className="flex items-center gap-2.5 rounded-xl border border-amber-500/50 bg-amber-500/10 p-3.5 text-sm text-amber-200">
-      <Icon n="lock" size={16}/>Public API keys are currently turned off by the admin. Existing keys stop working until they are turned back on; you can still revoke yours below.</div>}
+      <Icon n="lock" size={16}/>Public API keys are off for now. Existing keys stop working until they are turned back on; you can still revoke yours below.</div>}
      {!verified&&<div>
       <button className="btn" onClick={()=>act("verifySend",{})}>Verify your email</button>
       <p className="mt-2.5 max-w-md text-sm leading-relaxed" style={{color:"var(--dim)"}}>API keys are tied to a verified email ({me.email}). We will email a 6-digit code (valid 10 minutes){site.emailConfigured?"":" once an admin connects Brevo in Admin → Email — codes are never shown in notifications"}.</p>
@@ -9908,9 +10047,9 @@ export function App(){
       <p className="mt-1 text-sm leading-relaxed" style={{color:"var(--dim)"}}>
        One key per account, read-only, stored hashed on the server and shown in full only once at creation.
        Adult and unapproved series are never returned. Keep it secret — anyone with the key can read the catalog as you.</p>
-      {!verified?<p className="mt-3 flex items-center gap-2 text-sm" style={{color:"var(--dim)"}}><Icon n="lock" size={15}/>Verify your email above to create an API key.</p>
+      {!verified?<p className="mt-3 flex items-center gap-2 text-sm" style={{color:"var(--dim)"}}><Icon n="lock" size={15}/>Verify your email above first to create an API key.</p>
        :apiKeyShown?<div className="mt-3">
-         <p className="text-sm font-semibold text-emerald-300">Copy your key now — it will not be shown again.</p>
+         <p className="text-sm font-semibold text-emerald-300">Copy your key now — we won't show it again.</p>
          <div className="mt-2 flex flex-col gap-2 sm:flex-row">
           <input className="inp flex-1 font-mono text-sm" readOnly aria-label="New API key" value={apiKeyShown}/>
           <button className="ghost shrink-0" onClick={()=>{navigator.clipboard?.writeText(apiKeyShown);showToast("API key copied.");}}>Copy</button>
@@ -9983,7 +10122,7 @@ export function App(){
      <span className="mt-0.5 shrink-0 text-emerald-300"><Icon n="shield" size={20}/></span>
      <div>
       <h3 className="text-[15px] font-bold">Good standing</h3>
-      <p className="mt-0.5 text-sm leading-relaxed" style={{color:"var(--dim)"}}>Nothing on your record, and nothing restricted — you're in good standing.</p>
+      <p className="mt-0.5 text-sm leading-relaxed" style={{color:"var(--dim)"}}>Your record is clean and nothing is restricted — you're in good standing.</p>
      </div></div>
     <button className="ghost inline-flex items-center gap-1 text-sm" onClick={()=>go({name:"doc",id:"Rules"})}>
      Read the community guidelines <Icon n="chev" size={14}/></button>
@@ -10006,7 +10145,42 @@ export function App(){
     {site.premiumPriceText?.trim()&&site.premiumPageEnabled&&<p className="mx-auto mt-3 w-fit max-w-full whitespace-pre-wrap rounded-full border border-sky-400/60 bg-sky-500/10 px-4 py-1.5 text-sm font-semibold text-sky-200">{site.premiumPriceText}</p>}
     {site.premiumPageEnabled
      ?<button className="btn mt-4" onClick={()=>go({name:"premium"})}>{premium?"Manage Premium":"See Premium plans"}</button>
-     :<p className="mt-4 text-sm" style={{color:"var(--dim)"}}>Premium plans are currently turned off by the admin.</p>}</div>;
+     :<p className="mt-4 text-sm" style={{color:"var(--dim)"}}>Premium plans are off for now.</p>}</div>;
+  }
+  else if(section==="Offline library"){
+   content=<div>
+    <p className="-mt-2 text-sm" style={{color:"var(--dim)"}}>
+     {isPremium?"Downloaded chapters live on this device (page images in Cache Storage, novel text in IndexedDB) and open without a connection."
+      :"Offline library is a Premium perk. Download chapters from the reader or a series page once Premium is active."}</p>
+    {offlineOpen
+     ?<div className="panel mt-4 p-4">
+       <button className="ghost !py-1.5 text-sm" onClick={()=>setOfflineOpen(null)}>← Offline library</button>
+       <h3 className="mt-3 text-lg font-black">{offlineOpen.seriesTitle} — Chapter {offlineOpen.number}{offlineOpen.title?" · "+offlineOpen.title:""}</h3>
+       <p className="text-xs" style={{color:"var(--dim)"}}>Downloaded {new Date(offlineOpen.downloadedAt).toLocaleString()} · reading offline copy</p>
+       {offlineOpen.seriesType==="Novel"
+        ?<article className="novel-rich mt-4 rounded-2xl px-5 py-6" style={{background:"#111418",color:"#e8e8e8",fontFamily:"Georgia,serif",fontSize:18,lineHeight:1.9}}
+          dangerouslySetInnerHTML={{__html:novelBlocks(offlineOpen.content||"",{allowedImageSrc:isHttpsImageSrc}).map((b:D)=>b.html).join("")}}/>
+        :<div className="mt-4 space-y-3">{(offlineOpen.pageUrls||[]).length
+          ?offlineOpen.pageUrls.map((url:string,i:number)=><img key={i} src={url} alt={`${offlineOpen.seriesTitle} chapter ${offlineOpen.number}, page ${i+1}`} className="mx-auto block w-full max-w-[720px] rounded-lg" loading="lazy"/>)
+          :<p className="text-sm" style={{color:"var(--dim)"}}>This chapter is text-only, so there are no page images.</p>}</div>}
+      </div>
+     :offlineChapters.length
+      ?<div className="mt-4 space-y-2">{offlineChapters.map((x:D)=>(
+        <div key={x.chapterId} className="panel flex flex-wrap items-center gap-3 p-3.5">
+         <span className="min-w-0 flex-1">
+          <b className="block break-words text-sm">{x.seriesTitle} — Chapter {x.number}{x.title?" · "+x.title:""}</b>
+          <span className="block text-xs" style={{color:"var(--dim)"}}>{x.seriesType} · {(x.pageUrls||[]).length} page image{(x.pageUrls||[]).length===1?"":"s"} · downloaded {new Date(x.downloadedAt).toLocaleDateString()}</span>
+         </span>
+         <button className="btn !py-1.5 text-sm" onClick={()=>setOfflineOpen(x)}>Read offline</button>
+         <button className="ghost !py-1.5 text-sm text-red-300" aria-label={`Remove ${x.seriesTitle} chapter ${x.number} from offline library`}
+          onClick={async()=>{await deleteOfflineChapter(x.chapterId,x.pageUrls||[]);setOfflineChapters(await loadOfflineChapters());showToast("Removed from offline library.");}}>Remove</button>
+        </div>))}</div>
+      :<div className="panel mt-4 p-6 text-center">
+        <span className="text-sky-300"><Icon n="download" size={36}/></span>
+        <h3 className="mt-2 font-black">No offline chapters yet</h3>
+        <p className="mx-auto mt-1 max-w-md text-sm" style={{color:"var(--dim)"}}>Open a chapter and tap Download offline in the reader tools, or use the download button beside a chapter on its series page.</p>
+       </div>}
+   </div>;
   }
   else if(section==="Preferences"){
    const groups:[string,string[]][]=[
@@ -10018,6 +10192,7 @@ export function App(){
    const cell=(r:string,c:string)=>matrix[r+":"+c]!==undefined?matrix[r+":"+c]:c==="In-app";
    const setCell=(r:string,c:string)=>act("pref",{key:"notifMatrix2",value:JSON.stringify({...matrix,[r+":"+c]:!cell(r,c)})});
    content=<div className="space-y-5">
+    {langPanel}
     <div className="flex overflow-x-auto gap-1 rounded-[10px] p-1 no-scrollbar" style={{background:"var(--input)"}} role="tablist" aria-label="Preference kinds">
      {[["Notifications","bell"],["Comments","msg"],["Bookmarks","bookmark"]].map(([t="",icon=""])=>(
       <button key={t} role="tab" aria-selected={prefTab===t} className="flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-medium"
@@ -10026,7 +10201,7 @@ export function App(){
     </div>
     {prefTab==="Notifications"&&<div>
      <h3 className="flex items-center gap-2 text-[15px] font-bold"><Icon n="bell" size={17}/>Notifications</h3>
-     <p className="mt-1 text-sm" style={{color:"var(--dim)"}}>You can customize which updates you receive.</p>
+     <p className="mt-1 text-sm" style={{color:"var(--dim)"}}>Choose which updates you want to receive.</p>
      <div className="panel mt-3.5 flex items-center justify-between gap-3 p-3.5">
       <span><b className="text-sm">Allow group invites</b>
        <span className="block text-xs" style={{color:"var(--dim)"}}>Let group leaders and administrators invite you to scanlator, uploader, and friends groups.</span></span>
@@ -10063,7 +10238,7 @@ export function App(){
     {prefTab==="Comments"&&<div className="panel p-4">
      <h3 className="flex items-center gap-2 text-[15px] font-bold"><Icon n="msg" size={17}/>Comments</h3>
      <div className="mt-1">
-      {prefToggle("showSpoilers","Show spoilers","Reveal spoiler-marked comments without tapping.")}
+      {prefToggle("showSpoilers","Show spoilers","Show spoiler comments right away, no tapping needed.")}
       {prefToggle("compactComments","Compact comments","Tighter spacing in comment threads.")}
       {prefToggle("commentBadges","Show badges in comments","Display reader badges next to usernames.",true)}
      </div>
@@ -10079,7 +10254,7 @@ export function App(){
       {prefToggle("compactCards","Compact cards","Smaller cover cards in grids.")}
       {prefToggle("hideRead","Hide read chapters","Dim chapters you have already read.",true)}
       <div className="flex items-center justify-between gap-3 py-3">
-       <span><b className="text-sm">Safe mode</b><span className="block text-xs" style={{color:"var(--dim)"}}>On: only non-18+ series. Off: only 18+ series, after an age confirmation.</span></span>
+       <span><b className="text-sm">Safe mode</b><span className="block text-xs" style={{color:"var(--dim)"}}>On: only non-18+ series. Off: only 18+ series, after you confirm your age.</span></span>
        {switchBtn(safeMode,"Safe mode",()=>requestSafe(!safeMode))}
       </div>
      </div>
@@ -10090,7 +10265,7 @@ export function App(){
    const exps:[string,string,string][]=[
     ["expChapterList","New chapter list","One row per chapter, with its sources stacked beside it."],
     ["expInfinite","Infinite explore scroll","Load more series automatically while scrolling."],
-    ["expAiRecs","Smarter For You","Use your ratings to tune recommendations."],
+    ["expAiRecs","Smarter For You","Use the ratings you give to tune your recommendations."],
     ["expReaderThemes","Reader themes","Extra color themes in the reader."],
     ["expBetaSearch","Beta search","Faster search with typo tolerance."]];
    content=<div className="space-y-3">{exps.map(([key,label,desc])=>{const on=prefBool(key);return(
@@ -10098,7 +10273,7 @@ export function App(){
      <span><b className="text-sm">{label}</b><span className="mt-0.5 block text-sm leading-relaxed" style={{color:"var(--dim)"}}>{desc}</span></span>
      {switchBtn(on,label,()=>act("pref",{key,value:on?"0":"1"}))}
     </div>);})}
-    <p className="text-xs" style={{color:"var(--faint)"}}>Experiments may change or disappear before they launch.</p>
+    <p className="text-xs" style={{color:"var(--faint)"}}>Experiments may change or disappear before they officially launch.</p>
    </div>;
   }
   else if(section==="Badges"){
@@ -10130,7 +10305,7 @@ export function App(){
    const allDefs=defs.flatMap(([,list])=>list);
    const toggleEquip=(name:string)=>{
     const has=equipped.includes(name);
-    if(!has&&!premium&&equipped.length>=2){showToast("Free accounts equip 2 badges. Premium unlocks 5 more slots.");return;}
+    if(!has&&!premium&&equipped.length>=2){showToast("Free accounts can show 2 badges. Premium adds 5 more slots.");return;}
     act("pref",{key:"equippedBadges",value:(has?equipped.filter((x:string)=>x!==name):[...equipped,name]).join(",")});};
    const rank=data.users.findIndex((u:D)=>u.id===me.id);
    const topPct=data.users.length?Math.max(0.1,(rank+1)/data.users.length*100):100;
@@ -10298,16 +10473,18 @@ export function App(){
       style={{background:"var(--surface)",borderColor:"var(--border)"}}
       onClick={()=>{setBmStatusF(status);go({name:"profile",section:"Bookmarks"});}}
       aria-label={`Open ${name}, ${items.length} series`}>
-      <span className="relative block overflow-hidden rounded-xl" style={{aspectRatio:"2.25/1",background:"linear-gradient(180deg,var(--raised-soft),#141414)"}}>
+      <span className="relative block overflow-hidden rounded-xl" style={{aspectRatio:"2.25/1",background:"var(--input)"}}>
+       {coverStrips(items.map((b:D)=>b.s))}
+       <span className="absolute inset-0" style={{background:"linear-gradient(transparent 34%,rgba(0,0,0,.55) 62%,rgba(0,0,0,.88))"}} aria-hidden="true"/>
        <span className="absolute inset-x-0 bottom-0 block p-3.5">
-        <span className="block text-[19px] font-extrabold tracking-tight text-white">{name}</span></span>
+        <span className="block text-[19px] font-extrabold tracking-tight text-white" style={{textShadow:"0 2px 14px rgba(0,0,0,.7)"}}>{name}</span></span>
       </span>
       <span className="flex items-center gap-4 px-1.5 pb-1 pt-2.5 text-[13px]" style={{color:"var(--text-soft)"}}>
        <span className="inline-flex items-center gap-1.5"><Icon n="eye" size={16}/>0</span>
        <span className="inline-flex items-center gap-1.5"><Icon n="thumb" size={15}/>0</span>
        <span className="inline-flex items-center gap-1.5"><Icon n="book" size={15}/>{items.length}</span>
        <span className="ml-auto inline-flex items-center gap-1.5 rounded-full py-0.5 pl-0.5 pr-2.5" style={{background:"var(--input)"}}>
-        <Avatar u={me} size={20}/><span className="max-w-[130px] truncate font-medium text-white">{dname(me)}</span></span>
+        <Avatar u={me} size={20}/><span data-no-i18n className="max-w-[130px] truncate font-medium text-white">{dname(me)}</span></span>
       </span>
      </button></div>;
    };
@@ -10433,7 +10610,7 @@ export function App(){
         <span className="min-w-0 flex-1">{userLink(u,{className:"text-sm font-bold"})}
         <span className="block text-xs" style={{color:"var(--dim)"}}>#{x.channel} · {ago(x.createdAt)} · ♥ {x.likes}</span></span>
         <button className="ghost text-xs" onClick={()=>act("pref",{key:"savedPosts",value:savedPostIds.filter((id:string)=>id!==String(x.id)).join(",")})}>Unsave</button></div>
-        <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed">{richText(x.body)}</p></article>);})}</div>
+        <p data-no-i18n className="mt-2 whitespace-pre-wrap text-sm leading-relaxed">{richText(x.body)}</p></article>);})}</div>
       :emptyCard("bookmark","Nothing saved yet","Hit Save on a post and it'll be kept here."))}
      {savedTab==="Comments"&&(savedComments.length?<div className="space-y-3">{savedComments.map((c:D)=>commentBlock(c,true))}</div>
       :emptyCard("msg","Nothing saved yet","Save a comment from any discussion and it'll be kept here."))}
@@ -10441,7 +10618,7 @@ export function App(){
        <figure key={m.id} className="panel p-4">
         <blockquote className="border-l-2 pl-3 font-serif text-[15px] leading-relaxed" style={{borderColor:"var(--accent)"}}>“{m.note}”</blockquote>
         <figcaption className="mt-2 flex flex-wrap items-center gap-2 text-xs" style={{color:"var(--dim)"}}>
-         {s&&<button className="font-semibold text-sky-300 hover:underline" onClick={()=>openSeries(s.id)}>{s.title}</button>}
+         {s&&<button data-no-i18n className="font-semibold text-sky-300 hover:underline" onClick={()=>openSeries(s.id)}>{s.title}</button>}
          <span>{ago(m.createdAt)}</span>
          {m.chapterId&&s&&<button className="text-sky-300 hover:underline" onClick={()=>openChapter(s.id,m.chapterId)}>Jump to chapter</button>}
         </figcaption></figure>);})}</div>
@@ -10459,7 +10636,7 @@ export function App(){
      <div className="min-w-0 flex-1">
       <div className="flex items-center gap-2">{userAvatarLink(u,22)}
        <span className="truncate text-xs" style={{color:"var(--dim)"}}>{m.userId===me.id?userLink(me,{label:"You"}):userLink(u)} · {ago(m.createdAt)}</span></div>
-      <b className="mt-1 block truncate">{s.title}</b>
+      <b data-no-i18n className="mt-1 block truncate">{s.title}</b>
       {m.imageUrl&&<img src={m.imageUrl} alt="" loading="lazy" className="mt-1.5 max-h-40 w-full rounded-xl object-cover"/>}
       <p className="line-clamp-3 text-sm" style={{color:"var(--dim)"}}>{m.note}</p>
       {m.chapterId&&<button className="mt-1 block text-sm text-sky-300 hover:underline" onClick={()=>openChapter(s.id,m.chapterId)}>Jump to chapter</button>}
@@ -10483,9 +10660,9 @@ export function App(){
    </div>;
   }
   else if(section==="Saved media"){
-   const quota=site.savedMediaQuota||2000; const used=data.moments.length;
+   const quota=me?.savedMediaQuota||site.savedMediaQuota||2000; const used=data.moments.length;
    content=<div>
-    <p className="-mt-2 text-sm" style={{color:"var(--dim)"}}>Saving past {quota.toLocaleString()} drops the oldest.</p>
+    <p className="-mt-2 text-sm" style={{color:"var(--dim)"}}>Saving past {quota.toLocaleString()} drops the oldest.{isPremium?" Premium vault: 5x the free quota.":" Premium members get a 5x larger vault ("+((site.savedMediaQuota||2000)*5).toLocaleString()+")."}</p>
     <p className="mt-2 font-mono text-sm"><b>{used}</b> <span style={{color:"var(--dim)"}}>/ {quota.toLocaleString()}</span></p>
     <div className="mt-2.5 h-2 overflow-hidden rounded-full" style={{background:"var(--border)"}} role="progressbar"
      aria-valuenow={used} aria-valuemin={0} aria-valuemax={quota} aria-label="Saved media quota">
@@ -10721,7 +10898,7 @@ export function App(){
     <div className="mt-4 space-y-3">
      {posts.map((p:D)=>(
       <article key={"p"+p.id} className="panel p-4"><span className="text-xs" style={{color:"var(--dim)"}}>#{p.channel} · {ago(p.createdAt)} · ♥ {p.likes}</span>
-       <p className="mt-1 whitespace-pre-wrap text-sm">{richText(p.body)}</p></article>))}
+       <p data-no-i18n className="mt-1 whitespace-pre-wrap text-sm">{richText(p.body)}</p></article>))}
      {revs.map((c:D)=>commentBlock(c,true))}
      {!posts.length&&!revs.length&&emptyCard("msg","You haven't posted anything yet","Posts and reviews you write in the forums will collect here.")}
     </div>
@@ -10847,6 +11024,7 @@ export function App(){
   {!["home","explore","foryou","series","seriesEdit","reader","lists","list","groups","group","groupPost","leaderboard","community","communityPost","upload","seriesRequest","premium","doc","profile","userProfile","admin"].includes(view.name)&&notFoundPage("page")}
   </div>
   {footer}
+  {view.name!=="reader"&&view.name!=="premium"&&<div className="px-4">{adSlot("below content")}</div>}
   {view.name!=="reader"&&view.name!=="premium"&&<>
    <div className="h-20 md:hidden" aria-hidden="true"/>
    <nav className="tabbar fixed inset-x-3 bottom-safe-offset-3 z-40 md:hidden" aria-label="Main">
