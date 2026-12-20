@@ -1,7 +1,7 @@
 // Editor rich text chapter novel: toolbar format, paste cleanup, hitung
 // kata, dan preview. Isi disimpan sebagai HTML allowlist; server tetap
 // menyaring ulang saat chapter disimpan (lihat server/src/novel-html.ts).
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   countWords, escapeHtml, isHttpsImageSrc, isSafeBlobImageSrc, normalizeNovelContent,
   plainToNovelHtml, safeNovelHref, sanitizeNovelHtml,
@@ -15,6 +15,10 @@ type Props = {
   // Upload gambar lewat jalur upload chapter yang sama (grup uploader);
   // mengembalikan URL gambar yang boleh disisipkan.
   onUploadImage?: (file: File) => Promise<string>;
+  // Mode ringkas (composer forum): toolbar inti saja (bold/italic/
+  // heading/quote/list/link/image), area tulis lebih pendek.
+  compact?: boolean;
+  placeholder?: string;
 };
 
 const ALIGN_ICONS: Record<string, string[]> = {
@@ -24,7 +28,8 @@ const ALIGN_ICONS: Record<string, string[]> = {
   justify: ["M4 6h16", "M4 12h16", "M4 18h16"],
 };
 
-export function NovelRichTextEditor({ value, onChange, disabled, ariaLabel = "Chapter content", onUploadImage }: Props) {
+export function NovelRichTextEditor({ value, onChange, disabled, ariaLabel = "Chapter content", onUploadImage, compact = false, placeholder = "The door creaked open…" }: Props) {
+  const uid = useId().replace(/[^a-zA-Z0-9]/g, "");
   const editorRef = useRef<HTMLDivElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const lastEmittedRef = useRef<string | null>(null);
@@ -140,7 +145,7 @@ export function NovelRichTextEditor({ value, onChange, disabled, ariaLabel = "Ch
     if (!file) return;
     if (!onUploadImage) { setError("Image upload is not available here."); return; }
     if (!["image/jpeg", "image/png", "image/webp", "image/gif"].includes(file.type)) {
-      setError("Chapter images must be JPG, PNG, WebP, or GIF.");
+      setError("Images must be JPG, PNG, WebP, or GIF.");
       return;
     }
     setBusy(true);
@@ -148,7 +153,7 @@ export function NovelRichTextEditor({ value, onChange, disabled, ariaLabel = "Ch
     try {
       const src = await onUploadImage(file);
       if (!isSafeBlobImageSrc(src) && !/^https:\/\//.test(src)) {
-        throw new Error("That image could not be added to the chapter.");
+        throw new Error("That image could not be added.");
       }
       insertImage(src, imageAlt || file.name.replace(/\.[^.]+$/, ""));
     } catch (e) {
@@ -236,7 +241,7 @@ export function NovelRichTextEditor({ value, onChange, disabled, ariaLabel = "Ch
   const sep = <span className="novel-tool-sep" aria-hidden="true" />;
 
   return (
-    <div className="novel-editor overflow-hidden rounded-xl border"
+    <div className={`novel-editor overflow-hidden rounded-xl border ${compact ? "novel-editor-compact" : ""}`}
       style={{ borderColor: "var(--border)", background: "var(--surface-deep)" }}>
       <div className="novel-toolbar-row flex flex-wrap items-center gap-1 border-b px-2 py-1.5"
         style={{ borderColor: "var(--border-soft)", background: "var(--surface-alt)" }}>
@@ -244,31 +249,31 @@ export function NovelRichTextEditor({ value, onChange, disabled, ariaLabel = "Ch
           role="toolbar" aria-label="Chapter formatting">
           {btn("B", "Bold", () => exec("bold"), { active: active.bold, className: "font-black" })}
           {btn("I", "Italic", () => exec("italic"), { active: active.italic, className: "font-serif italic" })}
-          {btn("U", "Underline", () => exec("underline"), { active: active.underline, className: "underline underline-offset-2" })}
-          {btn("S", "Strikethrough", () => exec("strikeThrough"), { active: active.strikeThrough, className: "line-through" })}
+          {!compact && btn("U", "Underline", () => exec("underline"), { active: active.underline, className: "underline underline-offset-2" })}
+          {!compact && btn("S", "Strikethrough", () => exec("strikeThrough"), { active: active.strikeThrough, className: "line-through" })}
           {sep}
           {btn("H2", "Heading 2", () => toggleBlock("h2"), { active: active.h2, className: "text-[13px] font-black" })}
-          {btn("H3", "Heading 3", () => toggleBlock("h3"), { active: active.h3, className: "text-[13px] font-bold" })}
+          {!compact && btn("H3", "Heading 3", () => toggleBlock("h3"), { active: active.h3, className: "text-[13px] font-bold" })}
           {btn("❝", "Quote", () => toggleBlock("blockquote"), { active: active.blockquote })}
           {sep}
           {btn("•≡", "Bullet list", () => exec("insertUnorderedList"), { active: active.insertUnorderedList })}
           {btn("1≡", "Numbered list", () => exec("insertOrderedList"), { active: active.insertOrderedList, className: "text-[13px]" })}
-          {sep}
-          {alignBtn("left", "justifyLeft")}
-          {alignBtn("center", "justifyCenter")}
-          {alignBtn("right", "justifyRight")}
-          {alignBtn("justify", "justifyFull")}
+          {!compact && sep}
+          {!compact && alignBtn("left", "justifyLeft")}
+          {!compact && alignBtn("center", "justifyCenter")}
+          {!compact && alignBtn("right", "justifyRight")}
+          {!compact && alignBtn("justify", "justifyFull")}
           {sep}
           {btn("Link", "Insert link", () => { setPanel(panel === "link" ? null : "link"); setError(""); },
             { active: panel === "link", className: "px-2 text-[13px] font-semibold" })}
           {btn("Image", "Insert image", () => { setPanel(panel === "image" ? null : "image"); setError(""); },
             { active: panel === "image", className: "px-2 text-[13px] font-semibold" })}
-          {sep}
-          {btn("Tx", "Clear formatting", () => exec("removeFormat"), { className: "text-[13px]" })}
-          {btn("↶", "Undo", () => exec("undo"))}
-          {btn("↷", "Redo", () => exec("redo"))}
+          {!compact && sep}
+          {!compact && btn("Tx", "Clear formatting", () => exec("removeFormat"), { className: "text-[13px]" })}
+          {!compact && btn("↶", "Undo", () => exec("undo"))}
+          {!compact && btn("↷", "Redo", () => exec("redo"))}
         </div>
-        <div className="ml-auto flex shrink-0 rounded-lg p-0.5" style={{ background: "var(--input)" }}
+        {!compact && <div className="ml-auto flex shrink-0 rounded-lg p-0.5" style={{ background: "var(--input)" }}
           role="tablist" aria-label="Editor mode">
           {(["edit", "preview"] as const).map((m) => (
             <button key={m} type="button" role="tab" aria-selected={mode === m}
@@ -281,14 +286,14 @@ export function NovelRichTextEditor({ value, onChange, disabled, ariaLabel = "Ch
               {m}
             </button>
           ))}
-        </div>
+        </div>}
       </div>
 
       {panel === "link" && mode === "edit" && (
         <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2.5"
           style={{ borderColor: "var(--border-soft)" }}>
-          <label className="sr-only" htmlFor="novel-link-url">Link URL</label>
-          <input id="novel-link-url" className="inp min-w-0 flex-1 !py-2" type="url"
+          <label className="sr-only" htmlFor={"novel-link-url-" + uid}>Link URL</label>
+          <input id={"novel-link-url-" + uid} className="inp min-w-0 flex-1 !py-2" type="url"
             placeholder="https://example.com or /series/…"
             value={linkUrl} autoFocus disabled={disabled}
             onChange={(e) => setLinkUrl(e.target.value)}
@@ -310,14 +315,14 @@ export function NovelRichTextEditor({ value, onChange, disabled, ariaLabel = "Ch
             </span>
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-2">
-            <label className="sr-only" htmlFor="novel-image-url">Uploaded image URL</label>
-            <input id="novel-image-url" className="inp min-w-0 flex-1 !py-2"
+            <label className="sr-only" htmlFor={"novel-image-url-" + uid}>Uploaded image URL</label>
+            <input id={"novel-image-url-" + uid} className="inp min-w-0 flex-1 !py-2"
               placeholder="/blobs/… (image already uploaded to this site)"
               value={imageUrl} disabled={disabled}
               onChange={(e) => setImageUrl(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); applyImageUrl(); } }} />
-            <label className="sr-only" htmlFor="novel-image-alt">Image description</label>
-            <input id="novel-image-alt" className="inp !w-44 !py-2" placeholder="Image description"
+            <label className="sr-only" htmlFor={"novel-image-alt-" + uid}>Image description</label>
+            <input id={"novel-image-alt-" + uid} className="inp !w-44 !py-2" placeholder="Image description"
               value={imageAlt} disabled={disabled} maxLength={200}
               onChange={(e) => setImageAlt(e.target.value)} />
             <button type="button" className="ghost !py-2 text-sm" disabled={disabled || !imageUrl.trim()}
@@ -325,7 +330,7 @@ export function NovelRichTextEditor({ value, onChange, disabled, ariaLabel = "Ch
           </div>
         </div>
       )}
-      <input ref={fileRef} type="file" className="hidden" aria-label="Choose chapter image"
+      <input ref={fileRef} type="file" className="hidden" aria-label="Choose image"
         accept="image/jpeg,image/png,image/webp,image/gif"
         onChange={(e) => { void uploadImage(e.target.files?.[0]); e.target.value = ""; }} />
       {error && (
@@ -335,8 +340,8 @@ export function NovelRichTextEditor({ value, onChange, disabled, ariaLabel = "Ch
       {mode === "edit" ? (
         <div ref={editorRef} role="textbox" aria-multiline="true" aria-label={ariaLabel}
           contentEditable={!disabled && !busy} suppressContentEditableWarning
-          data-placeholder="The door creaked open…"
-          className={`novel-rich novel-editor-content max-h-[62dvh] min-h-[260px] overflow-y-auto px-4 py-3.5 outline-none sm:px-5 ${stats.empty ? "is-empty" : ""}`}
+          data-placeholder={placeholder}
+          className={`novel-rich novel-editor-content overflow-y-auto px-4 py-3.5 outline-none sm:px-5 ${compact ? "max-h-[38dvh] min-h-[120px]" : "max-h-[62dvh] min-h-[260px]"} ${stats.empty ? "is-empty" : ""}`}
           onInput={emit}
           onPaste={onPaste}
           onDrop={(e) => {
@@ -356,10 +361,10 @@ export function NovelRichTextEditor({ value, onChange, disabled, ariaLabel = "Ch
           onBlur={saveSelection}
         />
       ) : (
-        <div className="max-h-[62dvh] min-h-[260px] overflow-y-auto px-4 py-3.5 sm:px-5"
+        <div className={`${compact ? "max-h-[38dvh] min-h-[120px]" : "max-h-[62dvh] min-h-[260px]"} overflow-y-auto px-4 py-3.5 sm:px-5`}
           aria-label="Chapter preview">
           {stats.empty
-            ? <p className="text-sm" style={{ color: "var(--dim)" }}>Nothing to preview yet. Write the chapter in Edit mode first.</p>
+            ? <p className="text-sm" style={{ color: "var(--dim)" }}>Nothing to preview yet. Write in Edit mode first.</p>
             : <div className="novel-rich" dangerouslySetInnerHTML={{ __html: sanitizeNovelHtml(normalizeNovelContent(value, { allowedImageSrc: isHttpsImageSrc }), { allowedImageSrc: isHttpsImageSrc }) }} />}
         </div>
       )}

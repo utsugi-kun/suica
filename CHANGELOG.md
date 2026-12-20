@@ -1,5 +1,19 @@
 # Changelog
 
+## v1.3.1 — 2026-12-20
+
+### Minor fixes
+- Mobile bottom navigation bar now appears in the self-host build (safe-area utilities were missing from its CSS).
+- Series Source field is editable when adding a series and in Edit Series (admin uses the same editor); manual series default to `Manual`, fetched series keep their catalog source (MangaDex/Naver/Open Library), and existing series with an empty source are migrated to `Manual`.
+- Community page rebuilt as chat + forum: chat rooms with replies/reactions, forum categories with Hot/Top/New/Old sorting, active groups, and direct messages, with a mobile layout matching the reference (full-screen list, chat, and forum views).
+- Forum new posts use a rich text editor (bold/italic/heading/quote/list/link/image) with server-side sanitization; existing plain-text posts keep rendering.
+
+### Perbaikan minor (Bahasa Indonesia)
+- Bar navigasi bawah versi HP sekarang muncul di self-host.
+- Field Source seri bisa diedit saat tambah series dan di Edit Series; series manual default `Manual`, hasil fetch tetap sumber katalognya, data lama yang source-nya kosong dimigrasi ke `Manual`.
+- Halaman Community jadi chat + forum: chat rooms dengan reply/reaksi, kategori forum dengan sort Hot/Top/New/Old, active groups, dan DM, tampilan HP mengikuti referensi.
+- New post forum memakai rich text editor dengan sanitasi server; post teks polos lama tetap tampil.
+
 ## v1.3.0 — 2026-12-20
 
 ### Major updates

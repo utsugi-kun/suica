@@ -72,7 +72,7 @@ const publicIdBackfilled=new WeakSet<object>();
 export async function ensurePublicIds(ctx:Ctx):Promise<void>{
  const db=ctx.db<typeof s>();
  if(publicIdBackfilled.has(db as object))return;
- const tables=[s.series,s.chapters,s.groups,s.groupPosts,s.lists,s.users] as any[];
+ const tables=[s.series,s.chapters,s.groups,s.groupPosts,s.lists,s.users,s.communityPosts] as any[];
  for(const table of tables){
   const rows=await db.select({id:table.id}).from(table)
    .where(or(isNull(table.publicId),eq(table.publicId,"")));
@@ -319,6 +319,12 @@ async function hideReportedTarget(ctx:Ctx,targetType:string,targetId:number):Pro
   if(!post||post.hidden)return false;
   await db.update(s.posts).set({hidden:1}).where(eq(s.posts.id,targetId));
   await notify(ctx,post.userId,"Your community post was hidden pending admin review after multiple reports.","Moderation");
+  return true;}
+ if(targetType==="communityPost"){
+  const [cp]=await db.select().from(s.communityPosts).where(eq(s.communityPosts.id,targetId));
+  if(!cp||cp.hidden)return false;
+  await db.update(s.communityPosts).set({hidden:1}).where(eq(s.communityPosts.id,targetId));
+  await notify(ctx,cp.userId,"Your community forum post was hidden pending admin review after multiple reports.","Moderation");
   return true;}
  if(targetType==="series"){
   const [ser]=await db.select().from(s.series).where(eq(s.series.id,targetId));
@@ -683,6 +689,68 @@ async function adultOptedIn(ctx:Ctx,user:typeof s.users.$inferSelect|null):Promi
  if(!user)return false;
  if(user.role==="admin")return true;
  return await getPref(ctx,user.id,"adultOptIn")==="1";}
+// ---------- Community (chat rooms + forum) ----------
+// Room chat memakai channel posts yang sudah ada; kategori forum tetap.
+const COMMUNITY_CHANNELS=["general","recommendations","manga","manhwa","novels","spoilers","art","off-topic","announcements"];
+const FORUM_CATEGORIES=["Reviews","General","Off-topic","Recommendations","Theories","New Series","Content Requests","Help","Feedback"];
+// Tag post forum: maks 3, tanpa '#', dedupe case-insensitive, charset aman.
+export function cleanForumTags(raw:unknown):string[]{
+ const list=Array.isArray(raw)?raw:String(raw||"").split(",");
+ const out:string[]=[];const seen=new Set<string>();
+ for(const item of list){
+  const tag=String(item||"").replace(/^#+/,"").replace(/[^\p{L}\p{N} _-]/gu," ")
+   .replace(/\s+/g," ").trim().slice(0,24).trim();
+  if(!tag||seen.has(tag.toLowerCase()))continue;
+  seen.add(tag.toLowerCase());out.push(tag);
+  if(out.length>=3)break;}
+ return out;}
+// Reaksi chat: whitelist emoji, disimpan JSON {emoji:[userId,...]} di
+// posts.reactions. Toggle per user; emoji di luar daftar ditolak server.
+const REACTION_EMOJIS=["❤️","👍","😂","😮","😢","🔥","👏","🎉"];
+function parseReactions(raw:string|null|undefined):Record<string,number[]>{
+ try{const v=JSON.parse(raw||"{}");if(!v||typeof v!=="object"||Array.isArray(v))return{};
+  const out:Record<string,number[]>={};
+  for(const e of REACTION_EMOJIS){const ids=Array.isArray(v[e])?v[e].filter((x:any)=>Number.isInteger(x)&&x>0):[];
+   if(ids.length)out[e]=[...new Set(ids)].slice(0,500);}
+  return out;}catch{return{};}}
+// Forum 18+: hanya akun yang sudah adultOptIn DAN safeMode-nya mati.
+// Admin & penulis selalu bisa melihat post sendiri (untuk moderasi/edit).
+async function forumAdultOk(ctx:Ctx,user:typeof s.users.$inferSelect|null):Promise<boolean>{
+ if(!user)return false;
+ if(user.role==="admin")return true;
+ return await getPref(ctx,user.id,"adultOptIn")==="1"
+  &&await getPref(ctx,user.id,"safeMode")==="0";}
+function communityPostVisible(user:typeof s.users.$inferSelect|null,adultOk:boolean,
+ cp:typeof s.communityPosts.$inferSelect,bannedIds:Set<number>):boolean{
+ if(bannedIds.has(cp.userId))return false;
+ if(user&&(user.role==="admin"||cp.userId===user.id))return true;
+ if(cp.hidden)return false;
+ if(cp.adult&&!adultOk)return false;
+ return true;}
+async function canViewCommunityPost(ctx:Ctx,user:typeof s.users.$inferSelect,
+ cp:typeof s.communityPosts.$inferSelect):Promise<boolean>{
+ const [author]=await ctx.db<typeof s>().select().from(s.users).where(eq(s.users.id,cp.userId));
+ return communityPostVisible(user,await forumAdultOk(ctx,user),cp,
+  new Set(author?.banned?[author.id]:[]));}
+// Lampiran gambar Community (chat + forum): validasi sama seperti gambar
+// komentar/moment — mime whitelist, cap 2,5 MB, magic bytes harus cocok.
+async function storeCommunityImage(ctx:Ctx,uid:number,p:any,prefix:string):
+ Promise<{key:string|null;note:string}|{error:string}>{
+ if(!p.imageBase64)return{key:null,note:""};
+ const mime=String(p.imageMimeType||"");const ext=AVATAR_TYPES[mime];
+ if(!ext)return{error:"Images must be JPG, PNG, WebP, or GIF."};
+ const data=String(p.imageBase64||"");
+ if(data.length>Math.ceil(AVATAR_MAX_BYTES*4/3)+8)
+  return{error:"That image is too large. Choose one under 2.5 MB."};
+ let bytes:Uint8Array;try{bytes=fromBase64(data);}
+ catch{return{error:"That image could not be read. Try another file."};}
+ if(bytes.length>AVATAR_MAX_BYTES)
+  return{error:"That image is too large. Choose one under 2.5 MB."};
+ if(sniffImage(bytes)!==mime)
+  return{error:"That file is not a valid "+ext.toUpperCase()+" image."};
+ const put=await ctx.blobs.put(prefix+"/"+uid+"/"+crypto.randomUUID()+"."+ext,
+  bytes,{contentType:mime});
+ return{key:put.stored,note:put.note?" "+put.note:""};}
 function seriesVisibleTo(user:typeof s.users.$inferSelect|null,adultOk:boolean,
  ser:typeof s.series.$inferSelect):boolean{
  if(user&&(user.role==="admin"||ser.uploaderId===user.id))return true;
@@ -727,6 +795,9 @@ async function canViewComment(ctx:Ctx,user:typeof s.users.$inferSelect,
   if(!post)return false;
   const [g]=await db.select().from(s.groups).where(eq(s.groups.id,post.groupId));
   return !!g&&await canViewGroupContent(ctx,user,g);}
+ if(c.communityPostId){const [cp]=await db.select().from(s.communityPosts)
+   .where(eq(s.communityPosts.id,c.communityPostId));
+  return !!cp&&await canViewCommunityPost(ctx,user,cp);}
  if(c.groupId){const [g]=await db.select().from(s.groups).where(eq(s.groups.id,c.groupId));
   return !!g&&await canViewGroupContent(ctx,user,g);}
  return true;}
@@ -1032,6 +1103,8 @@ async function deleteUserCascade(ctx:Ctx,id:number){
  await db.delete(s.history).where(eq(s.history.userId,id));
  await db.delete(s.groupMembers).where(eq(s.groupMembers.userId,id));
  await db.delete(s.groupFollows).where(eq(s.groupFollows.userId,id));
+ await db.delete(s.userFollows).where(eq(s.userFollows.userId,id));
+ await db.delete(s.userFollows).where(eq(s.userFollows.targetUserId,id));
  await db.delete(s.groupInvites).where(eq(s.groupInvites.toUserId,id));
  await db.delete(s.groupInvites).where(eq(s.groupInvites.fromUserId,id));
  await db.delete(s.sourceVotes).where(eq(s.sourceVotes.userId,id));
@@ -1041,6 +1114,15 @@ async function deleteUserCascade(ctx:Ctx,id:number){
  await db.delete(s.prefs).where(eq(s.prefs.userId,id));
  await db.delete(s.moments).where(eq(s.moments.userId,id));
  await db.delete(s.blocked).where(eq(s.blocked.userId,id));
+ const myCommunity=await db.select().from(s.communityPosts).where(eq(s.communityPosts.userId,id));
+ for(const cp of myCommunity){
+  await deleteStoredFiles(ctx,(await db.select().from(s.comments)
+   .where(eq(s.comments.communityPostId,cp.id))).map(c=>c.imageBlobKey));
+  await db.delete(s.comments).where(eq(s.comments.communityPostId,cp.id));
+  if(cp.imageBlobKey)await ctx.blobs.delete(cp.imageBlobKey).catch(()=>undefined);}
+ await db.delete(s.communityPosts).where(eq(s.communityPosts.userId,id));
+ await deleteStoredFiles(ctx,(await db.select().from(s.posts)
+  .where(eq(s.posts.userId,id))).map(x=>x.imageBlobKey));
  await db.delete(s.comments).where(eq(s.comments.userId,id));
  await db.delete(s.posts).where(eq(s.posts.userId,id));
  await db.delete(s.reports).where(eq(s.reports.userId,id));
@@ -1058,10 +1140,11 @@ async function deleteUserCascade(ctx:Ctx,id:number){
 type StorageRef={category:string;table:string;id:number;field:string;stored:string};
 async function collectStorageRefs(ctx:Ctx):Promise<StorageRef[]>{
  const db=ctx.db<typeof s>();
- const [users,series,pages,comments,emojis,groups,moments,characters]=await Promise.all([
+ const [users,series,pages,comments,emojis,groups,moments,characters,chatPosts,forumPosts]=await Promise.all([
   db.select().from(s.users),db.select().from(s.series),db.select().from(s.chapterPages),
   db.select().from(s.comments),db.select().from(s.groupEmojis),db.select().from(s.groups),
-  db.select().from(s.moments),db.select().from(s.characters)]);
+  db.select().from(s.moments),db.select().from(s.characters),
+  db.select().from(s.posts),db.select().from(s.communityPosts)]);
  const refs:StorageRef[]=[];
  const add=(category:string,table:string,id:number,field:string,stored:string|null)=>{
   if(stored)refs.push({category,table,id,field,stored});};
@@ -1076,6 +1159,8 @@ async function collectStorageRefs(ctx:Ctx):Promise<StorageRef[]>{
   add("Group banners","groups",g.id,"bannerBlobKey",g.bannerBlobKey);}
  for(const m of moments)add("Saved media / moments","moments",m.id,"imageBlobKey",m.imageBlobKey);
  for(const c of characters)add("Character images","characters",c.id,"imageBlobKey",c.imageBlobKey);
+ for(const x of chatPosts)add("Community chat images","posts",x.id,"imageBlobKey",x.imageBlobKey);
+ for(const x of forumPosts)add("Community forum images","communityPosts",x.id,"imageBlobKey",x.imageBlobKey);
  return refs;}
 const isCloudRef=(stored:string)=>/^https?:\/\//.test(stored);
 async function updateStorageRef(ctx:Ctx,ref:StorageRef,stored:string){
@@ -1087,7 +1172,9 @@ async function updateStorageRef(ctx:Ctx,ref:StorageRef,stored:string){
  else if(ref.table==="groupEmojis")await db.update(s.groupEmojis).set(set).where(eq(s.groupEmojis.id,ref.id));
  else if(ref.table==="groups")await db.update(s.groups).set(set).where(eq(s.groups.id,ref.id));
  else if(ref.table==="moments")await db.update(s.moments).set(set).where(eq(s.moments.id,ref.id));
- else if(ref.table==="characters")await db.update(s.characters).set(set).where(eq(s.characters.id,ref.id));}
+ else if(ref.table==="characters")await db.update(s.characters).set(set).where(eq(s.characters.id,ref.id));
+ else if(ref.table==="posts")await db.update(s.posts).set(set).where(eq(s.posts.id,ref.id));
+ else if(ref.table==="communityPosts")await db.update(s.communityPosts).set(set).where(eq(s.communityPosts.id,ref.id));}
 function storageCounts(refs:StorageRef[]){
  const byCategory:Record<string,{local:number;cloud:number}>={};
  let local=0,cloud=0;
@@ -1099,13 +1186,14 @@ const ok=z.object({ok:z.boolean(),message:z.string(),token:z.string().optional()
 export const Actions={
  bootstrap:defineAction({description:"Loads the full Suica catalog and the signed-in user's data.",request:z.object({token:z.string().max(200).default("")}),response:z.object({data:z.string()}),async handler(ctx,args){
   await promoteScheduled(ctx);await ensurePublicIds(ctx);const db=ctx.db<typeof s>();const user=await me(ctx,args.token);const site=await getSite(ctx);
-  const [allSeries,allChapters,allUsers,allComments,allLists,allItems,allGroups,allChars,allPosts,allMoments,allGroupPosts,allGroupMembers,allGroupEmojis]=await Promise.all([
+  const [allSeries,allChapters,allUsers,allComments,allLists,allItems,allGroups,allChars,allPosts,allMoments,allGroupPosts,allGroupMembers,allGroupEmojis,allCommunityPosts]=await Promise.all([
    db.select().from(s.series).orderBy(desc(s.series.updatedAt)),db.select().from(s.chapters).orderBy(asc(s.chapters.number)),
    db.select().from(s.users).orderBy(desc(s.users.exp)),db.select().from(s.comments).orderBy(desc(s.comments.createdAt)).limit(600),
    db.select().from(s.lists).orderBy(desc(s.lists.createdAt)),db.select().from(s.listItems),db.select().from(s.groups),
    db.select().from(s.characters),db.select().from(s.posts).orderBy(desc(s.posts.createdAt)).limit(400),db.select().from(s.moments).orderBy(desc(s.moments.createdAt)).limit(200),
    db.select().from(s.groupPosts).orderBy(desc(s.groupPosts.createdAt)),db.select().from(s.groupMembers),
-   db.select().from(s.groupEmojis).orderBy(asc(s.groupEmojis.name))]);
+   db.select().from(s.groupEmojis).orderBy(asc(s.groupEmojis.name)),
+   db.select().from(s.communityPosts).orderBy(desc(s.communityPosts.createdAt)).limit(300)]);
   const [allInvites,allVotes,allReads]=await Promise.all([
    db.select().from(s.groupInvites).orderBy(desc(s.groupInvites.createdAt)),
    db.select().from(s.sourceVotes),db.select().from(s.chapterReads)]);
@@ -1118,8 +1206,8 @@ export const Actions={
   for(const r of allReads){const ch=chapterById.get(r.chapterId);if(!ch)continue;
    if(ch.uploaderId)userPoints.set(ch.uploaderId,(userPoints.get(ch.uploaderId)||0)+1);
    if(ch.groupId)groupPoints.set(ch.groupId,(groupPoints.get(ch.groupId)||0)+1);}
-  let mine:any={bookmarks:[],ratings:[],notifications:[],history:[],groupIds:[],groupFollowIds:[],favCharIds:[],likedChapterIds:[],prefs:{},moments:[],blocked:[],uploaderApplications:[],seriesRequests:[],uploadGroupIds:[],canUpload:false,groupInvites:[],uploadStats:{trusted:false,submittedToday:0,cap:site.newUploaderDailyCap}};
-  if(user){const uid=user.id;const [b,r,n,h,gm,fc,lc,p,mo,bl,gf,apps,reqs]=await Promise.all([
+  let mine:any={bookmarks:[],ratings:[],notifications:[],history:[],groupIds:[],groupFollowIds:[],followingUserIds:[],favCharIds:[],likedChapterIds:[],prefs:{},moments:[],blocked:[],uploaderApplications:[],seriesRequests:[],uploadGroupIds:[],canUpload:false,groupInvites:[],uploadStats:{trusted:false,submittedToday:0,cap:site.newUploaderDailyCap}};
+  if(user){const uid=user.id;const [b,r,n,h,gm,fc,lc,p,mo,bl,gf,apps,reqs,uf]=await Promise.all([
    db.select().from(s.bookmarks).where(eq(s.bookmarks.userId,uid)),db.select().from(s.ratings).where(eq(s.ratings.userId,uid)),
    db.select().from(s.notifications).where(eq(s.notifications.userId,uid)).orderBy(desc(s.notifications.createdAt)).limit(100),
    db.select().from(s.history).where(eq(s.history.userId,uid)).orderBy(desc(s.history.updatedAt)),
@@ -1128,12 +1216,13 @@ export const Actions={
    db.select().from(s.moments).where(eq(s.moments.userId,uid)).orderBy(desc(s.moments.createdAt)),db.select().from(s.blocked).where(eq(s.blocked.userId,uid)),
    db.select().from(s.groupFollows).where(eq(s.groupFollows.userId,uid)),
    db.select().from(s.uploaderGroupApplications).where(eq(s.uploaderGroupApplications.userId,uid)).orderBy(desc(s.uploaderGroupApplications.createdAt)),
-   db.select().from(s.seriesRequests).where(eq(s.seriesRequests.userId,uid)).orderBy(desc(s.seriesRequests.createdAt))]);
+   db.select().from(s.seriesRequests).where(eq(s.seriesRequests.userId,uid)).orderBy(desc(s.seriesRequests.createdAt)),
+   db.select().from(s.userFollows).where(eq(s.userFollows.userId,uid))]);
    const myRoleByGroup=new Map(gm.map(m=>[m.groupId,normRole(m.role)]));
    const myUploadGroups=allGroups.filter(g=>UPLOAD_GROUP_TYPES.includes(g.type)
     &&(user.role==="admin"||g.ownerId===uid||roleRank(myRoleByGroup.get(g.id)||"")>=2));
    mine={bookmarks:b,ratings:r,notifications:n.map(x=>/\b(?:verification|reset) code is \d{6}\b/i.test(x.text)
-     ?{...x,text:"An account code was sent to your email. Codes are never shown in notifications."}:x),history:h,groupIds:gm.map(x=>x.groupId),groupFollowIds:gf.map(x=>x.groupId),favCharIds:fc.map(x=>x.characterId),likedChapterIds:lc.map(x=>x.chapterId),prefs:publicPrefs(p),moments:mo,blocked:bl.map(x=>x.name),
+     ?{...x,text:"An account code was sent to your email. Codes are never shown in notifications."}:x),history:h,groupIds:gm.map(x=>x.groupId),groupFollowIds:gf.map(x=>x.groupId),followingUserIds:uf.map(x=>x.targetUserId),favCharIds:fc.map(x=>x.characterId),likedChapterIds:lc.map(x=>x.chapterId),prefs:publicPrefs(p),moments:mo,blocked:bl.map(x=>x.name),
     uploaderApplications:apps,seriesRequests:reqs,uploadGroupIds:myUploadGroups.map(g=>g.id),
     groupInvites:allInvites.filter(i=>i.status==="pending"&&(i.toUserId===uid||i.fromUserId===uid
      ||user.role==="admin"||allGroups.some(g=>g.id===i.groupId&&g.ownerId===uid)
@@ -1155,6 +1244,10 @@ export const Actions={
   const visibleChapterIds=new Set(allChapters.filter(chapterVisible).map(c=>c.id));
   const groupById=new Map(allGroups.map(g=>[g.id,g]));
   const groupPostById=new Map(allGroupPosts.map(x=>[x.id,x]));
+  const forumAdult=await forumAdultOk(ctx,user);
+  const communityById=new Map(allCommunityPosts.map(x=>[x.id,x]));
+  const communityVisible=(cp:typeof s.communityPosts.$inferSelect)=>
+   communityPostVisible(user,forumAdult,cp,bannedIds);
   const groupVisible=(gid:number)=>{const g=groupById.get(gid);
    return !!g&&groupContentVisible(user,g,memberGroupIds);};
   const commentVisible=(c:typeof s.comments.$inferSelect)=>
@@ -1164,8 +1257,10 @@ export const Actions={
    &&(!c.chapterId||visibleChapterIds.has(c.chapterId))
    &&(!c.groupId||groupVisible(c.groupId))
    &&(!c.groupPostId||(()=>{const post=groupPostById.get(c.groupPostId);
-     return !!post&&groupVisible(post.groupId);})());
-  const PUBLIC_CHANNELS=new Set(["general","recommendations","spoilers","announcements","off-topic"]);
+     return !!post&&groupVisible(post.groupId);})())
+   &&(!c.communityPostId||(()=>{const cp=communityById.get(c.communityPostId);
+     return !!cp&&communityVisible(cp);})());
+  const PUBLIC_CHANNELS=new Set(COMMUNITY_CHANNELS);
   const postVisible=(x:typeof s.posts.$inferSelect)=>{
    if(bannedIds.has(x.userId))return false;
    if(x.hidden&&!(user&&(user.role==="admin"||x.userId===user.id)))return false;
@@ -1236,7 +1331,17 @@ export const Actions={
    groups:groupsOut,groupEmojis:groupEmojisOut,groupPosts:allGroupPosts.filter(x=>!bannedIds.has(x.userId)&&groupVisible(x.groupId)),groupMembers:allGroupMembers.filter(m=>!bannedIds.has(m.userId)).map(m=>({...m,role:normRole(m.role)})),characters:await Promise.all(allChars.filter(c=>visibleSeriesIds.has(c.seriesId))
     .sort((a,b)=>a.id-b.id).map(async c=>({id:c.id,seriesId:c.seriesId,name:c.name,role:c.role,hue:c.hue,
      imageUrl:c.imageBlobKey?await ctx.blobs.getUrl(c.imageBlobKey).catch(()=>null):null}))),
-   posts:allPosts.filter(postVisible),
+   posts:await Promise.all(allPosts.filter(postVisible).map(async x=>{const{imageBlobKey,...rest}=x;
+    return{...rest,reactions:parseReactions(x.reactions),
+     imageUrl:imageBlobKey?await ctx.blobs.getUrl(imageBlobKey).catch(()=>null):null};})),
+   communityPosts:await Promise.all(allCommunityPosts.filter(communityVisible)
+    .map(async x=>{const{imageBlobKey,...rest}=x;
+     return{...rest,adult:!!x.adult,pinned:!!x.pinned,closed:!!x.closed,hidden:!!x.hidden,
+      tags:cleanForumTags(x.tags),score:(x.likes||0)-(x.dislikes||0),
+      // Body rich text disaring lagi di jalan keluar; teks polos lama utuh.
+      body:isNovelHtml(x.body)?sanitizeNovelHtml(x.body,novelHtmlOpts(site)):x.body,
+      commentCount:allComments.filter(c=>c.communityPostId===x.id&&commentVisible(c)).length,
+      imageUrl:imageBlobKey?await ctx.blobs.getUrl(imageBlobKey).catch(()=>null):null};})),
    allMoments:await Promise.all(allMoments.filter(m=>!bannedIds.has(m.userId)&&visibleSeriesIds.has(m.seriesId)).map(async m=>({...m,
     imageUrl:m.imageBlobKey?await ctx.blobs.getUrl(m.imageBlobKey).catch(()=>null):null}))),
    sourceVotes:allVotes.filter(v=>!bannedIds.has(v.userId)&&visibleSeriesIds.has(v.seriesId)),...mine,
@@ -1351,8 +1456,8 @@ export const Actions={
   // Mandatory email verification only bites while Brevo can actually send
   // the code; reading, bookmarking, and verifying itself stay open.
   if(site.emailVerificationRequired&&emailConfigured(site)&&user.role!=="admin"
-   &&["comment","post","groupPost","createGroup","requestUploaderGroup","requestSeries",
-    "createSeries","createChapter","chapterPageUpload","updateUploadChapter","publishReady",
+   &&["comment","post","groupPost","communityPost","createGroup","requestUploaderGroup","requestSeries",
+    "createSeries","createChapter","chapterPageUpload","updateUploadChapter","publishReady","communityImageUpload",
     "updateSeries","seriesCharacterSave","seriesCharacterDelete"]
     .includes(args.kind)
    &&await getPref(ctx,uid,"emailVerified")!=="1")
@@ -1372,16 +1477,19 @@ export const Actions={
      // series from the chapter row, and exactly one scope survives whatever
      // the client sent, so the two can never leak into each other.
      let seriesId=p.seriesId??null,chapterId=p.chapterId??null,listId=p.listId??null,
-      groupId=p.groupId??null,groupPostId=p.groupPostId??null,kind=String(p.kind||"comment");
+      groupId=p.groupId??null,groupPostId=p.groupPostId??null,
+      communityPostId=p.communityPostId??null,kind=String(p.kind||"comment");
      if(p.parentId){const [parent]=await db.select().from(s.comments).where(eq(s.comments.id,p.parentId));
       if(!parent||!await canViewComment(ctx,user,parent))return{ok:false,message:"That comment no longer exists."};
       seriesId=parent.seriesId;chapterId=parent.chapterId;listId=parent.listId;
       groupId=parent.groupId;groupPostId=parent.groupPostId;
+      communityPostId=parent.communityPostId;
       kind=parent.kind==="review"?"comment":parent.kind;}
      else if(chapterId){const [ch]=await db.select().from(s.chapters).where(eq(s.chapters.id,chapterId));
       if(!ch)return{ok:false,message:"That chapter no longer exists."};
       seriesId=ch.seriesId;listId=null;groupId=null;groupPostId=null;kind="comment";}
      else if(listId){seriesId=null;groupId=null;groupPostId=null;kind="listcomment";}
+     else if(communityPostId){seriesId=null;groupId=null;groupPostId=null;kind="communityforum";}
      else if(groupPostId){seriesId=null;groupId=null;kind="forumpost";}
      else if(groupId){seriesId=null;kind="wall";}
      else if(seriesId){const [ser]=await db.select().from(s.series).where(eq(s.series.id,seriesId));
@@ -1404,6 +1512,20 @@ export const Actions={
        if(post.closed&&user.role!=="admin"){const [pg]=await db.select().from(s.groups).where(eq(s.groups.id,post.groupId));
         if(!pg||roleRank(await groupRoleOf(ctx,pg,user))<3)
          return{ok:false,message:"This thread is closed by the group moderators."};}}
+     if(communityPostId){const [cp]=await db.select().from(s.communityPosts)
+       .where(eq(s.communityPosts.id,communityPostId));
+      if(!cp||!await canViewCommunityPost(ctx,user,cp))
+       return{ok:false,message:"That forum post no longer exists."};
+      if(cp.closed&&user.role!=="admin")
+       return{ok:false,message:"This thread is closed by the moderators."};
+      if(!site.communityPostingEnabled&&user.role!=="admin")
+       return{ok:false,message:"Community posting is currently turned off by the admin."};
+      const [cpAuthor]=await db.select().from(s.users).where(eq(s.users.id,cp.userId));
+      const blocks=await db.select().from(s.blocked);
+      if(cpAuthor&&cpAuthor.id!==uid&&blocks.some(b=>
+        (b.userId===uid&&b.name.toLowerCase()===cpAuthor.username.toLowerCase())
+        ||(b.userId===cpAuthor.id&&b.name.toLowerCase()===user.username.toLowerCase())))
+       return{ok:false,message:"You cannot reply to this post."};}
      let imageBlobKey:string|null=null;let imageNote="";
      if(p.imageBase64&&!site.commentImageAttachmentsEnabled&&user.role!=="admin")
       return{ok:false,message:"Image attachments on comments are currently turned off by the admin."};
@@ -1419,7 +1541,11 @@ export const Actions={
      const commentBody=String(p.body||"");
      if(commentBody.length>site.commentMaxLength)
       return{ok:false,message:"Comments are limited to "+site.commentMaxLength+" characters (yours is "+commentBody.length+"). Shorten it and post again."};
-     await db.insert(s.comments).values({userId:uid,seriesId,chapterId,listId,groupId,groupPostId,parentId:p.parentId??null,kind,body:commentBody,imageBlobKey}).returning();await addExp(ctx,uid,10);
+     await db.insert(s.comments).values({userId:uid,seriesId,chapterId,listId,groupId,groupPostId,communityPostId,parentId:p.parentId??null,kind,body:commentBody,imageBlobKey}).returning();await addExp(ctx,uid,10);
+     if(communityPostId&&!p.parentId){const [cp]=await db.select().from(s.communityPosts)
+       .where(eq(s.communityPosts.id,communityPostId));
+      if(cp&&cp.userId!==uid)await notify(ctx,cp.userId,
+       displayName(user)+" commented on your forum post “"+cp.title+"”.","Social");}
      if(p.parentId){const [parent]=await db.select().from(s.comments).where(eq(s.comments.id,p.parentId));if(parent&&parent.userId!==uid)await notify(ctx,parent.userId,displayName(user)+" replied to your comment.","Social");}
      if(listId){const [lst]=await db.select().from(s.lists).where(eq(s.lists.id,listId));if(lst&&lst.userId!==uid)await notify(ctx,lst.userId,displayName(user)+" commented on your list “"+lst.name+"”.","Social");}
      message=(kind==="review"?"Review":"Comment")+" posted."+imageNote;break;}
@@ -1578,7 +1704,7 @@ export const Actions={
       year:Math.min(2100,Math.max(1900,Number(p.year)||new Date().getFullYear())),hue:212,rating:0,views:0,follows:0,
       adult:forcesAdult(p)?1:0,approved:needsApproval?0:1,uploaderId:uid,groupId:access.group?.id??null,
       aiAssistance:type==="Novel"?String(p.aiAssistance||"").slice(0,80):"",
-      externalSource:String(p.externalSource||"").slice(0,40),externalId:String(p.externalId||"").slice(0,80)}).returning());
+      externalSource:String(p.externalSource||"").trim().slice(0,40)||"Manual",externalId:String(p.externalId||"").slice(0,80)}).returning());
      if(!row)return{ok:false,message:"The series could not be created. Try again."};
      let coverNote="";
      if(coverBytes){
@@ -2116,6 +2242,117 @@ export const Actions={
      await db.delete(s.comments).where(eq(s.comments.groupPostId,p.id));
      await db.delete(s.groupPosts).where(eq(s.groupPosts.id,p.id));
      message="Forum post deleted.";break;}
+   // ---------- Community forum (kategori tetap, Safe/18+) ----------
+   case "communityPost":{
+     if(!site.communityPostingEnabled&&user.role!=="admin")
+      return{ok:false,message:"Community posting is currently turned off by the admin."};
+     const category=FORUM_CATEGORIES.includes(String(p.category))?String(p.category):"General";
+     const title=String(p.title||"").trim().slice(0,140);
+     if(title.length<3)return{ok:false,message:"Give your post a title (at least 3 characters)."};
+     // Body rich text (editor forum): HTML allowlist yang sama dengan
+     // chapter novel, disanitasi server; teks polos lama tetap diterima.
+     const rawBody=String(p.body||"").trim().slice(0,30000);
+     const body=isNovelHtml(rawBody)
+      ?sanitizeNovelHtml(rawBody,novelHtmlOpts(site)).slice(0,20000)
+      :rawBody.slice(0,8000);
+     if(!novelContentToText(body)&&!/<img[\s>]/.test(body)&&!p.imageBase64)
+      return{ok:false,message:"Write something for your post first."};
+     const tags=cleanForumTags(p.tags).join(",");
+     const adult=p.adult===true||p.adult===1||p.adult==="1";
+     // Post 18+ hanya dari akun yang sudah konfirmasi umur; safeMode
+     // penulis tidak menghalangi membuat, tapi bootstrap menyembunyikan
+     // dari yang safeMode-nya menyala (termasuk penulis non-admin? tidak:
+     // penulis selalu melihat post sendiri).
+     if(adult&&user.role!=="admin"
+      &&await getPref(ctx,uid,"adultOptIn")!=="1")
+      return{ok:false,message:"Confirm you are 18+ (switch to 18+ mode) before posting 18+ threads."};
+     const img=await storeCommunityImage(ctx,uid,p,"community-forum-images");
+     if("error" in img)return{ok:false,message:img.error};
+     await withPublicId(publicId=>db.insert(s.communityPosts).values(
+      {publicId,userId:uid,category,title,body,tags,imageBlobKey:img.key,
+       adult:adult?1:0}));
+     await addExp(ctx,uid,10);message="Forum post published."+img.note;break;}
+   // Vote forum: up (like lama) / down, saling eksklusif per user.
+   // Skor tampil = likes - dislikes; toggle arah yang sama = batal.
+   case "communityPostLike":case "communityPostVote":{const [cp]=await db.select().from(s.communityPosts)
+      .where(eq(s.communityPosts.id,Number(p.id)));
+     if(!cp||!await canViewCommunityPost(ctx,user,cp))
+      return{ok:false,message:"That forum post no longer exists."};
+     const dir=args.kind==="communityPostLike"||Number(p.dir)!==-1?1:-1;
+     const liked=(await getPref(ctx,uid,"likedCommunityPosts")).split(",").filter(Boolean);
+     const disliked=(await getPref(ctx,uid,"dislikedCommunityPosts")).split(",").filter(Boolean);
+     const was=liked.includes(String(cp.id))?1:disliked.includes(String(cp.id))?-1:0;
+     const next=was===dir?0:dir;
+     await setPref(ctx,uid,"likedCommunityPosts",
+      [...liked.filter(x=>x!==String(cp.id)),...(next===1?[String(cp.id)]:[])].join(","));
+     await setPref(ctx,uid,"dislikedCommunityPosts",
+      [...disliked.filter(x=>x!==String(cp.id)),...(next===-1?[String(cp.id)]:[])].join(","));
+     await db.update(s.communityPosts).set({
+      likes:Math.max(0,cp.likes+(next===1?1:0)-(was===1?1:0)),
+      dislikes:Math.max(0,cp.dislikes+(next===-1?1:0)-(was===-1?1:0))})
+      .where(eq(s.communityPosts.id,cp.id));
+     message=next===1?"Upvoted.":next===-1?"Downvoted.":"Vote removed.";break;}
+   // Gambar inline editor forum: upload dulu, sisipkan URL-nya ke body.
+   // Gate sama dengan membuat post (posting on / email terverifikasi).
+   case "communityImageUpload":{
+     if(!site.communityPostingEnabled&&user.role!=="admin")
+      return{ok:false,message:"Community posting is currently turned off by the admin."};
+     if(!p.imageBase64)return{ok:false,message:"Choose an image first."};
+     const img=await storeCommunityImage(ctx,uid,p,"community-forum-images");
+     if("error" in img)return{ok:false,message:img.error};
+     return{ok:true,message:"Image uploaded."+img.note,
+      data:/^https?:\/\//.test(img.key||"")?img.key!:"/blobs/"+img.key};}
+   // Follow user untuk feed Following forum.
+   case "followUser":{const [target]=await db.select().from(s.users)
+      .where(eq(s.users.id,Number(p.id)));
+     if(!target||target.banned||target.id===uid)
+      return{ok:false,message:"That reader is not available."};
+     const [ex]=await db.select().from(s.userFollows).where(and(
+      eq(s.userFollows.userId,uid),eq(s.userFollows.targetUserId,target.id)));
+     if(ex){await db.delete(s.userFollows).where(eq(s.userFollows.id,ex.id));
+      message="Unfollowed "+displayName(target)+".";}
+     else{await db.insert(s.userFollows).values({userId:uid,targetUserId:target.id});
+      await notify(ctx,target.id,displayName(user)+" started following you.","Social");
+      message="Following "+displayName(target)+".";}
+     break;}
+   case "communityPostSave":{const [cp]=await db.select().from(s.communityPosts)
+      .where(eq(s.communityPosts.id,Number(p.id)));
+     if(!cp||!await canViewCommunityPost(ctx,user,cp))
+      return{ok:false,message:"That forum post no longer exists."};
+     const on=await toggleIdPref(ctx,uid,"savedCommunityPosts",cp.id);
+     message=on?"Post bookmarked.":"Bookmark removed.";break;}
+   case "communityPostView":{const [cp]=await db.select().from(s.communityPosts)
+      .where(eq(s.communityPosts.id,Number(p.id)));
+     if(cp&&await canViewCommunityPost(ctx,user,cp))
+      await db.update(s.communityPosts).set({views:(cp.views||0)+1})
+       .where(eq(s.communityPosts.id,cp.id));
+     message="View counted.";break;}
+   case "communityPostDelete":{const [cp]=await db.select().from(s.communityPosts)
+      .where(eq(s.communityPosts.id,Number(p.id)));
+     if(!cp||(cp.userId!==uid&&user.role!=="admin"))
+      return{ok:false,message:"That forum post no longer exists."};
+     await deleteStoredFiles(ctx,(await db.select().from(s.comments)
+      .where(eq(s.comments.communityPostId,cp.id))).map(c=>c.imageBlobKey));
+     await db.delete(s.comments).where(eq(s.comments.communityPostId,cp.id));
+     if(cp.imageBlobKey)await ctx.blobs.delete(cp.imageBlobKey).catch(()=>undefined);
+     await db.delete(s.reports).where(and(eq(s.reports.targetType,"communityPost"),
+      eq(s.reports.targetId,cp.id)));
+     await db.delete(s.communityPosts).where(eq(s.communityPosts.id,cp.id));
+     message="Forum post deleted.";break;}
+   case "communityPostPin":case "communityPostClose":{
+     if(user.role!=="admin")
+      return{ok:false,message:"Only an admin can pin or close forum posts."};
+     const [cp]=await db.select().from(s.communityPosts)
+      .where(eq(s.communityPosts.id,Number(p.id)));
+     if(!cp)return{ok:false,message:"That forum post no longer exists."};
+     if(args.kind==="communityPostPin"){
+      await db.update(s.communityPosts).set({pinned:cp.pinned?0:1})
+       .where(eq(s.communityPosts.id,cp.id));
+      message=cp.pinned?"Post unpinned.":"Post pinned.";}
+     else{await db.update(s.communityPosts).set({closed:cp.closed?0:1})
+       .where(eq(s.communityPosts.id,cp.id));
+      message=cp.closed?"Thread reopened.":"Thread closed. Readers can no longer reply.";}
+     break;}
    case "groupRole":{const [g]=await db.select().from(s.groups).where(eq(s.groups.id,p.groupId));
      if(!g)return{ok:false,message:"That group no longer exists."};
      const myRole=await groupRoleOf(ctx,g,user);
@@ -2165,9 +2402,10 @@ export const Actions={
      else if(channel.startsWith("wall:")){
       if(channel!=="wall:"+user.username)
        return{ok:false,message:"You can only post on your own wall."};}
-     else if(!channel.startsWith("group:")
-      &&!["general","recommendations","spoilers","announcements","off-topic"].includes(channel))
+     else if(!channel.startsWith("group:")&&!COMMUNITY_CHANNELS.includes(channel))
       return{ok:false,message:"That channel does not exist."};
+     if(channel==="announcements"&&user.role!=="admin")
+      return{ok:false,message:"Only admins can post in Announcements."};
      if(channel.startsWith("group:")){
       const gid=Number(channel.slice(6));
       const [g]=await db.select().from(s.groups).where(eq(s.groups.id,gid));
@@ -2176,8 +2414,55 @@ export const Actions={
       if(!mem&&g.ownerId!==uid&&user.role!=="admin")return{ok:false,message:"Join "+g.name+" to chat with its members."};
       if((user.exp||0)<=site.groupChatReputationGate&&user.role!=="admin")return{ok:false,message:"You need more than "+site.groupChatReputationGate+" reputation to chat here."};}
      const body=String(p.body||"").trim().slice(0,1000);
-     if(!body)return{ok:false,message:"Write a message first."};
-     await db.insert(s.posts).values({userId:uid,channel,body});await addExp(ctx,uid,8);message="Posted.";break;}
+     if(!body&&!p.imageBase64)return{ok:false,message:"Write a message first."};
+     // Reply-to harus pesan di channel yang sama persis (bukan DM/grup lain).
+     let parentId:number|null=null;
+     if(p.parentId){const [parent]=await db.select().from(s.posts)
+       .where(eq(s.posts.id,Number(p.parentId)));
+      if(!parent||parent.channel!==channel||parent.hidden)
+       return{ok:false,message:"That message no longer exists in this room."};
+      parentId=parent.id;
+      if(parent.userId!==uid)await notify(ctx,parent.userId,
+       displayName(user)+" replied to your message in #"+channel+".","Social");}
+     const img=await storeCommunityImage(ctx,uid,p,"community-chat-images");
+     if("error" in img)return{ok:false,message:img.error};
+     await db.insert(s.posts).values({userId:uid,channel,body,parentId,
+      imageBlobKey:img.key});await addExp(ctx,uid,8);
+     message="Posted."+img.note;break;}
+   case "postReact":{const [x]=await db.select().from(s.posts).where(eq(s.posts.id,Number(p.id)));
+     if(!x||(x.hidden&&user.role!=="admin"&&x.userId!==uid))
+      return{ok:false,message:"That message no longer exists."};
+     const emoji=String(p.emoji||"");
+     if(!REACTION_EMOJIS.includes(emoji))
+      return{ok:false,message:"That reaction is not available."};
+     if(x.channel.startsWith("dm:")){const pair=parseDmChannel(x.channel);
+      if(!pair||!pair.includes(uid))return{ok:false,message:"That message no longer exists."};}
+     else if(x.channel.startsWith("group:")){
+      const [rg]=await db.select().from(s.groups).where(eq(s.groups.id,Number(x.channel.slice(6))));
+      if(!rg||!await canViewGroupContent(ctx,user,rg))
+       return{ok:false,message:"That message no longer exists."};}
+     else if(x.channel.startsWith("wall:")||!COMMUNITY_CHANNELS.includes(x.channel))
+      return{ok:false,message:"Reactions are only for community chat rooms."};
+     const reactions=parseReactions(x.reactions);
+     const ids=reactions[emoji]||[];const on=!ids.includes(uid);
+     const next=on?[...ids,uid]:ids.filter(i=>i!==uid);
+     if(next.length)reactions[emoji]=next;else delete reactions[emoji];
+     await db.update(s.posts).set({reactions:JSON.stringify(reactions)})
+      .where(eq(s.posts.id,x.id));
+     message=on?"Reaction added.":"Reaction removed.";break;}
+   case "postDeleteOwn":{const [x]=await db.select().from(s.posts).where(eq(s.posts.id,Number(p.id)));
+     if(!x||(x.userId!==uid&&user.role!=="admin"))
+      return{ok:false,message:"That message no longer exists."};
+     if(x.imageBlobKey)await ctx.blobs.delete(x.imageBlobKey).catch(()=>undefined);
+     await db.delete(s.posts).where(eq(s.posts.id,x.id));
+     message="Message deleted.";break;}
+   case "postPin":{const [x]=await db.select().from(s.posts).where(eq(s.posts.id,Number(p.id)));
+     if(!x||!COMMUNITY_CHANNELS.includes(x.channel))
+      return{ok:false,message:"That message no longer exists in this room."};
+     if(user.role!=="admin")
+      return{ok:false,message:"Only an admin can pin chat messages."};
+     await db.update(s.posts).set({pinned:x.pinned?0:1}).where(eq(s.posts.id,x.id));
+     message=x.pinned?"Message unpinned.":"Message pinned.";break;}
    case "likePost":{const [x]=await db.select().from(s.posts).where(eq(s.posts.id,p.id));
      if(!x||(x.hidden&&user.role!=="admin"&&x.userId!==uid))return{ok:false,message:"That post no longer exists."};
      if(x.channel.startsWith("dm:")){const pair=parseDmChannel(x.channel);
@@ -2355,7 +2640,12 @@ export const Actions={
      message="Account deleted.";break;}
    case "deleteHistory":{await db.delete(s.history).where(and(eq(s.history.id,p.id),eq(s.history.userId,uid)));message="Removed from history.";break;}
    case "clearHistory":{await db.delete(s.history).where(eq(s.history.userId,uid));message="History cleared.";break;}
-   case "report":{const targetType=["comment","post","series","user"].includes(p.targetType)?p.targetType:"comment";
+   case "report":{const targetType=["comment","post","series","user","communityPost"].includes(p.targetType)?p.targetType:"comment";
+     if(targetType==="communityPost"){const [cp]=await db.select().from(s.communityPosts)
+       .where(eq(s.communityPosts.id,Number(p.targetId)));
+      if(!cp||!await canViewCommunityPost(ctx,user,cp))
+       return{ok:false,message:"That forum post no longer exists."};
+      if(cp.userId===uid)return{ok:false,message:"You cannot report your own post."};}
      const [existing]=await db.select().from(s.reports).where(and(eq(s.reports.userId,uid),eq(s.reports.targetType,targetType),eq(s.reports.targetId,Number(p.targetId)),eq(s.reports.status,"open")));
      if(existing)return{ok:false,message:"You already reported this. An admin will review it."};
      await db.insert(s.reports).values({userId:uid,targetType,targetId:Number(p.targetId),reason:String(p.reason||"").slice(0,300)});
@@ -2417,6 +2707,8 @@ export const Actions={
       synopsis:String(p.synopsis??ser.synopsis).slice(0,2000),
       author:String(p.author??ser.author).slice(0,80),
       artist:String(p.artist??ser.artist).slice(0,80),
+      externalSource:p.externalSource===undefined?ser.externalSource
+       :(String(p.externalSource).trim().slice(0,40)||"Manual"),
       year:Math.min(2100,Math.max(1900,Number(p.year)||ser.year)),
       adult:forcesAdult({genres,tags})?1:(p.adult===undefined?ser.adult:(p.adult?1:0)),
       updatedAt:new Date()}).where(eq(s.series.id,ser.id));
@@ -2564,9 +2856,10 @@ export const Actions={
    db.select().from(s.uploaderGroupApplications).orderBy(desc(s.uploaderGroupApplications.createdAt)),
    db.select().from(s.seriesRequests).orderBy(desc(s.seriesRequests.createdAt))]);
   const premiumOf=new Map(premiumPrefs.map(p=>[p.userId,p.value]));
-  const [hiddenCommentRows,hiddenPostRows]=await Promise.all([
+  const [hiddenCommentRows,hiddenPostRows,allCommunityPosts]=await Promise.all([
    db.select().from(s.comments).where(eq(s.comments.hidden,1)),
-   db.select().from(s.posts).where(eq(s.posts.hidden,1))]);
+   db.select().from(s.posts).where(eq(s.posts.hidden,1)),
+   db.select().from(s.communityPosts).orderBy(desc(s.communityPosts.createdAt)).limit(150)]);
   const hiddenCommentIds=new Set(hiddenCommentRows.map(c=>c.id));
   const hiddenPostIds=new Set(hiddenPostRows.map(x=>x.id));
   const nameOf=(id:number|null|undefined)=>allUsers.find(u=>u.id===id)?.username||"—";
@@ -2629,6 +2922,8 @@ export const Actions={
   const preview=(r:typeof s.reports.$inferSelect)=>{
    if(r.targetType==="comment")return allComments.find(c=>c.id===r.targetId)?.body.slice(0,200)||"(deleted)";
    if(r.targetType==="post")return allPosts.find(p=>p.id===r.targetId)?.body.slice(0,200)||"(deleted)";
+   if(r.targetType==="communityPost"){const cp=allCommunityPosts.find(x=>x.id===r.targetId);
+    return cp?cp.title+" — "+cp.body.slice(0,160):"(deleted)";}
    if(r.targetType==="series")return allSeries.find(x=>x.id===r.targetId)?.title||"(deleted)";
    if(r.targetType==="user")return nameOf(r.targetId);
    return "";};
@@ -2636,6 +2931,7 @@ export const Actions={
    reason:r.reason,status:r.status,preview:preview(r),createdAt:r.createdAt.toISOString(),
    targetHidden:r.targetType==="comment"?hiddenCommentIds.has(r.targetId)
     :r.targetType==="post"?hiddenPostIds.has(r.targetId)
+    :r.targetType==="communityPost"?!!allCommunityPosts.find(x=>x.id===r.targetId)?.hidden
     :r.targetType==="series"?!!allSeries.find(x=>x.id===r.targetId)?.hidden:false}));
   const taxonomy=(field:"genres"|"tags")=>{
    const counts=new Map<string,number>();
@@ -2953,6 +3249,7 @@ export const Actions={
    case "postDelete":{
     const [post]=await db.select().from(s.posts).where(eq(s.posts.id,p.id));
     if(!post)return{ok:false,message:"Post not found."};
+    if(post.imageBlobKey)await ctx.blobs.delete(post.imageBlobKey).catch(()=>undefined);
     await db.delete(s.posts).where(eq(s.posts.id,p.id));
     return done("post.delete","Post #"+p.id+" in #"+post.channel,"Post deleted.");}
    case "reportAction":{
@@ -2962,6 +3259,7 @@ export const Actions={
      if(r.targetType==="comment")await db.update(s.comments).set({hidden:0}).where(eq(s.comments.id,r.targetId));
      else if(r.targetType==="post")await db.update(s.posts).set({hidden:0}).where(eq(s.posts.id,r.targetId));
      else if(r.targetType==="series")await db.update(s.series).set({hidden:0}).where(eq(s.series.id,r.targetId));
+     else if(r.targetType==="communityPost")await db.update(s.communityPosts).set({hidden:0}).where(eq(s.communityPosts.id,r.targetId));
      else return{ok:false,message:"Only comments, posts, and series can be unhidden."};
      // Dismiss the open reports on this target so the auto-hide threshold
      // does not immediately hide it again on the next save/report.
@@ -2972,7 +3270,15 @@ export const Actions={
       "Unhidden. The "+r.targetType+" is visible again and its open reports were dismissed.");}
     if(p.action==="deleteContent"){
      if(r.targetType==="comment"){await db.delete(s.comments).where(eq(s.comments.parentId,r.targetId));await db.delete(s.comments).where(eq(s.comments.id,r.targetId));}
-     else if(r.targetType==="post")await db.delete(s.posts).where(eq(s.posts.id,r.targetId));
+     else if(r.targetType==="post"){const [rp]=await db.select().from(s.posts).where(eq(s.posts.id,r.targetId));
+      if(rp?.imageBlobKey)await ctx.blobs.delete(rp.imageBlobKey).catch(()=>undefined);
+      await db.delete(s.posts).where(eq(s.posts.id,r.targetId));}
+     else if(r.targetType==="communityPost"){const [cp]=await db.select().from(s.communityPosts).where(eq(s.communityPosts.id,r.targetId));
+      await deleteStoredFiles(ctx,(await db.select().from(s.comments)
+       .where(eq(s.comments.communityPostId,r.targetId))).map(c=>c.imageBlobKey));
+      await db.delete(s.comments).where(eq(s.comments.communityPostId,r.targetId));
+      if(cp?.imageBlobKey)await ctx.blobs.delete(cp.imageBlobKey).catch(()=>undefined);
+      await db.delete(s.communityPosts).where(eq(s.communityPosts.id,r.targetId));}
      else if(r.targetType==="series")await deleteSeriesCascade(ctx,r.targetId);
      else if(r.targetType==="user"){
       const [target]=await db.select().from(s.users).where(eq(s.users.id,r.targetId));

@@ -132,6 +132,13 @@ input[type="range"].range-pill::-webkit-slider-thumb{-webkit-appearance:none;wid
 input[type="range"].range-pill::-moz-range-track{height:20px;border-radius:999px;background:linear-gradient(90deg,var(--accent-deep),var(--accent2))}
 input[type="range"].range-pill::-moz-range-thumb{width:14px;height:14px;border-radius:999px;background:#fff;border:3px solid var(--accent)}
 .tabbar{animation:toastIn .4s var(--ease) backwards}
+/* Safe-area utilities (hosted platform menyediakan ini; self-host harus
+   mendefinisikannya sendiri, kalau tidak tab bar bawah fixed tanpa bottom
+   dan jatuh di akhir halaman, tidak terlihat). */
+.pt-safe{padding-top:env(safe-area-inset-top)}
+.pb-safe{padding-bottom:env(safe-area-inset-bottom)}
+.bottom-safe-offset-3{bottom:calc(.75rem + env(safe-area-inset-bottom))}
+.bottom-safe-offset-20{bottom:calc(5rem + env(safe-area-inset-bottom))}
 .para-actions{transition:opacity .2s var(--ease),transform .2s var(--ease)}
 mark.find-hit{background:var(--accent);color:var(--on-accent);border-radius:3px;padding:0 2px}
 .para-actions{opacity:0;transform:translateX(6px)}
@@ -294,3 +301,9 @@ input[type="number"]::-webkit-outer-spin-button,input[type="number"]::-webkit-in
  .novel-toolbar::-webkit-scrollbar{display:none}
 }
 @media (max-width:640px){.novel-tool-btn{min-width:2.3rem}}
+
+/* Composer forum (compact): toolbar inti membungkus, bukan scroll samping,
+   supaya Link/Image selalu terlihat di layar sempit. */
+.novel-editor-compact .novel-toolbar-row{flex-wrap:wrap}
+.novel-editor-compact .novel-toolbar{flex-wrap:wrap;overflow-x:visible}
+.novel-editor-compact .novel-tool-btn{min-width:2.25rem;min-height:2.25rem;padding:.3rem .4rem}

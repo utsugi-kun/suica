@@ -5,7 +5,7 @@ const SafeAreaTopScrim = (_p:{backgroundColor?:string}) => null;
 import { api } from "./api";
 import { hashRoutePath, isSameView, parsePath, pathForView, viewFromLocation } from "./router";
 import { NovelRichTextEditor } from "./novel-editor";
-import { isHttpsImageSrc, novelBlocks, novelContentToText } from "../../server/src/novel-html";
+import { isHttpsImageSrc, normalizeNovelContent, novelBlocks, novelContentToText, sanitizeNovelHtml } from "../../server/src/novel-html";
 /* Dummy catalog covers: original anime-style illustrations generated for
    Suica's seeded series (no copyrighted manga art). Stored as owned build
    assets; a real uploaded cover (coverUrl) always takes precedence. */
@@ -859,7 +859,7 @@ export function App(){
  const qc=useQueryClient();
  const [token,setToken]=useState(()=>localStorage.getItem("suica-token")||"");
  const q=useQuery({queryKey:["suica",token],queryFn:()=>api.bootstrap({token})});
- const data:D=useMemo(()=>{const empty={me:null,site:null,series:[],chapters:[],users:[],comments:[],lists:[],listItems:[],groups:[],groupEmojis:[],groupPosts:[],groupMembers:[],groupFollowIds:[],characters:[],posts:[],allMoments:[],bookmarks:[],ratings:[],notifications:[],history:[],groupIds:[],favCharIds:[],likedChapterIds:[],prefs:{},moments:[],blocked:[],uploaderApplications:[],seriesRequests:[],uploadGroupIds:[],canUpload:false,groupInvites:[],sourceVotes:[]};try{return q.data?{...empty,...JSON.parse(q.data.data)}:empty;}catch{return empty;}},[q.data]);
+ const data:D=useMemo(()=>{const empty={me:null,site:null,series:[],chapters:[],users:[],comments:[],lists:[],listItems:[],groups:[],groupEmojis:[],groupPosts:[],groupMembers:[],groupFollowIds:[],characters:[],posts:[],communityPosts:[],followingUserIds:[],allMoments:[],bookmarks:[],ratings:[],notifications:[],history:[],groupIds:[],favCharIds:[],likedChapterIds:[],prefs:{},moments:[],blocked:[],uploaderApplications:[],seriesRequests:[],uploadGroupIds:[],canUpload:false,groupInvites:[],sourceVotes:[]};try{return q.data?{...empty,...JSON.parse(q.data.data)}:empty;}catch{return empty;}},[q.data]);
  const chapterMaxPages=Math.min(1000,Math.max(1,Math.floor(Number(data.site?.chapterMaxPages))||200));
  const chapterPageMaxMb=Math.min(25,Math.max(1,Math.floor(Number(data.site?.chapterPageMaxMb))||4));
  const chapterMaxTotalMb=Math.min(2000,Math.max(1,Math.floor(Number(data.site?.chapterMaxTotalMb))||300));
@@ -911,6 +911,40 @@ export function App(){
  const [viewportW,setViewportW]=useState(()=>typeof window!=="undefined"?window.innerWidth:390);
  // community / lists / groups / leaderboard
  const [channel,setChannel]=useState("general"); const [postBody,setPostBody]=useState(""); const [dmUser,setDmUser]=useState(""); const [dmBody,setDmBody]=useState("");
+ // Community: mode Chats/Forums/DM, kategori+sort forum, reply chat, form post.
+ const [commMode,setCommMode]=useState<"chats"|"forums"|"dm">("forums");
+ const [commCat,setCommCat]=useState("All"); const [commSort,setCommSort]=useState("Hot");
+ const [commReplyTo,setCommReplyTo]=useState<D>(null);
+ const [commForm,setCommForm]=useState({category:"General",title:"",body:"",adult:false,tags:[] as string[]});
+ const [commTagInput,setCommTagInput]=useState("");
+ // Mobile Community (<760px): daftar full-screen -> chat / DM / forum
+ // home / kategori / search sebagai layar sendiri (overlay), desktop
+ // tetap 3 kolom. commSeen = timestamp terakhir dibuka per room/kategori
+ // untuk dot unread + badge ungu (localStorage).
+ const [commMobileView,setCommMobileView]=useState<"list"|"chat"|"dm"|"forumHome"|"forumCategory"|"forumSearch">("list");
+ const [commChatsExpanded,setCommChatsExpanded]=useState(false);
+ const [commFeedTab,setCommFeedTab]=useState("For you");
+ const [commTagFilter,setCommTagFilter]=useState("All");
+ const [commSearchQ,setCommSearchQ]=useState("");
+ const [commMenuId,setCommMenuId]=useState<number|null>(null);
+ const [commChatSearchOpen,setCommChatSearchOpen]=useState(false);
+ const [commChatQ,setCommChatQ]=useState("");
+ const [commChatPinOpen,setCommChatPinOpen]=useState(false);
+ const [commChatAtBottom,setCommChatAtBottom]=useState(true);
+ const commChatScrollRef=useRef<HTMLDivElement|null>(null);
+ const commChatAtBottomRef=useRef(true);
+ const [commDmPicker,setCommDmPicker]=useState(false);
+ const [commDmQ,setCommDmQ]=useState("");
+ const [commSeen,setCommSeen]=useState<Record<string,number>>(()=>{try{return JSON.parse(localStorage.getItem("suica-comm-seen")||"{}");}catch{return{};}});
+ const [commFormOpen,setCommFormOpen]=useState(false);
+ const [commImage,setCommImage]=useState<D>(null); const [commImageBusy,setCommImageBusy]=useState(false);
+ const [commImageError,setCommImageError]=useState("");
+ const [chatImage,setChatImage]=useState<D>(null); const [chatImageBusy,setChatImageBusy]=useState(false);
+ const [chatImageError,setChatImageError]=useState("");
+ const [commComment,setCommComment]=useState(""); const [commCommentReplyTo,setCommCommentReplyTo]=useState<number|null>(null);
+ const [commCommentReplyBody,setCommCommentReplyBody]=useState("");
+ const [reactFor,setReactFor]=useState<number|null>(null);
+ const commViewedRef=useRef<Set<number>>(new Set());
  const [listForm,setListForm]=useState({name:"",description:"",isPublic:true});
  const [listTab,setListTab]=useState("Series"); const [listSort,setListSort]=useState("Author's order"); const [hideBookmarked,setHideBookmarked]=useState(false);
  const [groupForm,setGroupForm]=useState({name:"",description:"",type:"Friends",tag:"",link:""});
@@ -939,7 +973,7 @@ export function App(){
  const [bannerCrop,setBannerCrop]=useState<D>(null); const [bannerZoom,setBannerZoom]=useState(1); const [bannerPos,setBannerPos]=useState({x:0,y:0});
  const [bannerBusy,setBannerBusy]=useState(false); const [bannerError,setBannerError]=useState("");
  const bannerFileRef=useRef<HTMLInputElement|null>(null); const bannerDrag=useRef<D>(null);
- const [uploadForm,setUploadForm]=useState({title:"",altTitles:"",format:"Comic",type:"Manga",status:"Ongoing",genres:"Fantasy",tags:"",synopsis:"",author:"",artist:"",year:new Date().getFullYear(),adult:false,aiAssistance:"",groupId:0,sourceType:"group",sourceName:"",candidateCoverUrl:"",externalSource:"",externalId:""});
+ const [uploadForm,setUploadForm]=useState({title:"",altTitles:"",format:"Comic",type:"Manga",status:"Ongoing",genres:"Fantasy",tags:"",synopsis:"",author:"",artist:"",year:new Date().getFullYear(),adult:false,aiAssistance:"",groupId:0,sourceType:"group",sourceName:"",candidateCoverUrl:"",externalSource:"Manual",externalId:""});
  const [chapterForm,setChapterForm]=useState({seriesId:0,number:1,title:"",pages:10,content:"",groupId:0,sourceType:"group",sourceName:"",edition:"Standard",volume:"",scheduledAt:""});
  const [queueEdit,setQueueEdit]=useState<D>(null);
  // Upload workflow steps: hub -> search (duplicate check) -> manual -> chapter queue
@@ -1487,7 +1521,7 @@ export function App(){
   setCandidateBusy("");};
  const cantFindIt=()=>{
   setUploadForm(f=>({...f,title:dupQ.trim(),altTitles:"",synopsis:"",author:"",artist:"",
-   candidateCoverUrl:"",externalSource:"",externalId:""}));
+   candidateCoverUrl:"",externalSource:"Manual",externalId:""}));
   clearNewCover();setNewSeriesError("");setUploadStep("manual");};
  // Draft autosave: chapter metadata + novel text survive a reload on this device.
  useEffect(()=>{
@@ -1789,7 +1823,7 @@ export function App(){
    if(!r.ok){setNewSeriesError(r.message);setNewSeriesBusy(false);return;}
    showToast(r.message);qc.invalidateQueries({queryKey:["suica"]});
    clearNewCover();
-   setUploadForm({title:"",altTitles:"",format:"Comic",type:"Manga",status:"Ongoing",genres:"Fantasy",tags:"",synopsis:"",author:"",artist:"",year:new Date().getFullYear(),adult:false,aiAssistance:"",groupId:source.groupId,sourceType:source.sourceType,sourceName:uploadForm.sourceName,candidateCoverUrl:"",externalSource:"",externalId:""});
+   setUploadForm({title:"",altTitles:"",format:"Comic",type:"Manga",status:"Ongoing",genres:"Fantasy",tags:"",synopsis:"",author:"",artist:"",year:new Date().getFullYear(),adult:false,aiAssistance:"",groupId:source.groupId,sourceType:source.sourceType,sourceName:uploadForm.sourceName,candidateCoverUrl:"",externalSource:"Manual",externalId:""});
    setDupQ("");setDupSearchedFor("");setCandidates([]);
    const seriesId=Number(r.data)||0;
    setUploadStep("hub");
@@ -1903,7 +1937,8 @@ export function App(){
   groupPublicId:(id:number)=>data.groups.find((g:D)=>g.id===id)?.publicId,
   groupPostPublicId:(id:number)=>data.groupPosts.find((p:D)=>p.id===id)?.publicId,
   listPublicId:(id:number)=>data.lists.find((l:D)=>l.id===id)?.publicId,
-  userPublicId:(id:number)=>data.users.find((u:D)=>u.id===id)?.publicId};
+  userPublicId:(id:number)=>data.users.find((u:D)=>u.id===id)?.publicId,
+  communityPostPublicId:(id:number)=>(data.communityPosts||[]).find((x:D)=>x.id===id)?.publicId};
  // Resolve view dari URL (opaque / legacy numerik / chapter mandiri) ke
  // view internal ber-id numerik memakai data bootstrap; null bila
  // entitasnya tidak ada / tidak terlihat oleh pengunjung ini.
@@ -1927,6 +1962,9 @@ export function App(){
      :rows.lists.find((x:D)=>x.id===v.id);return l?{name:"list",id:l.id}:null;}
    case "userProfile":{const u=v.publicId?byPublicId(rows.users,v.publicId)
      :rows.users.find((x:D)=>x.id===v.id);return u?{name:"userProfile",id:u.id}:null;}
+   case "communityPost":{const cp=v.publicId?byPublicId(rows.communityPosts||[],v.publicId)
+     :((rows.communityPosts||[]).find((x:D)=>x.id===v.id));
+    return cp?{name:"communityPost",id:cp.id}:null;}
    default:return v;}};
  const needsResolve=(v:D)=>!!(v?.publicId||v?.chapterPublicId||v?.groupPublicId
   ||(v?.name==="reader"&&v.seriesId==null)||(v?.name==="groupPost"&&v.groupId==null));
@@ -2053,7 +2091,8 @@ export function App(){
   const s=data.series.find((x:D)=>x.id===view.id);if(!s)return;
   setEditForm({title:s.title,altTitles:s.altTitles||"",type:s.type,status:s.status,
    genres:s.genres||"",tags:s.tags||"",synopsis:s.synopsis||"",author:s.author||"",
-   artist:s.artist||"",year:s.year,adult:!!s.adult});
+   artist:s.artist||"",year:s.year,adult:!!s.adult,
+   externalSource:String(s.externalSource||"").trim()||"Manual"});
   setEditFormForId(view.id);setEditLoadingId(0);
  },[view.name,view.id,data,editFormForId]); // eslint-disable-line
  useEffect(()=>{
@@ -2193,7 +2232,7 @@ export function App(){
  const startDm=(name:string)=>{
   if(!me){setAuthOpen(true);return;}
   if(data.prefs.dmAttested!=="1"){setAttestFor(name);setAttestChecked(false);return;}
-  setDmUser(name);setDmTab("Chats");go({name:"community"});};
+  setDmUser(name);setDmTab("Chats");setCommMode("dm");setCommMobileView("dm");go({name:"community"});};
  const bookmarkOf=(sid:number)=>data.bookmarks.find((b:D)=>b.seriesId===sid);
  const ratingOf=(sid:number)=>data.ratings.find((r:D)=>r.seriesId===sid)?.score;
  const unread=data.notifications.filter((n:D)=>!n.isRead).length;
@@ -2201,8 +2240,23 @@ export function App(){
   viewedPostsRef.current.add(view.id);
   api.act({token,kind:"groupPostView",payload:JSON.stringify({id:view.id})})
    .then(()=>qc.invalidateQueries({queryKey:["suica"]})).catch(()=>undefined);}},[view.name,view.id,token]); // eslint-disable-line
+ useEffect(()=>{if(view.name==="communityPost"&&token&&view.id&&!commViewedRef.current.has(view.id)){
+  commViewedRef.current.add(view.id);
+  api.act({token,kind:"communityPostView",payload:JSON.stringify({id:view.id})})
+   .then(()=>qc.invalidateQueries({queryKey:["suica"]})).catch(()=>undefined);}},[view.name,view.id,token]); // eslint-disable-line
  useEffect(()=>{if(view.name==="group"&&groupTab==="Chat"){const el=chatScrollRef.current;
   if(el){el.scrollTop=el.scrollHeight;setChatAtBottom(true);}}},[view.name,view.id,groupTab]);
+ // Chat room Community: buka room langsung ke pesan terbaru; pesan baru
+ // hanya auto-scroll bila pembaca memang sedang di bawah (selain itu
+ // pill "Jump to present" yang mengantar).
+ useEffect(()=>{if(view.name!=="community")return;
+  if(commMobileView!=="chat"&&commMode!=="chats")return;
+  const el=commChatScrollRef.current;if(!el)return;
+  el.scrollTop=el.scrollHeight;commChatAtBottomRef.current=true;setCommChatAtBottom(true);
+ },[view.name,commMobileView,commMode,channel]); // eslint-disable-line
+ useEffect(()=>{if(view.name!=="community"||!commChatAtBottomRef.current)return;
+  const el=commChatScrollRef.current;if(el)el.scrollTop=el.scrollHeight;
+ },[data.posts.length]); // eslint-disable-line
  const allTags:string[]=[...new Set([...data.series.filter((s:D)=>isAdultSeries(s)!==safeMode).flatMap((s:D)=>String(s.tags).split(",").map((t:string)=>t.trim()).filter(Boolean)),...(site.customTags||[])])] as string[];
  const toggleIn=(arr:string[],v:string,set:(x:string[])=>void)=>set(arr.includes(v)?arr.filter(x=>x!==v):[...arr,v]);
  const setSafe=(v:boolean)=>{safeTouchedRef.current=true;setSafeMode(v);localStorage.setItem("suica-safe",v?"1":"0");if(token)actMut.mutate({kind:"pref",payload:{key:"safeMode",value:v?"1":"0"}});};
@@ -2406,7 +2460,7 @@ export function App(){
 
  const footerGroups:[string,[string,string,()=>void][]][]=[
   ["Browse",[["Home","home",()=>go({name:"home"})],["Explore","compass",()=>go({name:"explore"})],["For You","flame",()=>go({name:"foryou"})],["Browse Lists","list",()=>go({name:"lists"})],["Popular Manga","book",()=>preset({type:"Manga",sort:"Most Popular"})],["Popular Manhwa","book",()=>preset({type:"Manhwa",sort:"Most Popular"})],["Popular Manhua","book",()=>preset({type:"Manhua",sort:"Most Popular"})],["Popular Novels","book",()=>preset({type:"Novel",sort:"Most Popular"})]]],
-  ["Community",[["Community feed","msg",()=>go({name:"community"})],["Groups","users",()=>go({name:"groups"})],...(site.leaderboardEnabled?[["Leaderboard","trophy",()=>go({name:"leaderboard"})] as [string,string,()=>void]]:[]),["Upload a series","upload",()=>go({name:"upload"})],...(site.premiumPageEnabled?[["Premium","crown",()=>go({name:"premium"})] as [string,string,()=>void]]:[])]],
+  ["Community",[["Community feed","msg",()=>{setCommMobileView("list");go({name:"community"});}],["Groups","users",()=>go({name:"groups"})],...(site.leaderboardEnabled?[["Leaderboard","trophy",()=>go({name:"leaderboard"})] as [string,string,()=>void]]:[]),["Upload a series","upload",()=>go({name:"upload"})],...(site.premiumPageEnabled?[["Premium","crown",()=>go({name:"premium"})] as [string,string,()=>void]]:[])]],
   ["Account",[["Bookmarks","bookmark",()=>me?go({name:"profile",section:"Bookmarks"}):setAuthOpen(true)],["My lists","list",()=>me?go({name:"profile",section:"My lists"}):setAuthOpen(true)],["History","clock",()=>me?go({name:"profile",section:"History"}):setAuthOpen(true)],["Notifications","bell",()=>me?go({name:"profile",section:"Notifications"}):setAuthOpen(true)],["Settings","settings",()=>me?go({name:"profile",section:"Settings"}):setAuthOpen(true)]]],
   ["Help",[["Rules","shield",()=>go({name:"doc",id:"Rules"})],["Guide","book",()=>go({name:"doc",id:"Guide"})],["Privacy","lock",()=>go({name:"doc",id:"Privacy"})],["Changelog","list",()=>go({name:"doc",id:"Changelog"})],["Install the app","download",()=>go({name:"doc",id:"Install"})]]]];
  const footer=view.name!=="premium"&&view.name!=="reader"&&(
@@ -2628,7 +2682,7 @@ export function App(){
      <Checkbox aria-label="I confirm I will use direct messages respectfully" className="mt-0.5 h-5 w-5 shrink-0 accent-sky-500" checked={attestChecked} onChange={e=>setAttestChecked(e.target.checked)}/>
      <span>I am old enough to use direct messages, I will be respectful, and I understand I can block or report anyone at any time.</span></label>
     <button className="btn mt-4 w-full" disabled={!attestChecked} style={{opacity:attestChecked?1:.5}}
-     onClick={()=>{act("dmAttest",{confirm:true});setDmUser(attestFor);setDmTab("Chats");setAttestFor("");if(view.name!=="community")go({name:"community"});}}>I understand — start chatting</button>
+     onClick={()=>{act("dmAttest",{confirm:true});setDmUser(attestFor);setDmTab("Chats");setCommMode("dm");setCommMobileView("dm");setAttestFor("");if(view.name!=="community")go({name:"community"});}}>I understand — start chatting</button>
     <button className="mt-2 w-full py-1.5 text-sm" style={{color:"var(--dim)"}} onClick={()=>setAttestFor("")}>Not now</button>
    </div></div>}
   {burgerOpen&&<div className="modal-backdrop fixed inset-0 z-50 bg-black/60" onClick={()=>setBurgerOpen(false)}>
@@ -2681,7 +2735,7 @@ export function App(){
      {burgerRow("Browse Lists","list",()=>go({name:"lists"}))}
      {burgerRow("Groups","users",()=>go({name:"groups"}))}
      {site.leaderboardEnabled&&burgerRow("Leaderboard","trophy",()=>go({name:"leaderboard"}))}
-     {burgerRow("Community","msg",()=>go({name:"community"}))}
+     {burgerRow("Community","msg",()=>{setCommMobileView("list");go({name:"community"});})}
      <div className="my-2 border-t" style={{borderColor:"var(--border-soft)"}}/>
      {burgerHead("Suica")}
      {burgerRow("Rules","shield",()=>go({name:"doc",id:"Rules"}))}
@@ -5966,87 +6020,901 @@ export function App(){
    </>}
   </main>;
  };
- // ---------- Community / Upload / Premium / Docs ----------
- const communityPage=()=>{
-  const channels=[["general","General"],["recommendations","Recommendations"],["spoilers","Spoilers"],["announcements","Announcements"],["off-topic","Off Topic"]];
-  const feed=data.posts.filter((p:D)=>p.channel===channel&&!(me&&data.blocked.includes(userById(p.userId)?.username)));
+ // ---------- Community: chat rooms + forum + DM ----------
+ // Desktop: sidebar kiri bersama (Chats / Forums / Active groups / DM),
+ // chat dua panel, forum tiga kolom (sidebar | feed | rail ringkasan).
+ // Mobile (<760px): Community membuka daftar full-screen (Direct
+ // messages / Chats / Forums / Active groups); room, DM, forum Home,
+ // kategori, dan search adalah layar sendiri dengan tombol back.
+ // Pola layout saja dari referensi; tanpa branding/konten referensi.
+ const communityPage=(detailId?:number)=>{
+  const rooms:[string,string,string,string][]=[
+   ["general","General","hash","Everyday chat about what you are reading."],
+   ["recommendations","Recommendations","star","Ask for your next read, or share a hidden gem."],
+   ["manga","Manga","book","Manga talk, new chapters, and favourites."],
+   ["manhwa","Manhwa","book","Manhwa talk, new chapters, and favourites."],
+   ["novels","Novels","book","Light novels and web novels, chapter by chapter."],
+   ["spoilers","Spoilers","eye","Big reveals live here. Enter at your own risk."],
+   ["art","Art","image","Fan art, covers, and illustration talk."],
+   ["off-topic","Off-topic","coffee","Anything that is not about series."],
+   ["announcements","Announcements","megaphone","Site news from the admins."]];
+  const cats=["Reviews","General","Off-topic","Recommendations","Theories","New Series","Content Requests","Help","Feedback"];
+  const isMobile=viewportW<760;
+  const mode=detailId?"forums":commMode;
+  const blockedNames:string[]=me?(data.blocked||[]):[];
+  const isBlocked=(uid:number)=>blockedNames.includes(userById(uid)?.username);
+  const roomMsgs=(id:string)=>data.posts.filter((p:D)=>p.channel===id&&!isBlocked(p.userId));
+  const room=rooms.find(r=>r[0]===channel)||rooms[0]!;
+  const feedAll=[...roomMsgs(channel)].reverse();
+  const feed=commChatQ.trim()
+   ?feedAll.filter((p:D)=>((p.body||"")+" "+dname(userById(p.userId))).toLowerCase().includes(commChatQ.trim().toLowerCase()))
+   :feedAll;
+  const pinnedMsgs=feedAll.filter((p:D)=>p.pinned);
+  const mutedRooms:string[]=(data.prefs.commMutedRooms||"").split(",").filter(Boolean);
   const dmChannelFor=(name:string)=>{const u=data.users.find((x:D)=>x.username===name);
    return me&&u?"dm:"+Math.min(me.id,u.id)+":"+Math.max(me.id,u.id):"";};
-  const dmPosts=dmUser?data.posts.filter((p:D)=>p.channel===dmChannelFor(dmUser)):[];
+  const dmPosts=dmUser?data.posts.filter((p:D)=>p.channel===dmChannelFor(dmUser)):[]; 
   const acceptedDms=(data.prefs.dmAccepted||"").split(",").filter(Boolean);
   const dmRequests=me?[...new Set(data.posts.filter((p:D)=>/^dm:\d+:\d+$/.test(p.channel)&&p.channel.split(":").slice(1).map(Number).includes(me.id)&&p.userId!==me.id)
    .map((p:D)=>userById(p.userId)?.username).filter((n:D)=>n&&!acceptedDms.includes(n)&&!data.blocked.includes(n)))] as string[]:[];
+  const dmPartners=me?[...new Set(data.posts
+   .filter((p:D)=>/^dm:\d+:\d+$/.test(p.channel)&&p.channel.split(":").slice(1).map(Number).includes(me.id))
+   .map((p:D)=>{const pair=p.channel.split(":").slice(1).map(Number);
+    return userById(pair[0]===me.id?pair[1]:pair[0])?.username;})
+   .filter((n:D)=>n&&!data.blocked.includes(n)
+    &&(acceptedDms.includes(n)||data.posts.some((p:D)=>p.channel===dmChannelFor(n)&&p.userId===me.id))))] as string[]:[];
   const openDm=(name:string)=>{if(!me){setAuthOpen(true);return;}
    if(data.prefs.dmAttested!=="1"){setAttestFor(name);setAttestChecked(false);return;}
-   setDmUser(name);setDmTab("Chats");};
-  return <main className="mx-auto max-w-[1170px] px-4 pb-4 sm:px-4">
-   <h1 className="mt-6 flex items-center gap-2 text-2xl font-black"><span className="text-sky-400"><Icon n="msg"/></span>Community</h1>
-   <div className="mt-4 grid gap-4 lg:grid-cols-[210px_1fr_280px]">
-    <nav className="mobile-sticky-nav panel flex gap-1 overflow-x-auto p-2 no-scrollbar lg:flex-col" aria-label="Channels">
-     {channels.map(([id,label])=><button key={id} className="nav-btn whitespace-nowrap rounded-lg px-3 py-2 text-left text-sm font-medium" style={channel===id?{background:"var(--accent)",color:"var(--on-accent)"}:{color:"var(--dim)"}} onClick={()=>setChannel(id||"general")}>#{label}</button>)}
-     <div className="hidden border-t pt-3 lg:block" style={{borderColor:"var(--border)"}}>
-      <h3 className="px-2 text-xs font-bold uppercase tracking-wider" style={{color:"var(--dim)"}}>Your groups</h3>
-      {data.groups.filter((g:D)=>data.groupIds.includes(g.id)).map((g:D)=><button key={g.id} className="block w-full rounded-lg px-2 py-1.5 text-left text-sm hover:bg-white/5" onClick={()=>openGroup(g.id)}>{g.name}</button>)}
-      {data.groupIds.length===0&&<p className="px-2 py-1 text-sm" style={{color:"var(--dim)"}}>You haven't joined any groups yet.</p>}
-     </div></nav>
-    <section className="min-w-0">
-     {me&&!site.communityPostingEnabled&&me.role!=="admin"
-      ?<div className="panel mb-3 flex items-center gap-2.5 p-3.5 text-sm" style={{color:"var(--dim)"}}><span className="text-sky-300"><Icon n="lock" size={16}/></span>Community posting is currently turned off by the admin. You can still read the feed.</div>
-      :me?<form className="panel mb-3 p-3" onSubmit={e=>{e.preventDefault();if(postBody.trim()){act("post",{channel,body:postBody.trim()});setPostBody("");}}}>
-       <label className="sr-only" htmlFor="post-body">Post to #{channel}</label>
-       <textarea id="post-body" className="inp" rows={3} placeholder={`Share something in #${channel}…`} value={postBody} onChange={e=>setPostBody(e.target.value)}/>
-       <div className="mt-2 text-right"><button className="btn" disabled={!postBody.trim()}>Post</button></div></form>
-      :<div className="mb-3">{needLogin("post in the community")}</div>}
-     <div className="space-y-3">{feed.length?feed.map((p:D)=>{const u=userById(p.userId);return(
-       <article key={p.id} className="panel p-4"><div className="flex items-center gap-2">{userAvatarLink(u,36)}
-        <span>{userLink(u,{className:"text-sm font-bold"})}<span className="block text-xs" style={{color:"var(--dim)"}}>#{p.channel} · {ago(p.createdAt)}</span></span></div>
-        <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed">{richText(p.body)}</p>
-        <div className="mt-2 flex gap-3 text-xs" style={{color:"var(--dim)"}}>
-         <button className="hover:text-pink-300" onClick={()=>act("likePost",{id:p.id})}>♥ {p.likes}</button>
-         <button className="hover:text-sky-300" aria-pressed={(data.prefs.savedPosts||"").split(",").includes(String(p.id))}
-          onClick={()=>{const cur=(data.prefs.savedPosts||"").split(",").filter(Boolean);const has=cur.includes(String(p.id));
-           act("pref",{key:"savedPosts",value:(has?cur.filter((x:string)=>x!==String(p.id)):[...cur,String(p.id)]).join(",")});}}>
-          {(data.prefs.savedPosts||"").split(",").includes(String(p.id))?"Saved":"Save"}</button>
-         {me&&u&&u.id!==me.id&&(site.dmEnabled||me.role==="admin")&&<button className="hover:text-sky-300" onClick={()=>openDm(u.username)}>Message</button>}
-         {me&&u&&u.id!==me.id&&<button className="hover:text-red-300" onClick={()=>act("block",{name:u.username})}>Block</button>}
-         {me&&u&&u.id!==me.id&&<button className="hover:text-red-300" onClick={()=>openReport("post",p.id,"post by "+dname(u))}>Report</button>}
-        </div></article>);}):empty("Nothing here yet — go ahead and start the conversation.")}</div>
-    </section>
-    <aside className="panel h-fit p-3 lg:sticky lg:top-20" aria-label="Direct messages">
-     <h3 className="mb-2 flex items-center gap-2 font-bold"><span className="text-sky-400"><Icon n="msg" size={17}/></span>Direct messages</h3>
-     {me&&!site.dmEnabled&&me.role!=="admin"
-      ?<p className="flex items-center gap-2.5 text-sm" style={{color:"var(--dim)"}}><span className="text-sky-300"><Icon n="lock" size={16}/></span>Direct messages are currently turned off by the admin.</p>
-      :me?<>
-      <Segmented className="mb-2" ariaLabel="Message folders" options={["Chats","Requests"]} value={dmTab} onChange={setDmTab}/>
-      {dmTab==="Requests"&&<div className="space-y-2">
-       {dmRequests.length?dmRequests.map((name:string)=>{const u=data.users.find((x:D)=>x.username===name);const first=data.posts.filter((x:D)=>x.channel===dmChannelFor(name)&&x.userId!==me.id).slice(-1)[0];return(
-        <div key={name} className="rounded-xl border p-3" style={{borderColor:"var(--border)"}}>
-         <div className="flex items-center gap-2">{userAvatarLink(u,32)}{userLink(u,{fallback:name,className:"min-w-0 flex-1 truncate text-sm font-bold"})}</div>
-         {first&&<p className="mt-1.5 line-clamp-2 text-sm" style={{color:"var(--dim)"}}>“{first.body}”</p>}
-         <div className="mt-2 flex gap-2">
-          <button className="btn flex-1 !py-1.5 text-sm" onClick={()=>{act("pref",{key:"dmAccepted",value:[...acceptedDms,name].join(",")});openDm(name);}}>Accept</button>
-          <button className="ghost flex-1 text-sm" onClick={()=>act("block",{name})}>Block</button></div></div>);})
-        :emptyState(3,"msg","No message requests","When someone messages you for the first time, it'll wait for you here as a request.")}
-      </div>}
-      {dmTab==="Chats"&&<>
-      <div className="space-y-1">{data.users.filter((u:D)=>u.id!==me.id).slice(0,8).map((u:D)=>(
-       <button key={u.id} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-white/5" style={dmUser===u.username?{background:"color-mix(in srgb,var(--accent) 18%,transparent)"}:{}} onClick={()=>openDm(u.username)}>
-        <Avatar u={u} size={28}/><span className="min-w-0 flex-1 truncate">{dname(u)}</span>
-        {dmRequests.includes(u.username)&&<span className="rounded-full bg-sky-500 px-1.5 text-[10px] font-bold text-white">new</span>}</button>))}</div>
-      {dmUser&&<div className="mt-3 border-t pt-3" style={{borderColor:"var(--border)"}}>
-       <div className="mb-2 text-sm font-semibold">Chat with {userLink(dmUser,{className:"font-semibold"})}</div>
-       <div className="max-h-56 space-y-2 overflow-y-auto">
-        {dmPosts.length?[...dmPosts].reverse().map((p:D)=>(<div key={p.id} className={`max-w-[85%] rounded-2xl px-3 py-2 text-sm ${p.userId===me.id?"ml-auto text-white":""}`} style={{background:p.userId===me.id?"var(--accent)":"var(--input)"}}>{richText(p.body)}</div>))
-         :<p className="text-sm" style={{color:"var(--dim)"}}>No messages yet. Say hello and break the ice.</p>}</div>
-       <form className="mt-2 flex gap-1.5" onSubmit={e=>{e.preventDefault();if(dmBody.trim()){act("post",{channel:dmChannelFor(dmUser),body:dmBody.trim()});setDmBody("");}}}>
-        <input className="inp" placeholder="Message…" aria-label={`Message ${dmUser}`} value={dmBody} onChange={e=>setDmBody(e.target.value)}/>
-        <button className="btn shrink-0 !px-3">Send</button></form></div>}
-      </>}
-     </>:needLogin("use direct messages")}
-    </aside>
+   setDmUser(name);setDmTab("Chats");setCommMode("dm");setCommDmPicker(false);
+   if(isMobile)setCommMobileView("dm");if(detailId)go({name:"community"});};
+  const activeGroups=[...data.groups]
+   .sort((a:D,b:D)=>(b.rep||0)-(a.rep||0)||(b.members||0)-(a.members||0)).slice(0,6);
+  const likedIds=(data.prefs.likedCommunityPosts||"").split(",").filter(Boolean);
+  const dislikedIds=(data.prefs.dislikedCommunityPosts||"").split(",").filter(Boolean);
+  const savedIds=(data.prefs.savedCommunityPosts||"").split(",").filter(Boolean);
+  const followingIds:number[]=data.followingUserIds||[];
+  const adultHiddenLocal=(x:D)=>!!x.adult&&safeMode&&me?.role!=="admin"&&x.userId!==me?.id;
+  const allForum=(data.communityPosts||[]).filter((x:D)=>!isBlocked(x.userId)&&!adultHiddenLocal(x));
+  const scoreOf=(x:D)=>x.score??((x.likes||0)-(x.dislikes||0));
+  const tagsOf=(x:D):string[]=>Array.isArray(x.tags)?x.tags:String(x.tags||"").split(",").filter(Boolean);
+  const bodyText=(x:D)=>novelContentToText(x.body||"");
+  const bodyHtml=(x:D)=>sanitizeNovelHtml(
+   normalizeNovelContent(x.body||"",{allowedImageSrc:isHttpsImageSrc}),
+   {allowedImageSrc:isHttpsImageSrc});
+  const hotScore=(x:D)=>(scoreOf(x)*3+(x.commentCount||0)*2+(x.views||0)*0.1
+   +(followingIds.includes(x.userId)?6:0))
+   /Math.pow(Math.max(1,(Date.now()-new Date(x.createdAt).getTime())/3600000)+2,1.2);
+  const sortPosts=(rows:D[],sort:string)=>[...rows].sort((a:D,b:D)=>
+   (b.pinned?1:0)-(a.pinned?1:0)||(sort==="Top"?scoreOf(b)-scoreOf(a)||(b.views||0)-(a.views||0)
+   :sort==="New"||sort==="Latest"?new Date(b.createdAt).getTime()-new Date(a.createdAt).getTime()
+   :sort==="Old"?new Date(a.createdAt).getTime()-new Date(b.createdAt).getTime()
+   :hotScore(b)-hotScore(a)));
+  const feedPosts=(opts:{tab?:string;cat?:string;tag?:string;q?:string;sort?:string})=>{
+   let rows=allForum;
+   if(opts.cat&&opts.cat!=="All")rows=rows.filter((x:D)=>x.category===opts.cat);
+   if(opts.tab==="Following")rows=rows.filter((x:D)=>followingIds.includes(x.userId)||x.userId===me?.id);
+   if(opts.tag&&opts.tag!=="All")rows=rows.filter((x:D)=>tagsOf(x).some(t=>t.toLowerCase()===opts.tag!.toLowerCase()));
+   const q=(opts.q||"").trim().toLowerCase();
+   if(q)rows=rows.filter((x:D)=>(x.title+" "+bodyText(x)+" "+tagsOf(x).join(" ")+" "
+    +dname(userById(x.userId))+" "+x.category).toLowerCase().includes(q));
+   return sortPosts(rows,opts.sort||(opts.tab==="Latest"?"Latest":"Hot"));};
+  const detailRaw=detailId?(data.communityPosts||[]).find((x:D)=>x.id===detailId):null;
+  const detail=detailRaw&&!(detailRaw.adult&&safeMode&&me?.role!=="admin"&&detailRaw.userId!==me?.id)?detailRaw:null;
+  const markSeen=(key:string)=>{const next={...commSeen,[key]:Date.now()};
+   setCommSeen(next);try{localStorage.setItem("suica-comm-seen",JSON.stringify(next));}catch{/* abaikan */}};
+  const roomUnread=(id:string)=>{const last=roomMsgs(id)[0];
+   return !!last&&last.userId!==me?.id&&new Date(last.createdAt).getTime()>(commSeen["room:"+id]||0);};
+  const forumUnread=(cat?:string)=>allForum.filter((x:D)=>(!cat||x.category===cat)
+   &&x.userId!==me?.id&&new Date(x.createdAt).getTime()>(commSeen[cat?"forum:"+cat:"forum:Home"]||0)).length;
+  const purpleBadge=(n:number)=>n>0?<span className="shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-black leading-none text-white"
+   style={{background:"#7c3aed"}} aria-label={n+" unread"}>{n>99?"99+":n}</span>:null;
+  const unreadDot=<span className="h-2 w-2 shrink-0 rounded-full" style={{background:"#7c3aed"}} aria-label="Unread messages"/>;
+  const pickImage=async(file:File|undefined,set:(v:D)=>void,setBusy:(v:boolean)=>void,setErr:(v:string)=>void)=>{
+   if(!file)return;setErr("");
+   if(!["image/jpeg","image/png","image/webp","image/gif"].includes(file.type)){
+    setErr("Images must be JPG, PNG, WebP, or GIF.");return;}
+   if(file.size>25*1024*1024){setErr("That image is over 25 MB. Choose a smaller one.");return;}
+   setBusy(true);
+   try{const prepared=await (await loadLazyTools()).compressPageImage(file);
+    if(prepared.blob.size>2500000)throw new Error("That image is still too large after compression (max 2.5 MB).");
+    set({name:file.name,url:URL.createObjectURL(prepared.blob),
+     dataBase64:await blobToBase64(prepared.blob),mimeType:prepared.mime});
+   }catch(e){setErr(e instanceof Error?e.message:"That image could not be read. Try another file.");}
+   setBusy(false);};
+  const imgPayload=(img:D)=>img?{imageBase64:img.dataBase64,imageMimeType:img.mimeType}:{};
+  const uploadForumImage=async(file:File):Promise<string>=>{
+   if(!token)throw new Error("Sign in to upload images.");
+   if(file.size>25*1024*1024)throw new Error("That image is over 25 MB. Choose a smaller one.");
+   const prepared=await (await loadLazyTools()).compressPageImage(file);
+   if(prepared.blob.size>2500000)throw new Error("That image is still too large after compression (max 2.5 MB).");
+   const r=await api.act({token,kind:"communityImageUpload",payload:JSON.stringify(
+    {imageBase64:await blobToBase64(prepared.blob),imageMimeType:prepared.mime})});
+   if(!r.ok||!r.data)throw new Error(r.message||"Image upload failed. Try again.");
+   return r.data;};
+  const copyPostLink=async(x:D)=>{
+   try{await navigator.clipboard.writeText(absoluteUrl({name:"communityPost",id:x.id}));
+    showToast("Link copied — paste it anywhere to share.");}
+   catch{void shareLink({name:"communityPost",id:x.id},x.title);}};
+  const chip=(label:string,adult=false)=>(<span className="shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-bold"
+   style={adult?{background:"#dc2626",color:"#fff"}:{background:"var(--input)",color:"var(--dim)"}}>{label}</span>);
+  const openRoom=(id:string)=>{setChannel(id);setCommMode("chats");setCommReplyTo(null);
+   setCommChatSearchOpen(false);setCommChatQ("");setCommChatPinOpen(false);markSeen("room:"+id);
+   if(isMobile)setCommMobileView("chat");if(detailId)go({name:"community"});};
+  const openForumHome=()=>{setCommCat("All");setCommMode("forums");setCommTagFilter("All");
+   markSeen("forum:Home");if(isMobile)setCommMobileView("forumHome");
+   if(detailId)go({name:"community"});};
+  const openCategory=(c:string)=>{setCommCat(c);setCommMode("forums");setCommTagFilter("All");
+   setCommSort("Hot");markSeen("forum:"+c);
+   if(isMobile)setCommMobileView("forumCategory");if(detailId)go({name:"community"});};
+  const openForumSearch=()=>{setCommMode("forums");
+   if(isMobile)setCommMobileView("forumSearch");
+   else window.setTimeout(()=>document.getElementById("comm-forum-search")?.focus(),60);
+   if(detailId)go({name:"community"});};
+  const startNewPost=(category?:string)=>{
+   if(!me){setAuthOpen(true);return;}
+   if(!site.communityPostingEnabled&&me.role!=="admin"){
+    showToast("Community posting is currently turned off by the admin.");return;}
+   const cat=category&&cats.includes(category)?category
+    :commCat!=="All"?commCat:"General";
+   setCommForm(f=>({...f,category:cat}));setCommFormOpen(true);
+   if(isMobile)setCommMobileView(cat===commCat&&commCat!=="All"?"forumCategory":"forumHome");};
+  // ----- Sidebar desktop -----
+  const sideHead=(label:string)=>(<h3 className="px-2 pb-1 pt-3 text-[11px] font-black uppercase tracking-wider first:pt-1"
+   style={{color:"var(--dim)"}}>{label}</h3>);
+  const sideBtn=(active:boolean)=>({background:active?"color-mix(in srgb,var(--accent) 20%,transparent)":"transparent",
+   color:active?"var(--text)":"var(--dim)"});
+  const sideRow=(key:string,icon:string,label:string,sub:string,active:boolean,
+   onClick:()=>void,trailing?:D)=>(
+   <button key={key} className="flex w-full items-center gap-2.5 rounded-xl px-2 py-2 text-left transition hover:bg-white/5"
+    style={sideBtn(active)} aria-current={active?"page":undefined} onClick={onClick}>
+    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg" style={{background:"var(--input)",color:"var(--accent-soft)"}}><Icon n={icon} size={16}/></span>
+    <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold" style={{color:"var(--text)"}}>{label}</span>
+     {sub&&<span className="block truncate text-xs">{sub}</span>}</span>{trailing}</button>);
+  const sidebar=<nav className="panel h-fit p-2 lg:sticky lg:top-20" aria-label="Community">
+   {sideHead("Chats")}
+   {rooms.map(([id,label,icon])=>{const msgs=roomMsgs(id);const last=msgs[0];
+    return sideRow(id,icon,label,last?ago(last.createdAt)+" · "+msgs.length+" messages":"No messages yet",
+     mode==="chats"&&channel===id,()=>openRoom(id),roomUnread(id)?unreadDot:null);})}
+   {sideHead("Forums")}
+   {sideRow("home","home","Home","For you, latest, and following",
+     mode==="forums"&&commCat==="All"&&!detailId,openForumHome,purpleBadge(forumUnread()))}
+   {sideRow("search","search","Search","Find threads, tags, and readers",false,openForumSearch)}
+   {cats.map(c=>sideRow(c,c==="Reviews"?"star":"hash",c==="Reviews"?"Reviews":"#"+c,"",
+     mode==="forums"&&commCat===c,()=>openCategory(c),purpleBadge(forumUnread(c))))}
+   {sideHead("Active groups")}
+   {activeGroups.length?activeGroups.map((g:D)=>(
+    <button key={g.id} className="flex w-full items-center gap-2.5 rounded-xl px-2 py-1.5 text-left transition hover:bg-white/5"
+     onClick={()=>openGroup(g.id)}>
+     <GroupIcon g={g} size={30} round/>
+     <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">{g.name}</span>
+      <span className="block truncate text-xs" style={{color:"var(--dim)"}}>{fmt(g.members||0)} members · {fmt(g.rep||0)} rep</span></span>
+    </button>)):<p className="px-2 py-1 text-sm" style={{color:"var(--dim)"}}>No groups yet.</p>}
+   <div className="mt-2 border-t pt-2" style={{borderColor:"var(--border)"}}>
+    {sideRow("dm","msg","Direct messages","",mode==="dm",
+     ()=>{setCommMode("dm");if(detailId)go({name:"community"});},
+     dmRequests.length?purpleBadge(dmRequests.length):null)}
+   </div>
+  </nav>;
+  // ----- Chat room -----
+  const REACTIONS=["❤️","👍","😂","😮","😢","🔥","👏","🎉"];
+  const timeOf=(d:D)=>new Date(d).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"});
+  const dayLabel=(d:D)=>{const dt=new Date(d);const today=new Date();
+   const yest=new Date(today.getTime()-86400000);
+   return dt.toDateString()===today.toDateString()?"Today"
+    :dt.toDateString()===yest.toDateString()?"Yesterday"
+    :dt.toLocaleDateString([],{day:"numeric",month:"short",year:"numeric"});};
+  const jumpToPresent=()=>{const el=commChatScrollRef.current;
+   if(el)el.scrollTo({top:el.scrollHeight,behavior:"smooth"});
+   commChatAtBottomRef.current=true;setCommChatAtBottom(true);};
+  const chatPane=(mobile:boolean)=>{
+   const muted=mutedRooms.includes(channel);
+   const headBtn=(icon:string,label:string,active:boolean,onClick:()=>void)=>(
+    <button className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition hover:bg-white/5"
+     aria-label={label} title={label} aria-pressed={active}
+     style={{color:active?"var(--accent-soft)":"var(--dim)"}} onClick={onClick}>
+     <Icon n={icon} size={18}/></button>);
+   return <section className={mobile
+     ?"relative flex min-h-0 flex-1 flex-col overflow-hidden"
+     :"panel relative flex h-[calc(100dvh-175px)] min-h-[430px] min-w-0 flex-col overflow-hidden"}
+    aria-label={room[1]+" chat"}>
+   <header className="flex items-center gap-1 border-b px-2 py-2 sm:px-3" style={{borderColor:"var(--border)"}}>
+    {mobile&&<button className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg hover:bg-white/5"
+      aria-label="Back to Community" onClick={()=>setCommMobileView("list")}>
+      <span className="inline-flex" style={{transform:"rotate(180deg)"}}><Icon n="chev" size={18}/></span></button>}
+    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg" style={{background:"var(--input)",color:"var(--accent-soft)"}}>
+     <Icon n={room[2]} size={17}/></span>
+    <span className="min-w-0 flex-1">
+     <h2 className="truncate text-[16px] font-black leading-tight">{channel==="announcements"?room[1]:"#"+room[1]}</h2>
+     <span className="block truncate text-xs" style={{color:"var(--dim)"}}>{room[3]}</span></span>
+    {headBtn("bell",muted?"Unmute room notifications":"Mute room notifications",muted,()=>{
+      if(!me){setAuthOpen(true);return;}
+      const next=muted?mutedRooms.filter(x=>x!==channel):[...mutedRooms,channel];
+      act("pref",{key:"commMutedRooms",value:next.join(",")});
+      showToast(muted?"Room notifications on.":"Room muted.");})}
+    {headBtn("thumbtack","Pinned messages",commChatPinOpen,()=>setCommChatPinOpen(!commChatPinOpen))}
+    {headBtn("search","Search in room",commChatSearchOpen,()=>{
+      setCommChatSearchOpen(!commChatSearchOpen);if(commChatSearchOpen)setCommChatQ("");})}
+   </header>
+   {commChatPinOpen&&<div className="border-b px-3 py-2" style={{borderColor:"var(--border-soft)",background:"var(--surface-alt)"}}>
+    <p className="mb-1 flex items-center gap-1.5 text-xs font-black uppercase tracking-wider" style={{color:"var(--dim)"}}>
+     <Icon n="thumbtack" size={12}/>Pinned</p>
+    {pinnedMsgs.length?pinnedMsgs.slice(-3).map((p:D)=>(
+     <p key={p.id} className="truncate py-0.5 text-sm"><b>{dname(userById(p.userId))}</b>
+      <span style={{color:"var(--dim)"}}> · {p.body||"📷 Image"}</span></p>))
+     :<p className="py-0.5 text-sm" style={{color:"var(--dim)"}}>No pinned messages in this room yet.</p>}
+   </div>}
+   {commChatSearchOpen&&<div className="border-b px-3 py-2" style={{borderColor:"var(--border-soft)"}}>
+    <input className="inp !rounded-xl" placeholder={"Search #"+room[1]+"…"} aria-label="Search messages in this room"
+     autoFocus value={commChatQ} onChange={e=>setCommChatQ(e.target.value)}/></div>}
+   <div ref={commChatScrollRef} className="min-h-0 flex-1 space-y-1 overflow-y-auto px-3 py-3 sm:px-4" aria-live="polite"
+    onScroll={e=>{const el=e.currentTarget;
+     const at=el.scrollHeight-el.scrollTop-el.clientHeight<60;
+     commChatAtBottomRef.current=at;setCommChatAtBottom(at);}}>
+    {feed.length?feed.map((p:D,i:number)=>{const u=userById(p.userId);
+     const prev=feed[i-1];
+     const newDay=!prev||new Date(prev.createdAt).toDateString()!==new Date(p.createdAt).toDateString();
+     const grouped=!newDay&&prev.userId===p.userId&&!p.parentId
+      &&new Date(p.createdAt).getTime()-new Date(prev.createdAt).getTime()<5*60000;
+     const parent=p.parentId?feedAll.find((x:D)=>x.id===p.parentId):null;
+     const reacts=Object.entries(p.reactions||{}).filter(([,ids]:D)=>Array.isArray(ids)&&ids.length);
+     return <div key={p.id}>
+      {newDay&&<div className="flex items-center gap-3 py-3" aria-hidden="true">
+       <span className="h-px flex-1" style={{background:"var(--border)"}}/>
+       <span className="rounded-full px-2.5 py-0.5 text-[11px] font-bold" style={{background:"var(--input)",color:"var(--dim)"}}>{dayLabel(p.createdAt)}</span>
+       <span className="h-px flex-1" style={{background:"var(--border)"}}/></div>}
+      <article className={`group rounded-xl px-1 py-1 hover:bg-white/[.03] ${grouped?"":"mt-2.5"}`}>
+       {!grouped&&<div className="flex items-center gap-2.5">{userAvatarLink(u,34)}
+        <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+         {authorName(u)}
+         <span className="text-xs" style={{color:"var(--dim)"}}>{timeOf(p.createdAt)}</span>
+         {!!p.pinned&&chip("📌 Pinned")}{!!p.hidden&&chip("HIDDEN")}</span></div>}
+       <div style={{marginLeft:44}} className="min-w-0">
+        {parent&&<div className="mb-1 max-w-full truncate rounded-lg border-l-2 px-2 py-1 text-xs"
+         style={{borderColor:"#7c3aed",background:"var(--input)",color:"var(--dim)"}}>
+         Replying to <b>{dname(userById(parent.userId))}</b>: {parent.body||"📷 Image"}</div>}
+        {p.body&&<p className="whitespace-pre-wrap break-words text-[15px] leading-relaxed">{richText(p.body)}</p>}
+        {p.imageUrl&&<img src={p.imageUrl} alt="Chat attachment" loading="lazy"
+         className="mt-1.5 max-h-72 w-auto max-w-full rounded-xl border object-contain" style={{borderColor:"var(--border)"}}/>}
+        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+         {reacts.map(([emoji,ids]:D)=><button key={emoji}
+          className="flex h-6 items-center rounded-full border px-2 text-xs transition hover:bg-white/5"
+          style={me&&ids.includes(me.id)?{borderColor:"var(--accent)",background:"color-mix(in srgb,var(--accent) 18%,transparent)"}:{borderColor:"var(--border)"}}
+          aria-pressed={!!me&&ids.includes(me.id)} aria-label={`React ${emoji}, ${ids.length}`}
+          onClick={()=>me?act("postReact",{id:p.id,emoji}):setAuthOpen(true)}>{emoji} {ids.length}</button>)}
+         {me&&<button className="flex h-6 w-6 items-center justify-center rounded-full border text-xs" style={{borderColor:"var(--border)",color:"var(--dim)",minHeight:0}}
+          aria-expanded={reactFor===p.id} aria-label="Add reaction"
+          onClick={()=>setReactFor(reactFor===p.id?null:p.id)}>＋</button>}
+         {me&&<button className="px-1 text-xs font-medium hover:text-sky-300" style={{color:"var(--dim)"}}
+          onClick={()=>setCommReplyTo(p)}>Reply</button>}
+         {me?.role==="admin"&&<button className="px-1 text-xs font-medium hover:text-sky-300" style={{color:"var(--dim)"}}
+          onClick={()=>act("postPin",{id:p.id})}>{p.pinned?"Unpin":"Pin"}</button>}
+         {me&&(p.userId===me.id||me.role==="admin")&&<button className="px-1 text-xs text-red-300"
+          onClick={()=>askConfirm("Delete message?","This message will be removed from the room.",()=>act("postDeleteOwn",{id:p.id}))}>Delete</button>}
+         {me&&p.userId!==me.id&&<button className="px-1 text-xs hover:text-red-300" style={{color:"var(--dim)"}}
+          onClick={()=>openReport("post",p.id,"message by "+dname(u))}>Report</button>}
+        </div>
+        {reactFor===p.id&&<div className="mt-1 flex flex-wrap gap-1" role="group" aria-label="Choose reaction">
+         {REACTIONS.map(e=><button key={e} className="flex h-9 w-9 items-center justify-center rounded-lg text-lg transition hover:bg-white/10"
+          aria-label={`React ${e}`} onClick={()=>{act("postReact",{id:p.id,emoji:e});setReactFor(null);}}>{e}</button>)}</div>}
+       </div></article></div>;})
+     :<div className="py-14 text-center"><p className="font-bold">{commChatQ?"No messages match that search":"No messages yet"}</p>
+       <p className="mt-1 text-sm" style={{color:"var(--dim)"}}>{commChatQ?"Try a different word.":"Start the conversation in #"+room[1]+"."}</p></div>}
+   </div>
+   {!commChatAtBottom&&<button className="absolute bottom-24 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full px-4 py-2 text-sm font-bold text-white shadow-xl"
+     style={{background:"#7c3aed"}} onClick={jumpToPresent}>
+     Jump to present <Icon n="arrowDown" size={15}/></button>}
+   <div className="border-t p-3 pb-safe" style={{borderColor:"var(--border)"}}>
+    {!me?needLogin("chat in #"+room[1])
+     :channel==="announcements"&&me.role!=="admin"
+      ?<p className="flex items-center gap-2 text-sm" style={{color:"var(--dim)"}}><Icon n="lock" size={15}/>Only admins can post in Announcements.</p>
+     :!site.communityPostingEnabled&&me.role!=="admin"
+      ?<p className="flex items-center gap-2 text-sm" style={{color:"var(--dim)"}}><Icon n="lock" size={15}/>Community posting is currently turned off by the admin. You can still read.</p>
+     :<form onSubmit={e=>{e.preventDefault();
+        if(!postBody.trim()&&!chatImage)return;
+        act("post",{channel,body:postBody.trim(),parentId:commReplyTo?.id,...imgPayload(chatImage)});
+        setPostBody("");setChatImage(null);setCommReplyTo(null);setEmojiBarFor("");
+        commChatAtBottomRef.current=true;}}>
+       {commReplyTo&&<div className="mb-2 flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs"
+        style={{background:"var(--input)",color:"var(--dim)"}}>
+        <span className="min-w-0 flex-1 truncate">Replying to <b>{dname(userById(commReplyTo.userId))}</b>: {commReplyTo.body||"📷 Image"}</span>
+        <button type="button" aria-label="Cancel reply" onClick={()=>setCommReplyTo(null)}><Icon n="x" size={14}/></button></div>}
+       {chatImage&&<div className="relative mb-2 w-fit max-w-full">
+        <img src={chatImage.url} alt={`Attached image ${chatImage.name}`}
+         className="block max-h-40 w-auto max-w-full rounded-xl border object-contain" style={{borderColor:"var(--border)"}}/>
+        <button type="button" className="absolute -right-2 -top-2 flex h-7 w-7 items-center justify-center rounded-full text-white shadow"
+         style={{background:"var(--accent)"}} aria-label="Remove attached image" onClick={()=>setChatImage(null)}><Icon n="x" size={14}/></button></div>}
+       {chatImageError&&<p className="mb-2 text-sm text-red-300" role="alert">{chatImageError}</p>}
+       {emojiBarFor==="comm-chat"&&emojiPicker((txt:string)=>setPostBody(postBody+txt))}
+       <div className="flex items-end gap-1.5">
+        <label className="ghost flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center !rounded-xl !px-0" title="Attach image">
+         {chatImageBusy?<span className="spinner" style={{width:15,height:15,borderWidth:2}}/>:<Icon n="paperclip" size={18}/>}
+         <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" className="sr-only" aria-label="Attach image file"
+          onChange={e=>{void pickImage(e.target.files?.[0],setChatImage,setChatImageBusy,setChatImageError);e.target.value="";}}/></label>
+        <input className="inp min-w-0 flex-1 !rounded-xl" placeholder={`Message #${room[1]}…`}
+         aria-label={`Message ${room[1]}`} maxLength={1000} value={postBody}
+         onChange={e=>setPostBody(e.target.value)}/>
+        <button type="button" className="ghost flex h-10 w-10 shrink-0 items-center justify-center !rounded-xl !px-0"
+         aria-label="Emoji" aria-expanded={emojiBarFor==="comm-chat"}
+         style={emojiBarFor==="comm-chat"?{color:"var(--accent2)",borderColor:"var(--accent)"}:{}}
+         onClick={()=>setEmojiBarFor(emojiBarFor==="comm-chat"?"":"comm-chat")}><Icon n="smile" size={18}/></button>
+        <button className="btn flex h-10 shrink-0 items-center gap-1.5 !rounded-xl" aria-label="Send message"
+         disabled={(!postBody.trim()&&!chatImage)||chatImageBusy}>
+         <Icon n="send" size={16}/><span className="hidden sm:inline">Send</span></button>
+       </div></form>}
+   </div>
+  </section>;};
+  // ----- Forum: kartu post, vote, menu, composer rich text -----
+  const votePill=(x:D)=>{const up=likedIds.includes(String(x.id));
+   const down=dislikedIds.includes(String(x.id));
+   const btn=(dir:number,icon:string,label:string,on:boolean,color:string)=>(
+    <button className="flex h-8 w-8 items-center justify-center rounded-full transition hover:bg-white/10"
+     aria-label={label} aria-pressed={on} style={on?{color}:{color:"var(--dim)"}}
+     onClick={e=>{e.stopPropagation();if(me)act("communityPostVote",{id:x.id,dir});else setAuthOpen(true);}}>
+     <Icon n={icon} size={16}/></button>);
+   return <span className="inline-flex items-center rounded-full border" style={{borderColor:"var(--border)",background:"var(--input)"}}>
+    {btn(1,"arrowUp","Upvote",up,"var(--accent-soft)")}
+    <span className="min-w-6 text-center text-sm font-black" aria-label={"Score "+scoreOf(x)}>{fmt(scoreOf(x))}</span>
+    {btn(-1,"arrowDown","Downvote",down,"#f87171")}</span>;};
+  const postMenuItems=(x:D)=>{
+   const following=followingIds.includes(x.userId);
+   const item=(label:string,icon:string,onClick:()=>void,danger=false)=>(
+    <button key={label} role="menuitem" className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm hover:bg-white/5"
+     style={danger?{color:"#fca5a5"}:{color:"var(--text)"}}
+     onClick={e=>{e.stopPropagation();setCommMenuId(null);onClick();}}>
+     <Icon n={icon} size={15}/>{label}</button>);
+   return <>
+    {item("Share","share",()=>void copyPostLink(x))}
+    {me&&x.userId!==me.id&&item(following?"Unfollow author":"Follow author","user",
+      ()=>act("followUser",{id:x.userId}))}
+    {me?.role==="admin"&&item(x.pinned?"Unpin":"Pin","thumbtack",()=>act("communityPostPin",{id:x.id}))}
+    {me?.role==="admin"&&item(x.closed?"Reopen":"Close","lock",()=>act("communityPostClose",{id:x.id}))}
+    {me&&x.userId!==me.id&&item("Report","shield",
+      ()=>openReport("communityPost",x.id,"forum post “"+x.title+"”"))}
+    {me&&(x.userId===me.id||me.role==="admin")&&item("Delete","trash",
+      ()=>askConfirm("Delete post?","This forum post and its comments will be deleted.",
+       ()=>{act("communityPostDelete",{id:x.id});if(detailId)go({name:"community"});}),true)}
+   </>;};
+  const postCard=(x:D,compact=false)=>{const u=userById(x.userId);
+   const saved=savedIds.includes(String(x.id));
+   const preview=bodyText(x).replace(/\s+/g," ").trim();
+   return <article key={x.id} className={`panel relative cursor-pointer transition hover:border-[var(--border-strong)] ${compact?"p-3":"p-4"}`}
+    onClick={()=>{setCommMenuId(null);go({name:"communityPost",id:x.id});}}>
+    <div className="flex items-start gap-2.5">{userAvatarLink(u,compact?32:38)}
+     <span className="min-w-0 flex-1">
+      <h3 className={`break-words font-bold leading-snug ${compact?"text-[15px]":"text-[17px]"}`}>{x.title}</h3>
+      <span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs" style={{color:"var(--dim)"}}>
+       {authorName(u)}
+       <span aria-label={fmt(x.views||0)+" views"}>· {fmt(x.views||0)} views</span>
+       <button className="font-semibold hover:underline" style={{color:"var(--accent-soft)"}}
+        onClick={e=>{e.stopPropagation();openCategory(x.category);}}>#{x.category}</button>
+       <span>· {ago(x.createdAt)}</span>
+       {x.adult?chip("18+",true):null}{x.pinned&&chip("📌 Pinned")}
+       {x.closed&&chip("🔒 Closed")}{x.hidden&&chip("HIDDEN")}</span>
+     </span>
+     <span className="relative shrink-0" onClick={e=>e.stopPropagation()}>
+      <button className="flex h-8 w-8 items-center justify-center rounded-lg hover:bg-white/5"
+       aria-label={`More actions for ${x.title}`} aria-haspopup="menu" aria-expanded={commMenuId===x.id}
+       style={{color:"var(--dim)"}} onClick={()=>setCommMenuId(commMenuId===x.id?null:x.id)}>
+       <Icon n="dots" size={18}/></button>
+      {commMenuId===x.id&&<span className="panel dropdown-pop absolute right-0 top-9 z-40 block w-52 max-w-[calc(100vw-2rem)] p-1.5 shadow-2xl" role="menu">
+       {postMenuItems(x)}</span>}
+     </span></div>
+    {preview&&<p className={`mt-2 whitespace-pre-wrap break-words text-sm leading-relaxed ${compact?"line-clamp-2":"line-clamp-3"}`}
+     style={{color:"var(--dim)"}}>{preview}</p>}
+    {tagsOf(x).length>0&&<div className="mt-2 flex flex-wrap gap-1.5">
+     {tagsOf(x).map(t=><button key={t} className="rounded-full border px-2 py-0.5 text-xs font-semibold hover:bg-white/5" style={{borderColor:"var(--border)",color:"var(--dim)",minHeight:0}}
+       onClick={e=>{e.stopPropagation();setCommCat(x.category);setCommTagFilter(t);
+        if(isMobile)setCommMobileView("forumCategory");}}>#{t}</button>)}</div>}
+    {x.imageUrl&&<img src={x.imageUrl} alt="" loading="lazy"
+     className={`mt-3 w-full rounded-xl border object-cover ${compact?"max-h-44":"max-h-80"}`} style={{borderColor:"var(--border)"}}/>}
+    <div className="mt-3 flex flex-wrap items-center gap-1.5 text-sm" style={{color:"var(--dim)"}}
+     onClick={e=>e.stopPropagation()}>
+     {votePill(x)}
+     <button className="inline-flex h-8 items-center gap-1.5 rounded-full border px-3 hover:bg-white/5"
+      style={{borderColor:"var(--border)"}} aria-label={fmt(x.commentCount||0)+" comments"}
+      onClick={()=>go({name:"communityPost",id:x.id})}>
+      <Icon n="msg" size={15}/>{fmt(x.commentCount||0)}</button>
+     <button className="inline-flex h-8 items-center gap-1.5 rounded-full border px-3 hover:bg-white/5"
+      style={{borderColor:"var(--border)",...(saved?{color:"var(--accent-soft)"}:{})}}
+      aria-pressed={saved}
+      onClick={()=>me?act("communityPostSave",{id:x.id}):setAuthOpen(true)}>
+      <Icon n="bookmark" size={15}/>{saved?"Saved":"Save"}</button>
+    </div></article>;};
+  const addTag=(raw:string)=>{
+   const tag=raw.replace(/^#+/,"").replace(/[^\p{L}\p{N} _-]/gu," ").replace(/\s+/g," ").trim().slice(0,24).trim();
+   if(!tag)return;
+   setCommForm(f=>f.tags.length>=3||f.tags.some(t=>t.toLowerCase()===tag.toLowerCase())
+    ?f:{...f,tags:[...f.tags,tag]});
+   setCommTagInput("");};
+  const tagSuggestions=(()=>{const counts=new Map<string,number>();
+   for(const x of allForum)for(const t of tagsOf(x))counts.set(t,(counts.get(t)||0)+1);
+   return [...counts.entries()].sort((a,b)=>b[1]-a[1]).map(([t])=>t)
+    .filter(t=>!commForm.tags.some(s=>s.toLowerCase()===t.toLowerCase())).slice(0,8);})();
+  const submitPost=()=>{
+   const tags=[...commForm.tags];
+   const pending=commTagInput.trim();
+   if(pending&&tags.length<3&&!tags.some(t=>t.toLowerCase()===pending.replace(/^#+/,"").toLowerCase()))
+    tags.push(pending.replace(/^#+/,"").slice(0,24));
+   act("communityPost",{category:commForm.category,title:commForm.title.trim(),
+    body:commForm.body,adult:commForm.adult,tags:tags.slice(0,3),...imgPayload(commImage)});
+   setCommForm({category:commForm.category,title:"",body:"",adult:false,tags:[]});
+   setCommTagInput("");setCommImage(null);setCommFormOpen(false);};
+  const newPostForm=(variant:"home"|"category"|"desktop")=>
+   <form className="panel space-y-3 p-3.5 sm:p-4" aria-label="New post"
+    onSubmit={e=>{e.preventDefault();submitPost();}}>
+   <div className="flex flex-wrap items-center gap-2">
+    <h3 className="text-[15px] font-black">New post</h3>
+    {variant!=="category"&&<Select className="inp !w-auto !rounded-xl !py-1.5 text-sm" aria-label="Post category" value={commForm.category}
+     onChange={e=>setCommForm({...commForm,category:e.target.value})}>
+     {cats.map(c=><option key={c} value={c}>{c}</option>)}</Select>}
+    <div className="ml-auto flex rounded-xl p-1" style={{background:"var(--input)"}} role="tablist" aria-label="Content rating">
+     {([["Safe",false],["18+",true]] as [string,boolean][]).map(([label,v])=><button key={label} type="button" role="tab"
+      aria-selected={commForm.adult===v} className="rounded-lg px-3 py-1 text-sm font-semibold"
+      style={commForm.adult===v?{background:v?"#dc2626":"var(--accent)",color:"#fff"}:{color:"var(--dim)"}}
+      onClick={()=>setCommForm({...commForm,adult:v})}>{label}</button>)}
+    </div></div>
+   {commForm.adult&&me?.role!=="admin"&&data.prefs.adultOptIn!=="1"&&
+    <p className="text-sm" style={{color:"var(--dim)"}}>18+ threads need age confirmation first.{" "}
+     <button type="button" className="font-semibold text-sky-300 hover:underline"
+      onClick={()=>requestSafe(false)}>Switch to 18+ mode</button></p>}
+   <input className="inp !rounded-xl" placeholder="Title" aria-label="Post title" maxLength={140}
+    value={commForm.title} onChange={e=>setCommForm({...commForm,title:e.target.value})}/>
+   <div>
+    <div className="flex flex-wrap items-center gap-1.5">
+     <span className="text-xs font-bold" style={{color:"var(--dim)"}}>Tags {commForm.tags.length}/3</span>
+     {commForm.tags.map(t=><span key={t} className="inline-flex items-center gap-1 rounded-full py-0.5 pl-2.5 pr-1 text-xs font-bold text-white"
+       style={{background:"#7c3aed"}}>#{t}
+       <button type="button" className="flex h-4 w-4 items-center justify-center rounded-full hover:bg-white/25"
+        aria-label={"Remove tag "+t}
+        onClick={()=>setCommForm(f=>({...f,tags:f.tags.filter(x=>x!==t)}))}>
+        <Icon n="x" size={10}/></button></span>)}
+     {commForm.tags.length<3&&<input className="inp !w-36 !rounded-full !px-3 !py-1 text-sm"
+       placeholder="Add a tag…" aria-label="Add a tag" maxLength={24}
+       value={commTagInput} onChange={e=>setCommTagInput(e.target.value)}
+       onKeyDown={e=>{if(e.key==="Enter"||e.key===","){e.preventDefault();addTag(commTagInput);}}}/>}
+    </div>
+    {tagSuggestions.length>0&&commForm.tags.length<3&&<div className="mt-1.5 flex flex-wrap gap-1.5">
+     {tagSuggestions.map(t=><button key={t} type="button"
+       className="rounded-full border px-2 py-0.5 text-xs hover:bg-white/5"
+       style={{borderColor:"var(--border)",color:"var(--dim)"}}
+       onClick={()=>addTag(t)}>#{t}</button>)}</div>}
+   </div>
+   <NovelRichTextEditor compact value={commForm.body} ariaLabel="Post content"
+    placeholder="Write your post…" onUploadImage={uploadForumImage}
+    onChange={html=>setCommForm(f=>({...f,body:html}))}/>
+   {commImage&&<div className="relative w-fit max-w-full">
+    <img src={commImage.url} alt={`Attached image ${commImage.name}`}
+     className="block max-h-52 w-auto max-w-full rounded-xl border object-contain" style={{borderColor:"var(--border)"}}/>
+    <button type="button" className="absolute -right-2 -top-2 flex h-7 w-7 items-center justify-center rounded-full text-white shadow"
+     style={{background:"var(--accent)"}} aria-label="Remove attached image" onClick={()=>setCommImage(null)}><Icon n="x" size={14}/></button></div>}
+   {commImageError&&<p className="text-sm text-red-300" role="alert">{commImageError}</p>}
+   <div className="flex flex-wrap items-center gap-2">
+    <label className="ghost inline-flex cursor-pointer items-center gap-1.5 text-sm">
+     {commImageBusy?<span className="spinner" style={{width:15,height:15,borderWidth:2}}/>:<Icon n="image" size={16}/>}
+     {commImage?"Replace image":"Add image"}
+     <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" className="sr-only" aria-label="Attach image file"
+      onChange={e=>{void pickImage(e.target.files?.[0],setCommImage,setCommImageBusy,setCommImageError);e.target.value="";}}/></label>
+    <span className="flex-1"/>
+    <button type="button" className="ghost text-sm" onClick={()=>setCommFormOpen(false)}>Cancel</button>
+    <button className="btn inline-flex items-center gap-1.5 text-sm"
+     disabled={commForm.title.trim().length<3
+      ||(!novelContentToText(commForm.body)&&!/<img[\s>]/.test(commForm.body)&&!commImage)
+      ||commImageBusy}>
+     <Icon n="send" size={15}/>Post</button>
+   </div></form>;
+  const categoryChips=<div className="flex gap-1.5 overflow-x-auto pb-1 no-scrollbar" role="tablist" aria-label="Forum categories">
+   {cats.map(c=><button key={c} role="tab" aria-selected={commCat===c}
+    className="chip inline-flex shrink-0 items-center gap-1.5"
+    style={commCat===c?{background:"var(--accent)",color:"var(--on-accent)",borderColor:"var(--accent)"}:{}}
+    onClick={()=>openCategory(c)}>{c==="Reviews"?"Reviews":"#"+c}{purpleBadge(forumUnread(c))}</button>)}
+  </div>;
+  const forumEmpty=(tab:string)=>tab==="Following"
+   ?emptyState(2,"users","Nothing from people you follow yet",
+     me?"Follow an author from a post's … menu and their threads will collect here.":"Sign in and follow authors to build your Following feed.",
+     me?undefined:"Sign in",me?undefined:()=>setAuthOpen(true))
+   :emptyState(2,"msg","No posts here yet",
+     "Start the first thread and get things going.",
+     me?"New post":undefined,me?()=>startNewPost():undefined);
+  // ----- Forum desktop (3 kolom: sidebar | feed ini | rail) -----
+  const desktopPosts=commCat==="All"
+   ?feedPosts({tab:commFeedTab,q:commSearchQ})
+   :feedPosts({cat:commCat,tag:commTagFilter,q:commSearchQ,sort:commSort});
+  const forumPane=<section className="min-w-0 space-y-3" aria-label="Forums">
+   <div className="flex flex-wrap items-center gap-2">
+    <h2 className="min-w-0 flex-1 truncate text-lg font-black">
+     {commCat==="All"?"Home":commCat==="Reviews"?"Reviews":"#"+commCat}</h2>
+    <span className="relative block w-52 max-w-full">
+     <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2" style={{color:"var(--dim)"}}><Icon n="search" size={15}/></span>
+     <input id="comm-forum-search" className="inp !rounded-xl !py-2 !pl-9 text-sm" placeholder="Search forums…"
+      aria-label="Search forums" value={commSearchQ} onChange={e=>setCommSearchQ(e.target.value)}/></span>
+    {me&&!commFormOpen&&<button className="btn inline-flex items-center gap-1.5 !rounded-xl text-sm"
+     onClick={()=>startNewPost()}><Icon n="plus" size={15}/>New post</button>}
+   </div>
+   {commCat==="All"
+    ?<Segmented className="max-w-md" ariaLabel="Forum feed"
+      options={["For you","Latest","Following"]} value={commFeedTab} onChange={setCommFeedTab}/>
+    :<div className="flex w-fit rounded-xl p-1" style={{background:"var(--input)"}} role="tablist" aria-label="Sort forum posts">
+     {["Hot","Top","New","Old"].map(s=><button key={s} role="tab" aria-selected={commSort===s}
+      className="rounded-lg px-3 py-1 text-sm font-medium"
+      style={commSort===s?{background:"var(--raised)",color:"var(--on-raised)"}:{color:"var(--dim)"}}
+      onClick={()=>setCommSort(s)}>{s}</button>)}</div>}
+   {categoryChips}
+   {!me&&needLogin("post in the forums — reading is open to everyone")}
+   {me&&commFormOpen&&newPostForm("desktop")}
+   {desktopPosts.length?desktopPosts.map((x:D)=>postCard(x))
+    :commSearchQ?emptyState(2,"search","No threads match that search","Try a different word, tag, or reader.")
+    :forumEmpty(commCat==="All"?commFeedTab:"")}
+  </section>;
+  const rightRail=<aside className="h-fit min-w-0 space-y-3 lg:sticky lg:top-20" aria-label="Chats summary">
+   <div className="panel p-3">
+    <h3 className="mb-1 flex items-center gap-2 font-bold"><span style={{color:"var(--accent-soft)"}}><Icon n="msg" size={16}/></span>Chats</h3>
+    {rooms.slice(0,6).map(([id,label,icon])=>{const msgs=roomMsgs(id);const last=msgs[0];
+     return <button key={id} className="flex w-full items-center gap-2.5 rounded-xl px-2 py-2 text-left transition hover:bg-white/5"
+      onClick={()=>openRoom(id)}>
+      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg" style={{background:"var(--input)",color:"var(--accent-soft)"}}><Icon n={icon} size={15}/></span>
+      <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">#{label}</span>
+       <span className="block truncate text-xs" style={{color:"var(--dim)"}}>
+        {last?dname(userById(last.userId))+": "+(last.body||"📷 Image"):"No messages yet"}</span></span>
+      {roomUnread(id)?unreadDot:last&&<span className="shrink-0 text-[11px]" style={{color:"var(--dim)"}}>{ago(last.createdAt)}</span>}
+     </button>;})}
+   </div>
+   <div className="panel p-3">
+    <h3 className="mb-1 font-bold">Direct messages</h3>
+    <p className="text-sm" style={{color:"var(--dim)"}}>
+     {dmRequests.length?dmRequests.length+" message request"+(dmRequests.length===1?"":"s")+" waiting."
+      :"Private chats with other readers."}</p>
+    <button className="ghost mt-2 w-full text-sm" onClick={()=>setCommMode("dm")}>Open messages</button>
+   </div>
+  </aside>;
+  // ----- DM (attest flow tidak berubah) -----
+  const dmRequestsList=<div className="space-y-2">
+   {dmRequests.length?dmRequests.map((name:string)=>{const u=data.users.find((x:D)=>x.username===name);const first=data.posts.filter((x:D)=>x.channel===dmChannelFor(name)&&x.userId!==me.id).slice(-1)[0];return(
+    <div key={name} className="rounded-xl border p-3" style={{borderColor:"var(--border)"}}>
+     <div className="flex items-center gap-2">{userAvatarLink(u,32)}{userLink(u,{fallback:name,className:"min-w-0 flex-1 truncate text-sm font-bold"})}</div>
+     {first&&<p className="mt-1.5 line-clamp-2 text-sm" style={{color:"var(--dim)"}}>“{first.body}”</p>}
+     <div className="mt-2 flex gap-2">
+      <button className="btn flex-1 !py-1.5 text-sm" onClick={()=>{act("pref",{key:"dmAccepted",value:[...acceptedDms,name].join(",")});openDm(name);}}>Accept</button>
+      <button className="ghost flex-1 text-sm" onClick={()=>act("block",{name})}>Block</button></div></div>);})
+    :emptyState(3,"msg","No message requests","When someone messages you for the first time, it'll wait for you here as a request.")}
+  </div>;
+  const dmThread=<div className="min-w-0">
+   {dmUser?<>
+    <div className="mb-2 flex items-center gap-2">
+     {userAvatarLink(dmUser,30)}
+     <span className="min-w-0 flex-1 truncate text-sm font-semibold">Chat with {userLink(dmUser,{className:"font-semibold"})}</span>
+     {isMobile&&<button className="ghost !px-2.5 !py-1 text-xs" onClick={()=>setCommDmPicker(true)}>Change</button>}
+    </div>
+    <div className="max-h-[46dvh] space-y-2 overflow-y-auto pr-1">
+     {dmPosts.length?[...dmPosts].reverse().map((p:D)=>(<div key={p.id} className={`max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-3 py-2 text-sm ${p.userId===me.id?"ml-auto text-white":""}`} style={{background:p.userId===me.id?"var(--accent)":"var(--input)"}}>{richText(p.body)}</div>))
+      :<p className="text-sm" style={{color:"var(--dim)"}}>No messages yet. Say hello and break the ice.</p>}</div>
+    <form className="mt-2 flex gap-1.5" onSubmit={e=>{e.preventDefault();if(dmBody.trim()){act("post",{channel:dmChannelFor(dmUser),body:dmBody.trim()});setDmBody("");}}}>
+     <input className="inp min-w-0 flex-1 !rounded-xl" placeholder="Message…" aria-label={`Message ${dmUser}`} value={dmBody} onChange={e=>setDmBody(e.target.value)}/>
+     <button className="btn shrink-0 !rounded-xl !px-3" disabled={!dmBody.trim()}>Send</button></form>
+   </>:<p className="text-sm" style={{color:"var(--dim)"}}>Pick a reader to start chatting.</p>}
+  </div>;
+  const dmPicker=<div>
+   <input className="inp mb-2 !rounded-xl" placeholder="Search readers…" aria-label="Search readers to message"
+    autoFocus={isMobile} value={commDmQ} onChange={e=>setCommDmQ(e.target.value)}/>
+   <div className="space-y-1">
+    {data.users.filter((u:D)=>u.id!==me?.id&&!data.blocked.includes(u.username)
+      &&(dname(u)+" "+u.username).toLowerCase().includes(commDmQ.trim().toLowerCase()))
+     .slice(0,20).map((u:D)=>(
+     <button key={u.id} className="flex w-full items-center gap-2.5 rounded-xl px-2 py-2 text-left text-sm hover:bg-white/5"
+      style={dmUser===u.username?{background:"color-mix(in srgb,var(--accent) 18%,transparent)"}:{}}
+      onClick={()=>openDm(u.username)}>
+      <Avatar u={u} size={32}/>
+      <span className="min-w-0 flex-1"><span className="block truncate font-semibold">{dname(u)}</span>
+       <span className="block truncate text-xs" style={{color:"var(--dim)"}}>@{u.username} · Level {level(u.exp)}</span></span>
+      {dmRequests.includes(u.username)&&purpleBadge(1)}</button>))}
+   </div></div>;
+  const dmBody2=!me?needLogin("use direct messages")
+   :!site.dmEnabled&&me.role!=="admin"
+    ?<p className="flex items-center gap-2.5 text-sm" style={{color:"var(--dim)"}}><Icon n="lock" size={16}/>Direct messages are currently turned off by the admin.</p>
+   :<>
+     <Segmented className="mb-3 max-w-xs" ariaLabel="Message folders" options={["Chats","Requests"]} value={dmTab} onChange={setDmTab}/>
+     {dmTab==="Requests"?dmRequestsList
+      :isMobile?(commDmPicker||!dmUser?dmPicker:dmThread)
+      :<div className="grid gap-4 sm:grid-cols-[220px_minmax(0,1fr)]">
+        <div className="space-y-1">{data.users.filter((u:D)=>u.id!==me.id&&!data.blocked.includes(u.username)).slice(0,12).map((u:D)=>(
+         <button key={u.id} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-white/5"
+          style={dmUser===u.username?{background:"color-mix(in srgb,var(--accent) 18%,transparent)"}:{}} onClick={()=>openDm(u.username)}>
+          <Avatar u={u} size={28}/><span className="min-w-0 flex-1 truncate">{dname(u)}</span>
+          {dmRequests.includes(u.username)&&purpleBadge(1)}</button>))}</div>
+        {dmThread}</div>}
+    </>;
+  const dmPane=<section className="panel min-w-0 p-4" aria-label="Direct messages">
+   <h2 className="mb-3 flex items-center gap-2 text-lg font-black"><span style={{color:"var(--accent-soft)"}}><Icon n="msg" size={18}/></span>Direct messages</h2>
+   {dmBody2}
+  </section>;
+  // ----- Detail post forum + komentar -----
+  const detailPane=detail?(()=>{const u=userById(detail.userId);
+   const comments=data.comments.filter((c:D)=>c.communityPostId===detail.id&&!c.parentId&&!isBlocked(c.userId))
+    .sort((a:D,b:D)=>new Date(a.createdAt).getTime()-new Date(b.createdAt).getTime());
+   const saved=savedIds.includes(String(detail.id));
+   const commentRow=(c:D,depth:number)=>{const cu=userById(c.userId);
+    const replies=data.comments.filter((x:D)=>x.parentId===c.id)
+     .sort((a:D,b:D)=>new Date(a.createdAt).getTime()-new Date(b.createdAt).getTime());
+    return <div key={c.id} className={depth?"ml-6 mt-3 border-l pl-3 sm:ml-10":"mt-4"}
+     style={depth?{borderColor:"var(--border)"}:{}}>
+     <div className="flex items-center gap-2.5">{userAvatarLink(cu,depth?28:34)}
+      <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">{authorName(cu)}
+       <span className="text-xs" style={{color:"var(--dim)"}}>{ago(c.createdAt)}</span>
+       {!!c.hidden&&chip("HIDDEN")}</span></div>
+     <div className="min-w-0" style={{marginLeft:depth?38:44}}>
+      {c.body&&<p className="whitespace-pre-wrap break-words text-[15px] leading-relaxed">{richText(c.body)}</p>}
+      {c.imageUrl&&<img src={c.imageUrl} alt="Comment attachment" loading="lazy"
+       className="mt-2 max-h-72 w-auto max-w-full rounded-xl border object-contain" style={{borderColor:"var(--border)"}}/>}
+      <div className="mt-1 flex flex-wrap gap-3 text-[13px]" style={{color:"var(--dim)"}}>
+       <button aria-pressed={likedCommentIds.includes(String(c.id))}
+        style={likedCommentIds.includes(String(c.id))?{color:"var(--accent-soft)"}:{}}
+        onClick={()=>me?act("likeComment",{id:c.id}):setAuthOpen(true)}>▲ {fmt(c.likes||0)}</button>
+       {me&&(!detail.closed||me.role==="admin")&&<button className="font-medium hover:text-sky-300"
+        onClick={()=>{setCommCommentReplyTo(commCommentReplyTo===c.id?null:c.id);setCommCommentReplyBody("");}}>Reply</button>}
+       {me&&(c.userId===me.id||me.role==="admin")&&<button className="text-red-300"
+        onClick={()=>askConfirm("Delete comment?","This comment will be removed.",()=>act("deleteComment",{id:c.id}))}>Delete</button>}
+       {me&&c.userId!==me.id&&<button className="hover:text-red-300"
+        onClick={()=>openReport("comment",c.id,"comment by "+dname(cu))}>Report</button>}
+      </div>
+      {commCommentReplyTo===c.id&&<form className="mt-2 flex gap-1.5" onSubmit={e=>{e.preventDefault();
+        if(!commCommentReplyBody.trim())return;
+        act("comment",{communityPostId:detail.id,parentId:c.id,body:commCommentReplyBody.trim()});
+        setCommCommentReplyBody("");setCommCommentReplyTo(null);}}>
+       <input className="inp min-w-0 flex-1 !rounded-xl" placeholder={`Reply to ${dname(cu)}…`}
+        aria-label="Reply" value={commCommentReplyBody} autoFocus
+        onChange={e=>setCommCommentReplyBody(e.target.value)}/>
+       <button className="btn shrink-0 !rounded-xl !px-3" disabled={!commCommentReplyBody.trim()}>Reply</button></form>}
+      {replies.map((r:D)=>commentRow(r,depth+1))}
+     </div></div>;};
+   return <section className="min-w-0" aria-label="Forum post">
+    <article className="panel p-4 sm:p-5">
+     <div className="flex items-start gap-2.5">{userAvatarLink(u,40)}
+      <span className="min-w-0 flex-1">
+       <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">{authorName(u)}
+        {detail.adult?chip("18+",true):chip("Safe")}
+        {detail.pinned&&chip("📌 Pinned")}{detail.closed&&chip("🔒 Closed")}{detail.hidden&&chip("HIDDEN")}</span>
+       <span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs" style={{color:"var(--dim)"}}>
+        <span>{fmt(detail.views||0)} views</span>
+        <button className="font-semibold hover:underline" style={{color:"var(--accent-soft)"}}
+         onClick={()=>openCategory(detail.category)}>#{detail.category}</button>
+        <span>· {ago(detail.createdAt)}</span></span>
+      </span>
+      <span className="relative shrink-0">
+       <button className="flex h-8 w-8 items-center justify-center rounded-lg hover:bg-white/5"
+        aria-label="More actions for this post" aria-haspopup="menu" aria-expanded={commMenuId===detail.id}
+        style={{color:"var(--dim)"}} onClick={()=>setCommMenuId(commMenuId===detail.id?null:detail.id)}>
+        <Icon n="dots" size={18}/></button>
+       {commMenuId===detail.id&&<span className="panel dropdown-pop absolute right-0 top-9 z-40 block w-52 max-w-[calc(100vw-2rem)] p-1.5 shadow-2xl" role="menu">
+        {postMenuItems(detail)}</span>}
+      </span></div>
+     <h1 className="mt-3 break-words text-xl font-black leading-tight sm:text-2xl">{detail.title}</h1>
+     {tagsOf(detail).length>0&&<div className="mt-2 flex flex-wrap gap-1.5">
+      {tagsOf(detail).map(t=><button key={t} className="rounded-full border px-2 py-0.5 text-xs font-semibold hover:bg-white/5" style={{borderColor:"var(--border)",color:"var(--dim)",minHeight:0}}
+        onClick={()=>{setCommCat(detail.category);setCommTagFilter(t);
+         if(isMobile)setCommMobileView("forumCategory");go({name:"community"});}}>#{t}</button>)}</div>}
+     {detail.body&&<div className="novel-rich mt-3 break-words text-[15px] leading-relaxed"
+       dangerouslySetInnerHTML={{__html:bodyHtml(detail)}}/>}
+     {detail.imageUrl&&<img src={detail.imageUrl} alt="" className="mt-3 max-h-[480px] w-full rounded-xl border object-contain" style={{borderColor:"var(--border)"}}/>}
+     <div className="mt-4 flex flex-wrap items-center gap-1.5 border-t pt-3 text-sm" style={{borderColor:"var(--border)",color:"var(--dim)"}}>
+      {votePill(detail)}
+      <span className="inline-flex h-8 items-center gap-1.5 rounded-full border px-3" style={{borderColor:"var(--border)"}}>
+       <Icon n="msg" size={15}/>{fmt(detail.commentCount||0)}</span>
+      <button className="inline-flex h-8 items-center gap-1.5 rounded-full border px-3 hover:bg-white/5"
+       style={{borderColor:"var(--border)",...(saved?{color:"var(--accent-soft)"}:{})}} aria-pressed={saved}
+       onClick={()=>me?act("communityPostSave",{id:detail.id}):setAuthOpen(true)}>
+       <Icon n="bookmark" size={15}/>{saved?"Saved":"Save"}</button>
+      <button className="inline-flex h-8 items-center gap-1.5 rounded-full border px-3 hover:bg-white/5"
+       style={{borderColor:"var(--border)"}} onClick={()=>void copyPostLink(detail)}>
+       <Icon n="share" size={15}/>Share</button>
+     </div></article>
+    <h2 className="mb-1 mt-5 text-base font-black">Comments ({fmt(detail.commentCount||0)})</h2>
+    <div className="panel px-4 pb-4 pt-1">
+     {comments.length?comments.map((c:D)=>commentRow(c,0))
+      :<p className="py-6 text-center text-sm" style={{color:"var(--dim)"}}>No comments yet. Be the first to reply.</p>}
+    </div>
+    <div className="mt-3">
+     {!me?needLogin("comment on this post")
+      :detail.closed&&me.role!=="admin"
+       ?<p className="panel flex items-center gap-2 p-3.5 text-sm" style={{color:"var(--dim)"}}><Icon n="lock" size={15}/>This thread is closed by the moderators.</p>
+      :composer({id:"comm-comment",value:commComment,set:setCommComment,
+        placeholder:"Write a comment…",allowImage:true,
+        onSubmit:()=>{if(!commComment.trim()&&!commentImage)return;
+         act("comment",{communityPostId:detail.id,body:commComment.trim(),
+          ...((site.commentImageAttachmentsEnabled||me.role==="admin")&&commentImage
+           ?{imageBase64:commentImage.dataBase64,imageMimeType:commentImage.mimeType}:{})});
+         setCommComment("");clearCommentImage();setEmojiBarFor("");}})}
+    </div>
+   </section>;})()
+  :<section className="min-w-0">{emptyState(2,"msg","Post not found",
+     "This forum post may have been deleted, hidden, or is 18+ and not visible in your current mode.",
+     "Back to Community",()=>go({name:"community"}))}</section>;
+  // ----- Mobile: daftar full-screen + layar turunan -----
+  const mobileHead=(label:string,plusLabel:string|null,onPlus:(()=>void)|null)=>(
+   <div className="flex items-center gap-2 px-1 pb-1 pt-5">
+    <h2 className="min-w-0 flex-1 truncate text-[17px] font-black">{label}</h2>
+    {plusLabel&&onPlus&&<button className="flex h-8 w-8 items-center justify-center rounded-full hover:bg-white/5"
+      aria-label={plusLabel} style={{color:"var(--dim)"}} onClick={onPlus}><Icon n="plus" size={19}/></button>}
+   </div>);
+  const listRow=(key:string,iconNode:D,label:string,sub:string,onClick:()=>void,trailing?:D)=>(
+   <button key={key} className="flex w-full items-center gap-3 rounded-2xl px-2 py-2.5 text-left transition hover:bg-white/5 active:bg-white/10"
+    onClick={onClick}>{iconNode}
+    <span className="min-w-0 flex-1">
+     <span className="block truncate text-[15px] font-semibold">{label}</span>
+     {sub&&<span className="block truncate text-[13px]" style={{color:"var(--dim)"}}>{sub}</span>}</span>
+    {trailing}
+    <span className="shrink-0" style={{color:"var(--faint)"}}><Icon n="chev" size={16}/></span></button>);
+  const listIcon=(icon:string)=>(
+   <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl"
+    style={{background:"var(--input)",color:"var(--accent-soft)"}}><Icon n={icon} size={18}/></span>);
+  const mobileList=<main className="mx-auto min-h-[calc(100dvh-9rem)] w-full max-w-[760px] px-3 pb-4" aria-label="Community">
+   <div className="flex items-center gap-2 px-1 pt-4">
+    <h1 className="flex min-w-0 flex-1 items-center gap-2 text-2xl font-black">
+     <span style={{color:"var(--accent-soft)"}}><Icon n="msg"/></span>Community</h1>
+    <button className="flex h-9 w-9 items-center justify-center rounded-full hover:bg-white/5"
+     aria-label="Search forums" style={{color:"var(--dim)"}} onClick={openForumSearch}>
+     <Icon n="search" size={19}/></button>
+   </div>
+   {mobileHead("Direct messages","New direct message",()=>{
+     if(!me){setAuthOpen(true);return;}
+     setCommMode("dm");setDmTab("Chats");setCommDmPicker(true);setCommMobileView("dm");})}
+   {listRow("requests",listIcon("mail"),"Requests",
+     dmRequests.length?dmRequests.length+" waiting for your reply":"Message requests from new readers",
+     ()=>{if(!me){setAuthOpen(true);return;}
+       setCommMode("dm");setDmTab("Requests");setCommMobileView("dm");},
+     purpleBadge(dmRequests.length))}
+   {dmPartners.slice(0,3).map(name=>{const u=data.users.find((x:D)=>x.username===name);
+     const last=data.posts.find((p:D)=>p.channel===dmChannelFor(name));
+     return listRow("dm-"+name,<Avatar u={u} size={40}/>,dname(u),
+      last?(last.userId===me?.id?"You: ":"")+(last.body||"📷 Image"):"",
+      ()=>openDm(name),
+      last&&<span className="shrink-0 text-[11px]" style={{color:"var(--dim)"}}>{ago(last.createdAt)}</span>);})}
+   {mobileHead("Chats",null,null)}
+   {(commChatsExpanded?rooms:rooms.slice(0,6)).map(([id,label,icon])=>{
+     const msgs=roomMsgs(id);const last=msgs[0];
+     return listRow(id,listIcon(icon),"#"+label,
+      last?dname(userById(last.userId))+": "+(last.body||"📷 Image"):"No messages yet",
+      ()=>openRoom(id),
+      <span className="flex shrink-0 items-center gap-2">
+       {last&&<span className="text-[11px]" style={{color:"var(--dim)"}}>{ago(last.createdAt)}</span>}
+       {roomUnread(id)&&unreadDot}</span>);})}
+   {rooms.length>6&&<button className="w-full rounded-2xl px-2 py-2 text-left text-sm font-bold hover:bg-white/5"
+     style={{color:"var(--accent-soft)"}} aria-expanded={commChatsExpanded}
+     onClick={()=>setCommChatsExpanded(!commChatsExpanded)}>
+     {commChatsExpanded?"Show less":"Show more"}</button>}
+   {mobileHead("Forums","New forum post",()=>startNewPost())}
+   {listRow("f-home",listIcon("home"),"Home","For you, latest, and following",
+     openForumHome,purpleBadge(forumUnread()))}
+   {listRow("f-search",listIcon("search"),"Search","Find threads, tags, and readers",openForumSearch)}
+   {cats.map(c=>listRow("f-"+c,listIcon(c==="Reviews"?"star":"hash"),
+     c==="Reviews"?"Reviews":"#"+c,
+     allForum.filter((x:D)=>x.category===c).length+" threads",
+     ()=>openCategory(c),purpleBadge(forumUnread(c))))}
+   {mobileHead("Active groups",null,null)}
+   {activeGroups.length?activeGroups.map((g:D)=>listRow("g-"+g.id,
+     <GroupIcon g={g} size={40} round/>,g.name,
+     fmt(g.members||0)+" members · "+fmt(g.rep||0)+" rep",
+     ()=>openGroup(g.id)))
+    :<p className="px-2 py-2 text-sm" style={{color:"var(--dim)"}}>No groups yet.</p>}
+  </main>;
+  const overlay=(label:string,back:()=>void,trailing:D,body:D,ariaLabel:string)=>(
+   <div className="fixed inset-0 z-50 flex flex-col" style={{background:"var(--bg)"}} role="dialog" aria-label={ariaLabel}>
+    <header className="flex shrink-0 items-center gap-1 border-b px-2 pb-2 pt-safe" style={{borderColor:"var(--border)"}}>
+     <button className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg hover:bg-white/5"
+      aria-label="Back" onClick={back}>
+      <span className="inline-flex" style={{transform:"rotate(180deg)"}}><Icon n="chev" size={19}/></span></button>
+     <h2 className="min-w-0 flex-1 truncate text-[17px] font-black">{label}</h2>
+     {trailing}
+    </header>
+    {body}
+   </div>);
+  const postBtn=(onClick:()=>void)=>(
+   <button className="btn inline-flex shrink-0 items-center gap-1 !rounded-full !px-3.5 !py-1.5 text-sm"
+    onClick={onClick}><Icon n="plus" size={15}/>Post</button>);
+  const homePosts=feedPosts({tab:commFeedTab});
+  const mobileForumHome=overlay("Home",()=>setCommMobileView("list"),
+   postBtn(()=>{if(commFormOpen)setCommFormOpen(false);else startNewPost();}),
+   <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-3 pb-safe">
+    <Segmented ariaLabel="Forum feed" options={["For you","Latest","Following"]}
+     value={commFeedTab} onChange={setCommFeedTab}/>
+    {categoryChips}
+    {!me&&needLogin("post in the forums — reading is open to everyone")}
+    {me&&commFormOpen&&newPostForm("home")}
+    {homePosts.length?homePosts.map((x:D)=>postCard(x)):forumEmpty(commFeedTab)}
+   </div>,"Forum home");
+  const catTags:string[]=[...new Set<string>(allForum.filter((x:D)=>x.category===commCat)
+   .flatMap((x:D)=>tagsOf(x)))].slice(0,12);
+  const catPosts=feedPosts({cat:commCat,tag:commTagFilter,sort:commSort});
+  const mobileCategory=overlay(commCat==="Reviews"?"Reviews":"#"+commCat,
+   ()=>setCommMobileView("list"),
+   postBtn(()=>{if(commFormOpen)setCommFormOpen(false);else startNewPost(commCat);}),
+   <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-3 pb-safe">
+    <div className="flex rounded-xl p-1" style={{background:"var(--input)"}} role="tablist" aria-label="Sort forum posts">
+     {["Hot","Top","New","Old"].map(s=><button key={s} role="tab" aria-selected={commSort===s}
+      className="flex-1 rounded-lg px-2 py-1.5 text-sm font-semibold"
+      style={commSort===s?{background:"var(--raised)",color:"var(--on-raised)"}:{color:"var(--dim)"}}
+      onClick={()=>setCommSort(s)}>{s}</button>)}</div>
+    <div className="flex gap-1.5 overflow-x-auto pb-1 no-scrollbar" role="tablist" aria-label="Filter by tag">
+     {["All",...catTags].map(t=><button key={t} role="tab" aria-selected={commTagFilter===t}
+      className="chip shrink-0"
+      style={commTagFilter===t?{background:"#7c3aed",color:"#fff",borderColor:"#7c3aed"}:{}}
+      onClick={()=>setCommTagFilter(t)}>{t==="All"?"All":"#"+t}</button>)}
+    </div>
+    {!me&&needLogin("post in the forums — reading is open to everyone")}
+    {me&&commFormOpen&&newPostForm("category")}
+    {catPosts.length?catPosts.map((x:D)=>postCard(x,true))
+     :emptyState(2,"msg","No posts here yet",
+       commTagFilter!=="All"?"No #"+commTagFilter+" threads in "+commCat+" yet."
+        :"Start the first "+commCat+" thread.",
+       me?"New post":undefined,me?()=>startNewPost(commCat):undefined)}
+   </div>,"Forum category "+commCat);
+  const searchPosts=commSearchQ.trim()?feedPosts({q:commSearchQ,sort:"New"}):[];
+  const mobileSearch=overlay("Search",()=>setCommMobileView("list"),null,
+   <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-3 pb-safe">
+    <span className="relative block">
+     <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2" style={{color:"var(--dim)"}}><Icon n="search" size={16}/></span>
+     <input className="inp !rounded-xl !pl-9" placeholder="Search threads, tags, readers…"
+      aria-label="Search forums" autoFocus value={commSearchQ}
+      onChange={e=>setCommSearchQ(e.target.value)}/></span>
+    {categoryChips}
+    {commSearchQ.trim()
+     ?(searchPosts.length?searchPosts.map((x:D)=>postCard(x,true))
+       :emptyState(2,"search","No threads match that search","Try a different word, tag, or reader."))
+     :<p className="px-1 text-sm" style={{color:"var(--dim)"}}>
+       Search across every forum category, or pick a category above.</p>}
+   </div>,"Forum search");
+  const mobileDm=overlay("Direct messages",()=>setCommMobileView("list"),
+   <button className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full hover:bg-white/5"
+    aria-label="New direct message" style={{color:"var(--dim)"}}
+    onClick={()=>{setDmTab("Chats");setCommDmPicker(true);}}><Icon n="plus" size={19}/></button>,
+   <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3 pb-safe">{dmBody2}</div>,
+   "Direct messages");
+  const mobileChat=<div className="fixed inset-0 z-50 flex flex-col pt-safe"
+   style={{background:"var(--bg)"}} role="dialog" aria-label={room[1]+" chat"}>
+   {chatPane(true)}</div>;
+  // ----- Return: detail / mobile / desktop -----
+  if(detailId){
+   if(isMobile)return <main className="mx-auto w-full max-w-[760px] px-3 pb-6">
+    <div className="flex items-center gap-1 py-3">
+     <button className="inline-flex items-center gap-1 text-sm font-bold hover:underline"
+      onClick={()=>go({name:"community"})}>
+      <span className="inline-flex" style={{transform:"rotate(180deg)"}}><Icon n="chev" size={16}/></span>Back</button>
+     {detail&&<span className="ml-2 truncate text-sm font-semibold" style={{color:"var(--dim)"}}>
+      #{detail.category}</span>}
+    </div>
+    {detailPane}</main>;
+   return <main className="mx-auto max-w-[1240px] px-3 pb-6 sm:px-4">
+    <div className="mt-5 flex flex-wrap items-center gap-3">
+     <h1 className="flex min-w-0 flex-1 items-center gap-2 text-2xl font-black">
+      <span style={{color:"var(--accent-soft)"}}><Icon n="msg"/></span>Community</h1>
+    </div>
+    <div className="mt-4 grid grid-cols-[260px_minmax(0,1fr)] items-start gap-4">
+     {sidebar}
+     <div>
+      <button className="mb-3 inline-flex items-center gap-1 text-sm font-semibold hover:underline"
+       onClick={()=>go({name:"community"})}>
+       <span className="inline-flex" style={{transform:"rotate(180deg)"}}><Icon n="chev" size={16}/></span>Back to Community</button>
+      {detailPane}
+     </div>
+    </div></main>;
+  }
+  if(isMobile){
+   if(commMobileView==="chat")return mobileChat;
+   if(commMobileView==="dm")return mobileDm;
+   if(commMobileView==="forumHome")return mobileForumHome;
+   if(commMobileView==="forumCategory")return mobileCategory;
+   if(commMobileView==="forumSearch")return mobileSearch;
+   return mobileList;
+  }
+  return <main className="mx-auto max-w-[1240px] px-3 pb-6 sm:px-4">
+   <div className="mt-5 flex flex-wrap items-center gap-3">
+    <h1 className="flex min-w-0 flex-1 items-center gap-2 text-2xl font-black">
+     <span style={{color:"var(--accent-soft)"}}><Icon n="msg"/></span>Community</h1>
+   </div>
+   <div className={`mt-4 grid items-start gap-4 ${mode==="forums"
+     ?"grid-cols-[260px_minmax(0,1fr)_300px]":"grid-cols-[260px_minmax(0,1fr)]"}`}>
+    {sidebar}
+    {mode==="chats"?chatPane(false):mode==="dm"?dmPane:<>{forumPane}{rightRail}</>}
    </div></main>;
  };
-
  // ---------- Edit Series ----------
  // Halaman edit satu seri untuk pengelolanya (admin / anggota uploader
  // grup pengelola / pengupload seri; server mengecek ulang di setiap
@@ -6128,6 +6996,13 @@ export function App(){
       value={editForm.tags} onChange={e=>setEditForm({...editForm,tags:e.target.value})}/>)}
     {field("Year",<input type="number" className="inp" aria-label="Year" min={1900} max={2100}
       value={editForm.year} onChange={e=>setEditForm({...editForm,year:e.target.value})}/>)}
+    {field("Source",<><input className="inp" aria-label="Source" maxLength={40}
+      list="series-source-options" placeholder="Manual"
+      value={editForm.externalSource??"Manual"}
+      onChange={e=>setEditForm({...editForm,externalSource:e.target.value})}/>
+     <datalist id="series-source-options">
+      {["Manual","MangaDex","Naver","Open Library"].map(o=><option key={o} value={o}/>)}
+     </datalist></>)}
     <label className="flex items-center gap-2 self-end pb-2 text-sm">
      <Checkbox aria-label="18+ adult content" checked={!!editForm.adult}
       onChange={e=>setEditForm({...editForm,adult:e.target.checked})}/>18+ adult content</label>
@@ -6469,7 +7344,7 @@ export function App(){
    return <main className="mx-auto max-w-[760px] px-4 pb-4 pt-6">
     {backBtn("Back to search",()=>setUploadStep("search"))}
     <h1 className="text-xl font-black">New series</h1>
-    {uploadForm.externalSource&&<p className="mt-1 text-sm" style={{color:"var(--dim)"}}>
+    {uploadForm.externalSource&&uploadForm.externalSource!=="Manual"&&<p className="mt-1 text-sm" style={{color:"var(--dim)"}}>
      These details came from {uploadForm.externalSource} — give them a once-over, then create the series on Suica.
      {uploadForm.candidateCoverUrl&&!newCover?" The cover it found will be saved with the series.":""}</p>}
     <form className="panel mt-4 p-4 sm:p-5" onSubmit={e=>{e.preventDefault();void submitNewSeries();}}>
@@ -6521,7 +7396,14 @@ export function App(){
       <label className="text-sm">Year<input type="number" className="inp mt-1" aria-label="Year"
        min={1900} max={2100} value={uploadForm.year}
        onChange={e=>setUploadForm({...uploadForm,year:Number(e.target.value)})}/></label>
-      {sourceSelect(uploadForm,setUploadForm,"Series source")}
+      {sourceSelect(uploadForm,setUploadForm,"Publish as")}
+      <label className="text-sm">Source<input className="inp mt-1" aria-label="Source"
+       maxLength={40} list="series-source-options" placeholder="Manual"
+       value={uploadForm.externalSource}
+       onChange={e=>setUploadForm({...uploadForm,externalSource:e.target.value})}/>
+       <datalist id="series-source-options">
+        {["Manual","MangaDex","Naver","Open Library"].map(o=><option key={o} value={o}/>)}
+       </datalist></label>
       {uploadForm.format==="Novel"&&<label className="text-sm">AI assistance
        <Select className="inp mt-1" aria-label="AI assistance" value={uploadForm.aiAssistance}
         onChange={e=>setUploadForm({...uploadForm,aiAssistance:e.target.value})}>
@@ -9811,6 +10693,7 @@ export function App(){
   {view.name==="groupPost"&&groupPostPage(view.id)}
   {view.name==="leaderboard"&&leaderboardPage()}
   {view.name==="community"&&communityPage()}
+  {view.name==="communityPost"&&communityPage(view.id)}
   {view.name==="upload"&&uploadPage()}
   {view.name==="seriesRequest"&&seriesRequestPage()}
   {view.name==="premium"&&premiumPage()}
@@ -9818,14 +10701,14 @@ export function App(){
   {view.name==="profile"&&profilePage(view.section||"Overview")}
   {view.name==="userProfile"&&userProfilePage(view.id)}
   {view.name==="admin"&&adminPage()}
-  {!["home","explore","foryou","series","seriesEdit","reader","lists","list","groups","group","groupPost","leaderboard","community","upload","seriesRequest","premium","doc","profile","userProfile","admin"].includes(view.name)&&notFoundPage("page")}
+  {!["home","explore","foryou","series","seriesEdit","reader","lists","list","groups","group","groupPost","leaderboard","community","communityPost","upload","seriesRequest","premium","doc","profile","userProfile","admin"].includes(view.name)&&notFoundPage("page")}
   </div>
   {footer}
   {view.name!=="reader"&&view.name!=="premium"&&<>
    <div className="h-20 md:hidden" aria-hidden="true"/>
    <nav className="tabbar fixed inset-x-3 bottom-safe-offset-3 z-40 md:hidden" aria-label="Main">
     <div className="mx-auto flex max-w-md items-stretch justify-around rounded-full border px-2 py-1.5 shadow-2xl" style={{background:"color-mix(in srgb,var(--surface) 96%,transparent)",borderColor:"var(--border-strong)",backdropFilter:"blur(12px)"}}>
-     {[["home","Home","home",()=>go({name:"home"})],["compass","Explore","explore",()=>go({name:"explore"})],["bookmark","Library","profile",()=>me?go({name:"profile",section:"Bookmarks"}):setAuthOpen(true)],["msg","Community","community",()=>go({name:"community"})],["user","Profile","profile2",()=>me?go({name:"profile",section:"Overview"}):setAuthOpen(true)]].map(([icon,label,key,fn]:D)=>{
+     {[["home","Home","home",()=>go({name:"home"})],["compass","Explore","explore",()=>go({name:"explore"})],["bookmark","Library","profile",()=>me?go({name:"profile",section:"Bookmarks"}):setAuthOpen(true)],["msg","Community","community",()=>{setCommMobileView("list");go({name:"community"});}],["user","Profile","profile2",()=>me?go({name:"profile",section:"Overview"}):setAuthOpen(true)]].map(([icon,label,key,fn]:D)=>{
       const active=(key==="home"&&view.name==="home")||(key==="explore"&&view.name==="explore")||(key==="community"&&view.name==="community")||(key==="profile"&&view.name==="profile"&&view.section==="Bookmarks")||(key==="profile2"&&((view.name==="profile"&&view.section!=="Bookmarks")||view.name==="userProfile"));
       return <button key={key} aria-label={label} className="flex flex-1 items-center justify-center rounded-full py-2 transition-all duration-300"
        style={active?{color:"var(--on-raised)",transform:"scale(1.08)"}:{color:"var(--dim)"}} aria-current={active?"page":undefined} onClick={fn}>

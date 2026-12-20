@@ -27,7 +27,7 @@ export interface RouteView {
   groupPublicId?: string;
 }
 
-export type PublicIdKind = "series" | "chapter" | "group" | "groupPost" | "list" | "user";
+export type PublicIdKind = "series" | "chapter" | "group" | "groupPost" | "list" | "user" | "communityPost";
 
 // Lookup publicId dari data yang sudah dimuat App (id numerik -> opaque).
 // Boleh berupa objek per-jenis, atau satu fungsi (jenis, id) => publicId.
@@ -39,6 +39,7 @@ export type RouteLookup =
       groupPostPublicId?: (id: number) => string | undefined | null;
       listPublicId?: (id: number) => string | undefined | null;
       userPublicId?: (id: number) => string | undefined | null;
+      communityPostPublicId?: (id: number) => string | undefined | null;
     }
   | ((kind: PublicIdKind, id: number) => string | undefined | null);
 
@@ -98,7 +99,9 @@ function lookupPublicId(
                 ? lookup.groupPostPublicId?.(Number(id))
                 : kind === "list"
                   ? lookup.listPublicId?.(Number(id))
-                  : lookup.userPublicId?.(Number(id));
+                  : kind === "communityPost"
+                    ? lookup.communityPostPublicId?.(Number(id))
+                    : lookup.userPublicId?.(Number(id));
     return raw && isOpaqueId(raw) ? raw : "";
   } catch {
     return ""; // lookup gagal tidak boleh menggagalkan navigasi
@@ -162,6 +165,11 @@ export function pathForView(view: RouteView, lookup?: RouteLookup): string {
         : "/lists";
     case "community":
       return "/community";
+    // Detail post forum komunitas: /community/post/<publicId>.
+    case "communityPost":
+      return view.id != null || view.publicId
+        ? `/community/post/${entitySegment(lookup, "communityPost", view.id, view.publicId)}`
+        : "/community";
     case "leaderboard":
       return "/leaderboard";
     case "premium":
@@ -293,6 +301,13 @@ export function parsePath(pathname: string): RouteView | null {
       };
     }
     return null;
+  }
+  if (lower === "community" && segments.length === 3 && a?.toLowerCase() === "post") {
+    const post = parseEntitySegment(b);
+    if (!post) return null;
+    return "publicId" in post
+      ? { name: "communityPost", publicId: post.publicId }
+      : { name: "communityPost", id: post.numericId };
   }
   if (lower === "list" && segments.length === 2) {
     const list = parseEntitySegment(a);

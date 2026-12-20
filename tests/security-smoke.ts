@@ -757,6 +757,175 @@ check("clearing Turnstile secret falls back to slider",
   check("series page shows Source label, no Uploaded by",
     !appSrc.includes("Uploaded by {") && appSrc.split("Source: {sourceLabel}").length === 3
     && appSrc.includes('||"Manual"') && appSrc.includes("Naver for manhwa"));
+  const themeCss = readFileSync(join(ROOT, "client/src/theme.css"), "utf8");
+  check("mobile bottom tab bar safe-area utilities defined in self-host CSS",
+    themeCss.includes(".bottom-safe-offset-3{bottom:calc(.75rem + env(safe-area-inset-bottom))}")
+    && appSrc.includes('className="tabbar fixed inset-x-3 bottom-safe-offset-3'));
+  check("Source field editable in add + edit series, default Manual",
+    appSrc.split('aria-label="Source"').length === 3
+    && appSrc.includes('externalSource:"Manual"')
+    && appSrc.includes('list="series-source-options"'));
+}
+
+// --- Community: forum create/adult filtering/permission + chat reply/reaction ---
+{
+  const erinTok = await register("commerin");
+  check("forum safe post created by signed-in user",
+    (await act(bobTok, "communityPost",
+      { category: "Theories", title: "Who is the masked reader?", body: "My theory post.", adult: false })).ok);
+  const safePost = sqlite.query(
+    "SELECT id,public_id,category,adult FROM community_posts WHERE title='Who is the masked reader?'").get() as any;
+  check("forum post gets opaque publicId + category kept",
+    !!safePost && /^[A-Za-z0-9]{16}$/.test(safePost.public_id) && safePost.category === "Theories");
+  check("guest reads safe forum post",
+    (await boot()).communityPosts.some((x: any) => x.id === safePost.id));
+  check("18+ forum post rejected without adult opt-in",
+    !(await act(bobTok, "communityPost",
+      { category: "General", title: "Adult thread", body: "x", adult: true })).ok);
+  check("18+ forum post created after adult opt-in (alice)",
+    (await act(aliceTok, "communityPost",
+      { category: "General", title: "Adult only thread", body: "grown-up talk", adult: true })).ok);
+  const adultPost = sqlite.query(
+    "SELECT id FROM community_posts WHERE title='Adult only thread'").get() as any;
+  check("guest + non-opted user cannot see 18+ forum post",
+    !(await boot()).communityPosts.some((x: any) => x.id === adultPost.id)
+    && !(await boot(bobTok)).communityPosts.some((x: any) => x.id === adultPost.id));
+  await act(erinTok, "adultOptIn", { confirm: true });
+  check("opted-in user with safeMode off sees 18+ forum post",
+    (await boot(erinTok)).communityPosts.some((x: any) => x.id === adultPost.id));
+  await act(erinTok, "pref", { key: "safeMode", value: "1" });
+  check("safeMode on hides 18+ forum post again (server-side)",
+    !(await boot(erinTok)).communityPosts.some((x: any) => x.id === adultPost.id));
+  await act(erinTok, "pref", { key: "safeMode", value: "0" });
+  check("like on invisible 18+ post rejected",
+    !(await act(bobTok, "communityPostLike", { id: adultPost.id })).ok);
+  check("forum like toggles + bookmark pref saved",
+    (await act(aliceTok, "communityPostLike", { id: safePost.id })).ok
+    && (sqlite.query("SELECT likes FROM community_posts WHERE id=?").get(safePost.id) as any).likes === 1
+    && (await act(aliceTok, "communityPostSave", { id: safePost.id })).ok
+    && ((await boot(aliceTok)).prefs.savedCommunityPosts || "").split(",").includes(String(safePost.id)));
+  check("forum comment + reply stored with commentCount",
+    (await act(aliceTok, "comment", { communityPostId: safePost.id, body: "Great theory" })).ok
+    && (await boot()).communityPosts.find((x: any) => x.id === safePost.id)?.commentCount === 1);
+  const forumComment = sqlite.query(
+    "SELECT id FROM comments WHERE community_post_id=?").get(safePost.id) as any;
+  check("forum comment reply inherits community scope",
+    (await act(bobTok, "comment",
+      { communityPostId: safePost.id, parentId: forumComment.id, body: "Agreed" })).ok
+    && (sqlite.query("SELECT community_post_id FROM comments WHERE body='Agreed'").get() as any)
+      .community_post_id === safePost.id);
+  check("non-author cannot delete forum post, non-admin cannot pin",
+    !(await act(aliceTok, "communityPostDelete", { id: safePost.id })).ok
+    && !(await act(bobTok, "communityPostPin", { id: safePost.id })).ok);
+  check("admin pin + close forum post; closed rejects replies",
+    (await act(adminTok, "communityPostPin", { id: safePost.id })).ok
+    && (await act(adminTok, "communityPostClose", { id: safePost.id })).ok
+    && !(await act(aliceTok, "comment", { communityPostId: safePost.id, body: "late" })).ok);
+  await act(adminTok, "communityPostClose", { id: safePost.id });
+  // chat rooms: reply same-channel only, reactions whitelist + toggle
+  check("chat message posted in general",
+    (await act(bobTok, "post", { channel: "general", body: "hello room" })).ok);
+  const chatMsg = sqlite.query("SELECT id FROM posts WHERE body='hello room'").get() as any;
+  check("chat reply in same channel ok",
+    (await act(aliceTok, "post",
+      { channel: "general", body: "hi bob", parentId: chatMsg.id })).ok);
+  check("chat reply to message in another channel rejected",
+    !(await act(aliceTok, "post",
+      { channel: "spoilers", body: "cross", parentId: chatMsg.id })).ok);
+  check("reaction toggle on/off + whitelist enforced",
+    (await act(aliceTok, "postReact", { id: chatMsg.id, emoji: "🔥" })).ok
+    && (await boot()).posts.find((p: any) => p.id === chatMsg.id)
+      ?.reactions?.["🔥"]?.includes(aliceId)
+    && !(await act(aliceTok, "postReact", { id: chatMsg.id, emoji: "💣" })).ok
+    && (await act(aliceTok, "postReact", { id: chatMsg.id, emoji: "🔥" })).ok
+    && !(await boot()).posts.find((p: any) => p.id === chatMsg.id)?.reactions?.["🔥"]);
+  const png1x1 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=";
+  check("chat image: sniff mismatch rejected, valid PNG stored + exposed as imageUrl",
+    !(await act(bobTok, "post", { channel: "general", body: "",
+      imageBase64: png1x1, imageMimeType: "image/jpeg" })).ok
+    && (await act(bobTok, "post", { channel: "general", body: "pic",
+      imageBase64: png1x1, imageMimeType: "image/png" })).ok
+    && !!(await boot()).posts.find((p: any) => p.body === "pic")?.imageUrl);
+  check("announcements is admin-only",
+    !(await act(bobTok, "post", { channel: "announcements", body: "fake news" })).ok
+    && (await act(adminTok, "post", { channel: "announcements", body: "real news" })).ok);
+  // report integration + auto-hide target type
+  check("report communityPost accepted, own post rejected",
+    (await act(aliceTok, "report",
+      { targetType: "communityPost", targetId: safePost.id, reason: "spam" })).ok
+    && !(await act(bobTok, "report",
+      { targetType: "communityPost", targetId: safePost.id, reason: "mine" })).ok);
+  // communityPostingEnabled gate covers forum + chat, admin exempt
+  await call("admin", { token: adminTok, kind: "saveSettings",
+    payload: JSON.stringify({ patch: { communityPostingEnabled: false } }) });
+  check("communityPostingEnabled off blocks forum + chat for users, not admin",
+    !(await act(bobTok, "communityPost",
+      { category: "Help", title: "Blocked post", body: "x", adult: false })).ok
+    && !(await act(bobTok, "post", { channel: "general", body: "blocked" })).ok
+    && (await act(adminTok, "post", { channel: "general", body: "admin still can" })).ok);
+  await call("admin", { token: adminTok, kind: "saveSettings",
+    payload: JSON.stringify({ patch: { communityPostingEnabled: true } }) });
+  // rich text forum post: sanitasi server, tag maks 3, kategori Reviews
+  check("rich text forum post sanitized + tags capped at 3 (Reviews)",
+    (await act(bobTok, "communityPost", { category: "Reviews",
+      title: "Rich review thread",
+      body: '<p><strong>Bold</strong> take</p><script>alert(1)</script>'
+        + '<p><a href="javascript:alert(1)">bad link</a> '
+        + '<img src="https://evil.example/x.png" onerror="alert(1)"></p>',
+      tags: ["#Review", "Manga", "review", "Spoiler-free", "Extra"], adult: false })).ok
+    && (() => { const row = sqlite.query(
+        "SELECT body,tags FROM community_posts WHERE title='Rich review thread'").get() as any;
+      return row && row.body.includes("<strong>Bold</strong>")
+        && !/script|javascript:|onerror|evil\.example/.test(row.body)
+        && row.tags.split(",").length === 3; })());
+  const richPost = sqlite.query(
+    "SELECT id FROM community_posts WHERE title='Rich review thread'").get() as any;
+  check("bootstrap exposes tags array + score + sanitized body; plain old post unchanged",
+(await boot()).communityPosts.find((x: any) => x.id === richPost.id)?.tags?.length === 3
+    && (await boot()).communityPosts.find((x: any) => x.id === richPost.id)?.score === 0
+    && !(await boot()).communityPosts.find((x: any) => x.id === richPost.id)?.body.includes("script")
+    && (await boot()).communityPosts.find((x: any) => x.id === safePost.id)?.body === "My theory post.");
+  // downvote: saling eksklusif dengan upvote (alice sudah upvote safePost)
+  check("downvote replaces upvote (score -1, prefs exclusive)",
+    (await act(aliceTok, "communityPostVote", { id: safePost.id, dir: -1 })).ok
+    && (() => { const row = sqlite.query(
+        "SELECT likes,dislikes FROM community_posts WHERE id=?").get(safePost.id) as any;
+      return row.likes === 0 && row.dislikes === 1; })()
+    && (await boot(aliceTok)).communityPosts.find((x: any) => x.id === safePost.id)?.score === -1
+    && !(((await boot(aliceTok)).prefs.likedCommunityPosts || "").split(",").includes(String(safePost.id)))
+    && ((await boot(aliceTok)).prefs.dislikedCommunityPosts || "").split(",").includes(String(safePost.id)));
+  check("downvote toggles off, upvote via vote restores score",
+    (await act(aliceTok, "communityPostVote", { id: safePost.id, dir: -1 })).ok
+    && (await act(aliceTok, "communityPostVote", { id: safePost.id, dir: 1 })).ok
+    && (await boot()).communityPosts.find((x: any) => x.id === safePost.id)?.score === 1);
+  check("vote on invisible 18+ post rejected",
+    !(await act(bobTok, "communityPostVote", { id: adultPost.id, dir: -1 })).ok);
+  // follow user untuk feed Following
+  check("followUser toggles + bootstrap followingUserIds, self-follow rejected",
+    (await act(aliceTok, "followUser", { id: bobId })).ok
+    && (await boot(aliceTok)).followingUserIds.includes(bobId)
+    && !(await act(aliceTok, "followUser", { id: aliceId })).ok
+    && (await act(aliceTok, "followUser", { id: bobId })).ok
+    && !(await boot(aliceTok)).followingUserIds.includes(bobId));
+  // room baru + pin pesan chat (admin saja)
+  check("new chat rooms accepted, unknown channel rejected",
+    (await act(bobTok, "post", { channel: "manga", body: "manga room hi" })).ok
+    && !(await act(bobTok, "post", { channel: "nope-room", body: "x" })).ok);
+  check("chat pin is admin-only and exposed in bootstrap",
+    !(await act(bobTok, "postPin", { id: chatMsg.id })).ok
+    && (await act(adminTok, "postPin", { id: chatMsg.id })).ok
+    && (await boot()).posts.find((p: any) => p.id === chatMsg.id)?.pinned === 1);
+  check("forum editor image upload returns blob URL, bad mime rejected",
+    await (async () => {
+      const good = await act(bobTok, "communityImageUpload",
+        { imageBase64: png1x1, imageMimeType: "image/png" });
+      const bad = await act(bobTok, "communityImageUpload",
+        { imageBase64: png1x1, imageMimeType: "image/jpeg" });
+      return good.ok && String(good.data).startsWith("/blobs/") && !bad.ok; })());
+  check("author deletes own forum post (comments cascade)",
+    (await act(bobTok, "communityPostDelete", { id: safePost.id })).ok
+    && (sqlite.query("SELECT COUNT(*) n FROM comments WHERE community_post_id=?")
+      .get(safePost.id) as any).n === 0);
 }
 
 // --- auth rate limiter (last: locks bob's login) ---
