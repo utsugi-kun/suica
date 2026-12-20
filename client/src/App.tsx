@@ -8,6 +8,7 @@ import { NovelRichTextEditor } from "./novel-editor";
 import { LANG_KEY, applyLanguage, initialLang, isLang, type Lang } from "./i18n";
 import { SynopsisText } from "./synopsis";
 import { isHttpsImageSrc, normalizeNovelContent, novelBlocks, novelContentToText, sanitizeNovelHtml } from "../../server/src/novel-html";
+import { AdBody, ReaderAdSlot } from "./ad-slot";
 /* Dummy catalog covers: original anime-style illustrations generated for
    Suica's seeded series (no copyrighted manga art). Stored as owned build
    assets; a real uploaded cover (coverUrl) always takes precedence. */
@@ -381,7 +382,7 @@ const EDITIONS=["Standard","Color","Volume","Uncensored"];
 const REQUEST_STATUSES=["Open","Looking into it","Queued","Added","Can't add","Duplicate"];
 const UPLOAD_STATUS_LABEL:Record<string,string>={draft:"Draft",ready:"Ready to publish",review:"In admin review",
  scheduled:"Scheduled",published:"Published",rejected:"Not approved"};
-const PATHS:Record<string,string>={menu:"M4 6h16M4 12h16M4 18h16",search:"M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14Zm10 17-4.3-4.3",bell:"M18 9a6 6 0 1 0-12 0c0 6-2 7-2 7h16s-2-1-2-7ZM10 20a2 2 0 0 0 4 0",bookmark:"M6 3h12v18l-6-4-6 4z",compass:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm3.5-12.5-2 5-5 2 2-5z",x:"M6 6l12 12M18 6L6 18",chev:"m9 6 6 6-6 6",star:"m12 3 2.7 5.6 6.1.8-4.5 4.2 1.1 6L12 16.7 6.6 19.6l1.1-6L3.2 9.4l6.1-.8z",heart:"M12 20.5S4 15.5 4 9.8A4.6 4.6 0 0 1 12 7a4.6 4.6 0 0 1 8 2.8c0 5.7-8 10.7-8 10.7Z",eye:"M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Zm10 3a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z",list:"M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01",users:"M16 19a4 4 0 0 0-8 0M12 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z",trophy:"M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0zM7 6H4a3 3 0 0 0 3 4M17 6h3a3 3 0 0 1-3 4",upload:"M12 16V4m0 0 4 4m-4-4L8 8M4 20h16",settings:"M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm7-3a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.3 1a7 7 0 0 0-2-1.2L14.2 3h-4l-.4 2.7a7 7 0 0 0-2 1.2l-2.3-1-2 3.4 2 1.5A7 7 0 0 0 5.4 12c0 .4 0 .8.1 1.2l-2 1.5 2 3.4 2.3-1a7 7 0 0 0 2 1.2l.4 2.7h4l.4-2.7a7 7 0 0 0 2-1.2l2.3 1 2-3.4-2-1.5c.1-.4.1-.8.1-1.2Z",msg:"M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5Z",home:"m3 11 9-8 9 8M5 10v10h14V10",clock:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-13v5l3 2",flame:"M12 22c4 0 7-2.7 7-6.5 0-3-2-5.5-3.5-7C14 6.7 13 5 13 2c-3 2-5 4.5-5 7-1-.5-1.7-1.3-2.2-2.5C5.3 8 5 10 5 12.5 5 18 8 22 12 22Z",crown:"m3 8 4 4 5-6 5 6 4-4v9H3z",book:"M4 19V5a2 2 0 0 1 2-2h14v16H6a2 2 0 0 0-2 2Zm0 0a2 2 0 0 0 2 2h14",play:"M6 4l14 8-14 8z",check:"m4 12 5 5L20 6",plus:"M12 5v14M5 12h14",filter:"M4 5h16l-6 7v5l-4 2v-7z",shield:"M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z",gift:"M4 11h16v9H4zM12 11v9M4 7h16v4H4zM12 7a3 3 0 1 1 3-3c0 2-3 3-3 3Zm0 0a3 3 0 1 0-3-3c0 2 3 3 3 3Z",code:"m8 8-4 4 4 4M16 8l4 4-4 4M13 4l-2 16",link:"M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1.5 1.5M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1.5-1.5",mail:"M3 6h18v12H3zM3 7l9 6 9-6",download:"M12 4v11m0 0 4-4m-4 4-4-4M4 20h16",headphones:"M4 15v-2a8 8 0 0 1 16 0v2M4 15h3v5H5a1 1 0 0 1-1-1zM20 15h-3v5h2a1 1 0 0 0 1-1z",pause:"M8 5v14M16 5v14",ban:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm-6.5-6.5 13-13",image:"M4 5h16v14H4zM4 16l5-5 3 3 3-3 5 5M9 9h.01",quote:"M7 7h4v4c0 3-2 5-4 6M15 7h4v4c0 3-2 5-4 6",sparkle:"M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 15l.9 2.6L22.5 18.5l-2.6.9L19 22l-.9-2.6-2.6-.9 2.6-.9z",zap:"M13 2 4 14h6l-1 8 9-12h-6z",moon:"M20 14A8 8 0 1 1 10 4a6.5 6.5 0 0 0 10 10Z",lock:"M6 11h12v10H6zM9 11V8a3 3 0 0 1 6 0v3",check2:"m4 12 5 5L20 6",thumb:"M7 11v9H4v-9h3Zm0 0 4.2-7.2c1.6 0 2.8 1.2 2.8 2.8L13.4 11H20a2 2 0 0 1 2 2.4l-1.2 5A2 2 0 0 1 18.8 20H7",thumbDown:"M7 13V4H4v9h3Zm0 0 4.2 7.2c1.6 0 2.8-1.2 2.8-2.8L13.4 13H20a2 2 0 0 0 2-2.4l-1.2-5A2 2 0 0 0 18.8 4H7",share:"M13 5.5 20 12l-7 6.5V15c-5 0-8 1.5-10 4.5C3.5 13 6.5 9 13 8.5z",fork:"M6 3v6a3 3 0 0 0 3 3h6a3 3 0 0 1 3 3v6M6 3a2 2 0 1 0 0 .01M18 3v6M18 3a2 2 0 1 0 0 .01M18 21a2 2 0 1 0 0 .01",sliders:"M5 7h9M18 7h1M5 17h3M12 17h7M16 4v6M10 14v6",crop:"M6 2v14a2 2 0 0 0 2 2h14M2 6h14a2 2 0 0 1 2 2v14",reload:"M20 12a8 8 0 1 1-2.3-5.6M20 3v4h-4",maximize:"M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5",battery:"M2 8h16v8H2zM20 11v2M5 11v2M9 11v2",gauge:"M5 19a9 9 0 1 1 14 0M12 14l4-4",contrast:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-18v18a9 9 0 0 0 0-18Z",hash:"M9 3 7 21M17 3l-2 18M4 8h17M3 16h17",tap:"M9 11V5a2 2 0 1 1 4 0v6l4 1c1 .3 1.6 1.2 1.4 2.3l-.7 4A3 3 0 0 1 14.7 21H11a5 5 0 0 1-4-2.2L4.6 15c-.5-.8-.2-1.8.6-2.2.7-.4 1.6-.1 2 .6L9 15",vibrate:"M8 4h8v16H8zM4 8v8M20 8v8",scrollbar:"M17 3v18M17 7h.01M17 17h.01M7 5h6M7 10h6M7 15h6",copy:"M9 9h11v11H9zM5 15H4V4h11v1",squareCheck:"M5 4h14v16H5zM9 12l2 2 4-4",palette:"M12 21a9 9 0 1 1 9-9c0 2-1.6 3-3.5 3H15a2.5 2.5 0 0 0-1.8 4c.4.5.3 2-1.2 2ZM7.5 10h.01M12 7h.01M16.5 10h.01",idcard:"M3 5h18v14H3zM8 10a2 2 0 1 0 0 .01M5.5 16c.7-1.4 4.3-1.4 5 0M14 9h4M14 13h4",history:"M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 8v4l3 2",user:"M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 10a7 7 0 0 1 14 0",android:"M7 10h10v7a2 2 0 0 1-2 2h-6a2 2 0 0 1-2-2zM7 10l-1.5-3M17 10l1.5-3M9.5 13h.01M14.5 13h.01M5 12v4M19 12v4",pencil:"M17 3a2.8 2.8 0 1 1 4 4L8 20l-5 1 1-5z",trash:"M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6",calendar:"M5 5h14v16H5zM5 10h14M8 3v4M16 3v4",chart:"M4 20V10M10 20V4M16 20v-8M22 20H2",globe:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3Z",phone:"M7 2h10v20H7zM11 18h2",key:"M14 10a4 4 0 1 0 4 4c.7 0 1.3-.2 1.9-.5L22 15v-3h-3v-3h-3l-1.4 1.4c-.3-.1-.6-.1-1-.1A4 4 0 0 0 14 10Zm-4 0h.01",grip:"M9 5h.01M9 12h.01M9 19h.01M15 5h.01M15 12h.01M15 19h.01",pin:"M12 21s-6-5.3-6-10a6 6 0 0 1 12 0c0 4.7-6 10-6 10Zm0-8a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z",logout:"M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9",dots:"M12 5h.01M12 12h.01M12 19h.01",grid:"M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",rows:"M4 6h16M4 12h16M4 18h16",arrowUp:"M12 19V5m0 0-6 6m6-6 6 6",info:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM12 11v6M12 7h.01",camera:"M4 8h3l2-3h6l2 3h3v11H4zM12 16a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z",cloud:"M7 18.5a4.5 4.5 0 1 1 .6-8.96A6 6 0 0 1 19.3 11 3.6 3.6 0 0 1 18 18.5H7Zm5-7.5v6m0-6-2.2 2.2M12 11l2.2 2.2",tag:"M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9zM7.5 7.5h.01",send:"M22 2 11 13M22 2l-7 20-4-9-9-4z",thumbtack:"M9 4h6l-1 7 3 3H7l3-3zM12 14v7",arrowDown:"M12 5v14m0 0 6-6m-6 6-6-6",smile:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM8.5 14.5c1 1.2 2.2 1.8 3.5 1.8s2.5-.6 3.5-1.8M9 9.5h.01M15 9.5h.01",paperclip:"m21 12.5-8.5 8.5a5.5 5.5 0 0 1-7.8-7.8L13 5a3.7 3.7 0 0 1 5.2 5.2l-8.2 8.2a1.85 1.85 0 0 1-2.6-2.6L14 9.2",megaphone:"m3 11 14-5v12L3 13zM7 13v5a2 2 0 0 0 4 0v-3.5",discord:"M5 6c4-1.5 10-1.5 14 0l1.5 10c-2 1.5-4 2.3-6 2.7l-1-2c1.5-.4 2.6-1 3.5-1.7-3 1.4-7 1.4-10 0 .9.7 2 1.3 3.5 1.7l-1 2c-2-.4-4-1.2-6-2.7zM8.5 14h.01M15.5 14h.01",trending:"M3 17l6-6 4 4 8-8M15 7h6v6",rocket:"M12 15c5-3 7-8 7-12-4 0-9 2-12 7l-3 7 7-3zM9 12l-4-1 2.5-2.5M12 15l1 4 2.5-2.5M14.5 9.5h.01",coffee:"M4 10h12v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5zM16 11h1.5a3 3 0 0 1 0 6H16M7.5 3v3M11.5 3v3",gem:"M7 3h10l4 6-9 12L3 9zM3 9h18M12 21 8.5 9 12 3l3.5 6z",timer:"M10 2h4M12 6v3l2.5 2.5M12 21a8 8 0 1 0 0-16 8 8 0 0 0 0 16Z",sofa:"M5 11V8a3 3 0 0 1 3-3h8a3 3 0 0 1 3 3v3M3 13a2 2 0 0 1 4 0v1h10v-1a2 2 0 0 1 4 0v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM5 18v2M19 18v2",shuffle:"M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5",help:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm-1.5-12.5a1.8 1.8 0 1 1 2.6 1.6c-.7.3-1.1.8-1.1 1.9M12 17h.01"};
+const PATHS:Record<string,string>={menu:"M4 6h16M4 12h16M4 18h16",search:"M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14Zm10 17-4.3-4.3",bell:"M18 9a6 6 0 1 0-12 0c0 6-2 7-2 7h16s-2-1-2-7ZM10 20a2 2 0 0 0 4 0",bookmark:"M6 3h12v18l-6-4-6 4z",compass:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm3.5-12.5-2 5-5 2 2-5z",x:"M6 6l12 12M18 6L6 18",chev:"m9 6 6 6-6 6",star:"m12 3 2.7 5.6 6.1.8-4.5 4.2 1.1 6L12 16.7 6.6 19.6l1.1-6L3.2 9.4l6.1-.8z",heart:"M12 20.5S4 15.5 4 9.8A4.6 4.6 0 0 1 12 7a4.6 4.6 0 0 1 8 2.8c0 5.7-8 10.7-8 10.7Z",eye:"M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Zm10 3a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z",list:"M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01",users:"M16 19a4 4 0 0 0-8 0M12 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z",trophy:"M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0zM7 6H4a3 3 0 0 0 3 4M17 6h3a3 3 0 0 1-3 4",upload:"M12 16V4m0 0 4 4m-4-4L8 8M4 20h16",settings:"M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm7-3a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.3 1a7 7 0 0 0-2-1.2L14.2 3h-4l-.4 2.7a7 7 0 0 0-2 1.2l-2.3-1-2 3.4 2 1.5A7 7 0 0 0 5.4 12c0 .4 0 .8.1 1.2l-2 1.5 2 3.4 2.3-1a7 7 0 0 0 2 1.2l.4 2.7h4l.4-2.7a7 7 0 0 0 2-1.2l2.3 1 2-3.4-2-1.5c.1-.4.1-.8.1-1.2Z",msg:"M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5Z",home:"m3 11 9-8 9 8M5 10v10h14V10",clock:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-13v5l3 2",flame:"M12 22c4 0 7-2.7 7-6.5 0-3-2-5.5-3.5-7C14 6.7 13 5 13 2c-3 2-5 4.5-5 7-1-.5-1.7-1.3-2.2-2.5C5.3 8 5 10 5 12.5 5 18 8 22 12 22Z",crown:"m3 8 4 4 5-6 5 6 4-4v9H3z",book:"M4 19V5a2 2 0 0 1 2-2h14v16H6a2 2 0 0 0-2 2Zm0 0a2 2 0 0 0 2 2h14",play:"M6 4l14 8-14 8z",check:"m4 12 5 5L20 6",plus:"M12 5v14M5 12h14",filter:"M4 5h16l-6 7v5l-4 2v-7z",shield:"M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z",gift:"M4 11h16v9H4zM12 11v9M4 7h16v4H4zM12 7a3 3 0 1 1 3-3c0 2-3 3-3 3Zm0 0a3 3 0 1 0-3-3c0 2 3 3 3 3Z",code:"m8 8-4 4 4 4M16 8l4 4-4 4M13 4l-2 16",link:"M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1.5 1.5M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1.5-1.5",mail:"M3 6h18v12H3zM3 7l9 6 9-6",download:"M12 4v11m0 0 4-4m-4 4-4-4M4 20h16",headphones:"M4 15v-2a8 8 0 0 1 16 0v2M4 15h3v5H5a1 1 0 0 1-1-1zM20 15h-3v5h2a1 1 0 0 0 1-1z",pause:"M8 5v14M16 5v14",ban:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm-6.5-6.5 13-13",image:"M4 5h16v14H4zM4 16l5-5 3 3 3-3 5 5M9 9h.01",quote:"M7 7h4v4c0 3-2 5-4 6M15 7h4v4c0 3-2 5-4 6",sparkle:"M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 15l.9 2.6L22.5 18.5l-2.6.9L19 22l-.9-2.6-2.6-.9 2.6-.9z",zap:"M13 2 4 14h6l-1 8 9-12h-6z",moon:"M20 14A8 8 0 1 1 10 4a6.5 6.5 0 0 0 10 10Z",lock:"M6 11h12v10H6zM9 11V8a3 3 0 0 1 6 0v3",check2:"m4 12 5 5L20 6",thumb:"M7 11v9H4v-9h3Zm0 0 4.2-7.2c1.6 0 2.8 1.2 2.8 2.8L13.4 11H20a2 2 0 0 1 2 2.4l-1.2 5A2 2 0 0 1 18.8 20H7",thumbDown:"M7 13V4H4v9h3Zm0 0 4.2 7.2c1.6 0 2.8-1.2 2.8-2.8L13.4 13H20a2 2 0 0 0 2-2.4l-1.2-5A2 2 0 0 0 18.8 4H7",share:"M13 5.5 20 12l-7 6.5V15c-5 0-8 1.5-10 4.5C3.5 13 6.5 9 13 8.5z",fork:"M6 3v6a3 3 0 0 0 3 3h6a3 3 0 0 1 3 3v6M6 3a2 2 0 1 0 0 .01M18 3v6M18 3a2 2 0 1 0 0 .01M18 21a2 2 0 1 0 0 .01",sliders:"M5 7h9M18 7h1M5 17h3M12 17h7M16 4v6M10 14v6",crop:"M6 2v14a2 2 0 0 0 2 2h14M2 6h14a2 2 0 0 1 2 2v14",reload:"M20 12a8 8 0 1 1-2.3-5.6M20 3v4h-4",maximize:"M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5",battery:"M2 8h16v8H2zM20 11v2M5 11v2M9 11v2",gauge:"M5 19a9 9 0 1 1 14 0M12 14l4-4",contrast:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-18v18a9 9 0 0 0 0-18Z",hash:"M9 3 7 21M17 3l-2 18M4 8h17M3 16h17",tap:"M9 11V5a2 2 0 1 1 4 0v6l4 1c1 .3 1.6 1.2 1.4 2.3l-.7 4A3 3 0 0 1 14.7 21H11a5 5 0 0 1-4-2.2L4.6 15c-.5-.8-.2-1.8.6-2.2.7-.4 1.6-.1 2 .6L9 15",vibrate:"M8 4h8v16H8zM4 8v8M20 8v8",scrollbar:"M17 3v18M17 7h.01M17 17h.01M7 5h6M7 10h6M7 15h6",copy:"M9 9h11v11H9zM5 15H4V4h11v1",squareCheck:"M5 4h14v16H5zM9 12l2 2 4-4",palette:"M12 21a9 9 0 1 1 9-9c0 2-1.6 3-3.5 3H15a2.5 2.5 0 0 0-1.8 4c.4.5.3 2-1.2 2ZM7.5 10h.01M12 7h.01M16.5 10h.01",idcard:"M3 5h18v14H3zM8 10a2 2 0 1 0 0 .01M5.5 16c.7-1.4 4.3-1.4 5 0M14 9h4M14 13h4",history:"M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 8v4l3 2",user:"M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 10a7 7 0 0 1 14 0",android:"M7 10h10v7a2 2 0 0 1-2 2h-6a2 2 0 0 1-2-2zM7 10l-1.5-3M17 10l1.5-3M9.5 13h.01M14.5 13h.01M5 12v4M19 12v4",pencil:"M17 3a2.8 2.8 0 1 1 4 4L8 20l-5 1 1-5z",note:"M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6",trash:"M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6",calendar:"M5 5h14v16H5zM5 10h14M8 3v4M16 3v4",chart:"M4 20V10M10 20V4M16 20v-8M22 20H2",globe:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3Z",phone:"M7 2h10v20H7zM11 18h2",key:"M14 10a4 4 0 1 0 4 4c.7 0 1.3-.2 1.9-.5L22 15v-3h-3v-3h-3l-1.4 1.4c-.3-.1-.6-.1-1-.1A4 4 0 0 0 14 10Zm-4 0h.01",grip:"M9 5h.01M9 12h.01M9 19h.01M15 5h.01M15 12h.01M15 19h.01",pin:"M12 21s-6-5.3-6-10a6 6 0 0 1 12 0c0 4.7-6 10-6 10Zm0-8a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z",logout:"M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9",dots:"M12 5h.01M12 12h.01M12 19h.01",grid:"M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",rows:"M4 6h16M4 12h16M4 18h16",arrowUp:"M12 19V5m0 0-6 6m6-6 6 6",info:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM12 11v6M12 7h.01",camera:"M4 8h3l2-3h6l2 3h3v11H4zM12 16a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z",cloud:"M7 18.5a4.5 4.5 0 1 1 .6-8.96A6 6 0 0 1 19.3 11 3.6 3.6 0 0 1 18 18.5H7Zm5-7.5v6m0-6-2.2 2.2M12 11l2.2 2.2",tag:"M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9zM7.5 7.5h.01",send:"M22 2 11 13M22 2l-7 20-4-9-9-4z",thumbtack:"M9 4h6l-1 7 3 3H7l3-3zM12 14v7",arrowDown:"M12 5v14m0 0 6-6m-6 6-6-6",smile:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM8.5 14.5c1 1.2 2.2 1.8 3.5 1.8s2.5-.6 3.5-1.8M9 9.5h.01M15 9.5h.01",paperclip:"m21 12.5-8.5 8.5a5.5 5.5 0 0 1-7.8-7.8L13 5a3.7 3.7 0 0 1 5.2 5.2l-8.2 8.2a1.85 1.85 0 0 1-2.6-2.6L14 9.2",megaphone:"m3 11 14-5v12L3 13zM7 13v5a2 2 0 0 0 4 0v-3.5",discord:"M5 6c4-1.5 10-1.5 14 0l1.5 10c-2 1.5-4 2.3-6 2.7l-1-2c1.5-.4 2.6-1 3.5-1.7-3 1.4-7 1.4-10 0 .9.7 2 1.3 3.5 1.7l-1 2c-2-.4-4-1.2-6-2.7zM8.5 14h.01M15.5 14h.01",trending:"M3 17l6-6 4 4 8-8M15 7h6v6",rocket:"M12 15c5-3 7-8 7-12-4 0-9 2-12 7l-3 7 7-3zM9 12l-4-1 2.5-2.5M12 15l1 4 2.5-2.5M14.5 9.5h.01",coffee:"M4 10h12v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5zM16 11h1.5a3 3 0 0 1 0 6H16M7.5 3v3M11.5 3v3",gem:"M7 3h10l4 6-9 12L3 9zM3 9h18M12 21 8.5 9 12 3l3.5 6z",timer:"M10 2h4M12 6v3l2.5 2.5M12 21a8 8 0 1 0 0-16 8 8 0 0 0 0 16Z",sofa:"M5 11V8a3 3 0 0 1 3-3h8a3 3 0 0 1 3 3v3M3 13a2 2 0 0 1 4 0v1h10v-1a2 2 0 0 1 4 0v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM5 18v2M19 18v2",shuffle:"M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5",help:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm-1.5-12.5a1.8 1.8 0 1 1 2.6 1.6c-.7.3-1.1.8-1.1 1.9M12 17h.01"};
 function Icon({n,size=20}:{n:string;size?:number}){return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={PATHS[n]||PATHS.book}/></svg>;}
 /* Official provider logos, redrawn as inline SVG in each service's own
    shape and brand colors (Discord Clyde on blurple, AniList blue A on
@@ -461,6 +462,9 @@ function Select({id,className="",style,value,defaultValue,disabled,required,onCh
  const selected=options.find(o=>o.value===current);
  const [open,setOpen]=useState(false);
  const [hi,setHi]=useState(0);
+ // Geseran panel supaya tidak keluar tepi layar (tombol di kanan,
+ // mis. pemilih rating, panelnya bisa melewati tepi kanan HP).
+ const [panelShift,setPanelShift]=useState(0);
  const wrapRef=useRef<HTMLSpanElement|null>(null);
  const btnRef=useRef<HTMLButtonElement|null>(null);
  const listRef=useRef<HTMLSpanElement|null>(null);
@@ -479,6 +483,16 @@ function Select({id,className="",style,value,defaultValue,disabled,required,onCh
   const el=listRef.current?.children[hi] as HTMLElement|undefined;
   el?.scrollIntoView({block:"nearest"});
  },[hi,open]);
+ // Setelah panel tampil, ukur posisinya dan geser masuk bila melewati
+ // tepi kiri/kanan viewport (margin aman 8px).
+ useEffect(()=>{
+  if(!open){setPanelShift(0);return;}
+  const panel=listRef.current;if(!panel)return;
+  const r=panel.getBoundingClientRect();
+  const shift=r.right>window.innerWidth-8?window.innerWidth-8-r.right
+   :r.left<8?8-r.left:0;
+  if(shift)setPanelShift(shift);
+ },[open]);
  const choose=(o:{value:string;label:string})=>{
   setInner(o.value);setOpen(false);
   onChange?.({target:{value:o.value}});
@@ -509,7 +523,8 @@ function Select({id,className="",style,value,defaultValue,disabled,required,onCh
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="m6 9 6 6 6-6"/></svg>
    </span>
   </button>
-  {open&&<span ref={listRef} role="listbox" aria-label={ariaLabel} className="custom-select-panel">
+  {open&&<span ref={listRef} role="listbox" aria-label={ariaLabel} className="custom-select-panel"
+   style={panelShift?{transform:`translateX(${panelShift}px)`}:undefined}>
    {options.map((o,i)=><button key={o.value+"|"+i} type="button" role="option" aria-selected={o.value===current}
      tabIndex={-1}
      className={`custom-select-opt ${o.value===current?"on":""} ${i===hi?"hi":""}`}
@@ -1061,7 +1076,16 @@ export function App(){
  const [newGroupOpen,setNewGroupOpen]=useState(false);
  const [genreMore,setGenreMore]=useState(false); const [pubMode,setPubMode]=useState("Edit"); const [pubTab,setPubTab]=useState("Overview");
  const [prefTab,setPrefTab]=useState("Notifications"); const [statHeatTab,setStatHeatTab]=useState("All"); const [statRange,setStatRange]=useState("12 months");
- const [bmQ,setBmQ]=useState(""); const [bmGenreF,setBmGenreF]=useState("Genres"); const [bmStatusF,setBmStatusF]=useState("Status"); const [bmTypeF,setBmTypeF]=useState("Type"); const [bmSort,setBmSort]=useState("Updated"); const [bmView,setBmView]=useState("rows");
+ // State halaman Bookmarks: tampilan list/grid/stats, filter multi-pilih,
+ // preset + tampilan tersimpan, urutan dan arahnya, menu dropdown yang
+ // sedang terbuka (beserta posisi panelnya), editor catatan, dan dialog
+ // simpan tampilan.
+ const [bmQ,setBmQ]=useState(""); const [bmView,setBmView]=useState("list");
+ const [bmPreset,setBmPreset]=useState("Default"); const [bmSort,setBmSort]=useState("Updated"); const [bmDir,setBmDir]=useState("desc");
+ const [bmF,setBmF]=useState<D>({status:[],type:[],format:[],pub:[],genres:[],lists:[],options:[]});
+ const [bmMenu,setBmMenu]=useState(""); const [bmMenuPos,setBmMenuPos]=useState({top:0,left:8,width:248});
+ const [bmNoteFor,setBmNoteFor]=useState<D>(null); const [bmNoteDraft,setBmNoteDraft]=useState("");
+ const [bmSaveOpen,setBmSaveOpen]=useState(false); const [bmSaveName,setBmSaveName]=useState("");
  const [myListFilter,setMyListFilter]=useState("All"); const [myListQ,setMyListQ]=useState(""); const [myListSort,setMyListSort]=useState("Newest"); const [newListOpen,setNewListOpen]=useState(false);
  const [savedKind,setSavedKind]=useState("All"); const [savedSort,setSavedSort]=useState("Recent");
  const [histQ,setHistQ]=useState(""); const [histSelect,setHistSelect]=useState(false); const [histPicked,setHistPicked]=useState<number[]>([]);
@@ -2064,9 +2088,13 @@ export function App(){
    if(isSameView(current?resolveRouteView(current):null,v))window.history.replaceState(null,"",path);
    else window.history.pushState(null,"",path);
   }catch{/* URL gagal diperbarui tidak boleh menggagalkan navigasi */}
-  const apply=()=>{setView(v);setBurgerOpen(false);setNavMenuOpen(false);setAvatarMenu(false);setBellMenu(false);window.scrollTo({top:0,behavior:"instant" as ScrollBehavior});};
+  const apply=()=>{setView(v);setBurgerOpen(false);setNavMenuOpen(false);setAvatarMenu(false);setBellMenu(false);setBmMenu("");window.scrollTo({top:0,behavior:"instant" as ScrollBehavior});};
   const vt=(document as D).startViewTransition;
-  if(vt&&!window.matchMedia("(prefers-reduced-motion: reduce)").matches){try{vt.call(document,apply);return;}catch{/* fall through */}}
+  // Di HP/tablet view transition dimatikan: snapshot halaman lama
+  // (footer, tab bar bawah, tab profil) ikut ter-crossfade di posisi
+  // scroll lama sementara halaman baru mulai dari atas, jadi terlihat
+  // seperti lapisan hantu yang menimpa isi halaman. Desktop tetap pakai.
+  if(vt&&window.innerWidth>=1024&&!window.matchMedia("(prefers-reduced-motion: reduce)").matches){try{vt.call(document,apply);return;}catch{/* fall through */}}
   apply();};
  // Back/Forward browser: view mengikuti URL, scroll kembali ke atas.
  // Hash jangkar biasa (mis. #doc-… di halaman doc) bukan rute, abaikan.
@@ -2159,7 +2187,8 @@ export function App(){
  useEffect(()=>{if(view.name!=="reader")return;const h=(e:KeyboardEvent)=>readerKeyRef.current?.(e);
   window.addEventListener("keydown",h);return()=>window.removeEventListener("keydown",h);},[view.name]);
  useEffect(()=>{
-  if(view.name!=="explore")return;const el=loadMoreRef.current;if(!el)return;
+  // Eksperimen infinite scroll mati = hanya tombol Load more manual.
+  if(view.name!=="explore"||data.prefs?.expInfinite==="0")return;const el=loadMoreRef.current;if(!el)return;
   const ob=new IntersectionObserver(entries=>{if(entries[0]?.isIntersecting)setExCount(c=>c+18);},{rootMargin:"600px 0px"});
   ob.observe(el);return()=>ob.disconnect();
  },[view.name,exCount,data]);
@@ -2179,10 +2208,29 @@ export function App(){
   if(view.name!=="profile")return;
   const t=window.setTimeout(()=>{
    const wrap=profileTabsRef.current;const btn=wrap?.querySelector('[data-active="true"]') as HTMLElement|null;
-   if(wrap&&btn)wrap.scrollTo({left:Math.max(0,btn.offsetLeft-wrap.clientWidth/2+btn.offsetWidth/2),behavior:"smooth"});
+   // Instan, bukan smooth: tab yang meluncur setelah ganti section
+   // terlihat terpotong-potong di tengah transisi halaman di HP.
+   if(wrap&&btn)wrap.scrollTo({left:Math.max(0,btn.offsetLeft-wrap.clientWidth/2+btn.offsetWidth/2),behavior:"auto"});
   },60);
   return()=>window.clearTimeout(t);
- },[view.name,view.section]);
+  // q.data ikut jadi pemicu: saat load pertama tab belum ter-render
+  // (data masih pending), tanpa ini tab aktif tertinggal di luar layar.
+ },[view.name,view.section,q.data]);
+ // Panel dropdown bookmark posisinya fixed: kalau halaman digeser atau
+ // layar berubah ukuran, panel tertinggal melayang di atas konten lain
+ // (termasuk footer/tab bar). Tutup saja; scroll di dalam panel sendiri
+ // tidak ikut menutup.
+ useEffect(()=>{
+  if(!bmMenu)return;
+  const onScroll=(e:Event)=>{
+   if((e.target as HTMLElement)?.closest?.(".bm-panel"))return;
+   setBmMenu("");};
+  const onResize=()=>setBmMenu("");
+  window.addEventListener("scroll",onScroll,true);
+  window.addEventListener("resize",onResize);
+  return()=>{window.removeEventListener("scroll",onScroll,true);
+   window.removeEventListener("resize",onResize);};
+ },[bmMenu]);
 
 
  const me=data.me;
@@ -2192,14 +2240,27 @@ export function App(){
   :null;
  const showAds=!!siteAdsEnabled(data)&&!isPremium;
  function siteAdsEnabled(d:D){return d.site?.adsEnabled;}
- const adSlot=(label:string)=>showAds
-  ?<aside aria-label="Advertisement" className="mx-auto my-4 w-full max-w-[720px] rounded-xl border border-dashed px-4 py-5 text-center" style={{borderColor:"var(--border-strong)",background:"var(--surface-alt)"}}>
+ // Isi slot iklan menurut mode admin (lihat ad-slot.tsx): teks+link,
+ // gambar+link, kode HTML aman, atau tag JS di iframe sandbox.
+ const adBody=(cfg:D)=><AdBody cfg={cfg}/>;
+ // placement "reader" = sela-sela halaman/paragraf reader, bisa ditutup
+ // pembaca setelah hitung mundur admin (adReaderCloseSeconds, 0 =
+ // langsung bisa); "below" = bawah konten + akhir chapter, tanpa
+ // tombol tutup. Masing-masing punya toggle admin. Premium/admin tidak
+ // pernah melihat keduanya (showAds + server tidak mengirim isi iklan).
+ const adSlot=(label:string,placement:"below"|"reader"="below")=>{
+  const placed=placement==="reader"
+   ?data.site?.adsReaderEnabled!==false:data.site?.adsBelowEnabled!==false;
+  if(!showAds||!placed)return null;
+  if(placement==="reader")return <ReaderAdSlot label={label} cfg={data.site}
+   closeSeconds={data.site?.adReaderCloseSeconds??5}
+   onPremium={()=>go({name:"premium"})}/>;
+  return <aside aria-label="Advertisement" className="mx-auto my-4 w-full max-w-[720px] rounded-xl border border-dashed px-4 py-5 text-center" style={{borderColor:"var(--border-strong)",background:"var(--surface-alt)"}}>
     <span className="block text-[10px] font-bold uppercase tracking-[0.2em]" style={{color:"var(--faint)"}}>Ad · {label}</span>
-    <span className="mt-1 block text-sm" style={{color:"var(--dim)"}}>{data.site?.adText||"Your ad here — Premium members never see ads."}</span>
+    {adBody(data.site)}
     <button className="mt-2 text-xs font-semibold text-sky-300 hover:underline" onClick={()=>go({name:"premium"})}>Remove ads with Premium</button>
-   </aside>
-  :null;
- const site=data.site||{siteName:"Suica",tagline:"Manga, manhwa, manhua, and novels, all in one place — keep your library tidy, make lists you'll actually come back to, and hang out with other readers.",announcement:"",announcementOn:false,maintenance:false,maintenanceMessage:"",registrationOpen:true,uploadApproval:false,commentsOpen:true,defaultContent:"safe",customGenres:[],customTags:[],seoDescription:"",seoKeywords:"",footerText:"",rulesText:"",defaultTheme:"Classic",chapterMaxPages:200,newUploaderDailyCap:5,groupCapPerUser:50,groupChatReputationGate:10,dmEnabled:true,communityPostingEnabled:true,leaderboardEnabled:true,publicApiKeysEnabled:true,premiumPageEnabled:true,premiumPriceText:"",adsEnabled:false,adText:"",savedMediaQuota:2000,commentImageAttachmentsEnabled:true,adminTwoFactorRequired:false,logoUrl:"",faviconUrl:"",footerLinks:"",guideText:"",homeRailsDefault:[],chapterPageMaxMb:4,chapterMaxTotalMb:300,trustedAutoApprovedChapters:10,scheduledReleasesEnabled:true,seriesRequestsEnabled:true,groupCreationEnabled:true,commentMaxLength:2000,autoHideReportThreshold:0,notificationsEnabled:true,notifNewChaptersEnabled:true,notifUploadReviewsEnabled:true,notifGroupsEnabled:true,notifSocialEnabled:true,notifAccountEnabled:true,premiumPerksText:"",emailVerificationRequired:false,sessionLifetimeDays:30,emailConfigured:false,paymentConfigured:false,captchaMode:"slider",turnstileSiteKey:""};
+   </aside>;};
+ const site=data.site||{siteName:"Suica",tagline:"Manga, manhwa, manhua, and novels, all in one place — keep your library tidy, make lists you'll actually come back to, and hang out with other readers.",announcement:"",announcementOn:false,maintenance:false,maintenanceMessage:"",registrationOpen:true,uploadApproval:false,commentsOpen:true,defaultContent:"safe",customGenres:[],customTags:[],seoDescription:"",seoKeywords:"",footerText:"",rulesText:"",defaultTheme:"Classic",chapterMaxPages:200,newUploaderDailyCap:5,groupCapPerUser:50,groupChatReputationGate:10,dmEnabled:true,communityPostingEnabled:true,leaderboardEnabled:true,publicApiKeysEnabled:true,premiumPageEnabled:true,premiumPriceText:"",adsEnabled:false,adText:"",adLink:"",adMode:"text",adImageUrl:"",adCode:"",adJsEnabled:false,adJsCode:"",adsReaderEnabled:true,adsBelowEnabled:true,adReaderEveryPages:5,adReaderEveryParagraphs:8,adReaderCloseSeconds:5,savedMediaQuota:2000,commentImageAttachmentsEnabled:true,adminTwoFactorRequired:false,logoUrl:"",faviconUrl:"",footerLinks:"",guideText:"",homeRailsDefault:[],chapterPageMaxMb:4,chapterMaxTotalMb:300,trustedAutoApprovedChapters:10,scheduledReleasesEnabled:true,seriesRequestsEnabled:true,groupCreationEnabled:true,commentMaxLength:2000,autoHideReportThreshold:0,notificationsEnabled:true,notifNewChaptersEnabled:true,notifUploadReviewsEnabled:true,notifGroupsEnabled:true,notifSocialEnabled:true,notifAccountEnabled:true,premiumPerksText:"",emailVerificationRequired:false,sessionLifetimeDays:30,emailConfigured:false,paymentConfigured:false,captchaMode:"slider",turnstileSiteKey:""};
  const siteName=site.siteName||"Suica";
  const allGenres:string[]=[...GENRES,...(site.customGenres||[]).filter((g:string)=>!GENRES.includes(g))];
  const adminQy=useQuery({queryKey:["suica-admin",token],queryFn:()=>api.adminData({token}),
@@ -3957,7 +4018,8 @@ export function App(){
  const composer=(o:{id:string;value:string;set:(v:string)=>void;placeholder:string;onSubmit:()=>void;allowImage?:boolean;groupId?:number})=>{
   const allowImage=!!o.allowImage&&(site.commentImageAttachmentsEnabled||me?.role==="admin");
   const insert=(t:string)=>o.set(o.value+t);
-  const toolBtn="flex h-9 w-9 items-center justify-center rounded-lg text-sm font-bold transition hover:bg-white/5";
+  // Tombol alat composer hanya ikon; target sentuh 40x40.
+  const toolBtn="flex h-10 w-10 items-center justify-center rounded-lg text-sm font-bold transition hover:bg-white/5";
   return <form className="panel rounded-2xl p-3" onSubmit={e=>{e.preventDefault();o.onSubmit();}}>
    <label className="sr-only" htmlFor={o.id}>{o.placeholder}</label>
    <textarea id={o.id} rows={3} maxLength={site.commentMaxLength||2000} className="w-full resize-none bg-transparent px-1 py-1 text-[15px] outline-none"
@@ -4304,10 +4366,10 @@ export function App(){
       value={forumForm.body} onChange={e=>setForumForm({...forumForm,body:e.target.value})}/>
      {emojiBarFor==="forum-new"&&emojiPicker((txt:string)=>setForumForm(f=>({...f,body:f.body+txt})),g.id)}
      <div className="flex flex-wrap gap-2"><button className="btn" disabled={!forumForm.title.trim()}>Publish post</button>
-      <button type="button" className="ghost inline-flex items-center gap-1.5" aria-label="Emoji" title="Emoji"
+      <button type="button" className="ghost flex h-10 w-10 shrink-0 items-center justify-center !p-0" aria-label="Emoji" title="Emoji"
        aria-expanded={emojiBarFor==="forum-new"}
        style={emojiBarFor==="forum-new"?{color:"var(--accent2)",borderColor:"var(--accent)"}:{}}
-       onClick={()=>setEmojiBarFor(emojiBarFor==="forum-new"?"":"forum-new")}><Icon n="smile" size={17}/>Emoji</button>
+       onClick={()=>setEmojiBarFor(emojiBarFor==="forum-new"?"":"forum-new")}><Icon n="smile" size={19}/></button>
       <button type="button" className="ghost" onClick={()=>setForumOpen(false)}>Cancel</button></div></form>}
     <div className="mt-3 flex flex-wrap gap-1.5" role="group" aria-label="Forum categories">
      {FORUM_CATS.map(([c,icon])=><button key={c} aria-pressed={forumCat===c}
@@ -4785,16 +4847,19 @@ export function App(){
    {(site.commentImageAttachmentsEnabled||me?.role==="admin")&&<input ref={commentImageRef} type="file" accept="image/jpeg,image/png,image/webp,image/gif" className="sr-only"
     aria-label="Attach an image to your comment" onChange={e=>{pickCommentImage(e.target.files?.[0]);e.target.value="";}}/>}
    <div className="mt-2 flex items-center gap-2">
+    {/* Tombol gambar/emoji hanya ikon (40x40), label teksnya di
+        aria-label + title supaya tetap jelas untuk pembaca layar. */}
     {(site.commentImageAttachmentsEnabled||me?.role==="admin")
-     ?<button type="button" className="ghost inline-flex items-center gap-1.5 text-sm" disabled={commentImageBusy}
-       onClick={()=>commentImageRef.current?.click()} aria-label="Attach image">
-       {commentImageBusy?<span className="spinner" style={{width:15,height:15,borderWidth:2}}/>:<Icon n="image" size={16}/>}
-       {commentImageBusy?"Preparing…":commentImage?"Replace image":"Add image"}</button>
+     ?<button type="button" className="ghost flex h-10 w-10 shrink-0 items-center justify-center !p-0" disabled={commentImageBusy}
+       onClick={()=>commentImageRef.current?.click()}
+       aria-label={commentImageBusy?"Preparing image":commentImage?"Replace image":"Add image"}
+       title={commentImageBusy?"Preparing…":commentImage?"Replace image":"Add image"}>
+       {commentImageBusy?<span className="spinner" style={{width:16,height:16,borderWidth:2}}/>:<Icon n="image" size={19}/>}</button>
      :<span className="text-xs" style={{color:"var(--dim)"}}>Image attachments are off for now.</span>}
-    <button type="button" className="ghost inline-flex items-center gap-1.5 text-sm" aria-label="Emoji" title="Emoji"
+    <button type="button" className="ghost flex h-10 w-10 shrink-0 items-center justify-center !p-0" aria-label="Emoji" title="Emoji"
      aria-expanded={emojiBarFor==="comment-form"}
      style={emojiBarFor==="comment-form"?{color:"var(--accent2)",borderColor:"var(--accent)"}:{}}
-     onClick={()=>setEmojiBarFor(emojiBarFor==="comment-form"?"":"comment-form")}><Icon n="smile" size={16}/>Emoji</button>
+     onClick={()=>setEmojiBarFor(emojiBarFor==="comment-form"?"":"comment-form")}><Icon n="smile" size={19}/></button>
     <span className="flex-1"/>
     <button className="btn" disabled={(!commentBody.trim()&&!((site.commentImageAttachmentsEnabled||me?.role==="admin")&&commentImage))||commentImageBusy}>Post {kind==="review"?"review":"comment"}</button></div></form>
   :needLogin(kind==="review"?"write a review":"comment"));
@@ -5450,7 +5515,7 @@ export function App(){
       {altOpen&&altNames.length>0&&<ul className="anim-fade mt-2 space-y-1 text-sm" style={{color:"var(--text-soft)"}}>
        {altNames.map((n:string)=><li key={n}>{n}</li>)}</ul>}
       <div className="mt-4">
-       <SynopsisText text={s.synopsis} lang={lang} className="leading-relaxed"
+       <SynopsisText text={s.synopsis} lang={lang} enabled={expOn("expSynopsisTranslate")} className="leading-relaxed"
         style={{color:"var(--text-soft)"}}/>
        <p className="mt-2 text-sm" style={{color:"var(--dim)"}}>
         Source: {sourceLabel} · Updated {ago(s.updatedAt)}</p>
@@ -5661,7 +5726,7 @@ export function App(){
      {rateOpen&&<div className="panel anim-fade mt-3 p-3.5">{ratingStars}</div>}
 
      <div className="mt-4">
-      <SynopsisText text={s.synopsis} lang={lang} expandable className="text-[15px] leading-relaxed"
+      <SynopsisText text={s.synopsis} lang={lang} enabled={expOn("expSynopsisTranslate")} expandable className="text-[15px] leading-relaxed"
        style={{color:"var(--text-soft)"}}/>
       <p className="mt-1 text-sm" style={{color:"var(--dim)"}}>
        Source: {sourceLabel} · Updated {ago(s.updatedAt)}</p>
@@ -6029,7 +6094,7 @@ export function App(){
         <button className="ghost inline-flex items-center gap-2 text-sm" aria-pressed={data.likedChapterIds.includes(chapterId)} onClick={()=>act("likeChapter",{id:chapterId})}><Icon n="heart" size={15}/>{data.likedChapterIds.includes(chapterId)?"Liked":"Like chapter"}</button>
         <button className="ghost inline-flex items-center gap-2 text-sm" onClick={()=>act("bookmark",{seriesId,status:bookmarkOf(seriesId)?.status||"Reading"})}><Icon n="bookmark" size={15}/>Bookmark</button>
         <button className="ghost inline-flex items-center gap-2 text-sm" onClick={capturePage}><Icon n="star" size={15}/>Save moment</button>
-        {isNovel&&<button className="ghost inline-flex items-center gap-2 text-sm" aria-pressed={ttsOn} onClick={()=>void speak(lines.join(". "),chapterId)}><Icon n={ttsOn?"pause":"headphones"} size={15}/>{ttsOn?"Stop listening":isPremium?"Listen":"Listen · Premium"}</button>}
+        {isNovel&&expOn("expListenMode")&&<button className="ghost inline-flex items-center gap-2 text-sm" aria-pressed={ttsOn} onClick={()=>void speak(lines.join(". "),chapterId)}><Icon n={ttsOn?"pause":"headphones"} size={15}/>{ttsOn?"Stop listening":isPremium?"Listen":"Listen · Premium"}</button>}
         <button className="ghost inline-flex items-center gap-2 text-sm" disabled={offlineBusy===chapterId}
          aria-pressed={offlineChapters.some((x:D)=>x.chapterId===chapterId)}
          onClick={()=>void downloadOffline(chapterId)}><Icon n="download" size={15}/>{offlineBusy===chapterId?"Downloading…":offlineChapters.some((x:D)=>x.chapterId===chapterId)?"Downloaded offline":"Download offline"+(isPremium?"":" · Premium")}</button>
@@ -6229,11 +6294,13 @@ export function App(){
       textNode.replaceWith(frag);}
      return doc.body.innerHTML;
     }catch{return html;}};
+   const adEveryPara=Math.min(50,Math.max(1,Number(data.site?.adReaderEveryParagraphs)||8));
    return <article className="novel-article mx-auto rounded-2xl px-5 py-8 transition-colors duration-300 sm:px-10" style={{maxWidth:Math.min(readerWidth,720),background:th.bg,color:th.fg,fontFamily,fontSize:novelSize,lineHeight:novelLine}}>
     <p className="mb-1 text-center text-xs font-bold uppercase tracking-[0.25em]" style={{color:th.dim}}>{s.title}</p>
     <h1 className="mb-8 text-center text-2xl font-black">Chapter {c.number}{c.title?" — "+c.title:""}</h1>
     {blocks.map((block,i:number)=>{const pc=paraComments(i);const l=block.text;return(
-     <div key={i} className="group relative">
+     <div key={i}>
+     <div className="group relative">
       <div className="novel-reader-block mb-6 cursor-pointer rounded-lg px-2 py-1 transition-colors hover:bg-sky-500/10"
        onClick={e=>{if(!(e.target as HTMLElement).closest("a"))setParaIdx(i);}}>
        <div data-no-i18n className="novel-rich" dangerouslySetInnerHTML={{__html:highlightHtml(block.html)}}/>
@@ -6243,7 +6310,11 @@ export function App(){
        <button className="ghost !p-1.5" data-tip="Save passage" aria-label={`Save paragraph ${i+1} as a passage`} disabled={!l} onClick={()=>act("moment",{seriesId,chapterId,note:l.slice(0,280)})}><Icon n="bookmark" size={15}/></button>
        <button className="ghost relative !p-1.5" data-tip="Paragraph comments" aria-label={`Comments on paragraph ${i+1}`} onClick={()=>{setParaIdx(i);setReaderDrawer("paragraph");}}>
         <Icon n="msg" size={15}/>{pc.length>0&&<span className="absolute -right-1.5 -top-1.5 rounded-full bg-sky-500 px-1 text-[9px] font-bold text-white">{pc.length}</span>}</button>
-      </div></div>);})}
+      </div></div>
+     {/* Iklan sela paragraf: tiap N paragraf, tidak setelah paragraf terakhir.
+         Indeks paragraf (komentar ¶) tidak berubah. */}
+     {(i+1)%adEveryPara===0&&i+1<blocks.length&&adSlot("in reader","reader")}
+     </div>);})}
     <p className="mt-2 text-center text-sm" style={{color:th.dim}}>— End of chapter {c.number} —</p>
    </article>;};
   const screens=Array.from({length:Math.ceil(c.pages/step)},(_,i)=>i*step);
@@ -6274,8 +6345,14 @@ export function App(){
       onClick={e=>{if(!(e.target as HTMLElement).closest("button,a,input,select,textarea,label"))setReaderChrome(v=>!v);}}>
       <div style={{filter:isNovel?"none":graphicsFilter}}>
        {isNovel?novelArticle()
-        :<div>{Array.from({length:c.pages},(_,i)=>(
-          <div key={i} className="mx-auto w-full" style={{maxWidth:readerWidth,marginBottom:readerGap}}>{panel(i)}</div>))}</div>}
+        :<div>{Array.from({length:c.pages},(_,i)=>{const adEvery=Math.min(50,Math.max(1,Number(data.site?.adReaderEveryPages)||5));
+          return <div key={i}>
+           <div className="mx-auto w-full" style={{maxWidth:readerWidth,marginBottom:readerGap}}>{panel(i)}</div>
+           {/* Iklan sela halaman: tiap N halaman, tidak setelah halaman
+               terakhir; nomor/progres halaman tidak ikut bergeser. */}
+           {(i+1)%adEvery===0&&i+1<c.pages
+            &&<div className="mx-auto w-full px-1" style={{maxWidth:readerWidth}}>{adSlot("in reader","reader")}</div>}
+          </div>;})}</div>}
       </div>
       <div className="mx-auto mt-6 flex max-w-xl flex-col gap-2 px-2">
        {next?<button className="btn py-3" onClick={()=>openChapter(seriesId,next.id)}>Next chapter — Ch. {next.number}</button>
@@ -6766,9 +6843,9 @@ export function App(){
      style={{background:"var(--accent)"}} aria-label="Remove attached image" onClick={()=>setCommImage(null)}><Icon n="x" size={14}/></button></div>}
    {commImageError&&<p className="text-sm text-red-300" role="alert">{commImageError}</p>}
    <div className="flex flex-wrap items-center gap-2">
-    <label className="ghost inline-flex cursor-pointer items-center gap-1.5 text-sm">
-     {commImageBusy?<span className="spinner" style={{width:15,height:15,borderWidth:2}}/>:<Icon n="image" size={16}/>}
-     {commImage?"Replace image":"Add image"}
+    <label className="ghost flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center !p-0"
+     aria-label={commImage?"Replace image":"Add image"} title={commImage?"Replace image":"Add image"}>
+     {commImageBusy?<span className="spinner" style={{width:16,height:16,borderWidth:2}}/>:<Icon n="image" size={19}/>}
      <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" className="sr-only" aria-label="Attach image file"
       onChange={e=>{void pickImage(e.target.files?.[0],setCommImage,setCommImageBusy,setCommImageError);e.target.value="";}}/></label>
     <span className="flex-1"/>
@@ -8206,6 +8283,9 @@ export function App(){
  const PROFILE_SECTIONS:[string,string][]=[["Overview","user"],["Statistics","chart"],["Public profile","idcard"],["Settings","settings"],["Integrations","link"],["Developers","code"],["Account standing","shield"],["Premium","crown"],["Preferences","sliders"],["Experiments","sparkle"],["Badges","trophy"],["Bookmarks","bookmark"],["My lists","list"],["My groups","users"],["Saved lists","heart"],["Saved","bookmark"],["Moments","camera"],["Saved media","star"],["Offline library","download"],["History","clock"],["Liked chapters","arrowUp"],["Favorite characters","users"],["Notifications","bell"],["My comments","msg"],["My posts","msg"],["Blocked users","ban"],["Sign out","logout"]];
  const GENRE_COLORS=["#e5484d","var(--accent)","#a3d635","#e93d82","#f59e0b","#14b8a6","#8b7cf6","var(--accent2)","#fb7185","#84cc16","#f97316","#06b6d4","#c084fc","#facc15","#34d399","#f472b6"];
  const prefBool=(key:string,def=false)=>data.prefs[key]!==undefined?data.prefs[key]==="1":def;
+ // Eksperimen Profil: toggle-nya benar-benar men-gate fitur terkait.
+ // Fitur yang sudah jadi bawaan default-nya menyala.
+ const expOn=(key:string)=>prefBool(key,true);
  const switchBtn=(on:boolean,label:string,onClick:()=>void)=>(
   <button role="switch" aria-checked={on} aria-label={label} onClick={onClick}
    className="relative h-6 w-11 shrink-0 rounded-full transition-colors" style={{background:on?"var(--accent)":"var(--raised)",minHeight:24}}>
@@ -8230,7 +8310,7 @@ export function App(){
    <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed" style={{color:"var(--dim)"}}>This site requires 2FA for admins. Turn it on in Profile → Settings, then reopen the Admin Dashboard. The server blocks admin actions until then.</p>
    <button className="btn mt-6" onClick={()=>go({name:"profile",section:"Settings"})}>Set up 2FA in Settings</button></main>;
   const tabs:[string,string][]=[["Overview","chart"],["Site settings","settings"],["Storage","cloud"],["Series","book"],["Chapters","list"],
-   ["Users","users"],["Moderation","shield"],["Uploader groups","upload"],["Groups","users"],["Genres & tags","hash"],["Premium","crown"],
+   ["Users","users"],["Moderation","shield"],["Uploader groups","upload"],["Groups","users"],["Genres & tags","hash"],["Premium","crown"],["Ads","megaphone"],
    ["Email & payment","mail"],["Audit log","history"]];
   const badge=(n:number)=>n>0?<span className="ml-1.5 rounded-full bg-sky-500 px-1.5 py-0.5 text-[10px] font-bold text-white">{n}</span>:null;
   const toggle=(label:string,desc:string,on:boolean,fn:(v:boolean)=>void)=>(
@@ -8354,7 +8434,6 @@ export function App(){
        notifAccountEnabled:f.notifAccountEnabled!==false,
        publicApiKeysEnabled:f.publicApiKeysEnabled!==false,
        premiumPageEnabled:f.premiumPageEnabled!==false,premiumPriceText:f.premiumPriceText??"",
-       adsEnabled:!!f.adsEnabled,adText:f.adText??"",
        premiumPerksText:f.premiumPerksText??"",
        savedMediaQuota:f.savedMediaQuota??2000,
        commentImageAttachmentsEnabled:f.commentImageAttachmentsEnabled!==false,
@@ -8500,9 +8579,6 @@ export function App(){
      </section>
      <section className="panel p-4"><h3 className="font-bold">Premium &amp; API</h3>
       <div className="divide-y" style={{borderColor:"var(--border-soft)"}}>
-       {toggle("Ads","Show ad slots to free and guest readers. Premium members never see ads. Default off.",!!f.adsEnabled,v=>upd({adsEnabled:v}))}
-       {field("Ad text (placeholder shown in ad slots; empty = default)",
-        <input className="inp" aria-label="Ad text" maxLength={300} placeholder="Your ad here" value={f.adText??""} onChange={e=>upd({adText:e.target.value})}/>)}
        {toggle("Premium page","Show the Premium page and plan links. Checkout and gifting stay disabled until a payment gateway is connected; admin grants from this dashboard still work when off.",f.premiumPageEnabled!==false,v=>upd({premiumPageEnabled:v}))}
        {toggle("Public API keys","Allow creating API keys in Profile → Developers and calling the read-only public API. Turning this off stops existing keys too.",f.publicApiKeysEnabled!==false,v=>upd({publicApiKeysEnabled:v}))}
       </div>
@@ -8514,6 +8590,112 @@ export function App(){
         value={f.premiumPerksText??""} onChange={e=>upd({premiumPerksText:e.target.value})}/>)}</div>
      </section>
      <button className="btn !px-6" disabled={adminMut.isPending}>Save site settings</button>
+    </form>;
+   }
+   // Menu Ads sendiri: toggle slot iklan + teks + link tujuan,
+   // tidak lagi terkubur di Site settings > Premium & API.
+   else if(adminTab==="Ads"&&siteForm){
+    const f=siteForm;const upd=(patch:D)=>setSiteForm({...f,...patch});
+    const adMode=["image","code","js"].includes(f.adMode)?f.adMode:"text";
+    const jsNeedsOptIn=adMode==="js"&&!f.adJsEnabled;
+    const numField=(label:string,key:string,def:number,min=1,max=50)=>field(label,
+     <input className="inp" type="number" min={min} max={max} aria-label={label}
+      value={f[key]??def}
+      onChange={e=>{const v=Math.floor(Number(e.target.value));
+       upd({[key]:Number.isFinite(v)?Math.min(max,Math.max(min,v)):def});}}/>);
+    content=<form className="space-y-4" onSubmit={e=>{e.preventDefault();
+      adminAct("saveSettings",{patch:{adsEnabled:!!f.adsEnabled,adMode,
+       adText:f.adText??"",adLink:(f.adLink??"").trim(),
+       adImageUrl:(f.adImageUrl??"").trim(),adCode:f.adCode??"",
+       adJsEnabled:!!f.adJsEnabled,adJsCode:f.adJsCode??"",
+       adsReaderEnabled:f.adsReaderEnabled!==false,
+       adsBelowEnabled:f.adsBelowEnabled!==false,
+       adReaderEveryPages:f.adReaderEveryPages??5,
+       adReaderEveryParagraphs:f.adReaderEveryParagraphs??8,
+       adReaderCloseSeconds:f.adReaderCloseSeconds??5}});}}>
+     <section className="panel p-4"><h3 className="font-bold">Ads</h3>
+      <p className="mt-1 text-sm leading-relaxed" style={{color:"var(--dim)"}}>
+       {"Ads show for free and guest readers, below the content and between reader pages. Premium members and admins never see ads."}</p>
+      <div className="divide-y" style={{borderColor:"var(--border-soft)"}}>
+       {toggle("Show ads","Turn ad slots on or off site-wide. Default off.",!!f.adsEnabled,v=>upd({adsEnabled:v}))}
+       {toggle("Ads between reader pages","Insert an ad between comic pages and novel paragraphs while reading. Readers can close each reader ad after the countdown below.",f.adsReaderEnabled!==false,v=>upd({adsReaderEnabled:v}))}
+       {toggle("Ads below content","Show the ad slot below the content and at the end of a chapter.",f.adsBelowEnabled!==false,v=>upd({adsBelowEnabled:v}))}
+      </div>
+      <div className="grid gap-3">
+       {field("Ad mode",<Select className="inp" aria-label="Ad mode" value={adMode}
+         onChange={e=>upd({adMode:e.target.value})}>
+         <option value="text">Text + link</option>
+         <option value="image">Image + link (safest)</option>
+         <option value="code">Custom code (safe HTML)</option>
+         <option value="js">JavaScript ad tag (sandboxed)</option>
+        </Select>)}
+       {adMode!=="code"&&adMode!=="js"&&field(adMode==="image"
+         ?"Ad text (image alt text; empty = Advertisement)"
+         :"Ad text (shown in ad slots; empty = default)",
+        <input className="inp" aria-label="Ad text" maxLength={300} placeholder="Your ad here"
+         value={f.adText??""} onChange={e=>upd({adText:e.target.value})}/>)}
+       {adMode==="image"&&field("Ad image URL (https)",
+        <input className="inp" aria-label="Ad image URL" maxLength={500} inputMode="url"
+         placeholder="https://example.com/banner.png"
+         value={f.adImageUrl??""} onChange={e=>upd({adImageUrl:e.target.value})}/>)}
+       {adMode!=="code"&&adMode!=="js"&&field("Ad link (https; empty = not clickable)",
+        <input className="inp" aria-label="Ad link" maxLength={500} inputMode="url"
+         placeholder="https://example.com/landing"
+         value={f.adLink??""} onChange={e=>upd({adLink:e.target.value})}/>)}
+       {adMode==="code"&&field("Custom ad code (safe HTML)",
+        <textarea className="inp font-mono text-sm" rows={6} aria-label="Custom ad code"
+         maxLength={8000} spellCheck={false}
+         placeholder={'<a href="https://example.com/landing"><img src="https://example.com/banner.png" alt="Sponsor"></a>'}
+         value={f.adCode??""} onChange={e=>upd({adCode:e.target.value})}/>)}
+       {adMode==="code"&&<p className="text-xs leading-relaxed" style={{color:"var(--faint)"}}>
+        {"Links, https images, and simple formatting only. Scripts, iframes, and forms are removed when saving, so ad-network tags will not run in this mode."}</p>}
+       {adMode==="js"&&<div className="rounded-xl border border-amber-500/50 bg-amber-500/10 p-3">
+        <p className="text-sm font-bold text-amber-200">JavaScript ads run third-party code</p>
+        <p className="mt-1 text-sm leading-relaxed text-amber-100/90">
+         {"The tag runs inside a sandboxed iframe with an opaque origin, so it cannot read this page, Suica cookies, or reader accounts, and clicks open a new tab instead of hijacking the reader. It can still load https scripts and iframes from the ad network, track readers on the network's own domains, show misleading or heavy creatives, and slow the page down. Only paste tags from an ad network you trust, never code someone sent you unsolicited. Some networks that need top-level access or third-party cookies may not fill inside the sandbox."}</p>
+        <label className="mt-3 flex cursor-pointer items-start gap-2.5 text-sm font-medium text-amber-100">
+         <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0" checked={!!f.adJsEnabled}
+          aria-label="Enable sandboxed JavaScript ads"
+          onChange={e=>upd({adJsEnabled:e.target.checked})}/>
+         <span>I understand the risks — enable sandboxed JavaScript ads</span>
+        </label>
+       </div>}
+       {adMode==="js"&&field("JavaScript ad tag",
+        <textarea className="inp font-mono text-sm" rows={8} aria-label="JavaScript ad tag"
+         maxLength={20000} spellCheck={false}
+         placeholder={'<script async src="https://ads.example.com/tag.js"></script>'}
+         value={f.adJsCode??""} onChange={e=>upd({adJsCode:e.target.value})}/>)}
+       {jsNeedsOptIn&&<p className="text-xs font-semibold text-amber-300">
+        {"Turn on the opt-in above to save JavaScript mode. Until then the tag is not shown to readers."}</p>}
+       <div className="grid gap-3 sm:grid-cols-2">
+        {numField("Comic reader: ad every N pages","adReaderEveryPages",5)}
+        {numField("Novel reader: ad every N paragraphs","adReaderEveryParagraphs",8)}
+        {numField("Reader ad close countdown (seconds)","adReaderCloseSeconds",5,0,60)}
+       </div>
+       <p className="-mt-1 text-xs leading-relaxed" style={{color:"var(--faint)"}}>
+        {"The countdown starts when a reader ad scrolls into view; the close button unlocks when it ends. 0 lets readers close reader ads instantly."}</p>
+      </div>
+      <div className="mt-5 rounded-xl border p-3" style={{borderColor:"var(--border-soft)",background:"var(--surface-alt)"}}>
+       <p className="text-sm font-bold">Which ad type should I use?</p>
+       <ul className="mt-2 list-disc space-y-1.5 pl-5 text-sm leading-relaxed" style={{color:"var(--dim)"}}>
+        <li>{"Image + link is the safest: a direct banner image and landing link, no code runs at all. Best for sponsors and house ads."}</li>
+        <li>{"Text + link is the simplest fallback when you have no banner yet."}</li>
+        <li>{"Custom code (safe HTML) fits hand-made banners with links and https images; scripts are stripped, so it cannot run ad networks."}</li>
+        <li>{"JavaScript ad tag is for ad networks (for example AdSense-style tags). It is sandboxed away from Suica accounts and cookies, but the network still controls what creative shows, so use only networks you trust."}</li>
+       </ul>
+      </div>
+      {/* Pratinjau slot persis seperti yang dilihat pembaca gratis.
+          Mode JS dipratinjau di sandbox yang sama, dan hanya setelah
+          opt-in menyala. */}
+      <p className="mb-2 mt-5 text-sm font-medium">Preview</p>
+      <aside aria-label="Advertisement preview" className="mx-auto w-full max-w-[720px] rounded-xl border border-dashed px-4 py-5 text-center"
+       style={{borderColor:"var(--border-strong)",background:"var(--surface-alt)",opacity:f.adsEnabled?1:.55}}>
+       <span className="block text-[10px] font-bold uppercase tracking-[0.2em]" style={{color:"var(--faint)"}}>Ad</span>
+       {adBody({...f,adMode})}
+      </aside>
+      {!f.adsEnabled&&<p className="mt-2 text-xs" style={{color:"var(--faint)"}}>Ads are off, so readers do not see this slot yet.</p>}
+     </section>
+     <button className="btn !px-6" disabled={adminMut.isPending||jsNeedsOptIn}>Save ad settings</button>
     </form>;
    }
    else if(adminTab==="Series"){
@@ -9348,8 +9530,8 @@ export function App(){
   const seriesRead=new Set(data.history.map((h:D)=>h.seriesId)).size;
   const activityDates=[...data.history.map((h:D)=>h.updatedAt),...myComments.map((c:D)=>c.createdAt),...myPosts.map((p:D)=>p.createdAt),...data.bookmarks.map((b:D)=>b.updatedAt)];
   const daysActive=new Set(activityDates.map((d:D)=>new Date(d).toDateString())).size;
-  const memberSince=new Date(me.createdAt).toLocaleDateString("en-US");
-  const typeCounts=TYPES.map(t=>({t,n:myBookmarks.filter((b:D)=>b.s.type===t).length})).filter(x=>x.n>0);
+  const memberSince=new Date(me.createdAt).toLocaleDateString(document.documentElement.lang==="id"?"id-ID":"en-US");
+  const typeCounts=[...TYPES,"Other"].map(t=>({t,n:myBookmarks.filter((b:D)=>(TYPES.includes(b.s.type)?b.s.type:"Other")===t).length})).filter(x=>x.n>0);
   const topType=[...typeCounts].sort((a,b)=>b.n-a.n)[0]?.t;
   const genreMap=new Map<string,number>(); const tagMap=new Map<string,number>();
   for(const b of myBookmarks){
@@ -9359,8 +9541,8 @@ export function App(){
   const genreTotal=Math.max(1,genreList.reduce((a,[,n])=>a+n,0));
   const kpi=(items:[string,string][])=>(
    <div className="grid grid-cols-3 gap-x-2 gap-y-5 py-1">{items.map(([v,l])=>(
-    <div key={l} className="text-center"><div className="text-[22px] font-bold leading-tight">{v}</div>
-     <div className="text-xs" style={{color:"var(--dim)"}}>{l}</div></div>))}</div>);
+    <div key={l} className="text-center"><div className="text-[28px] font-bold leading-tight">{v}</div>
+     <div className="mt-0.5 text-[13px]" style={{color:"var(--dim)"}}>{l}</div></div>))}</div>);
   const statKpi=()=>kpi([[String(seriesRead),"Series read"],[String(chaptersRead),"Chapters"],[String(myBookmarks.length),"Bookmarks"],
    [String(myComments.length),"Comments"],[String(myPosts.length),"Posts"],[String(daysActive),"Days active"]]);
   const donut=()=>{
@@ -9406,20 +9588,22 @@ export function App(){
    <button className="group mb-2.5 inline-flex items-center gap-1 text-left" onClick={()=>go({name:"profile",section:target})} aria-label={`${title} — see all`}>
     <span className="text-[15px] font-semibold">{title}</span>
     <span className="transition-transform group-hover:translate-x-0.5" style={{color:"var(--dim)"}}><Icon n="chev" size={15}/></span></button>);
+  // Badge profil berbentuk pill: border berwarna + tint lembut,
+  // bukan blok warna solid (Specialist biru, Lv hijau, Admin merah).
   const badgeChips=()=>(
    <span className="flex flex-wrap items-center gap-1.5">
-    {topType&&<span className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold" style={{background:"color-mix(in srgb,var(--accent) 18%,transparent)",color:"var(--accent-soft)"}}><Icon n="book" size={12}/>{topType} Specialist</span>}
-    <span className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold" style={{background:"rgba(52,211,153,.16)",color:"#6ee7b7"}}><Icon n="android" size={12}/>Lv. {level(me.exp)}</span>
-    {premium&&<span className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold" style={{background:"color-mix(in srgb,var(--accent2) 20%,transparent)",color:"var(--accent-soft)"}}><Icon n="crown" size={12}/>Premium</span>}
-    {me.role==="admin"&&<span className="rounded px-1.5 py-0.5 text-[11px] font-bold" style={{background:"rgba(248,113,113,.16)",color:"var(--danger-soft)"}}>Admin</span>}
-    {isGroupLeader(me.id)&&<span className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold"
-     style={{background:"color-mix(in srgb,var(--accent) 22%,transparent)",color:"var(--accent-soft)"}}
-     title="Leader of a verified scanlator/uploader group"><Icon n="crown" size={12}/>Group Leader</span>}
+    {topType&&<span className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold" style={{background:"rgba(56,189,248,.13)",borderColor:"rgba(56,189,248,.55)",color:"#7dd3fc"}}><Icon n="book" size={13}/>{topType} Specialist</span>}
+    <span className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold" style={{background:"rgba(52,211,153,.13)",borderColor:"rgba(52,211,153,.55)",color:"#6ee7b7"}}><Icon n="android" size={13}/>Lv. {level(me.exp)}</span>
+    {premium&&<span className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold" style={{background:"rgba(245,184,61,.13)",borderColor:"rgba(245,184,61,.55)",color:"#fcd34d"}}><Icon n="crown" size={13}/>Premium</span>}
+    {me.role==="admin"&&<span className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-bold" style={{background:"rgba(248,113,113,.13)",borderColor:"rgba(248,113,113,.55)",color:"var(--danger-soft)"}}><Icon n="shield" size={13}/>Admin</span>}
+    {isGroupLeader(me.id)&&<span className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold"
+     style={{background:"color-mix(in srgb,var(--accent) 14%,transparent)",borderColor:"color-mix(in srgb,var(--accent) 55%,transparent)",color:"var(--accent-soft)"}}
+     title="Leader of a verified scanlator/uploader group"><Icon n="crown" size={13}/>Group Leader</span>}
     {(()=>{const tier=uploaderTier(me.uploaderPoints||userById(me.id)?.uploaderPoints||0);
-     return tier?<span className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold"
-      style={{background:"color-mix(in srgb,var(--accent) 16%,transparent)",color:tier.color}}
+     return tier?<span className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold"
+      style={{background:"color-mix(in srgb,var(--accent) 12%,transparent)",borderColor:"color-mix(in srgb,var(--accent) 50%,transparent)",color:tier.color}}
       title={fmt(tier.points)+" chapters finished by readers"}>
-      <Icon n="upload" size={12}/>{tier.label} · {fmt(tier.points)} pts</span>:null;})()}
+      <Icon n="upload" size={13}/>{tier.label} · {fmt(tier.points)} pts</span>:null;})()}
    </span>);
   let content:D=null;
   let hideMobileTitle=false;
@@ -9427,6 +9611,23 @@ export function App(){
   if(section==="Overview"){
    hideMobileTitle=true;
    const contSeries=data.history.map((h:D)=>seriesById(h.seriesId)).filter(Boolean);
+   // Progres level: level L mulai di (L-1)^2*100 EXP, berikutnya di L^2*100.
+   const myLevel=level(me.exp);
+   const expFloor=(myLevel-1)*(myLevel-1)*100, expCeil=myLevel*myLevel*100;
+   const expPct=Math.min(100,Math.round(((me.exp||0)-expFloor)/Math.max(1,expCeil-expFloor)*100));
+   // Aktivitas terakhir dari data nyata: baca, komentar, bookmark.
+   const recentActivity=[
+    ...data.history.map((h:D)=>{const ser=seriesById(h.seriesId);
+     const ch=data.chapters.find((c:D)=>c.id===h.chapterId);
+     return ser?{icon:"book",label:"Read",title:ser.title,
+      sub:ch?`Chapter ${ch.number}`:"",at:h.updatedAt,
+      open:()=>ch?openChapter(ser.id,ch.id):openSeries(ser.id)}:null;}),
+    ...myComments.map((c:D)=>{const ser=c.seriesId?seriesById(c.seriesId):null;
+     return{icon:"msg",label:"Commented",title:ser?ser.title:"Community",
+      sub:"",at:c.createdAt,open:()=>ser?openSeries(ser.id):go({name:"community"})};}),
+    ...myBookmarks.map((b:D)=>({icon:"bookmark",label:"Bookmarked",title:b.s.title,
+      sub:b.status,at:b.updatedAt,open:()=>openSeries(b.seriesId)})),
+   ].filter(Boolean).sort((a:D,b:D)=>new Date(b.at).getTime()-new Date(a.at).getTime()).slice(0,6);
    content=<div className="space-y-6">
     {!verified&&<div className="panel p-4">
      <h2 className="flex items-center gap-2 text-[15px] font-bold"><span className="text-sky-300"><Icon n="pin" size={17}/></span>Verify your email address</h2>
@@ -9435,34 +9636,71 @@ export function App(){
       <button className="btn" onClick={()=>act("verifySend",{})}>Send verification email</button>
       <button className="text-sm font-medium text-sky-300 hover:underline" onClick={()=>go({name:"profile",section:"Developers"})}>Enter code</button>
      </div></div>}
-    <div className="flex items-center gap-3.5">
-     <Avatar u={me} size={56}/>
-     <div className="min-w-0">
-      <div className="flex flex-wrap items-center gap-2"><h2 className="truncate text-lg font-bold">{dname(me)}</h2>{badgeChips()}</div>
-      <p className="text-[13px]" style={{color:"var(--dim)"}}>@{me.username}</p>
-      <p className="mt-0.5 text-[13px]" style={{color:"var(--dim)"}}>Member since {memberSince}</p>
-      <div className="mt-2">{userGroupChips(me.id)}</div>
-     </div></div>
-    {!(userById(me.id)?.links?.discord)&&data.prefs.discordCardDismissed!=="1"&&<div className="panel relative p-4">
+    <div className="flex items-center gap-4 pt-1">
+     <span className="shrink-0"><Avatar u={me} size={88}/></span>
+     <div className="min-w-0 flex-1">
+      <h2 className="truncate text-[26px] font-semibold leading-tight">{dname(me)}</h2>
+      {/* @username + tanggal bergabung, lalu badge pill di bawahnya. */}
+      <p className="mt-1 text-[15px] leading-snug" style={{color:"var(--dim)"}}>
+       <span data-no-i18n className="break-all">@{me.username}</span>{` · Member since ${memberSince}`}</p>
+      <div className="mt-2.5">{badgeChips()}</div>
+     </div>
+    </div>
+    {!(userById(me.id)?.links?.discord)&&data.prefs.discordCardDismissed!=="1"&&<div className="panel relative rounded-2xl p-5">
      <button className="absolute right-2 top-2 !p-1.5" aria-label="Dismiss Link your Discord" style={{color:"var(--dim)"}}
       onClick={()=>act("pref",{key:"discordCardDismissed",value:"1"})}><Icon n="x" size={16}/></button>
-     <div className="flex gap-3.5">
-      <ProviderLogo provider="discord" size={44}/>
-      <div className="min-w-0 pr-5">
-       <h3 className="text-[15px] font-bold">Link your Discord</h3>
+     <div className="flex gap-4">
+      <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full" style={{background:"#5865F2"}}><ProviderLogo provider="discord" size={36}/></span>
+      <div className="min-w-0 pr-6">
+       <h3 className="text-[17px] font-bold">Link your Discord</h3>
        <p className="mt-1 text-sm leading-relaxed" style={{color:"var(--dim)"}}>Connect your Discord account so it shows on your profile and you can use Suica bot commands as a verified member.</p>
-       <button className="btn mt-3 inline-flex items-center gap-1.5" onClick={()=>go({name:"profile",section:"Integrations"})}><ProviderLogo provider="discord" size={17}/>Link Discord</button>
-      </div></div></div>}
+      </div></div>
+     <button className="mt-4 inline-flex items-center gap-2 rounded-[10px] px-5 py-2.5 text-[15px] font-semibold text-white transition-transform active:scale-95" style={{background:"#7c6cf0"}} onClick={()=>go({name:"profile",section:"Integrations"})}><ProviderLogo provider="discord" size={19}/>Link Discord</button>
+    </div>}
     <section aria-label="Statistics summary">
-     <div className="mb-1 flex items-center justify-between"><h3 className="text-[15px] font-semibold">Statistics</h3>
+     <div className="mb-3 flex items-center justify-between"><h3 className="text-[22px] font-semibold">Statistics</h3>
       <button className="inline-flex items-center gap-0.5 text-sm" style={{color:"var(--dim)"}} onClick={()=>go({name:"profile",section:"Statistics"})}>See more <Icon n="chev" size={14}/></button></div>
-     {statKpi()}
-     <div className="mt-4">{donut()}</div>
+     <div className="panel rounded-2xl px-4 py-5">
+      {statKpi()}
+      <div className="mt-5 border-t pt-5" style={{borderColor:"var(--border-soft)"}}>{donut()}</div>
+     </div>
      <div className="mt-5">{genreBar()}</div>
     </section>
+    <div className="panel p-4" aria-label="Level and EXP">
+     {me.bio&&<p className="mb-2 text-sm leading-relaxed" style={{color:"var(--text-soft)"}}>{me.bio}</p>}
+     <div className="mb-3">{userGroupChips(me.id)}</div>
+     <div className="flex items-baseline justify-between gap-2">
+      <b className="text-sm">Level {myLevel}</b>
+      <span className="text-xs" style={{color:"var(--dim)"}}>{`${fmt(me.exp||0)} EXP · ${fmt(Math.max(0,expCeil-(me.exp||0)))} to level ${myLevel+1}`}</span>
+     </div>
+     <div className="mt-2 h-2 overflow-hidden rounded-full" style={{background:"var(--border)"}}
+      role="progressbar" aria-label="EXP progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={expPct}>
+      <div className="h-full rounded-full transition-all duration-500" style={{width:expPct+"%",background:"linear-gradient(90deg,var(--accent-deep),var(--accent2))"}}/>
+     </div>
+    </div>
     <section>{railHead("Your bookmarks","Bookmarks")}
      {myBookmarks.length?rail(myBookmarks.map((b:D)=>b.s))
       :<p className="text-sm" style={{color:"var(--dim)"}}>No bookmarks yet. <button className="text-sky-300 hover:underline" onClick={()=>go({name:"explore"})}>Explore series</button></p>}</section>
+    <section aria-label="Recent activity">
+     <h3 className="mb-2.5 text-[15px] font-semibold">Recent activity</h3>
+     {recentActivity.length?<div className="panel divide-y" style={{borderColor:"var(--border-soft)"}}>
+      {recentActivity.map((a:D,i:number)=>(
+       <button key={i} type="button" onClick={a.open}
+        className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-white/5">
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full"
+         style={{background:"color-mix(in srgb,var(--accent) 16%,transparent)",color:"var(--accent-soft)"}}>
+         <Icon n={a.icon} size={16}/></span>
+        <span className="min-w-0 flex-1">
+         <span className="block truncate text-sm"><span style={{color:"var(--dim)"}}>{a.label}</span>{" "}
+          <b data-no-i18n>{a.title}</b></span>
+         <span className="block text-xs" style={{color:"var(--faint)"}}>
+          {a.sub?a.sub+" · ":""}{ago(a.at)}</span>
+        </span>
+        <span style={{color:"var(--faint)"}}><Icon n="chev" size={15}/></span>
+       </button>))}
+     </div>
+     :<p className="text-sm" style={{color:"var(--dim)"}}>Nothing yet — read a chapter, bookmark a series, or leave a comment and it'll show up here.</p>}
+    </section>
     <section>{railHead("Continue reading","History")}
      {contSeries.length?rail(contSeries)
       :<p className="text-sm" style={{color:"var(--dim)"}}>Start a chapter and it will show up here.</p>}</section>
@@ -9510,7 +9748,31 @@ export function App(){
    const bucketTotal=buckets.reduce((a,b)=>a+b.n,0);
    const bucketMax=Math.max(1,...buckets.map(b=>b.n));
    content=<div className="space-y-7">
-    <section>{statKpi()}<div className="mt-4">{donut()}</div><div className="mt-5">{genreBar()}</div></section>
+    <section>{statKpi()}
+     <h3 className="mb-2.5 mt-6 text-[15px] font-semibold">Type distribution</h3>
+     {donut()}
+     <h3 className="mb-2.5 mt-6 text-[15px] font-semibold">Genre distribution</h3>
+     {(()=>{const top=genreList.slice(0,7);
+       const rest=genreList.slice(7).reduce((n:number,[,c]:D)=>n+c,0);
+       const slices=[...top,...(rest?[["Other",rest] as [string,number]]:[])];
+       const total=Math.max(1,slices.reduce((n:number,[,c]:D)=>n+c,0));let acc=0;
+       return slices.length?<div className="flex items-center gap-5">
+        <svg width="132" height="132" viewBox="0 0 42 42" role="img" aria-label="Library by genre chart" className="shrink-0">
+         <circle cx="21" cy="21" r="15.9" fill="none" style={{stroke:"var(--raised-soft)"}} strokeWidth="6.5"/>
+         {slices.map(([g,n]:D,i:number)=>{const frac=n/total;
+          const el=<circle key={g} cx="21" cy="21" r="15.9" fill="none"
+           stroke={GENRE_COLORS[i%GENRE_COLORS.length]} strokeWidth="6.5"
+           strokeDasharray={`${Math.max(0,frac*100-0.7)} ${100-Math.max(0,frac*100-0.7)}`}
+           strokeDashoffset={25-acc*100}/>;acc+=frac;return el;})}
+        </svg>
+        <ul className="min-w-0 flex-1 space-y-2 text-sm">{slices.map(([g,n]:D,i:number)=>(
+         <li key={g} className="flex items-center gap-2">
+          <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{background:GENRE_COLORS[i%GENRE_COLORS.length]}}/>
+          <span className="flex-1 truncate">{g}</span>
+          <b className="font-mono text-[13px]">{Math.round(n/total*100)}%</b></li>))}
+        </ul></div>
+       :<p className="text-sm" style={{color:"var(--dim)"}}>Bookmark series to fill this chart.</p>;})()}
+     <div className="mt-5">{genreBar()}</div></section>
     <section aria-label="Bookmark status">
      <h3 className="mb-2.5 text-[15px] font-semibold">Bookmark status</h3>
      {statusCounts.length?<>
@@ -9527,7 +9789,9 @@ export function App(){
      <h3 className="mb-2 text-[15px] font-semibold">Reading</h3>
      <dl className="text-sm">{[["Comics read",comics],["Chapters read",chaptersRead],["Novels read",novels],
       ["Novel chapters",data.history.filter((h:D)=>seriesById(h.seriesId)?.type==="Novel").length],
-      ["Series finished",finished],["Bookmarks",myBookmarks.length],["Read time",readTime]].map(([l,v])=>(
+      ["Series finished",finished],["Bookmarks",myBookmarks.length],["Read time",readTime],
+      ["Comments",myComments.length],["Ratings given",data.ratings.length],
+      ["Average rating given",data.ratings.length?(data.ratings.reduce((a:number,r:D)=>a+r.score,0)/data.ratings.length).toFixed(1)+" / 10":"—"]].map(([l,v])=>(
       <div key={String(l)} className="flex items-center justify-between border-b py-2 last:border-0" style={{borderColor:"var(--border-soft)"}}>
        <dt style={{color:"var(--dim)"}}>{l}</dt><dd className="font-mono font-semibold">{v}</dd></div>))}</dl>
     </section>
@@ -9608,6 +9872,15 @@ export function App(){
    if(isGroupLeader(me.id))earnedBadges.push(["Group Leader","Lead a verified scanlator/uploader group"]);
    const myTier=uploaderTier(me.uploaderPoints||userById(me.id)?.uploaderPoints||0);
    if(myTier)earnedBadges.push([myTier.label,fmt(myTier.points)+" chapters finished by readers"]);
+   // Badge pilihan untuk ditampilkan di profil publik (pref yang sama
+   // dengan halaman Badges; gratis 2 slot, Premium lebih banyak).
+   const equippedBadges=(data.prefs.equippedBadges||"").split(",").filter(Boolean);
+   const toggleShowcase=(name:string)=>{
+    const has=equippedBadges.includes(name);
+    if(!has&&!premium&&equippedBadges.length>=2){
+     showToast("Free accounts can show 2 badges. Premium adds 5 more slots.");return;}
+    act("pref",{key:"equippedBadges",
+     value:(has?equippedBadges.filter((x:string)=>x!==name):[...equippedBadges,name]).join(",")});};
    const eyeRow=(label:string,key:string,body:D)=>{
     const on=prefBool(key,true);
     if(!editing&&!on)return null;
@@ -9657,6 +9930,28 @@ export function App(){
         style={{borderColor:"var(--border-strong)",color:"var(--text-soft)"}} onClick={()=>go({name:"profile",section:"Badges"})}><Icon n="trophy" size={11}/>All badges</button>}</div>
      </div></div>
     <p className="text-sm" style={{color:"var(--dim)"}}><b className="text-white">0</b> followers&nbsp;&nbsp;<b className="text-white">0</b> following</p>
+    {!editing&&equippedBadges.length>0&&<div className="flex flex-wrap gap-1.5" aria-label="Showcased badges">
+     {equippedBadges.map((name:string)=>(
+      <span key={name} className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold"
+       style={{background:"color-mix(in srgb,var(--accent) 18%,transparent)",color:"var(--accent-soft)"}}>
+       <Icon n="trophy" size={11}/>{name}</span>))}
+    </div>}
+    {editing&&<section className="panel p-4" aria-label="Showcased badges">
+     <h3 className="text-[15px] font-bold">Showcased badges</h3>
+     <p className="mt-0.5 text-sm" style={{color:"var(--dim)"}}>
+      Pick the badges visitors see first. {premium?"Premium slots included.":"Free accounts can show 2."}</p>
+     {earnedBadges.length?<div className="mt-2 divide-y" style={{borderColor:"var(--border-soft)"}}>
+      {earnedBadges.map(([name,desc])=>(
+       <div key={name} className="flex items-center justify-between gap-3 py-2.5">
+        <span className="min-w-0"><b className="block truncate text-sm">{name}</b>
+         <span className="block truncate text-xs" style={{color:"var(--dim)"}}>{desc}</span></span>
+        {switchBtn(equippedBadges.includes(name),`Show ${name} on profile`,()=>toggleShowcase(name))}
+       </div>))}
+     </div>
+     :<p className="mt-2 text-sm" style={{color:"var(--dim)"}}>No badges yet — read, bookmark, and join in first.</p>}
+     <button className="mt-2 inline-flex items-center gap-1 text-sm font-medium text-sky-300 hover:underline"
+      onClick={()=>go({name:"profile",section:"Badges"})}>All badges <Icon n="chev" size={14}/></button>
+    </section>}
     {(()=>{const links=(userById(me.id)?.links||{}) as Record<string,string>;
      const entries=LINK_PROVIDERS.filter(([key])=>links[key]);
      return entries.length?<div className="flex flex-wrap gap-1.5">
@@ -10136,16 +10431,64 @@ export function App(){
      {!verified&&<button className="btn mt-3" onClick={()=>go({name:"profile",section:"Developers"})}>Verify my email</button>}
      <p className="mt-3 text-xs" style={{color:"var(--faint)"}}>Trust level {level(me.exp)>=10?3:level(me.exp)>=5?2:1} · Member since {memberSince}</p>
     </div>
+    <div className="panel p-4">
+     <h3 className="mb-1 text-[15px] font-bold">Account details</h3>
+     <dl className="text-sm">
+      {[["Account status",me.role==="admin"?"Active · Admin":"Active"],
+        ["Member since",memberSince],
+        ["Email",me.email],
+        ["Email verified",verified?"Yes":"Not yet"],
+        ["Premium",premium?`Active (${data.prefs.premium})`:"Free plan"],
+        ["Warnings","None on record"],
+        ["Level / EXP",`Level ${level(me.exp)} · ${fmt(me.exp||0)} EXP`]].map(([l,v])=>(
+       <div key={l} className="flex items-center justify-between gap-3 border-b py-2.5 last:border-0"
+        style={{borderColor:"var(--border-soft)"}}>
+        <dt style={{color:"var(--dim)"}}>{l}</dt>
+        <dd className="min-w-0 truncate text-right font-medium">{v}</dd></div>))}
+     </dl>
+     <p className="mt-3 text-xs leading-relaxed" style={{color:"var(--faint)"}}>
+      Reports about your account are reviewed by admins. If a warning or restriction is ever applied, it will show here and in your notifications.</p>
+    </div>
    </div>;
   }
   else if(section==="Premium"){
-   content=<div className="panel p-6 text-center"><span className="text-sky-300"><Icon n="crown" size={40}/></span>
-    <h3 className="mt-2 text-xl font-black">{premium?`Premium (${data.prefs.premium}) is active`:"You are on the free plan"}</h3>
-    <p className="mx-auto mt-1 max-w-md text-sm" style={{color:"var(--dim)"}}>Ad-free reading, early chapters, offline library, more badge slots, and an exclusive badge.</p>
-    {site.premiumPriceText?.trim()&&site.premiumPageEnabled&&<p className="mx-auto mt-3 w-fit max-w-full whitespace-pre-wrap rounded-full border border-sky-400/60 bg-sky-500/10 px-4 py-1.5 text-sm font-semibold text-sky-200">{site.premiumPriceText}</p>}
-    {site.premiumPageEnabled
-     ?<button className="btn mt-4" onClick={()=>go({name:"premium"})}>{premium?"Manage Premium":"See Premium plans"}</button>
-     :<p className="mt-4 text-sm" style={{color:"var(--dim)"}}>Premium plans are off for now.</p>}</div>;
+   // Premium hanya diberikan admin (belum ada checkout di situs ini);
+   // benefit di bawah semuanya sudah jalan untuk akun Premium.
+   const benefits:[string,string,string][]=[
+    ["zap","Early chapters","Read scheduled chapters before they go public."],
+    ["ban","No ads","The admin ads slot never shows for Premium."],
+    ["download","Offline library","Download chapters and read without a connection."],
+    ["headphones","Listen mode","Have novel chapters read aloud in the reader."],
+    ["palette","Exclusive reader themes & fonts","Velvet, Ocean, Forest, Rose and extra fonts."],
+    ["image","5x saved-media quota","Keep five times as many saved panels and media."],
+    ["rocket","Priority series requests","Your requests jump the review queue."],
+    ["crown","Premium badge & more badge slots","A crown next to your name and room for more badges."]];
+   content=<div className="space-y-4">
+    <div className="panel p-6 text-center"><span className="text-sky-300"><Icon n="crown" size={40}/></span>
+     <h3 className="mt-2 text-xl font-black">{premium?`Premium (${data.prefs.premium}) is active`:"You are on the free plan"}</h3>
+     <p className="mx-auto mt-1 max-w-md text-sm" style={{color:"var(--dim)"}}>
+      {premium?"Thanks for supporting the site — every benefit below is on for your account."
+       :"Premium is granted by an admin on this site — there is no checkout here yet, so nothing to pay by accident."}</p>
+     {site.premiumPriceText?.trim()&&site.premiumPageEnabled&&<p className="mx-auto mt-3 w-fit max-w-full whitespace-pre-wrap rounded-full border border-sky-400/60 bg-sky-500/10 px-4 py-1.5 text-sm font-semibold text-sky-200">{site.premiumPriceText}</p>}
+     {site.premiumPageEnabled
+      ?<button className="btn mt-4" onClick={()=>go({name:"premium"})}>{premium?"Manage Premium":"See Premium plans"}</button>
+      :<p className="mt-4 text-sm" style={{color:"var(--dim)"}}>Premium plans are off for now.</p>}
+    </div>
+    <section className="panel p-4" aria-label="Premium benefits">
+     <h3 className="mb-2 text-[15px] font-bold">Premium benefits</h3>
+     <div className="grid gap-2 sm:grid-cols-2">
+      {benefits.map(([icon,title,desc])=>(
+       <div key={title} className="flex gap-3 rounded-xl border p-3.5"
+        style={{borderColor:"var(--border)",background:"var(--surface-alt)"}}>
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full"
+         style={{background:"color-mix(in srgb,var(--accent) 16%,transparent)",color:"var(--accent-soft)"}}>
+         <Icon n={icon} size={16}/></span>
+        <span className="min-w-0"><b className="block text-sm">{title}</b>
+         <span className="block text-xs leading-relaxed" style={{color:"var(--dim)"}}>{desc}</span></span>
+       </div>))}
+     </div>
+    </section>
+   </div>;
   }
   else if(section==="Offline library"){
    content=<div>
@@ -10193,6 +10536,44 @@ export function App(){
    const setCell=(r:string,c:string)=>act("pref",{key:"notifMatrix2",value:JSON.stringify({...matrix,[r+":"+c]:!cell(r,c)})});
    content=<div className="space-y-5">
     {langPanel}
+    <section className="panel p-4" aria-label="Theme">
+     <h3 className="flex items-center gap-2 text-[15px] font-bold"><Icon n="palette" size={17}/>Theme</h3>
+     <p className="mt-1 text-sm" style={{color:"var(--dim)"}}>Recolors the whole site and follows your account.</p>
+     <div className="mt-3 grid grid-cols-3 gap-3 sm:grid-cols-4" role="radiogroup" aria-label="Site theme">
+      {THEMES.map(t=><span key={t.name}>{themeCard(t)}</span>)}
+     </div>
+    </section>
+    <section className="panel flex items-center justify-between gap-3 p-4" aria-label="Content preferences">
+     <span className="min-w-0"><b className="flex items-center gap-2 text-[15px]"><Icon n="sliders" size={17}/>Content preferences</b>
+      <span className="mt-0.5 block text-sm" style={{color:"var(--dim)"}}>
+       Types, format, content rating, excluded genres/tags, and home sections.</span></span>
+     <button className="ghost shrink-0 text-sm" onClick={openContentPrefs}>Open</button>
+    </section>
+    <section className="panel p-4" aria-label="Reader preferences">
+     <h3 className="flex items-center gap-2 text-[15px] font-bold"><Icon n="book" size={17}/>Reader</h3>
+     <div className="mt-3 space-y-4">
+      <div>
+       <span className="text-sm font-medium">Reading direction</span>
+       <div className="mt-1.5 grid grid-cols-3 gap-2" role="radiogroup" aria-label="Reading direction">
+        {[["LTR","Left to right"],["RTL","Right to left"],["Vertical","Vertical"]].map(([v,label])=>(
+         <button key={v} type="button" role="radio" aria-checked={rp.direction===v}
+          className="rounded-xl border px-2 py-2.5 text-xs font-semibold"
+          style={rp.direction===v
+           ?{background:"color-mix(in srgb,var(--accent) 16%,transparent)",borderColor:"var(--accent)",color:"var(--accent-soft)"}
+           :{background:"var(--input)",borderColor:"var(--border)",color:"var(--dim)"}}
+          onClick={()=>setReaderPref({direction:v})}>{label}</button>))}
+       </div>
+      </div>
+      <label className="block text-sm font-medium">Page width — {readerWidth}px
+       <Slider min={420} max={1100} step={20} className="range-pill mt-1 w-full" aria-label="Page width"
+        value={readerWidth} onChange={e=>setReaderWidth(Number(e.target.value))}/></label>
+      <label className="block text-sm font-medium">Novel text size — {novelSize}px
+       <Slider min={14} max={26} step={1} className="range-pill mt-1 w-full" aria-label="Novel text size"
+        value={novelSize} onChange={e=>setNovelSize(Number(e.target.value))}/></label>
+      <p className="text-xs" style={{color:"var(--faint)"}}>
+       More reader options (themes, fonts, auto-scroll) live in the reader's own settings.</p>
+     </div>
+    </section>
     <div className="flex overflow-x-auto gap-1 rounded-[10px] p-1 no-scrollbar" style={{background:"var(--input)"}} role="tablist" aria-label="Preference kinds">
      {[["Notifications","bell"],["Comments","msg"],["Bookmarks","bookmark"]].map(([t="",icon=""])=>(
       <button key={t} role="tab" aria-selected={prefTab===t} className="flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-medium"
@@ -10262,13 +10643,17 @@ export function App(){
    </div>;
   }
   else if(section==="Experiments"){
+   // Setiap toggle men-gate fitur nyata (lihat expOn di pemakainya);
+   // tersimpan per akun lewat pref, default menyala karena fiturnya
+   // sudah jadi perilaku bawaan.
    const exps:[string,string,string][]=[
-    ["expChapterList","New chapter list","One row per chapter, with its sources stacked beside it."],
-    ["expInfinite","Infinite explore scroll","Load more series automatically while scrolling."],
-    ["expAiRecs","Smarter For You","Use the ratings you give to tune your recommendations."],
-    ["expReaderThemes","Reader themes","Extra color themes in the reader."],
-    ["expBetaSearch","Beta search","Faster search with typo tolerance."]];
-   content=<div className="space-y-3">{exps.map(([key,label,desc])=>{const on=prefBool(key);return(
+    ["expSynopsisTranslate","Auto-translate synopsis","Translate series synopses into your UI language, with a view-original toggle."],
+    ["expBookmarksLayout","New bookmarks layout","Filter chips, view presets, sorting, and bookmark stats. Off keeps the simple list and grid."],
+    ["expListenMode","Listen mode","Show the Listen button in the novel reader."],
+    ["expInfinite","Infinite explore scroll","Load more series automatically while scrolling Explore. Off keeps the Load more button."]];
+   content=<div className="space-y-3">
+    <p className="text-sm" style={{color:"var(--dim)"}}>Try features early, or switch off the ones you don't use. Changes apply right away and follow your account.</p>
+    {exps.map(([key,label,desc])=>{const on=prefBool(key,true);return(
     <div key={key} className="panel flex items-start justify-between gap-3 p-4">
      <span><b className="text-sm">{label}</b><span className="mt-0.5 block text-sm leading-relaxed" style={{color:"var(--dim)"}}>{desc}</span></span>
      {switchBtn(on,label,()=>act("pref",{key,value:on?"0":"1"}))}
@@ -10310,6 +10695,17 @@ export function App(){
    const rank=data.users.findIndex((u:D)=>u.id===me.id);
    const topPct=data.users.length?Math.max(0.1,(rank+1)/data.users.length*100):100;
    content=<div className="space-y-6">
+    <section className="panel p-4" aria-label="Points summary">
+     <div className="grid grid-cols-3 gap-x-2">
+      {[[fmt(me.exp||0),"EXP"],[String(likesReceived),"Reputation"],
+        [fmt(me.uploaderPoints||userById(me.id)?.uploaderPoints||0),"Uploader points"]]
+       .map(([v,l])=><div key={l} className="text-center">
+        <div className="text-[22px] font-bold leading-tight">{v}</div>
+        <div className="text-xs" style={{color:"var(--dim)"}}>{l}</div></div>)}
+     </div>
+     <p className="mt-3 text-center text-xs" style={{color:"var(--faint)"}}>
+      Earned badges can be shown on your profile; locked ones show exactly how to earn them.</p>
+    </section>
     <div className="panel p-3">
      <div className="flex items-center gap-2.5 px-1 py-1"><Avatar u={me} size={26}/>
       <b className="text-sm">{dname(me)}</b>{badgeChips()}</div>
@@ -10364,99 +10760,506 @@ export function App(){
    </div>;
   }
   else if(section==="Bookmarks"){
-   let rows=myBookmarks.filter((b:D)=>
+   hideMobileTitle=true;
+   // --- Data bookmark yang diperkaya progres baca ---
+   // Hanya seri yang lolos Safe/18+ + preferensi konten (allSeries) yang
+   // tampil; server sudah menyaring visibilitas akun, ini saringan tampilannya.
+   const bmNewLayout=expOn("expBookmarksLayout");
+   const bmViewEff=bmNewLayout?bmView:(bmView==="stats"?"list":bmView);
+   const bmVisibleIds=new Set(allSeries.map((x:D)=>x.id));
+   const bmReadSet=new Set<number>([...readChapters,...data.history.map((h:D)=>h.chapterId)]);
+   const bmMyLists=data.lists.filter((l:D)=>l.userId===me.id);
+   const bmEnrich=(b:D)=>{
+    const chs=chaptersOf(b.seriesId);
+    const hist=data.history.find((h:D)=>h.seriesId===b.seriesId);
+    const curCh=hist?chs.find((c:D)=>c.id===hist.chapterId)
+     :[...chs].reverse().find((c:D)=>bmReadSet.has(c.id));
+    const read=chs.filter((c:D)=>bmReadSet.has(c.id)).length;
+    const lastCh=chs[chs.length-1];
+    // Bab berikutnya yang belum dibaca setelah posisi terakhir; bila tidak
+    // ada (mis. lompat bab), bab belum dibaca pertama yang dipakai.
+    const nextCh=chs.find((c:D)=>!bmReadSet.has(c.id)&&(!curCh||c.number>curCh.number))
+     ||chs.find((c:D)=>!bmReadSet.has(c.id));
+    return {...b,chs,total:chs.length,read,unread:Math.max(0,chs.length-read),
+     curCh,lastCh,nextCh,hist,myRating:ratingOf(b.seriesId),
+     genreList:String(b.s.genres||"").split(",").map((x:string)=>x.trim()).filter(Boolean),
+     format:b.s.type==="Novel"?"Novels":"Comics",
+     typeLabel:TYPES.includes(b.s.type)?b.s.type:"Other",
+     listIds:data.listItems.filter((i:D)=>i.seriesId===b.seriesId
+      &&bmMyLists.some((l:D)=>l.id===i.listId)).map((i:D)=>i.listId),
+     updatedTs:lastCh?new Date(lastCh.createdAt).getTime():new Date(b.s.updatedAt).getTime(),
+     lastReadTs:hist?new Date(hist.updatedAt).getTime():0,
+     bookmarkedTs:new Date(b.updatedAt).getTime()};};
+   const bmAll=myBookmarks.filter((b:D)=>bmVisibleIds.has(b.s.id)).map(bmEnrich);
+   // --- Tampilan tersimpan (preset buatan sendiri) ---
+   // Tersimpan di preferensi akun (pref bookmarkViews) + cermin localStorage
+   // supaya tetap ada di perangkat ini sebelum data akun termuat ulang.
+   const bmSavedViews:D[]=(()=>{try{
+     const fromAccount=JSON.parse(data.prefs.bookmarkViews||"null");
+     if(Array.isArray(fromAccount))return fromAccount;
+     const fromDevice=JSON.parse(localStorage.getItem("suica-bookmark-views")||"[]");
+     return Array.isArray(fromDevice)?fromDevice:[];}catch{return[];}})()
+    .filter((v:D)=>v&&typeof v.name==="string"&&v.state);
+   const bmPersistViews=(views:D[])=>{
+    try{localStorage.setItem("suica-bookmark-views",JSON.stringify(views));}catch{/* mode privat */}
+    act("pref",{key:"bookmarkViews",value:JSON.stringify(views)});};
+   const bmEmptyF=():Record<string,string[]>=>({status:[],type:[],format:[],pub:[],genres:[],lists:[],options:[]});
+   const bmApplyState=(st:D,name:string)=>{
+    setBmQ(String(st.q||""));setBmView(["list","grid","stats"].includes(st.view)?st.view:"list");
+    setBmSort(String(st.sort||"Updated"));setBmDir(st.dir==="asc"?"asc":"desc");
+    const f=bmEmptyF();for(const k of Object.keys(f))
+     f[k as keyof typeof f]=Array.isArray(st.f?.[k])?st.f[k].filter((x:D)=>typeof x==="string"):[];
+    setBmF(f);setBmPreset(name);setBmMenu("");};
+   const bmResetView=()=>bmApplyState({q:"",view:"list",sort:"Updated",dir:"desc",f:bmEmptyF()},"Default");
+   // Preset bawaan: kombinasi filter + urutan yang siap pakai.
+   const bmApplyPreset=(name:string)=>{
+    const f=bmEmptyF();
+    if(name==="New chapters"){f.options=["unread"];bmApplyState({q:bmQ,view:bmView,sort:"Updated",dir:"desc",f},name);}
+    else if(name==="Reading"){f.status=["Reading"];bmApplyState({q:bmQ,view:bmView,sort:"Last read",dir:"desc",f},name);}
+    else if(name==="Plan"){f.status=["Plan to Read"];bmApplyState({q:bmQ,view:bmView,sort:"Bookmarked",dir:"desc",f},name);}
+    else if(name==="Recently")bmApplyState({q:bmQ,view:bmView,sort:"Recently",dir:"desc",f},name);
+    else bmResetView();};
+   const bmSaveView=()=>{
+    const name=bmSaveName.trim().slice(0,40);if(!name)return;
+    const views=[...bmSavedViews.filter((v:D)=>v.name!==name),
+     {name,state:{q:bmQ,view:bmView,sort:bmSort,dir:bmDir,f:bmF}}].slice(-12);
+    bmPersistViews(views);setBmPreset(name);setBmSaveOpen(false);setBmSaveName("");};
+   const bmDeleteView=(name:string)=>{
+    bmPersistViews(bmSavedViews.filter((v:D)=>v.name!==name));
+    if(bmPreset===name)setBmPreset("Default");};
+   // --- Filter ---
+   const bmToggle=(key:string,value:string)=>{
+    setBmF((f:D)=>({...f,[key]:f[key].includes(value)
+     ?f[key].filter((x:string)=>x!==value):[...f[key],value]}));
+    setBmPreset("Custom");};
+   const bmClearFilters=()=>{setBmF(bmEmptyF());setBmQ("");setBmPreset("Custom");setBmMenu("");};
+   const bmOptionOk=(b:D,key:string)=>key==="unread"?b.unread>0
+    :key==="hideCompleted"?b.status!=="Completed"
+    :key==="rated"?!!b.myRating
+    :key==="notes"?!!String(b.note||"").trim():true;
+   let bmRows=bmAll.filter((b:D)=>
     (!bmQ||b.s.title.toLowerCase().includes(bmQ.toLowerCase()))
-    &&(bmStatusF==="Status"||b.status===bmStatusF)
-    &&(bmTypeF==="Type"||b.s.type===bmTypeF)
-    &&(bmGenreF==="Genres"||String(b.s.genres).split(",").map((x:string)=>x.trim()).includes(bmGenreF)));
-   rows=[...rows].sort((a:D,b:D)=>bmSort==="Title"?a.s.title.localeCompare(b.s.title)
-    :bmSort==="Rating"?(b.s.rating||0)-(a.s.rating||0)
-    :new Date(b.updatedAt).getTime()-new Date(a.updatedAt).getTime());
-   const exportBookmarks=()=>{
-    const blob=new Blob([JSON.stringify(myBookmarks.map((b:D)=>({title:b.s.title,type:b.s.type,status:b.status})),null,2)],{type:"application/json"});
-    const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="suica-bookmarks.json";a.click();
-    URL.revokeObjectURL(a.href);showToast("Bookmarks exported.");};
+    &&(!bmF.status.length||bmF.status.includes(b.status))
+    &&(!bmF.type.length||bmF.type.includes(b.typeLabel))
+    &&(!bmF.format.length||bmF.format.includes(b.format))
+    &&(!bmF.pub.length||bmF.pub.includes(b.s.status))
+    // Genre multi-pilih: seri harus punya semua genre terpilih (sama
+    // seperti filter genre di Explore).
+    &&bmF.genres.every((g:string)=>b.genreList.includes(g))
+    &&(!bmF.lists.length||(bmF.lists.includes("__none")&&b.listIds.length===0)
+     ||b.listIds.some((id:number)=>bmF.lists.includes(String(id))))
+    &&bmF.options.every((k:string)=>bmOptionOk(b,k)));
+   // --- Urutan (semua bisa naik/turun) ---
+   const bmSortVal=(b:D):number|string=>bmSort==="Title"?b.s.title
+    :bmSort==="Last read"?b.lastReadTs
+    :bmSort==="Bookmarked"?b.bookmarkedTs
+    :bmSort==="My rating"?(b.myRating||0)
+    :bmSort==="Series rating"?(b.s.rating||0)
+    :bmSort==="Length"?b.total
+    :bmSort==="Unread"?b.unread
+    :bmSort==="Popularity"?((b.s.views||0)+(b.s.follows||0)*10)
+    :bmSort==="Recently"?Math.max(b.bookmarkedTs,b.lastReadTs)
+    :b.updatedTs;
+   bmRows=[...bmRows].sort((a:D,b:D)=>{
+    // Yang belum pernah dibaca selalu di bawah pada urutan Last read.
+    if(bmSort==="Last read"&&(!a.lastReadTs)!==(!b.lastReadTs))return a.lastReadTs?-1:1;
+    const va=bmSortVal(a),vb=bmSortVal(b);
+    const cmp=typeof va==="string"?va.localeCompare(String(vb)):Number(va)-Number(vb);
+    return (bmDir==="asc"?cmp:-cmp)||a.s.title.localeCompare(b.s.title);});
+   // --- Ekspor JSON/CSV dari sisi klien ---
+   const bmExportRows=bmAll.map((b:D)=>({title:b.s.title,type:b.typeLabel,format:b.format,
+    publication:b.s.status,status:b.status,genres:b.genreList.join(", "),
+    myRating:b.myRating||null,seriesRating:b.s.rating||null,
+    chaptersRead:b.read,chaptersTotal:b.total,unread:b.unread,note:b.note||"",
+    bookmarkedAt:new Date(b.bookmarkedTs).toISOString(),
+    lastReadAt:b.lastReadTs?new Date(b.lastReadTs).toISOString():null,
+    updatedAt:new Date(b.updatedTs).toISOString()}));
+   const bmDownload=(name:string,body:string,type:string)=>{
+    const a=document.createElement("a");
+    a.href=URL.createObjectURL(new Blob([body],{type}));a.download=name;a.click();
+    URL.revokeObjectURL(a.href);showToast("Bookmarks exported.");setBmMenu("");};
+   const bmExportJson=()=>bmDownload("suica-bookmarks.json",
+    JSON.stringify(bmExportRows,null,2),"application/json");
+   const bmExportCsv=()=>{
+    const cols=Object.keys(bmExportRows[0]||{title:""});
+    const esc=(v:D)=>`"${String(v??"").replace(/"/g,'""')}"`;
+    bmDownload("suica-bookmarks.csv",
+     [cols.join(","),...bmExportRows.map((r:D)=>cols.map(c=>esc(r[c])).join(","))].join("\n"),
+     "text/csv");};
+   // --- Menu dropdown (panel fixed, posisi dihitung dari tombolnya
+   // supaya tidak pernah keluar layar di HP) ---
+   const bmOpenMenu=(key:string,e:D)=>{
+    if(bmMenu===key){setBmMenu("");return;}
+    const r=e.currentTarget.getBoundingClientRect();
+    const vw=window.innerWidth,vh=window.innerHeight;
+    // Di HP panel membentang hampir selebar layar (margin 12px kiri-
+    // kanan) supaya item tidak pernah terpotong tepi layar; di layar
+    // lebar panel 248px menempel ke tombol tapi tetap diklem di dalam
+    // viewport. Tinggi panel dibatasi 320px, jadi posisi atas diklem
+    // juga supaya panel tidak keluar dari bawah/atas layar.
+    const width=vw<640?vw-24:248;
+    const left=vw<640?12:Math.max(8,Math.min(r.left,vw-width-8));
+    const panelH=Math.min(320,Math.round(vh*0.7));
+    let top=r.bottom+6;
+    if(top+panelH>vh-8)top=r.top-panelH-6;
+    top=Math.max(8,Math.min(top,vh-panelH-8));
+    setBmMenuPos({top,left,width});
+    setBmMenu(key);};
+   const bmPanel=(children:D)=>(
+    <div className="bm-panel panel fixed z-[60] overflow-y-auto p-1.5 shadow-2xl"
+     style={{top:bmMenuPos.top,left:bmMenuPos.left,width:bmMenuPos.width,
+      maxWidth:"calc(100vw - 24px)",maxHeight:"min(320px,70dvh)",
+      background:"var(--surface-alt)"}} role="menu">{children}</div>);
+   const bmMenuItem=(label:string,icon:string,onClick:()=>void,active=false)=>(
+    <button key={label} type="button" role="menuitem"
+     className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm hover:bg-white/5"
+     style={active?{color:"var(--accent-soft)",fontWeight:600}:{}} onClick={onClick}>
+     <Icon n={icon} size={15}/><span className="min-w-0 flex-1 truncate">{label}</span>
+     {active&&<Icon n="check" size={15}/>}</button>);
+   // Chip filter: tombol + panel centang multi-pilih dengan hitungan nyata.
+   const bmChip=(key:string,label:string,options:{value:string;label:string;count:number}[])=>{
+    const selected:string[]=bmF[key];
+    return <span key={key} className="relative inline-block shrink-0">
+     <button type="button" aria-haspopup="menu" aria-expanded={bmMenu===key}
+      className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-[10px] border px-3 py-1.5 text-sm font-medium"
+      style={selected.length
+       ?{background:"color-mix(in srgb,var(--accent) 16%,transparent)",borderColor:"var(--accent)",color:"var(--accent-soft)"}
+       :{background:"var(--input)",borderColor:"var(--border)",color:"var(--text)"}}
+      onClick={e=>bmOpenMenu(key,e)}>{label}
+      {selected.length>0&&<span className="rounded-full px-1.5 text-[11px] font-bold leading-5 text-white"
+       style={{background:"var(--accent)"}}>{selected.length}</span>}
+      <span className="inline-block" style={{transform:"rotate(90deg)"}}><Icon n="chev" size={13}/></span>
+     </button>
+     {bmMenu===key&&bmPanel(<>
+      {options.length?options.map(o=>(
+       <button key={o.value} type="button" role="menuitemcheckbox"
+        aria-checked={selected.includes(o.value)}
+        className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm hover:bg-white/5"
+        onClick={()=>bmToggle(key,o.value)}>
+        <span aria-hidden="true" className="flex h-4 w-4 shrink-0 items-center justify-center rounded border"
+         style={selected.includes(o.value)
+          ?{background:"var(--accent)",borderColor:"var(--accent)",color:"#fff"}
+          :{borderColor:"var(--border-strong)",color:"transparent"}}>
+         <Icon n="check" size={11}/></span>
+        <span className="min-w-0 flex-1 truncate">{o.label}</span>
+        <span className="text-xs" style={{color:"var(--faint)"}}>{o.count}</span>
+       </button>))
+      :<p className="px-2.5 py-2 text-sm" style={{color:"var(--dim)"}}>Nothing here yet.</p>}
+      {selected.length>0&&<button type="button"
+       className="mt-1 w-full rounded-lg px-2.5 py-2 text-left text-sm font-medium hover:bg-white/5"
+       style={{color:"var(--accent-soft)"}}
+       onClick={()=>{setBmF((f:D)=>({...f,[key]:[]}));setBmPreset("Custom");}}>Clear</button>}
+     </>)}
+    </span>;};
+   const bmCount=(fn:(b:D)=>boolean)=>bmAll.filter(fn).length;
+   const bmGenreOptions=(()=>{
+    const counts=new Map<string,number>();
+    for(const b of bmAll)for(const g of b.genreList)counts.set(g,(counts.get(g)||0)+1);
+    return [...counts.entries()].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0]))
+     .map(([g,n])=>({value:g,label:g,count:n}));})();
+   const bmPubOptions=[...new Set([...STATUSES,...bmAll.map((b:D)=>b.s.status)])]
+    .filter(st=>bmAll.some((b:D)=>b.s.status===st))
+    .map(st=>({value:st,label:st,count:bmCount((b:D)=>b.s.status===st)}));
+   // Tombol progres kartu: Start ke bab pertama, selain itu ke bab belum
+   // dibaca berikutnya (atau bab posisi terakhir bila sudah tuntas).
+   const bmProgressBtn=(b:D,cls:string)=>(
+    <button type="button" className={cls}
+     aria-label={b.curCh?`Continue ${b.s.title}`:`Start ${b.s.title}`}
+     onClick={()=>{const t=b.nextCh||b.curCh||b.chs[0];
+      if(t)openChapter(b.seriesId,t.id);else openSeries(b.seriesId);}}>
+     {b.curCh?`${b.curCh.number} / ${b.lastCh?.number??b.curCh.number}`:"Start"}
+     <Icon n="chev" size={14}/></button>);
+   const bmBadge=(b:D)=>b.unread>0&&(
+    <span className="absolute -right-1.5 -top-1.5 z-10 rounded-full px-1.5 py-0.5 text-[11px] font-bold leading-4 text-white shadow"
+     style={{background:"#7c3aed"}}>+{b.unread}</span>);
+   const bmProgressBar=(b:D)=>(
+    <div className="mt-1.5 h-1 overflow-hidden rounded-full" style={{background:"var(--border)"}}
+     role="progressbar" aria-label={`Reading progress for ${b.s.title}`}
+     aria-valuemin={0} aria-valuemax={b.total} aria-valuenow={b.read}>
+     <div className="h-full rounded-full" style={{background:"var(--accent)",
+      width:(b.total?Math.round(b.read/b.total*100):0)+"%"}}/></div>);
+   const bmStatusSelect=(b:D)=>(
+    <Select className="rounded-lg px-2.5 py-1.5 text-sm font-semibold text-white"
+     style={{background:b.status==="Reading"?"var(--accent-deep)":"var(--raised)",
+      border:"1px solid transparent"}}
+     aria-label={`Status for ${b.s.title}`} value={b.status}
+     onChange={e=>act("bookmark",{seriesId:b.seriesId,status:e.target.value})}>
+     {READ_STATUSES.map(x=><option key={x}>{x}</option>)}
+     <option value="">Remove bookmark</option></Select>);
+   const bmRateSelect=(b:D)=>(
+    <label className="shrink-0 text-right">
+     <span className="flex items-center justify-end gap-1 text-xs" style={{color:"var(--dim)"}}>
+      {b.myRating?b.myRating+"/10":"Rate"}<Icon n="star" size={13}/></span>
+     <Select className="inp mt-1 !w-[86px] !px-1.5 !py-1 text-xs"
+      aria-label={`Rate ${b.s.title}`} value={b.myRating||""}
+      onChange={e=>{if(e.target.value)act("rate",{seriesId:b.seriesId,score:Number(e.target.value)});}}>
+      <option value="">Rate</option>
+      {[1,2,3,4,5,6,7,8,9,10].map(n=><option key={n} value={n}>{n} ★</option>)}
+     </Select></label>);
+   const bmNoteBtn=(b:D,cls="")=>(
+    <button type="button" className={`shrink-0 rounded-lg border p-1.5 ${cls}`}
+     aria-label={b.note?`Edit note for ${b.s.title}`:`Add note for ${b.s.title}`}
+     style={b.note
+      ?{background:"color-mix(in srgb,var(--accent) 16%,transparent)",borderColor:"var(--accent)",color:"var(--accent-soft)"}
+      :cls.includes("absolute")
+       ?{background:"rgba(0,0,0,.45)",borderColor:"transparent",color:"#fff"}
+       :{background:"transparent",borderColor:"transparent",color:"var(--faint)"}}
+     onClick={()=>{setBmNoteFor(b);setBmNoteDraft(b.note||"");}}>
+     <Icon n="note" size={16}/></button>);
+   // --- Statistik agregat dari baris yang sedang tampil (terfilter) ---
+   const bmStats=()=>{
+    const totalRead=bmRows.reduce((n:number,b:D)=>n+b.read,0);
+    const totalUnread=bmRows.reduce((n:number,b:D)=>n+b.unread,0);
+    const rated=bmRows.filter((b:D)=>b.myRating);
+    const avgMine=rated.length?rated.reduce((n:number,b:D)=>n+b.myRating,0)/rated.length:0;
+    const avgSeries=bmRows.length
+     ?bmRows.reduce((n:number,b:D)=>n+(b.s.rating||0),0)/bmRows.length:0;
+    const genreCounts=new Map<string,number>();
+    for(const b of bmRows)for(const g of b.genreList)genreCounts.set(g,(genreCounts.get(g)||0)+1);
+    const bar=(label:string,n:number,max:number)=>(
+     <div key={label} className="flex items-center gap-2 text-sm">
+      <span className="w-28 shrink-0 truncate">{label}</span>
+      <span className="h-2 flex-1 overflow-hidden rounded-full" style={{background:"var(--border)"}}>
+       <span className="block h-full rounded-full" style={{background:"var(--accent)",
+        width:(max?Math.round(n/max*100):0)+"%"}}/></span>
+      <b className="w-8 shrink-0 text-right font-mono text-[13px]">{n}</b></div>);
+    const group=(title:string,items:[string,number][])=>{
+     const shown=items.filter(([,n])=>n>0);if(!shown.length)return null;
+     const max=Math.max(...shown.map(([,n])=>n));
+     return <section className="panel p-4" aria-label={title}>
+      <h3 className="mb-3 text-[15px] font-semibold">{title}</h3>
+      <div className="space-y-2">{shown.map(([label,n])=>bar(label,n,max))}</div></section>;};
+    return <div className="space-y-4">
+     <section className="panel p-4" aria-label="Bookmark totals">
+      <div className="grid grid-cols-3 gap-x-2 gap-y-5">
+       {[[String(bmRows.length),"Bookmarks"],[String(totalRead),"Chapters read"],
+         [String(totalUnread),"Chapters unread"],
+         [rated.length?avgMine.toFixed(1):"—","Avg. my rating"],
+         [bmRows.length?avgSeries.toFixed(1):"—","Avg. series rating"],
+         [(totalRead+totalUnread?Math.round(totalRead/(totalRead+totalUnread)*100):0)+"%","Read"]]
+        .map(([v,l])=><div key={l} className="text-center">
+         <div className="text-[22px] font-bold leading-tight">{v}</div>
+         <div className="text-xs" style={{color:"var(--dim)"}}>{l}</div></div>)}
+      </div></section>
+     {group("By status",READ_STATUSES.map(st=>[st,bmRows.filter((b:D)=>b.status===st).length] as [string,number]))}
+     {group("By type",[...TYPES,"Other"].map(t=>[t,bmRows.filter((b:D)=>b.typeLabel===t).length] as [string,number]))}
+     {group("By format",[["Comics",bmRows.filter((b:D)=>b.format==="Comics").length],
+       ["Novels",bmRows.filter((b:D)=>b.format==="Novels").length]] as [string,number][])}
+     {group("By publication",[...new Set(bmRows.map((b:D)=>b.s.status))]
+       .map(st=>[st,bmRows.filter((b:D)=>b.s.status===st).length] as [string,number]))}
+     {group("Top genres",[...genreCounts.entries()].sort((a,b)=>b[1]-a[1]).slice(0,6) as [string,number][])}
+    </div>;};
    content=<div>
-    <div className="mb-3 flex items-center justify-end gap-1">
-     <button className="ghost !p-2" aria-label="Export bookmarks" onClick={exportBookmarks}><Icon n="download" size={17}/></button>
-     <button className="ghost !p-2" aria-label="Bookmark options" onClick={()=>go({name:"profile",section:"Preferences"})}><Icon n="dots" size={17}/></button>
+    {bmMenu&&<button type="button" aria-label="Close menu" className="fixed inset-0 z-50 cursor-default"
+     onClick={()=>setBmMenu("")}/>}
+    <div className="mb-3 flex items-center gap-1">
+     <h2 className="flex-1 text-[22px] font-bold tracking-tight lg:hidden">Bookmarks</h2>
+     <span className="hidden flex-1 lg:block"/>
+     <button className="ghost !p-2" aria-label="Export bookmarks" onClick={bmExportJson}>
+      <Icon n="download" size={17}/></button>
+     <span className="relative inline-block">
+      <button className="ghost !p-2" aria-label="Bookmark options" aria-haspopup="menu"
+       aria-expanded={bmMenu==="dots"} onClick={e=>bmOpenMenu("dots",e)}>
+       <Icon n="dots" size={17}/></button>
+      {bmMenu==="dots"&&bmPanel(<>
+       {bmMenuItem("Export JSON","download",bmExportJson)}
+       {bmMenuItem("Export CSV","download",bmExportCsv)}
+       {bmMenuItem("Save view...","bookmark",()=>{setBmMenu("");setBmSaveOpen(true);})}
+       {bmMenuItem("Clear filters","filter",bmClearFilters)}
+       {bmMenuItem("Reset view","reload",()=>{setBmMenu("");bmResetView();})}
+      </>)}
+     </span>
     </div>
-    <div className="flex items-center gap-2">
-     <div className="flex rounded-[10px] p-1" style={{background:"var(--input)"}} role="tablist" aria-label="Bookmarks view">
-      {[["rows","rows","Rows"],["posters","grid","Posters"]].map(([v="",icon="",label=""])=>(
-       <button key={v} role="tab" aria-selected={bmView===v} aria-label={label} className="rounded-lg px-2.5 py-1.5"
-        style={bmView===v?{background:"var(--raised)",color:"var(--on-raised)"}:{color:"var(--dim)"}} onClick={()=>setBmView(v)}><Icon n={icon} size={16}/></button>))}
+    {/* Di HP switcher tampilan jadi baris sendiri selebar layar dengan
+        label utuh (Daftar/Kisi/Statistik), pencarian di bawahnya; mulai
+        sm keduanya sejajar seperti semula. */}
+    <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+     <div className="flex w-full shrink-0 rounded-[10px] p-1 sm:w-auto" style={{background:"var(--input)"}}
+      role="tablist" aria-label="Bookmarks view">
+      {[["list","rows","List","List view"],["grid","grid","Grid","Grid view"],...(bmNewLayout?[["stats","chart","Stats","Stats view"]]:[])]
+       .map(([v="",icon="",short="",label=""])=>(
+       <button key={v} type="button" role="tab" aria-selected={bmViewEff===v} aria-label={label}
+        className="flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-sm font-medium sm:flex-none"
+        style={bmViewEff===v?{background:"var(--raised)",color:"var(--on-raised)"}:{color:"var(--dim)"}}
+        onClick={()=>{setBmView(v);setBmPreset("Custom");}}><Icon n={icon} size={16}/>{short}</button>))}
      </div>
-     <label className="relative flex-1">
+     <label className="relative min-w-0 flex-1">
       <span className="sr-only">Search bookmarks</span>
-      <input className="inp !py-2 pr-9" placeholder="Search bookmarks…" value={bmQ} onChange={e=>setBmQ(e.target.value)}/>
-      <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2" style={{color:"var(--faint)"}}><Icon n="search" size={16}/></span>
+      <input className="inp !py-2 pr-9" placeholder="Search bookmarks..." value={bmQ}
+       onChange={e=>{setBmQ(e.target.value);setBmPreset("Custom");}}/>
+      <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2"
+       style={{color:"var(--faint)"}}><Icon n="search" size={16}/></span>
      </label>
     </div>
-    <div className="mt-2.5 flex flex-wrap gap-1.5">
-     <label className="sr-only" htmlFor="bm-status-f">Filter by status</label>
-     <Select id="bm-status-f" className="inp !w-auto !py-1.5 text-sm" value={bmStatusF} onChange={e=>setBmStatusF(e.target.value)}>
-      <option>Status</option>{READ_STATUSES.map(s=><option key={s}>{s}</option>)}</Select>
-     <label className="sr-only" htmlFor="bm-type-f">Filter by type</label>
-     <Select id="bm-type-f" className="inp !w-auto !py-1.5 text-sm" value={bmTypeF} onChange={e=>setBmTypeF(e.target.value)}>
-      <option>Type</option>{TYPES.map(s=><option key={s}>{s}</option>)}</Select>
-     <label className="sr-only" htmlFor="bm-genre-f">Filter by genre</label>
-     <Select id="bm-genre-f" className="inp !w-auto !py-1.5 text-sm" aria-label="Genres" value={bmGenreF}
-      onChange={e=>setBmGenreF(e.target.value)}>
-      <option>Genres</option>{allGenres.map(s=><option key={s}>{s}</option>)}</Select>
-     <button className="ghost !py-1.5 text-sm" onClick={()=>go({name:"profile",section:"My lists"})}>Lists</button>
-     <button className="ghost !py-1.5 text-sm" onClick={()=>{setBmQ("");setBmStatusF("Status");setBmTypeF("Type");setBmGenreF("Genres");}}>Options</button>
-    </div>
-    <div className="mt-2.5 flex items-center justify-between gap-2">
-     <label className="sr-only" htmlFor="bm-sort">Sort bookmarks</label>
-     <Select id="bm-sort" className="inp !w-auto !py-1.5 text-sm" value={bmSort} onChange={e=>setBmSort(e.target.value)}>
-      {["Updated","Title","Rating"].map(s=><option key={s}>{s}</option>)}</Select>
-     <span className="inline-flex items-center gap-1.5 text-sm" style={{color:"var(--dim)"}}>
-      <Icon n="clock" size={15}/>{rows.length} series</span>
-    </div>
+    {/* Chip filter: di HP satu baris yang bisa digeser menyamping
+        (padding tepi sama dengan konten, chip tidak terpotong);
+        mulai sm membungkus seperti semula. */}
+    {bmNewLayout&&<div className="no-scrollbar -mx-4 mt-2.5 flex gap-1.5 overflow-x-auto px-4 pb-0.5 [scroll-padding-inline:1rem] sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 sm:pb-0">
+     {bmChip("status","Status",READ_STATUSES.map(st=>({value:st,label:st,
+       count:bmCount((b:D)=>b.status===st)})))}
+     {bmChip("type","Type",[...TYPES,"Other"].map(t=>({value:t,label:t,
+       count:bmCount((b:D)=>b.typeLabel===t)})))}
+     {bmChip("format","Format",["Comics","Novels"].map(f=>({value:f,label:f,
+       count:bmCount((b:D)=>b.format===f)})))}
+     {bmChip("pub","Publication",bmPubOptions)}
+     {bmChip("genres","Genres",bmGenreOptions)}
+     {bmChip("lists","Lists",[
+       ...bmMyLists.map((l:D)=>({value:String(l.id),label:l.name,
+        count:bmCount((b:D)=>b.listIds.includes(l.id))})),
+       {value:"__none",label:"Not in any list",count:bmCount((b:D)=>b.listIds.length===0)}])}
+     {bmChip("options","Options",[
+       {value:"unread",label:"Only unread",count:bmCount((b:D)=>b.unread>0)},
+       {value:"hideCompleted",label:"Hide completed",count:bmCount((b:D)=>b.status!=="Completed")},
+       {value:"rated",label:"Only rated",count:bmCount((b:D)=>!!b.myRating)},
+       {value:"notes",label:"With notes",count:bmCount((b:D)=>!!String(b.note||"").trim())}])}
+    </div>}
+    {bmNewLayout&&<div className="mt-2.5 flex items-center gap-2">
+     <span className="relative inline-block min-w-0 flex-1 sm:flex-none">
+      <button type="button" aria-haspopup="menu" aria-expanded={bmMenu==="preset"}
+       aria-label="View preset"
+       className="ghost inline-flex w-full items-center justify-between gap-1.5 !py-1.5 text-sm font-medium sm:w-auto sm:max-w-[42vw] sm:justify-start"
+       onClick={e=>bmOpenMenu("preset",e)}>
+       <span className="truncate">{bmPreset}</span>
+       <span className="inline-block shrink-0" style={{transform:"rotate(90deg)"}}>
+        <Icon n="chev" size={13}/></span></button>
+      {bmMenu==="preset"&&bmPanel(<>
+       {["Default","New chapters","Reading","Plan","Recently"].map(name=>
+        bmMenuItem(name,name==="New chapters"?"zap":name==="Reading"?"book"
+         :name==="Plan"?"clock":name==="Recently"?"history":"bookmark",
+         ()=>bmApplyPreset(name),bmPreset===name))}
+       {bmSavedViews.length>0&&<div className="my-1 border-t" style={{borderColor:"var(--border-soft)"}}/>}
+       {bmSavedViews.map((v:D)=>(
+        <div key={v.name} className="flex items-center">
+         <span className="min-w-0 flex-1">{bmMenuItem(v.name,"bookmark",
+          ()=>bmApplyState(v.state,v.name),bmPreset===v.name)}</span>
+         <button type="button" className="shrink-0 rounded-lg p-2 hover:bg-white/5"
+          aria-label={`Delete saved view ${v.name}`} style={{color:"var(--faint)"}}
+          onClick={()=>bmDeleteView(v.name)}><Icon n="trash" size={15}/></button>
+        </div>))}
+       <div className="my-1 border-t" style={{borderColor:"var(--border-soft)"}}/>
+       {bmMenuItem("Save view...","plus",()=>{setBmMenu("");setBmSaveOpen(true);})}
+      </>)}
+     </span>
+     <span className="hidden flex-1 sm:block"/>
+     <span className="hidden items-center gap-1.5 text-sm sm:inline-flex" style={{color:"var(--dim)"}}>
+      <Icon n="clock" size={15}/>{bmRows.length} series</span>
+     <span className="relative inline-block min-w-0 flex-1 sm:flex-none">
+      <button type="button" aria-haspopup="menu" aria-expanded={bmMenu==="sort"}
+       aria-label="Sort bookmarks"
+       className="ghost inline-flex w-full items-center justify-between gap-1.5 !py-1.5 text-sm font-medium sm:w-auto sm:max-w-[42vw] sm:justify-start"
+       onClick={e=>bmOpenMenu("sort",e)}>
+       <span className="truncate">{bmSort}</span>
+       <span className="inline-block shrink-0" style={{transform:"rotate(90deg)"}}>
+        <Icon n="chev" size={13}/></span></button>
+      {bmMenu==="sort"&&bmPanel(<>
+       {["Updated","Last read","Bookmarked","Title","My rating","Series rating",
+         "Length","Unread","Popularity",...(bmSort==="Recently"?["Recently"]:[])]
+        .map(name=>bmMenuItem(name,"rows",()=>{
+          setBmSort(name);setBmDir(name==="Title"?"asc":"desc");
+          setBmPreset("Custom");setBmMenu("");},bmSort===name))}
+      </>)}
+     </span>
+     <button type="button" className="ghost shrink-0 !p-2"
+      aria-label={bmDir==="asc"?"Ascending":"Descending"}
+      onClick={()=>{setBmDir(bmDir==="asc"?"desc":"asc");setBmPreset("Custom");}}>
+      <Icon n={bmDir==="asc"?"arrowUp":"arrowDown"} size={16}/></button>
+    </div>}
     <div className="mt-4">
-     {myBookmarks.length===0?emptyCard("bookmark","No bookmarks yet","Open a series and set its reading status — that's all it takes to start your library.","Explore series",()=>go({name:"explore"}))
-      :rows.length===0?emptyCard("search","No bookmarks match","Try a different search or clear the filters above.")
-      :bmView==="posters"?grid(rows.map((b:D)=>b.s))
-      :<div className="space-y-4">{rows.map((b:D)=>{
-        const chs=chaptersOf(b.seriesId);const last=chs[chs.length-1];
-        const h=data.history.find((x:D)=>x.seriesId===b.seriesId);
-        const cur=h?data.chapters.find((x:D)=>x.id===h.chapterId):null;
-        const myRating=ratingOf(b.seriesId);
-        return <div key={b.id} className="border-b pb-4 last:border-0" style={{borderColor:"var(--border-soft)"}}>
+     {bmAll.length===0?emptyCard("bookmark","No bookmarks yet",
+       "Open a series and set its reading status — that's all it takes to start your library.",
+       "Explore series",()=>go({name:"explore"}))
+      :bmRows.length===0?emptyCard("search","No bookmarks match",
+       "Try a different search or clear the filters above.","Clear filters",bmClearFilters)
+      :bmViewEff==="stats"?bmStats()
+      :bmViewEff==="grid"?<div className="grid grid-cols-3 gap-x-3 gap-y-5 sm:grid-cols-4 lg:grid-cols-5">
+        {bmRows.map((b:D)=>(
+         <div key={b.id} className="min-w-0">
+          <div className="relative">
+           <button type="button" className="block w-full" onClick={()=>openSeries(b.seriesId)}
+            aria-label={`Open ${b.s.title}`}><Cover s={b.s} small/></button>
+           {bmBadge(b)}
+           {bmNoteBtn(b,"absolute left-1 top-1 z-10 !border-0")}
+          </div>
+          {bmProgressBar(b)}
+          <button type="button" onClick={()=>openSeries(b.seriesId)}
+           className="mt-1.5 block w-full text-left text-[13px] font-semibold leading-snug line-clamp-2 hover:text-sky-300">
+           {b.s.title}</button>
+          <p className="mt-0.5 truncate text-xs" style={{color:"var(--dim)"}}>{b.status}</p>
+          {bmProgressBtn(b,"ghost mt-1.5 flex w-full items-center justify-center gap-0.5 !px-2 !py-1 text-xs font-medium")}
+         </div>))}
+       </div>
+      :<div className="space-y-4">{bmRows.map((b:D)=>(
+        <article key={b.id} className="border-b pb-4 last:border-0"
+         style={{borderColor:"var(--border-soft)"}}>
          <div className="flex items-start justify-between gap-2">
-          <button className="min-w-0 flex-1 truncate text-left text-[15px] font-semibold hover:text-sky-300" onClick={()=>openSeries(b.seriesId)}>{b.s.title}</button>
-          <button className="!p-1 shrink-0" aria-label={`Remove ${b.s.title} from bookmarks`} style={{color:"var(--faint)"}}
-           onClick={()=>act("bookmark",{seriesId:b.seriesId,status:""})}><Icon n="bookmark" size={16}/></button>
+          <button type="button" onClick={()=>openSeries(b.seriesId)}
+           className="min-w-0 flex-1 truncate text-left text-[15px] font-semibold hover:text-sky-300">
+           {b.s.title}</button>
+          {bmNoteBtn(b)}
          </div>
          <div className="mt-2 flex gap-3">
-          <button className="w-[54px] shrink-0" onClick={()=>openSeries(b.seriesId)} aria-label={`Open ${b.s.title}`}><Cover s={b.s} small/></button>
-          <div className="min-w-0 flex-1">
-           <p className="flex items-center gap-1.5 text-xs" style={{color:"var(--dim)"}}><Icon n="book" size={13}/>{ago(b.s.updatedAt)}</p>
-           <p className="mt-1 flex items-center gap-1.5 text-xs" style={{color:"var(--dim)"}}><Icon n="clock" size={13}/>{ago(b.updatedAt)}</p>
-           <div className="mt-2.5 flex flex-wrap items-center gap-2">
-            <label className="sr-only" htmlFor={`bm-st-${b.id}`}>Status for {b.s.title}</label>
-            <Select id={`bm-st-${b.id}`} className="rounded-lg px-2.5 py-1.5 text-sm font-semibold text-white"
-             style={{background:b.status==="Reading"?"var(--accent-deep)":"var(--raised)",border:"1px solid transparent"}}
-             value={b.status} onChange={e=>act("bookmark",{seriesId:b.seriesId,status:e.target.value})}>
-             {READ_STATUSES.map(x=><option key={x}>{x}</option>)}</Select>
-            <button className="ghost ml-auto inline-flex items-center gap-1 !px-3 !py-1.5 text-sm font-medium"
-             onClick={()=>{const target=cur||chs[0];if(target)openChapter(b.seriesId,target.id);else openSeries(b.seriesId);}}>
-             {cur?`${cur.number} / ${last?.number??cur.number}`:"Start"}<Icon n="chev" size={14}/></button>
+          <div className="w-[64px] shrink-0">
+           <div className="relative">
+            <button type="button" className="block w-full" onClick={()=>openSeries(b.seriesId)}
+             aria-label={`Open ${b.s.title}`}><Cover s={b.s} small/></button>
+            {bmBadge(b)}
            </div>
+           {bmProgressBar(b)}
           </div>
-          <label className="shrink-0 text-right">
-           <span className="sr-only">Rate {b.s.title}</span>
-           <span className="flex items-center justify-end gap-1 text-xs" style={{color:"var(--dim)"}}>
-            {myRating?myRating+"/10":"Rate"}<Icon n="star" size={13}/></span>
-           <Select className="inp mt-1 !w-[74px] !px-1.5 !py-1 text-xs" aria-label={`Rate ${b.s.title}`} value={myRating||""}
-            onChange={e=>{if(e.target.value)act("rate",{seriesId:b.seriesId,score:Number(e.target.value)});}}>
-            <option value="">Rate</option>{[1,2,3,4,5,6,7,8,9,10].map(n=><option key={n} value={n}>{n} ★</option>)}
-           </Select></label>
+          <div className="min-w-0 flex-1">
+           <p className="flex items-center gap-1.5 text-xs" style={{color:"var(--dim)"}}>
+            <Icon n="book" size={13}/>{ago(b.updatedTs)}</p>
+           <p className="mt-1 flex items-center gap-1.5 text-xs" style={{color:"var(--dim)"}}>
+            <Icon n="clock" size={13}/>{ago(b.lastReadTs||b.bookmarkedTs)}</p>
+           {b.note&&<p data-no-i18n className="mt-1 truncate text-xs italic"
+            style={{color:"var(--faint)"}}>{b.note}</p>}
+           <div className="mt-2.5">{bmStatusSelect(b)}</div>
+          </div>
+          <div className="flex shrink-0 flex-col items-end justify-between gap-2">
+           {bmRateSelect(b)}
+           {bmProgressBtn(b,"ghost inline-flex items-center gap-0.5 !px-3 !py-1.5 text-sm font-medium")}
+          </div>
          </div>
-        </div>;})}
-      </div>}
+        </article>))}
+       </div>}
     </div>
+    {bmNoteFor&&<div className="modal-backdrop fixed inset-0 z-50 flex items-end justify-center bg-black/70 sm:items-center sm:p-4"
+      onClick={()=>setBmNoteFor(null)}>
+     <div className="panel modal-panel w-full max-w-md p-5 shadow-2xl"
+      onClick={e=>e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Bookmark note">
+      <h3 className="text-[15px] font-bold">Bookmark note</h3>
+      <p data-no-i18n className="mt-0.5 truncate text-sm" style={{color:"var(--dim)"}}>{bmNoteFor.s.title}</p>
+      <label className="sr-only" htmlFor="bm-note">Bookmark note</label>
+      <textarea id="bm-note" className="inp mt-3 min-h-[110px]" maxLength={2000}
+       placeholder="Write a note for yourself..." value={bmNoteDraft}
+       onChange={e=>setBmNoteDraft(e.target.value)}/>
+      <div className="mt-4 flex gap-2">
+       <button type="button" className="ghost flex-1" onClick={()=>setBmNoteFor(null)}>Cancel</button>
+       {bmNoteFor.note&&<button type="button" className="ghost btn-danger flex-1"
+        onClick={()=>{act("bookmarkNote",{seriesId:bmNoteFor.seriesId,note:""});setBmNoteFor(null);}}>
+        Clear note</button>}
+       <button type="button" className="btn flex-1"
+        onClick={()=>{act("bookmarkNote",{seriesId:bmNoteFor.seriesId,note:bmNoteDraft});setBmNoteFor(null);}}>
+        Save note</button>
+      </div>
+     </div></div>}
+    {bmSaveOpen&&<div className="modal-backdrop fixed inset-0 z-50 flex items-end justify-center bg-black/70 sm:items-center sm:p-4"
+      onClick={()=>setBmSaveOpen(false)}>
+     <div className="panel modal-panel w-full max-w-sm p-5 shadow-2xl"
+      onClick={e=>e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Save view">
+      <h3 className="text-[15px] font-bold">Save view</h3>
+      <p className="mt-0.5 text-sm" style={{color:"var(--dim)"}}>
+       Saves the current search, filters, sort, and view under a name.</p>
+      <label className="sr-only" htmlFor="bm-save-name">View name</label>
+      <input id="bm-save-name" className="inp mt-3" maxLength={40} placeholder="View name"
+       value={bmSaveName} onChange={e=>setBmSaveName(e.target.value)}
+       onKeyDown={e=>{if(e.key==="Enter")bmSaveView();}}/>
+      <div className="mt-4 flex gap-2">
+       <button type="button" className="ghost flex-1" onClick={()=>setBmSaveOpen(false)}>Cancel</button>
+       <button type="button" className="btn flex-1" disabled={!bmSaveName.trim()}
+        onClick={bmSaveView}>Save view</button>
+      </div>
+     </div></div>}
    </div>;
   }
   else if(section==="My lists"){
@@ -10471,7 +11274,7 @@ export function App(){
     return <div key={name} className="anim-card">
      <button className="group block w-full rounded-[18px] border p-2 text-left transition-all duration-300 hover:-translate-y-1"
       style={{background:"var(--surface)",borderColor:"var(--border)"}}
-      onClick={()=>{setBmStatusF(status);go({name:"profile",section:"Bookmarks"});}}
+      onClick={()=>{setBmF({status:[status],type:[],format:[],pub:[],genres:[],lists:[],options:[]});setBmPreset("Custom");go({name:"profile",section:"Bookmarks"});}}
       aria-label={`Open ${name}, ${items.length} series`}>
       <span className="relative block overflow-hidden rounded-xl" style={{aspectRatio:"2.25/1",background:"var(--input)"}}>
        {coverStrips(items.map((b:D)=>b.s))}
@@ -10935,9 +11738,12 @@ export function App(){
     {label==="Notifications"&&unread>0&&<span className="rounded-full px-1.5 text-[10px] font-bold text-white" style={{background:"var(--accent)"}}>{unread}</span>}
    </button>);
   return <main className="mx-auto max-w-[1170px] px-4 pb-6 sm:px-4">
-   <div ref={profileTabsRef} className="profile-mobile-tabs sticky z-30 -mx-3 overflow-x-auto px-3 py-2 no-scrollbar lg:hidden"
-    style={{background:"color-mix(in srgb,var(--bg) 96%,transparent)",backdropFilter:"blur(10px)"}} role="navigation" aria-label="Profile sections">
-    <div className="flex w-max gap-1">
+   {/* Tab profil HP: baris geser dengan padding tepi 16px selaras
+       konten (tab pertama/terakhir tidak terpotong), latar opak
+       supaya teks di bawahnya tidak tembus saat scroll. */}
+   <div ref={profileTabsRef} className="profile-mobile-tabs sticky z-30 -mx-4 overflow-x-auto border-b px-4 py-2 no-scrollbar [scroll-padding-inline:1rem] lg:hidden"
+    style={{background:"var(--bg)",borderColor:"var(--border-soft)"}} role="navigation" aria-label="Profile sections">
+    <div className="flex w-max gap-1 pr-4">
      {PROFILE_SECTIONS.filter(([label])=>label!=="Sign out").map(([label,icon])=>tabBtn(label,icon))}
     </div>
    </div>

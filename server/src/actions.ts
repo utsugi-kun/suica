@@ -6,6 +6,7 @@ import {
   NOVEL_CONTENT_MAX, isNovelHtml, normalizeNovelContent, novelBlocks,
   novelContentToText, sanitizeNovelHtml,
 } from "./novel-html";
+import { cleanAdJsCode, isAdMode, safeAdHttpsUrl, sanitizeAdHtml } from "./ad-html";
 
 // Legacy unsalted djb2 hash: verify-only, so existing accounts can still
 // sign in once and get rehashed to argon2id (see login). Never store new
@@ -103,7 +104,7 @@ const SECRET_PREF_KEYS=new Set(["verifyCode","verifyCodeExp","verifyAttempts",
 // past the 500-char cap for plain prefs; they get a bigger cap plus a parse
 // check so a truncated blob can never be stored. Content prefs are display
 // filtering only — the adult gate above never reads them.
-const JSON_PREF_KEYS=new Set(["contentPrefs","homeLayout","continueReading"]);
+const JSON_PREF_KEYS=new Set(["contentPrefs","homeLayout","continueReading","bookmarkViews"]);
 const publicPrefs=(rows:{key:string;value:string}[])=>
  Object.fromEntries(rows.filter(r=>!SECRET_PREF_KEYS.has(r.key)).map(r=>[r.key,r.value]));
 // Adult = flagged, or an 18+ rating/genre/tag token (client mirrors this).
@@ -389,7 +390,15 @@ type SiteSettings={
  notifSocialEnabled:boolean;notifAccountEnabled:boolean;
  publicApiKeysEnabled:boolean;premiumPageEnabled:boolean;premiumPriceText:string;
  premiumPerksText:string;
- adsEnabled:boolean;adText:string;
+ adsEnabled:boolean;adText:string;adLink:string;
+ adMode:string;adImageUrl:string;adCode:string;
+ // Mode JS jaringan iklan: opt-in eksplisit + kode mentah yang hanya
+ // dirender di iframe sandbox (lihat ad-html.ts). adReaderCloseSeconds
+ // = hitung mundur tombol tutup iklan sela reader (0 = langsung bisa).
+ adJsEnabled:boolean;adJsCode:string;
+ adsReaderEnabled:boolean;adsBelowEnabled:boolean;
+ adReaderEveryPages:number;adReaderEveryParagraphs:number;
+ adReaderCloseSeconds:number;
  savedMediaQuota:number;commentImageAttachmentsEnabled:boolean;
  adminTwoFactorRequired:boolean;emailVerificationRequired:boolean;
  sessionLifetimeDays:number;
@@ -427,7 +436,11 @@ const SITE_DEFAULTS:SiteSettings={
  notificationsEnabled:true,notifNewChaptersEnabled:true,notifUploadReviewsEnabled:true,
  notifGroupsEnabled:true,notifSocialEnabled:true,notifAccountEnabled:true,
  publicApiKeysEnabled:true,premiumPageEnabled:true,
- premiumPriceText:"",premiumPerksText:"",adsEnabled:false,adText:"",savedMediaQuota:2000,commentImageAttachmentsEnabled:true,
+ premiumPriceText:"",premiumPerksText:"",adsEnabled:false,adText:"",adLink:"",
+ adMode:"text",adImageUrl:"",adCode:"",adJsEnabled:false,adJsCode:"",
+ adsReaderEnabled:true,adsBelowEnabled:true,
+ adReaderEveryPages:5,adReaderEveryParagraphs:8,adReaderCloseSeconds:5,
+ savedMediaQuota:2000,commentImageAttachmentsEnabled:true,
  adminTwoFactorRequired:false,emailVerificationRequired:false,sessionLifetimeDays:30,
  emailProvider:"none",emailSenderName:"Suica",emailSenderEmail:"",emailApiKey:"",
  smtpHost:"",smtpPort:587,smtpUser:"",smtpPass:"",
@@ -501,6 +514,20 @@ async function getSite(ctx:Ctx):Promise<SiteSettings>{
   premiumPageEnabled:bool("premiumPageEnabled",true),
   premiumPriceText:str("premiumPriceText",""),premiumPerksText:str("premiumPerksText",""),
   adsEnabled:bool("adsEnabled",false),adText:str("adText",""),
+  adLink:safeAdHttpsUrl(str("adLink",""))||"",
+  adMode:isAdMode(str("adMode","text"))?str("adMode","text"):"text",
+  adImageUrl:safeAdHttpsUrl(str("adImageUrl",""))||"",
+  // Kode iklan disaring lagi di jalan keluar, bukan hanya saat disimpan.
+  adCode:sanitizeAdHtml(str("adCode","")),
+  adJsEnabled:bool("adJsEnabled",false),
+  // Kode JS tidak disanitasi (sandbox iframe yang mengisolasi); hanya
+  // dibersihkan dari karakter kontrol dan dibatasi panjangnya.
+  adJsCode:cleanAdJsCode(str("adJsCode","")),
+  adsReaderEnabled:bool("adsReaderEnabled",true),
+  adsBelowEnabled:bool("adsBelowEnabled",true),
+  adReaderEveryPages:num("adReaderEveryPages",5,1,50),
+  adReaderEveryParagraphs:num("adReaderEveryParagraphs",8,1,50),
+  adReaderCloseSeconds:num("adReaderCloseSeconds",5,0,60),
   savedMediaQuota:num("savedMediaQuota",2000,1,100000),
   commentImageAttachmentsEnabled:bool("commentImageAttachmentsEnabled",true),
   adminTwoFactorRequired:bool("adminTwoFactorRequired",false),
@@ -528,7 +555,10 @@ async function setSite(ctx:Ctx,key:string,value:string){
  await db.delete(s.siteSettings).where(eq(s.siteSettings.key,key));
  await db.insert(s.siteSettings).values({key,value});
 }
-function publicSite(site:SiteSettings){
+// viewerPremium (Premium atau admin): isi iklan tidak ikut dikirim sama
+// sekali, bukan hanya disembunyikan client. adminData memakai default
+// false supaya form Admin > Ads tetap melihat nilai tersimpan.
+function publicSite(site:SiteSettings,viewerPremium=false){
  return{siteName:site.siteName,tagline:site.tagline,announcement:site.announcement,
   announcementOn:site.announcementOn,maintenance:site.maintenance,
   maintenanceMessage:site.maintenanceMessage,registrationOpen:site.registrationOpen,
@@ -555,7 +585,20 @@ function publicSite(site:SiteSettings){
   publicApiKeysEnabled:site.publicApiKeysEnabled,
   premiumPageEnabled:site.premiumPageEnabled,premiumPriceText:site.premiumPriceText,
   premiumPerksText:site.premiumPerksText,
-  adsEnabled:site.adsEnabled,adText:site.adText,
+  adsEnabled:site.adsEnabled,
+  adText:viewerPremium?"":site.adText,adLink:viewerPremium?"":site.adLink,
+  adMode:site.adMode,
+  adImageUrl:viewerPremium?"":site.adImageUrl,
+  // Kode hanya dikirim bila modenya aktif, dan tidak pernah ke
+  // Premium/admin. adminData menimpa dua field ini dengan nilai
+  // tersimpan supaya form Admin > Ads tetap lengkap.
+  adCode:viewerPremium||site.adMode!=="code"?"":site.adCode,
+  adJsEnabled:site.adJsEnabled,
+  adJsCode:viewerPremium||site.adMode!=="js"||!site.adJsEnabled?"":site.adJsCode,
+  adsReaderEnabled:site.adsReaderEnabled,adsBelowEnabled:site.adsBelowEnabled,
+  adReaderEveryPages:site.adReaderEveryPages,
+  adReaderEveryParagraphs:site.adReaderEveryParagraphs,
+  adReaderCloseSeconds:site.adReaderCloseSeconds,
   savedMediaQuota:site.savedMediaQuota,
   commentImageAttachmentsEnabled:site.commentImageAttachmentsEnabled,
   adminTwoFactorRequired:site.adminTwoFactorRequired,
@@ -1349,7 +1392,7 @@ export const Actions={
   // Chapter novel lama yang mungkin berisi HTML mentah disaring lagi di
   // jalan keluar; teks polos lama dikirim apa adanya untuk reader.
   const novelSeriesIds=new Set(allSeries.filter(x=>x.type==="Novel").map(x=>x.id));
-  return{data:JSON.stringify({me:pubMeUser,site:publicSite(site),series:seriesOut,
+  return{data:JSON.stringify({me:pubMeUser,site:publicSite(site,viewerPremium),series:seriesOut,
    chapters:allChapters.filter(c=>visibleChapterIds.has(c.id)).map(c=>({...c,
     earlyAccess:c.status==="scheduled",
     // Nama grup pengunggah per chapter untuk badge daftar chapter;
@@ -1502,7 +1545,18 @@ export const Actions={
   switch(args.kind){
    case "bookmark":{const [bser]=await db.select().from(s.series).where(eq(s.series.id,p.seriesId));
      if(p.status&&(!bser||!await canViewSeries(ctx,user,bser)))return{ok:false,message:"That series is not available."};
-     await db.delete(s.bookmarks).where(and(eq(s.bookmarks.userId,uid),eq(s.bookmarks.seriesId,p.seriesId)));if(p.status){await db.insert(s.bookmarks).values({userId:uid,seriesId:p.seriesId,status:p.status});await addExp(ctx,uid,5);message="Saved as "+p.status+".";}else message="Bookmark removed.";break;}
+     // Catatan bookmark dipertahankan saat status diganti; hanya ikut
+     // terhapus bila bookmark-nya sendiri dihapus.
+     const [prevBm]=await db.select().from(s.bookmarks).where(and(eq(s.bookmarks.userId,uid),eq(s.bookmarks.seriesId,p.seriesId)));
+     await db.delete(s.bookmarks).where(and(eq(s.bookmarks.userId,uid),eq(s.bookmarks.seriesId,p.seriesId)));if(p.status){await db.insert(s.bookmarks).values({userId:uid,seriesId:p.seriesId,status:p.status,note:prevBm?.note||""});await addExp(ctx,uid,5);message="Saved as "+p.status+".";}else message="Bookmark removed.";break;}
+   case "bookmarkNote":{const [nser]=await db.select().from(s.series).where(eq(s.series.id,p.seriesId));
+     if(!nser||!await canViewSeries(ctx,user,nser))return{ok:false,message:"That series is not available."};
+     // Catatan hanya untuk bookmark milik sendiri; tanpa bookmark, tolak.
+     const note=String(p.note??"").slice(0,2000);
+     const [ownBm]=await db.select().from(s.bookmarks).where(and(eq(s.bookmarks.userId,uid),eq(s.bookmarks.seriesId,p.seriesId)));
+     if(!ownBm)return{ok:false,message:"Bookmark this series first, then add a note."};
+     await db.update(s.bookmarks).set({note}).where(eq(s.bookmarks.id,ownBm.id));
+     message=note.trim()?"Note saved.":"Note cleared.";break;}
    case "rate":{const [rser]=await db.select().from(s.series).where(eq(s.series.id,p.seriesId));
      if(!rser||!await canViewSeries(ctx,user,rser))return{ok:false,message:"That series is not available."};
      await db.delete(s.ratings).where(and(eq(s.ratings.userId,uid),eq(s.ratings.seriesId,p.seriesId)));await db.insert(s.ratings).values({userId:uid,seriesId:p.seriesId,score:p.score});await addExp(ctx,uid,3);message="Rated "+p.score+"/10.";break;}
@@ -2948,7 +3002,7 @@ export const Actions={
    byType:["Manga","Manhwa","Manhua","Novel"].map(t=>({type:t,count:allSeries.filter(x=>x.type===t).length})),
   };
   const mask=(v:string)=>({has:!!v,last4:v?v.slice(-4):""});
-  const settings={...publicSite(site),
+  const settings={...publicSite(site),adCode:site.adCode,adJsCode:site.adJsCode,
    emailProvider:site.emailProvider,emailSenderName:site.emailSenderName,emailSenderEmail:site.emailSenderEmail,
    emailApiKey:mask(site.emailApiKey),smtpHost:site.smtpHost,smtpPort:site.smtpPort,smtpUser:site.smtpUser,smtpPass:mask(site.smtpPass),
    paymentProvider:site.paymentProvider,paymentPublicKey:site.paymentPublicKey,paymentSecretKey:mask(site.paymentSecretKey),
@@ -3047,11 +3101,13 @@ export const Actions={
      storageProvider:10,storageS3Endpoint:300,storageS3Region:60,storageS3Bucket:120,
      storageS3PublicBaseUrl:500,storageS3PathPrefix:120,storageBunnyZoneName:120,
      storageBunnyRegionEndpoint:300,storageBunnyCdnHostname:300,storageBunnyPathPrefix:120,
-     footerText:500,rulesText:8000,defaultTheme:30,premiumPriceText:200,turnstileSiteKey:200,adText:300,
+     footerText:500,rulesText:8000,defaultTheme:30,premiumPriceText:200,turnstileSiteKey:200,adText:300,adLink:500,
+     adMode:10,adImageUrl:500,adCode:8000,adJsCode:20000,
      logoUrl:500,faviconUrl:500,footerLinks:2000,guideText:8000,premiumPerksText:2000};
     const boolKeys=["announcementOn","maintenance","registrationOpen","uploadApproval","commentsOpen",
      "dmEnabled","communityPostingEnabled","leaderboardEnabled","publicApiKeysEnabled",
-     "premiumPageEnabled","adsEnabled","commentImageAttachmentsEnabled","adminTwoFactorRequired",
+     "premiumPageEnabled","adsEnabled","adsReaderEnabled","adsBelowEnabled","adJsEnabled",
+     "commentImageAttachmentsEnabled","adminTwoFactorRequired",
      "scheduledReleasesEnabled","seriesRequestsEnabled","groupCreationEnabled",
      "notificationsEnabled","notifNewChaptersEnabled","notifUploadReviewsEnabled",
      "notifGroupsEnabled","notifSocialEnabled","notifAccountEnabled",
@@ -3061,12 +3117,29 @@ export const Actions={
      newUploaderDailyCap:[5,0,100],trustedAutoApprovedChapters:[10,0,1000],
      groupCapPerUser:[50,1,500],groupChatReputationGate:[10,0,100000],
      savedMediaQuota:[2000,1,100000],commentMaxLength:[2000,50,10000],
+     adReaderEveryPages:[5,1,50],adReaderEveryParagraphs:[8,1,50],
+     adReaderCloseSeconds:[5,0,60],
      autoHideReportThreshold:[0,0,100],sessionLifetimeDays:[30,0,365]};
     if(patch.adminTwoFactorRequired&&!user.totpEnabled)
      return{ok:false,message:"Turn on two-factor authentication for your own account first (Profile → Settings), then require it for admins."};
     if(patch.defaultTheme!==undefined
      &&!["Classic","Midnight","Void","Graphite","Plum","Ash","Jade","Snowfall","Gingerbread"].includes(String(patch.defaultTheme)))
      return{ok:false,message:"That default theme is not available."};
+    // Iklan (Admin > Ads): mode dikenal saja; link dan gambar hanya
+    // https penuh atau kosong. Kode kustom disanitasi saat disimpan
+    // (lihat loop strKeys) dan lagi saat dibaca.
+    if(patch.adMode!==undefined&&!isAdMode(String(patch.adMode)))
+     return{ok:false,message:"Ad mode must be Text, Image, Safe HTML, or JavaScript."};
+    // Mode JS butuh opt-in eksplisit admin (toggle peringatan di
+    // Admin > Ads). Tanpa opt-in tersimpan/baru, mode JS ditolak
+    // server, bukan hanya disembunyikan client.
+    if(patch.adMode==="js"&&!patch.adJsEnabled&&!siteNow.adJsEnabled)
+     return{ok:false,message:"JavaScript ads need the explicit opt-in in Admin > Ads first. Read the warning, turn on the opt-in, then save."};
+    for(const k of["adLink","adImageUrl"])if(patch[k]!==undefined){
+     const v=String(patch[k]).trim();
+     if(v&&!safeAdHttpsUrl(v))
+      return{ok:false,message:"The "+(k==="adLink"?"ad link":"ad image URL")
+       +" must be a full https:// URL, or empty."};}
     for(const k of["logoUrl","faviconUrl"])if(patch[k]!==undefined){
      const v=String(patch[k]).trim();
      if(v&&!/^https:\/\/[^\s]+\.[^\s]+$/.test(v))
@@ -3101,6 +3174,8 @@ export const Actions={
     for(const[k,max]of Object.entries(strKeys))if(patch[k]!==undefined){
      let v=String(patch[k]).slice(0,max);
      if(k==="defaultContent")v=v==="adult"?"adult":"safe";
+     if(k==="adCode")v=sanitizeAdHtml(v);
+     if(k==="adJsCode")v=cleanAdJsCode(v);
      if(k==="siteName"&&!v.trim())return{ok:false,message:"Site name cannot be empty."};
      await setSite(ctx,k,v);changed.push(k);}
     for(const k of boolKeys)if(patch[k]!==undefined){await setSite(ctx,k,patch[k]?"1":"0");changed.push(k);}

@@ -184,10 +184,15 @@ const SECURITY_HEADERS: Record<string, string> = {
 };
 // connect-src juga mengizinkan dua API terjemahan sinopsis tanpa kunci
 // (MyMemory + cadangan Google gtx) yang dipanggil client saat bahasa = ID.
+// frame-src https: dibutuhkan tag iklan JS (Admin > Ads): iframe jaringan
+// iklan bersarang di dalam iframe sandbox srcdoc mewarisi frame-src
+// parent, jadi tanpa ini creative berbentuk iframe diblokir. Script-src
+// halaman utama tidak berubah dan sandbox tanpa allow-same-origin tetap
+// mengisolasi kode iklan dari origin Suica.
 const APP_CSP = "default-src 'self'; script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com; " +
   "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; " +
   "media-src 'self' blob: https: http:; font-src 'self' data:; connect-src 'self' https://challenges.cloudflare.com https://api.mymemory.translated.net https://translate.googleapis.com; " +
-  "frame-src https://challenges.cloudflare.com; " +
+  "frame-src https: https://challenges.cloudflare.com; " +
   "object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'";
 const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), {
@@ -329,8 +334,11 @@ async function maybeGzip(req: Request, res: Response): Promise<Response> {
   const buf = new Uint8Array(await res.arrayBuffer());
   if (buf.length < 1024)
     return new Response(buf as never, { status: res.status, headers: res.headers });
+  // Kunci cache dari hash isi: index.html hasil build baru sering sama
+  // panjangnya (hash bundle sama-sama 8 karakter), jadi path+panjang
+  // saja bisa menyajikan gzip basi yang menunjuk bundle lama.
   const key = req.method === "GET"
-    ? new URL(req.url).pathname + ":" + buf.length + ":" + (res.headers.get("etag") || "") : "";
+    ? new URL(req.url).pathname + ":" + Bun.hash(buf).toString(36) : "";
   let gz = key ? gzipCache.get(key) : undefined;
   if (!gz) {
     gz = Bun.gzipSync(buf);
@@ -420,9 +428,15 @@ async function handleRequest(req: Request, server: Bun.Server<undefined>): Promi
       } });
     }
     const index = join(CLIENT_DIST, "index.html");
-    if (existsSync(index)) return new Response(Bun.file(index), { headers: {
-      ...SECURITY_HEADERS, "content-type": "text/html", "cache-control": "no-cache",
-      "content-security-policy": APP_CSP } });
+    if (existsSync(index)) {
+      const st = statSync(index);
+      const etag = '"' + st.size + "-" + Math.floor(st.mtimeMs) + '"';
+      const headers = { ...SECURITY_HEADERS, "content-type": "text/html",
+        "cache-control": "no-cache", "content-security-policy": APP_CSP, etag };
+      if (req.headers.get("if-none-match") === etag)
+        return new Response(null, { status: 304, headers });
+      return new Response(Bun.file(index), { headers });
+    }
     return new Response("Client not built. Run: bun run build", { status: 500, headers: SECURITY_HEADERS });
 }
 

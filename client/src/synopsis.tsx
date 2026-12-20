@@ -177,11 +177,13 @@ export function translateSynopsisText(text: string): Promise<string | null> {
   return job;
 }
 
-export function SynopsisText({ text, lang, className, style, expandable }: {
+export function SynopsisText({ text, lang, className, style, expandable, enabled = true }: {
   text: string; lang: Lang; className?: string; style?: CSSProperties; expandable?: boolean;
+  // Eksperimen "Auto-translate synopsis" di Profil: mati = teks asli saja.
+  enabled?: boolean;
 }) {
   const original = String(text || "");
-  const shouldTranslate = lang === "id" && original.trim().length > 0 && !looksIndonesian(original);
+  const shouldTranslate = enabled && lang === "id" && original.trim().length > 0 && !looksIndonesian(original);
   const cached = useMemo(() => (shouldTranslate ? readCache(original) : null), [original, shouldTranslate]);
   const [fetched, setFetched] = useState<{ forText: string; value: string } | null>(null);
   const [failedFor, setFailedFor] = useState<string | null>(null);

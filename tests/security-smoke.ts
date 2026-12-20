@@ -17,6 +17,7 @@ import type { Ctx } from "../server/src/sdk";
 import {
   normalizeNovelContent, novelBlocks, novelContentToText, sanitizeNovelHtml,
 } from "../server/src/novel-html";
+import { buildAdSrcDoc, cleanAdJsCode } from "../server/src/ad-html";
 
 let passed = 0, failed = 0;
 function check(name: string, cond: unknown) {
@@ -208,6 +209,29 @@ check("non-owner add series to empty list rejected",
 check("owner add series to empty list works",
   (await act(aliceTok, "toggleListItem", { listId: emptyListId, seriesId: 2 })).ok
   && (sqlite.query("SELECT COUNT(*) n FROM list_items WHERE list_id=? AND series_id=2").get(emptyListId) as any).n === 1);
+
+// --- bookmark note + saved bookmark views ---
+check("bookmark note without a bookmark rejected",
+  !(await act(bobTok, "bookmarkNote", { seriesId: 2, note: "hi" })).ok);
+await act(aliceTok, "bookmark", { seriesId: 2, status: "Reading" });
+check("owner bookmark note saved + exposed in bootstrap",
+  (await act(aliceTok, "bookmarkNote", { seriesId: 2, note: "lanjut bab 4" })).ok
+  && (await boot(aliceTok)).bookmarks.find((b: any) => b.seriesId === 2)?.note === "lanjut bab 4");
+check("non-owner cannot overwrite another user's bookmark note",
+  !(await act(bobTok, "bookmarkNote", { seriesId: 2, note: "hacked" })).ok
+  && (await boot(aliceTok)).bookmarks.find((b: any) => b.seriesId === 2)?.note === "lanjut bab 4");
+check("bookmark note survives a status change, clears on demand",
+  (await act(aliceTok, "bookmark", { seriesId: 2, status: "On Hold" })).ok
+  && (await boot(aliceTok)).bookmarks.find((b: any) => b.seriesId === 2)?.note === "lanjut bab 4"
+  && (await act(aliceTok, "bookmarkNote", { seriesId: 2, note: "" })).ok
+  && (await boot(aliceTok)).bookmarks.find((b: any) => b.seriesId === 2)?.note === "");
+const bmViews = JSON.stringify([{ name: "Bab baru", state: { q: "", view: "list",
+  sort: "Updated", dir: "desc", f: { status: [], type: [], format: [], pub: [],
+  genres: [], lists: [], options: ["unread"] } } }]);
+check("bookmarkViews pref round-trips, invalid JSON rejected",
+  (await act(aliceTok, "pref", { key: "bookmarkViews", value: bmViews })).ok
+  && (await boot(aliceTok)).prefs.bookmarkViews === bmViews
+  && !(await act(aliceTok, "pref", { key: "bookmarkViews", value: "{nope" })).ok);
 
 // --- premium ---
 check("self premium activation disabled", !(await act(aliceTok, "premium", { plan: "Monthly" })).ok);
@@ -1048,11 +1072,101 @@ check("clearing Turnstile secret falls back to slider",
   // ads: default off, admin toggle + text round-trip via public site settings
   check("ads default off", (await boot()).site.adsEnabled === false);
   await call("admin", { token: adminTok, kind: "saveSettings",
-    payload: JSON.stringify({ patch: { adsEnabled: true, adText: "Smoke ad" } }) });
+    payload: JSON.stringify({ patch: { adsEnabled: true, adText: "Smoke ad",
+      adLink: "https://example.com/landing" } }) });
   check("ads toggle + ad text exposed to free/guest site settings",
-    (await boot()).site.adsEnabled === true && (await boot()).site.adText === "Smoke ad");
+    (await boot()).site.adsEnabled === true && (await boot()).site.adText === "Smoke ad"
+    && (await boot()).site.adLink === "https://example.com/landing");
+  const badAdLink = await call("admin", { token: adminTok, kind: "saveSettings",
+    payload: JSON.stringify({ patch: { adLink: "http://example.com/x" } }) });
+  check("non-https ad link rejected", badAdLink.ok === false
+    && (await boot()).site.adLink === "https://example.com/landing");
+  // ads: image mode + reader placement settings round-trip; bad values rejected/clamped
+  const badAdMode = await call("admin", { token: adminTok, kind: "saveSettings",
+    payload: JSON.stringify({ patch: { adMode: "script" } }) });
+  const badAdImage = await call("admin", { token: adminTok, kind: "saveSettings",
+    payload: JSON.stringify({ patch: { adImageUrl: "http://example.com/b.png" } }) });
+  check("bad ad mode + non-https ad image rejected", !badAdMode.ok && !badAdImage.ok);
   await call("admin", { token: adminTok, kind: "saveSettings",
-    payload: JSON.stringify({ patch: { adsEnabled: false, adText: "" } }) });
+    payload: JSON.stringify({ patch: { adMode: "image",
+      adImageUrl: "https://example.com/banner.png", adsReaderEnabled: true,
+      adsBelowEnabled: false, adReaderEveryPages: 999, adReaderEveryParagraphs: 0 } }) });
+  const imgSite = (await boot(carolTok)).site;
+  check("image ad + placement settings exposed, intervals clamped 1-50",
+    imgSite.adMode === "image" && imgSite.adImageUrl === "https://example.com/banner.png"
+    && imgSite.adsReaderEnabled === true && imgSite.adsBelowEnabled === false
+    && imgSite.adReaderEveryPages === 50 && imgSite.adReaderEveryParagraphs === 1);
+  // ads: custom code sanitized server-side (script/iframe/on*/javascript: stripped)
+  await call("admin", { token: adminTok, kind: "saveSettings",
+    payload: JSON.stringify({ patch: { adMode: "code", adReaderEveryPages: 5,
+      adReaderEveryParagraphs: 8,
+      adCode: '<div onclick="x()" style="text-align:center;background:url(javascript:x)">'
+        + '<script>alert(1)</script><iframe src="https://evil.example"></iframe>'
+        + '<a href="javascript:alert(1)">bad</a>'
+        + '<a href="https://example.com/landing"><img src="https://example.com/b.png"'
+        + ' alt="Sponsor" onerror="x()"></a>'
+        + '<form action="https://evil.example"><input name="x"></form></div>' } }) });
+  const codeSite = (await boot(carolTok)).site;
+  check("custom ad code sanitized for free readers",
+    codeSite.adMode === "code"
+    && !/<script|<iframe|<form|<input|onclick|onerror|javascript:/i.test(codeSite.adCode)
+    && codeSite.adCode.includes('href="https://example.com/landing"')
+    && codeSite.adCode.includes('src="https://example.com/b.png"')
+    && codeSite.adCode.includes("text-align:center")
+    && codeSite.adCode.includes(">bad</a>") === false && codeSite.adCode.includes("bad"));
+  // premium + admin bootstrap payloads carry no ad content at all
+  const premSite = (await boot(bobTok)).site;
+  const adminSite = (await boot(adminTok)).site;
+  check("premium/admin payload has no ad code/image/link/text",
+    premSite.adCode === "" && premSite.adImageUrl === "" && premSite.adLink === ""
+    && premSite.adText === "" && adminSite.adCode === "" && adminSite.adText === "");
+  // ...but adminData still returns the stored values for the Ads form
+  const adminSettings = JSON.parse((await call("adminData", { token: adminTok })).data).settings;
+  check("adminData keeps stored ad code for the Ads form",
+    adminSettings.adCode.includes("https://example.com/landing")
+    && adminSettings.adReaderEveryPages === 5);
+  // ads: JavaScript mode needs explicit opt-in; tag stored raw for free
+  // readers only, never sent to premium/admin bootstrap payloads
+  const jsTag = '<script async src="https://ads.example.com/tag.js"></script>'
+    + '<ins class="adsbygoogle"></ins>';
+  const jsNoOptIn = await call("admin", { token: adminTok, kind: "saveSettings",
+    payload: JSON.stringify({ patch: { adMode: "js", adJsCode: jsTag } }) });
+  check("javascript ad mode without opt-in rejected",
+    jsNoOptIn.ok === false && (await boot(carolTok)).site.adMode === "code");
+  await call("admin", { token: adminTok, kind: "saveSettings",
+    payload: JSON.stringify({ patch: { adMode: "js", adJsEnabled: true,
+      adJsCode: jsTag, adReaderCloseSeconds: 999 } }) });
+  const jsSite = (await boot(carolTok)).site;
+  check("javascript ad tag exposed to free readers, countdown clamped to 60",
+    jsSite.adMode === "js" && jsSite.adJsEnabled === true
+    && jsSite.adJsCode === jsTag && jsSite.adReaderCloseSeconds === 60
+    && jsSite.adCode === "");
+  const jsPremSite = (await boot(bobTok)).site;
+  const jsAdminSite = (await boot(adminTok)).site;
+  check("premium/admin payload has no javascript ad tag",
+    jsPremSite.adJsCode === "" && jsAdminSite.adJsCode === "");
+  const jsAdminSettings = JSON.parse(
+    (await call("adminData", { token: adminTok })).data).settings;
+  check("adminData keeps stored javascript tag for the Ads form",
+    jsAdminSettings.adJsCode === jsTag && jsAdminSettings.adReaderCloseSeconds === 60);
+  await call("admin", { token: adminTok, kind: "saveSettings",
+    payload: JSON.stringify({ patch: { adReaderCloseSeconds: -5 } }) });
+  check("reader ad countdown 0 = instant close (negative clamped to 0)",
+    (await boot(carolTok)).site.adReaderCloseSeconds === 0);
+  // srcdoc builder: CSP meta restricts, reporter token present, tag raw
+  const srcDoc = buildAdSrcDoc(jsTag, "tok123");
+  check("ad srcdoc carries restrictive CSP + resize reporter + raw tag",
+    srcDoc.includes('http-equiv="Content-Security-Policy"')
+    && srcDoc.includes("default-src 'none'")
+    && srcDoc.includes("object-src 'none'")
+    && srcDoc.includes("base-uri 'none'")
+    && srcDoc.includes("suica-ad-resize") && srcDoc.includes("tok123")
+    && srcDoc.includes(jsTag)
+    && cleanAdJsCode("a\u0001b") === "ab");
+  await call("admin", { token: adminTok, kind: "saveSettings",
+    payload: JSON.stringify({ patch: { adsEnabled: false, adText: "", adLink: "",
+      adMode: "text", adImageUrl: "", adCode: "", adJsEnabled: false,
+      adJsCode: "", adReaderCloseSeconds: 5, adsBelowEnabled: true } }) });
   check("ads toggle off again", (await boot()).site.adsEnabled === false);
 }
 
@@ -1104,6 +1218,10 @@ try {
   check("app sends CSP + nosniff",
     (home.headers.get("content-security-policy") || "").includes("default-src 'self'")
     && home.headers.get("x-content-type-options") === "nosniff");
+  check("app CSP allows https frames for sandboxed ad creatives only",
+    (home.headers.get("content-security-policy") || "").includes("frame-src https:")
+    && (home.headers.get("content-security-policy") || "")
+      .includes("script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com"));
   const traversal = await fetch(base + "/blobs/..%2fsuica.config.json");
   check("blob traversal 404", traversal.status === 404);
   const challenge = await (await fetch(base + "/actions", {

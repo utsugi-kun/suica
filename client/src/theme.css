@@ -207,7 +207,7 @@ html[data-theme="Snowfall"] .inp.inp-plan{color:#6d28d9}
 .custom-select-chev{display:inline-flex;flex:none;color:var(--dim);transition:transform .28s var(--ease),color .2s}
 .custom-select-chev.open{transform:rotate(180deg);color:var(--accent2)}
 @keyframes selectPop{from{opacity:0;transform:translateY(-5px) scale(.985)}to{opacity:1;transform:none}}
-.custom-select-panel{position:absolute;left:0;top:calc(100% + 6px);z-index:90;display:block;min-width:100%;width:max-content;max-width:min(340px,86vw);max-height:min(320px,55dvh);overflow-y:auto;overscroll-behavior:contain;padding:5px;border-radius:13px;background:var(--surface-alt);border:1px solid var(--border-strong);box-shadow:0 20px 48px rgba(0,0,0,.55),0 0 0 1px color-mix(in srgb,var(--accent2) 14%,transparent);animation:selectPop .22s var(--ease) backwards;scrollbar-width:thin}
+.custom-select-panel{position:absolute;left:0;top:calc(100% + 6px);z-index:90;display:block;min-width:100%;width:max-content;max-width:min(340px,calc(100vw - 16px));max-height:min(320px,55dvh);overflow-y:auto;overscroll-behavior:contain;padding:5px;border-radius:13px;background:var(--surface-alt);border:1px solid var(--border-strong);box-shadow:0 20px 48px rgba(0,0,0,.55),0 0 0 1px color-mix(in srgb,var(--accent2) 14%,transparent);animation:selectPop .22s var(--ease) backwards;scrollbar-width:thin}
 .custom-select-opt{display:flex;align-items:center;gap:.5rem;width:100%;min-height:2.5rem;padding:.5rem .65rem;border-radius:9px;font-size:14px;font-weight:500;color:var(--text-soft);text-align:left;transition:background .15s var(--ease),color .15s}
 .custom-select-opt.hi{background:color-mix(in srgb,var(--accent2) 14%,transparent);color:var(--text)}
 .custom-select-opt.on{color:var(--accent-soft);font-weight:650}
@@ -252,6 +252,10 @@ input[type="number"]::-webkit-outer-spin-button,input[type="number"]::-webkit-in
    - Sticky section navs sit below the safe-area header, not under the notch. */
 @media (max-width:767px){
  .anim-page{animation:fadeIn .25s var(--ease) backwards}
+ /* Tanpa crossfade snapshot halaman lama di HP (lapisan hantu
+    footer/tab bar/tab profil); navigasi HP juga tidak memicu
+    view transition dari App.tsx. */
+ ::view-transition-old(root),::view-transition-new(root){animation:none}
  header button{min-height:44px}
  .chip{min-height:40px}
  input,textarea{font-size:16px}
@@ -307,3 +311,8 @@ input[type="number"]::-webkit-outer-spin-button,input[type="number"]::-webkit-in
 .novel-editor-compact .novel-toolbar-row{flex-wrap:wrap}
 .novel-editor-compact .novel-toolbar{flex-wrap:wrap;overflow-x:visible}
 .novel-editor-compact .novel-tool-btn{min-width:2.25rem;min-height:2.25rem;padding:.3rem .4rem}
+
+/* Kode iklan kustom admin (sudah disanitasi): gambar tidak boleh
+   meluber keluar slot di HP. */
+.ad-code img{max-width:100%;height:auto}
+.ad-code a{color:#7dd3fc}
