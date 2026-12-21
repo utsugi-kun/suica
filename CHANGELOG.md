@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Minor fixes
+- Animations smoothed: page/tab transitions no longer stack a ghost layer of the old page, card stagger is shorter, and `prefers-reduced-motion` now disables animation delays too.
+- Series/chapter view counts now actually increase, including for guests (one view per visitor per item per 30 minutes, so refreshes do not double-count); content a visitor cannot see is not counted.
+
+### Perbaikan minor (Bahasa Indonesia)
+- Animasi diperhalus: transisi halaman/tab tidak lagi menumpuk lapisan ghost halaman lama, stagger kartu lebih singkat, dan `prefers-reduced-motion` kini mematikan delay animasi juga.
+- Jumlah views series/chapter sekarang benar-benar bertambah, termasuk untuk tamu (satu view per pengunjung per item per 30 menit, jadi refresh tidak dobel); konten yang tidak bisa dilihat pengunjung tidak dihitung.
+
 ## v1.3.1 — 2026-12-20
 
 ### Minor fixes

@@ -1,4 +1,4 @@
-import { Children, Suspense, isValidElement, lazy, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Children, Suspense, isValidElement, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { PAGE_MIME_BY_EXT, PAGE_MAX_FILE, extOf, naturalCmp } from "./page-files";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 const SafeAreaTopScrim = (_p:{backgroundColor?:string}) => null;
@@ -258,7 +258,7 @@ function PasswordMeter({password}:{password:string}){
   <div className="flex items-center gap-2">
    <div className="h-1.5 flex-1 overflow-hidden rounded-full" style={{background:"var(--border)"}} role="progressbar"
     aria-label="Password strength" aria-valuemin={0} aria-valuemax={6} aria-valuenow={password?score:0}>
-    <div className="h-full rounded-full transition-all duration-300" style={{width:(password?Math.max(8,score/6*100):0)+"%",background:color}}/></div>
+    <div className="progress-fill h-full rounded-full" style={{transform:`scaleX(${(password?Math.max(8,score/6*100):0)/100})`,background:color}}/></div>
    {label&&<span className="text-xs font-bold" style={{color}}>{label}</span>}
   </div>
   <ul className="mt-2 grid grid-cols-1 gap-0.5 text-xs min-[420px]:grid-cols-2">
@@ -632,10 +632,12 @@ function GroupIcon({g,size=56,round=false}:{g:D;size?:number;round?:boolean}){
 function Segmented({options,value,onChange,ariaLabel,className="",icons}:{options:string[];value:string;onChange:(v:string)=>void;ariaLabel:string;className?:string;icons?:Record<string,string>}){
  const wrapRef=useRef<HTMLDivElement|null>(null); const btnRefs=useRef<(HTMLButtonElement|null)[]>([]);
  const [ind,setInd]=useState({x:0,w:0,ready:false});
- const measure=()=>{const i=options.indexOf(value);const b=btnRefs.current[i];if(b)setInd({x:b.offsetLeft,w:b.offsetWidth,ready:true});};
- useEffect(()=>{measure();const t=window.setTimeout(measure,60);window.addEventListener("resize",measure);return()=>{window.clearTimeout(t);window.removeEventListener("resize",measure);};},[value,options.join("|")]); // eslint-disable-line
+ const measure=()=>{const i=options.indexOf(value);const b=btnRefs.current[i];if(b)setInd(prev=>prev.x===b.offsetLeft&&prev.w===b.offsetWidth&&prev.ready?prev:{x:b.offsetLeft,w:b.offsetWidth,ready:true});};
+ // Ukur sebelum paint supaya indikator langsung di posisi benar pada
+ // frame pertama; ukur ulang sesudah font/layout menetap + saat resize.
+ useLayoutEffect(()=>{measure();const t=window.setTimeout(measure,60);window.addEventListener("resize",measure);return()=>{window.clearTimeout(t);window.removeEventListener("resize",measure);};},[value,options.join("|")]); // eslint-disable-line
  return <div ref={wrapRef} className={`seg flex rounded-xl p-1 ${className}`} style={{background:"var(--input)"}} role="tablist" aria-label={ariaLabel}>
-  <span className="seg-ind" style={{width:ind.w,transform:`translateX(${ind.x}px)`,opacity:ind.ready?1:0}} aria-hidden="true"/>
+  <span className="seg-ind" style={{transform:`translateX(${ind.x}px) scaleX(${ind.w/100})`,opacity:ind.ready?1:0}} aria-hidden="true"/>
   {options.map((o,i)=><button type="button" key={o} ref={el=>{btnRefs.current[i]=el;}} role="tab" aria-selected={value===o}
    className="seg-btn flex flex-1 items-center justify-center whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-medium"
    style={{color:value===o?"var(--on-accent)":"var(--dim)"}} onClick={()=>onChange(o)}>{icons?.[o]&&<span className="mr-1.5 inline-flex"><Icon n={icons[o]} size={15}/></span>}{o}</button>)}
@@ -683,7 +685,7 @@ function HeroSlider({items,onOpen,onExplore}:{items:D[];onOpen:(id:number)=>void
   <button className="rail-btn absolute right-2 top-1/2 z-10 hidden h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border text-lg shadow-xl sm:flex" style={{background:"rgba(20,20,20,.72)",borderColor:"var(--border-strong)"}} aria-label="Next trending series" onClick={()=>goTo(idx+1)}>›</button>
   <div className="absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 gap-1.5">
    {items.map((hero:D,i:number)=><button key={hero.id} aria-label={`Go to trending ${i+1}: ${hero.title}`} aria-current={i===idx}
-    className="hero-dot h-2 rounded-full" style={{width:i===idx?26:8,background:i===idx?"linear-gradient(90deg,var(--accent-deep),var(--accent2))":"rgba(255,255,255,.4)"}} onClick={()=>goTo(i)}/>)}
+    className="hero-dot h-2 w-2 rounded-full" style={{transform:i===idx?"scaleX(3.25)":"scaleX(1)",background:i===idx?"linear-gradient(90deg,var(--accent-deep),var(--accent2))":"rgba(255,255,255,.4)"}} onClick={()=>goTo(i)}/>)}
   </div>
  </section>;
 }
@@ -2088,14 +2090,8 @@ export function App(){
    if(isSameView(current?resolveRouteView(current):null,v))window.history.replaceState(null,"",path);
    else window.history.pushState(null,"",path);
   }catch{/* URL gagal diperbarui tidak boleh menggagalkan navigasi */}
-  const apply=()=>{setView(v);setBurgerOpen(false);setNavMenuOpen(false);setAvatarMenu(false);setBellMenu(false);setBmMenu("");window.scrollTo({top:0,behavior:"instant" as ScrollBehavior});};
-  const vt=(document as D).startViewTransition;
-  // Di HP/tablet view transition dimatikan: snapshot halaman lama
-  // (footer, tab bar bawah, tab profil) ikut ter-crossfade di posisi
-  // scroll lama sementara halaman baru mulai dari atas, jadi terlihat
-  // seperti lapisan hantu yang menimpa isi halaman. Desktop tetap pakai.
-  if(vt&&window.innerWidth>=1024&&!window.matchMedia("(prefers-reduced-motion: reduce)").matches){try{vt.call(document,apply);return;}catch{/* fall through */}}
-  apply();};
+  setView(v);setBurgerOpen(false);setNavMenuOpen(false);setAvatarMenu(false);setBellMenu(false);setBmMenu("");
+  window.scrollTo({top:0,behavior:"instant" as ScrollBehavior});};
  // Back/Forward browser: view mengikuti URL, scroll kembali ke atas.
  // Hash jangkar biasa (mis. #doc-… di halaman doc) bukan rute, abaikan.
  useEffect(()=>{
@@ -2144,6 +2140,28 @@ export function App(){
   if(token)api.act({token,kind:"listView",payload:JSON.stringify({id})}).then(()=>qc.invalidateQueries({queryKey:["suica"]})).catch(()=>{});};
  const openChapter=(seriesId:number,chapterId:number,page=0)=>{setReplyTo(null);setReaderWidth(seriesById(seriesId)?.type==="Novel"?560:760);setFindQ("");stopTts();setPageIdx(page);setReaderDrawer("");setReaderChrome(true);setReaderProgress(0);setDragX(0);setZoom({scale:1,x:0,y:0});lastScrollY.current=0;go({name:"reader",seriesId,chapterId});
   if(token)api.act({token,kind:"history",payload:JSON.stringify({seriesId,chapterId,progress:0})}).then(()=>qc.invalidateQueries({queryKey:["suica"]})).catch(()=>{});};
+
+
+ // View count: buka halaman seri / reader kehitung satu view, termasuk
+ // guest (token kosong tetap dikirim, server yang mutusin layak hitung
+ // atau tidak). Guard sessionStorage 30 menit per item biar refresh,
+ // back/forward, dan remount tidak dobel; server punya claim yang sama.
+ useEffect(()=>{
+  const kind=view.name==="series"?"seriesView":view.name==="reader"?"chapterView":null;
+  const id=Number(view.name==="series"?view.id:view.name==="reader"?view.chapterId:0);
+  if(!kind||!Number.isInteger(id)||id<=0)return;
+  try{
+   const key="suica-viewed:"+kind+":"+id;
+   if(Date.now()-Number(sessionStorage.getItem(key)||0)<30*60000)return;
+   sessionStorage.setItem(key,String(Date.now()));
+   let viewer=localStorage.getItem("suica-viewer-id")||"";
+   if(!/^[A-Za-z0-9-]{8,64}$/.test(viewer)){
+    viewer=crypto.randomUUID();localStorage.setItem("suica-viewer-id",viewer);}
+   api.act({token,kind,payload:JSON.stringify({id,viewer})})
+    .then(()=>qc.invalidateQueries({queryKey:["suica"]}))
+    .catch(()=>{try{sessionStorage.removeItem(key);}catch{/* noop */}});
+  }catch{/* storage diblokir: view tidak kehitung, halaman tetap jalan */}
+ },[view.name,view.id,view.chapterId,token]); // eslint-disable-line
 
  useEffect(()=>{const h=(e:D)=>{e.preventDefault();setInstallEvt(e);};window.addEventListener("beforeinstallprompt",h);return()=>window.removeEventListener("beforeinstallprompt",h);},[]);
  useEffect(()=>()=>{try{window.speechSynthesis?.cancel();}catch{/* noop */}},[view.chapterId]);
@@ -2504,7 +2522,7 @@ export function App(){
    role="group" aria-label="Language / Bahasa">
    {([["id","ID"],["en","EN"]] as [Lang,string][]).map(([value,label])=>(
     <button key={value} aria-pressed={lang===value} aria-label={value==="id"?"Bahasa Indonesia":"English"}
-     className={`rounded-full font-semibold transition-all duration-300 ${compact?"px-2 py-1 text-[11px]":"px-3 py-1.5 text-[13px]"}`}
+     className={`rounded-full font-semibold trans-soft ${compact?"px-2 py-1 text-[11px]":"px-3 py-1.5 text-[13px]"}`}
      style={lang===value?{background:"var(--raised)",color:"var(--on-raised)",boxShadow:"0 2px 10px rgba(0,0,0,.4)"}:{color:"var(--dim)"}}
      onClick={()=>pickLang(value)}>{label}</button>))}
   </div>);
@@ -2520,7 +2538,7 @@ export function App(){
  const themeCard=(t:(typeof THEMES)[number])=>{const on=themeName===t.name;return(
   <button key={t.name} role="radio" aria-checked={on} aria-label={`Theme ${t.name}`} className="text-left"
    onClick={()=>pickTheme(t.name)}>
-   <span className="relative block overflow-hidden rounded-xl border p-2.5 transition-all duration-300"
+   <span className="relative block overflow-hidden rounded-xl border p-2.5 trans-soft"
     style={{background:t.bg,borderColor:on?t.accent:"var(--border)",boxShadow:on?`0 0 0 1px ${t.accent}`:"none"}}>
     <span className="block rounded-lg p-2" style={{background:t.panel}}>
      <span className="flex items-center gap-1.5">
@@ -2535,7 +2553,7 @@ export function App(){
 
  function SeriesCard({s,idx=0}:{s:D;idx?:number}){
   const chs=chaptersOf(s.id);const last=chs[chs.length-1];const bm=bookmarkOf(s.id);
-  return <div className="group anim-card cv-auto min-w-0" style={{animationDelay:Math.min(idx,11)*45+"ms"}}>
+  return <div className="group anim-card cv-auto min-w-0" style={{animationDelay:Math.min(idx,7)*24+"ms"}}>
    <button className="relative block w-full text-left" onClick={()=>openSeries(s.id)} aria-label={`Open ${s.title}`}>
     <Cover s={s} small/>
     <span className="absolute left-0 top-0 z-10 flex overflow-hidden rounded-br-lg text-[10px] font-bold leading-5 text-white shadow">
@@ -2658,7 +2676,7 @@ export function App(){
      role="tablist" aria-label="Content mode">
      {([["Safe",true],["18+",false]] as [string,boolean][]).map(([label,isSafe])=>(
       <button key={label} role="tab" aria-selected={safeMode===isSafe}
-       className="flex-1 rounded-full py-1 text-[13px] font-semibold transition-all duration-300"
+       className="flex-1 rounded-full py-1 text-[13px] font-semibold trans-soft"
        style={safeMode===isSafe?{background:"var(--raised)",color:"var(--on-raised)",boxShadow:"0 2px 10px rgba(0,0,0,.4)"}:{color:"var(--dim)"}}
        onClick={()=>requestSafe(isSafe)}>{label}</button>))}
     </div>
@@ -2793,7 +2811,7 @@ export function App(){
    {icon}<span className="min-w-0 flex-1 text-[16px]" style={{color:on?"var(--text)":"var(--dim)"}}>{label}</span>
    <button role="switch" aria-checked={on} aria-label={label} className="relative h-8 w-[52px] shrink-0 rounded-full transition-colors duration-300"
     style={{background:on?"var(--accent)":"var(--border-strong)"}} onClick={fn}>
-    <span className="toggle-knob absolute top-1 h-6 w-6 rounded-full bg-white shadow" style={{left:on?24:4}}/></button>
+    <span className="toggle-knob absolute left-1 top-1 h-6 w-6 rounded-full bg-white shadow" style={{transform:on?"translateX(20px)":"translateX(0)"}}/></button>
   </div>);
  const sheetShell=(label:string,title:string,close:()=>void,children:ReactNode,footer?:ReactNode)=>(
   <div className="modal-backdrop fixed inset-0 z-50 flex items-end justify-center bg-black/70 sm:items-center sm:p-4" onClick={close}>
@@ -2968,7 +2986,7 @@ export function App(){
     <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-6 sm:px-4">
      <div className="mt-1 flex rounded-full p-1" style={{background:"var(--input)"}} role="tablist" aria-label="Content mode">
       {[["Safe",true],["18+",false]].map(([label,isSafe]:D)=>(
-       <button key={label} role="tab" aria-selected={safeMode===isSafe} className="flex-1 rounded-full py-1.5 text-[14px] font-semibold transition-all duration-300 sm:py-2 sm:text-[15px]"
+       <button key={label} role="tab" aria-selected={safeMode===isSafe} className="flex-1 rounded-full py-1.5 text-[14px] font-semibold trans-soft sm:py-2 sm:text-[15px]"
         style={safeMode===isSafe?{background:"var(--raised)",color:"var(--on-raised)",boxShadow:"0 2px 10px rgba(0,0,0,.4)"}:{color:"var(--dim)"}}
         onClick={()=>requestSafe(isSafe)}>{label}</button>))}
      </div>
@@ -3329,7 +3347,7 @@ export function App(){
           <span className="relative block overflow-hidden rounded-lg">
            <Cover s={s} small/>
            <span className="absolute inset-x-0 bottom-0 block h-1" style={{background:"rgba(0,0,0,.55)"}} aria-hidden="true">
-            <span className="progress-fill block h-full" style={{width:m.overall+"%",background:"linear-gradient(90deg,var(--accent-deep),var(--accent2))"}}/></span>
+            <span className="progress-fill block h-full" style={{transform:`scaleX(${Math.min(100,Math.max(0,m.overall))/100})`,background:"linear-gradient(90deg,var(--accent-deep),var(--accent2))"}}/></span>
           </span>
           <span data-no-i18n className="mt-2 block text-sm font-medium leading-snug line-clamp-2">{s.title}</span>
           <span className="mt-0.5 block truncate text-xs" style={{color:"var(--dim)"}}>{m.status} · {s.type}</span>
@@ -3366,7 +3384,7 @@ export function App(){
            <span className="mt-0.5 block truncate text-[13.5px]" style={{color:"var(--dim)"}}>
             Chapter {c.number}{page?` · Page ${page}`:""} · {ago(h.updatedAt)}</span>
            <span className="mt-2 block h-1 overflow-hidden rounded-full" style={{background:"var(--border)"}} aria-hidden="true">
-            <span className="progress-fill block h-full rounded-full" style={{width:m.overall+"%",background:"linear-gradient(90deg,var(--accent-deep),var(--accent2))"}}/></span>
+            <span className="progress-fill block h-full rounded-full" style={{transform:`scaleX(${Math.min(100,Math.max(0,m.overall))/100})`,background:"linear-gradient(90deg,var(--accent-deep),var(--accent2))"}}/></span>
           </span>
          </button>);})}
         {cont.length>6&&<div className="flex justify-end pt-1">
@@ -3477,7 +3495,7 @@ export function App(){
         onClick={()=>{const next=[...layout];const t=next[i+1]!;next[i+1]=next[i]!;next[i]=t;saveHomeLayout(next);}}>↓</button>
        <button role="switch" aria-checked={item.on} aria-label={`Show ${label}`} className="relative h-6 w-11 shrink-0 rounded-full" style={{background:item.on?"var(--accent)":"var(--border-strong)"}}
         onClick={()=>saveHomeLayout(layout.map(x=>x.id===item.id?{...x,on:!x.on}:x))}>
-        <span className="toggle-knob absolute top-0.5 h-5 w-5 rounded-full bg-white" style={{left:item.on?22:2}}/></button>
+        <span className="toggle-knob absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white" style={{transform:item.on?"translateX(20px)":"translateX(0)"}}/></button>
       </div>);})}</div>
      <div className="mt-4 flex gap-2 pb-safe">
       <button className="ghost flex-1" onClick={()=>{localStorage.removeItem("suica-home");
@@ -3630,8 +3648,8 @@ export function App(){
  const listCard=(l:D,idx=0)=>{
   const items=listItemsOf(l.id);
   const owner=userById(l.userId);
-  return <div key={l.id} className="anim-card" style={{animationDelay:Math.min(idx,9)*50+"ms"}}>
-   <div className="group block w-full rounded-[18px] border p-2 text-left transition-all duration-300 hover:-translate-y-1 hover:shadow-[0_18px_40px_rgba(0,0,0,.55)]"
+  return <div key={l.id} className="anim-card" style={{animationDelay:Math.min(idx,7)*24+"ms"}}>
+   <div className="group block w-full rounded-[18px] border p-2 text-left trans-soft hover:-translate-y-1 hover:shadow-[0_18px_40px_rgba(0,0,0,.55)]"
     style={{background:"var(--surface)",borderColor:"var(--border)"}}>
     <button className="block w-full text-left" onClick={()=>openListPage(l.id)} aria-label={`Open list ${l.name} by ${dname(owner)}, ${items.length} series`}>
     <span className="relative block overflow-hidden rounded-xl" style={{aspectRatio:"2.25/1",background:"var(--input)"}}>
@@ -3753,7 +3771,7 @@ export function App(){
       style={listTab===t?{background:"var(--border-strong)",color:"var(--on-raised)"}:{color:"var(--dim)"}} onClick={()=>setListTab(t||"Series")}>
       <Icon n={icon||"list"} size={15}/>{t}{t==="Comments"&&listComments.length?" ("+listComments.length+")":""}</button>))}
    </div>
-   {listTab==="Series"?<>
+   {listTab==="Series"?<div key="Series" className="anim-tab">
     <div className="mt-4 flex flex-wrap items-center gap-2">
      {mine&&<button className="btn inline-flex items-center gap-1.5 !py-2 text-sm" onClick={openAddPicker}><Icon n="plus" size={15}/>Add series</button>}
      <label className="inline-flex cursor-pointer items-center gap-2 rounded-[10px] border px-3.5 py-2 text-sm font-medium" style={{background:"var(--input)",borderColor:hideBookmarked?"var(--accent)":"var(--border-strong)"}}>
@@ -3766,7 +3784,7 @@ export function App(){
     </div>
     {shown.length?<div className="mt-4 grid grid-cols-3 gap-x-3 gap-y-5 sm:grid-cols-4 md:grid-cols-6">
      {shown.map((s:D,i:number)=>{const bm=bookmarkOf(s.id);return(
-      <div key={s.id} className="group anim-card cv-auto relative min-w-0" style={{animationDelay:Math.min(i,11)*40+"ms"}}>
+      <div key={s.id} className="group anim-card cv-auto relative min-w-0" style={{animationDelay:Math.min(i,7)*24+"ms"}}>
        <button className="relative block w-full text-left" onClick={()=>openSeries(s.id)} aria-label={`Open ${s.title}`}>
         <Cover s={s}/>
         {bm&&<span className="absolute left-1.5 top-8 rounded px-1.5 py-0.5 text-[10px] font-bold text-white shadow" style={{background:"var(--accent-deep)"}}>{bm.status}</span>}
@@ -3782,7 +3800,7 @@ export function App(){
     </div>:emptyState(2,"book",items.length?"Everything here is bookmarked":"This list is empty",
       items.length?"Switch off Hide bookmarked and the whole list comes back.":mine?"Search the catalog and add the first series to this list.":"The curator hasn't added anything to this one yet.",
       items.length?"Show all":mine?"Add series":undefined,items.length?()=>setHideBookmarked(false):mine?openAddPicker:undefined)}
-   </>:<div className="mt-4 space-y-3">
+   </div>:<div key="Comments" className="anim-tab mt-4 space-y-3">
     {commentForm(null,null,"listcomment",id)}
     {listComments.length?listComments.map((c:D)=>commentBlock(c)):empty("No comments yet — tell the curator what you think of their picks.")}
    </div>}
@@ -4300,8 +4318,8 @@ export function App(){
      {emojiProgress&&<div className="mt-3" role="progressbar" aria-label="Emoji upload progress"
        aria-valuemin={0} aria-valuemax={emojiProgress.total} aria-valuenow={emojiProgress.done}>
       <div className="h-2 overflow-hidden rounded-full" style={{background:"var(--input)"}}>
-       <div className="h-full rounded-full transition-all" style={{background:"var(--accent)",
-        width:(emojiProgress.total?Math.round(emojiProgress.done/emojiProgress.total*100):0)+"%"}}/></div>
+       <div className="progress-fill h-full rounded-full" style={{background:"var(--accent)",
+        transform:`scaleX(${(emojiProgress.total?emojiProgress.done/emojiProgress.total:0)})`}}/></div>
       <p className="mt-1 text-xs" style={{color:"var(--dim)"}}>Uploading {emojiProgress.done}/{emojiProgress.total}…</p></div>}
      <button className="btn mt-3 inline-flex items-center gap-1.5 !rounded-xl" disabled={emojiBusy}
       onClick={()=>void uploadStagedEmojis(g)}>
@@ -4331,7 +4349,7 @@ export function App(){
      className="[&_button]:!px-1.5 [&_button]:text-[13px] sm:[&_button]:!px-3 sm:[&_button]:text-sm"
      value={groupTab} onChange={switchTab}/>
    </div>
-   {groupTab==="Forum"&&<section className="mt-2" aria-label="Group forum">
+   {groupTab==="Forum"&&<section className="anim-tab mt-2" aria-label="Group forum">
     <div className="flex flex-wrap items-center gap-2">
      <div className="flex rounded-xl p-1" style={{background:"var(--input)"}} role="tablist" aria-label="Sort forum posts">
       {["Hot","Top","New","Old"].map(o=><button key={o} role="tab" aria-selected={forumSort===o}
@@ -4431,7 +4449,7 @@ export function App(){
      :<p className="panel rounded-2xl p-5 text-center text-sm" style={{color:"var(--dim)"}}>
        {q||forumCat!=="All"?"No forum posts match that. Try a different search or category.":"No forum posts yet. Start the first thread and get things going."}</p>}
     </div></section>}
-   {groupTab==="Releases"&&isUploadGroup&&<section className="mt-2" aria-label="Group releases">
+   {groupTab==="Releases"&&isUploadGroup&&<section className="anim-tab mt-2" aria-label="Group releases">
     <div className="panel rounded-2xl p-4">
      <div className="flex flex-wrap items-center gap-2">
       <h2 className="text-lg font-bold">Releases</h2>
@@ -4512,7 +4530,7 @@ export function App(){
         No releases yet. When members with the Uploader role publish chapters under {g.name} from Upload, they'll appear here.</p>)}
     </div>
    </section>}
-   {groupTab==="Wall"&&<section className="mt-2" aria-label="Group wall">
+   {groupTab==="Wall"&&<section className="anim-tab mt-2" aria-label="Group wall">
     {composer({id:"group-wall",value:wallBody,set:setWallBody,placeholder:"Share your thoughts…",allowImage:true,groupId:g.id,
        onSubmit:()=>{if(!me){setAuthOpen(true);showToast("Sign in to write on the wall.");return;}
         if(!canPost){showToast(inviteOnly?g.name+" is invite-only. Ask its leader to add you.":"Join "+g.name+" to write on its wall.");return;}
@@ -4524,7 +4542,7 @@ export function App(){
      {wallTop.length?wallTop.map((c:D)=>commentThread(c,0,{groupId:g.id,canReply:canPost}))
       :<p className="panel mt-4 rounded-2xl p-5 text-center text-sm" style={{color:"var(--dim)"}}>The wall is quiet. Leave the first message.</p>}
     </div></section>}
-   {groupTab==="Chat"&&<section className="mt-2" aria-label="Group chat">
+   {groupTab==="Chat"&&<section className="anim-tab mt-2" aria-label="Group chat">
     <div className="panel relative overflow-hidden rounded-2xl">
      <div className="flex items-center justify-end gap-1 border-b px-3 py-2" style={{borderColor:"var(--border-soft)"}}>
       <button className="flex h-9 w-9 items-center justify-center rounded-lg transition hover:bg-white/5" aria-pressed={following}
@@ -4594,7 +4612,7 @@ export function App(){
           <Icon n="send" size={15}/>Send</button></form></div>
       :joinPrompt("chat with members")}
    </section>}
-   {groupTab==="Members"&&<section className="mt-2" aria-label="Group members">
+   {groupTab==="Members"&&<section className="anim-tab mt-2" aria-label="Group members">
     <div className="panel rounded-2xl p-4">
      <div className="flex flex-wrap items-center gap-2">
       <h2 className="text-lg font-bold">Members</h2>
@@ -5121,7 +5139,7 @@ export function App(){
       {topReviews.length?<>
        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         {topReviews.map((r:D,i:number)=>{const u=userById(r.userId);return(
-         <article key={r.id} className={`panel cursor-pointer p-4 text-left transition-all hover:-translate-y-0.5 ${i>0?"hidden sm:block":""}`}
+         <article key={r.id} className={`panel cursor-pointer p-4 text-left trans-soft hover:-translate-y-0.5 ${i>0?"hidden sm:block":""}`}
           onClick={()=>scrollToDiscussion("Reviews")}
           aria-label={`Review by ${dname(u)}: ${String(r.body).slice(0,60)}`}>
           <span className="flex items-baseline gap-2">
@@ -5220,7 +5238,7 @@ export function App(){
           {t!=="Uploaders"&&<span className="text-xs" style={{color:"var(--faint)"}}>{n}</span>}
          </button>))}
        </div>
-       <div className="mt-4">
+       <div key={seriesTab} className="anim-tab mt-4">
         {seriesTab==="Comments"&&<div className="space-y-3">
          {commentForm(id,null)}
          <div className="flex items-center gap-2">
@@ -5332,7 +5350,7 @@ export function App(){
              </p>
              <div className="mt-2 h-1.5 overflow-hidden rounded-full" style={{background:"var(--border)"}}
               role="progressbar" aria-label={`Coverage of ${src.label}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={src.coverage}>
-              <div className="progress-fill h-full rounded-full" style={{width:src.coverage+"%",
+              <div className="progress-fill h-full rounded-full" style={{transform:`scaleX(${Math.min(100,Math.max(0,src.coverage))/100})`,
                background:"linear-gradient(90deg,var(--accent-deep),var(--accent2))"}}/>
              </div>
             </div>
@@ -5427,7 +5445,7 @@ export function App(){
          {seriesMoments.length}</span>:undefined)}
        <div className="grid grid-cols-4 gap-2" aria-label="Integrations">
         {LINK_PROVIDERS.map(([key,label])=>(
-         <button key={key} className="panel flex aspect-square items-center justify-center transition-all hover:-translate-y-0.5"
+         <button key={key} className="panel flex aspect-square items-center justify-center trans-soft hover:-translate-y-0.5"
           aria-label={`${label} integration`}
           onClick={()=>me?go({name:"profile",section:"Integrations"}):setAuthOpen(true)}>
           <ProviderLogo provider={key} size={30}/></button>))}
@@ -5736,8 +5754,7 @@ export function App(){
     </section>
 
     <nav className="series-mobile-tabs sticky z-30 -mx-4 mt-7 border-y px-4"
-     style={{background:"color-mix(in srgb,var(--bg) 96%,transparent)",borderColor:"var(--border)",
-      backdropFilter:"blur(12px)"}} aria-label="Series sections">
+     style={{background:"color-mix(in srgb,var(--bg) 97%,transparent)",borderColor:"var(--border)"}} aria-label="Series sections">
      <div className="flex overflow-x-auto no-scrollbar" role="tablist" aria-label="Series sections">
       {["Overview","Chapters","Similar","Comments"].map(name=>{
        const disabled=name==="Similar"&&similar.length===0&&relations.length===0;
@@ -5952,7 +5969,7 @@ export function App(){
   const chrome=(
    <>
     {rp.ui.progressBar&&<div className="fixed inset-x-0 top-0 z-[60] h-[3px]" style={{background:"rgba(255,255,255,.10)"}} aria-hidden="true">
-     <div className="reader-progress h-full" style={{width:(paged?((curPage+1)/c.pages)*100:readerProgress)+"%",background:"linear-gradient(90deg,var(--accent-deep),var(--accent2))",boxShadow:"0 0 12px color-mix(in srgb,var(--accent2) 80%,transparent)"}}/></div>}
+     <div className="reader-progress h-full" style={{transform:`scaleX(${(paged?((curPage+1)/c.pages)*100:readerProgress)/100})`,background:"linear-gradient(90deg,var(--accent-deep),var(--accent2))",boxShadow:"0 0 12px color-mix(in srgb,var(--accent2) 80%,transparent)"}}/></div>}
     <div className={`reader-fade fixed inset-x-0 top-0 z-40 pt-safe ${readerChrome?"":"chrome-off"}`}>
      <div className="relative flex items-start px-3 pt-3">
       <div className="flex flex-col gap-2">
@@ -6007,7 +6024,7 @@ export function App(){
     <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Reading direction">
      {[["RTL","Right to left"],["Vertical","Vertical scroll"],["LTR","Left to right"]].map(([v,label])=>(
       <button key={v} role="radio" aria-checked={rp.direction===v} aria-label={label}
-       className="flex flex-col items-center gap-1.5 rounded-xl border px-2 py-3 text-xs font-semibold transition-all active:scale-95" style={segBtn(rp.direction===v)}
+       className="flex flex-col items-center gap-1.5 rounded-xl border px-2 py-3 text-xs font-semibold trans-soft active:scale-95" style={segBtn(rp.direction===v)}
        onClick={()=>{setReaderPref({direction:v});setDragX(0);setZoom({scale:1,x:0,y:0});haptic();}}>
        <span className="flex items-end gap-1" aria-hidden="true">
         {[0,1,2].map(i=><span key={i} className="block w-2.5 rounded-sm border" style={{height:v==="Vertical"?10+i*5:16,borderColor:"currentColor",opacity:v==="RTL"?1-i*0.3:v==="LTR"?0.4+i*0.3:0.55+i*0.2}}/>)}
@@ -6020,7 +6037,7 @@ export function App(){
     <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Swipe mode">
      {[["Snap","Pages snap into place"],["Free","Free swipe with momentum"]].map(([v,label])=>(
       <button key={v} role="radio" aria-checked={rp.swipeMode===v} aria-label={label}
-       className="flex items-center justify-center gap-2 rounded-xl border px-3 py-3 text-sm font-semibold transition-all active:scale-95" style={segBtn(rp.swipeMode===v)}
+       className="flex items-center justify-center gap-2 rounded-xl border px-3 py-3 text-sm font-semibold trans-soft active:scale-95" style={segBtn(rp.swipeMode===v)}
        onClick={()=>{setReaderPref({swipeMode:v});haptic();}}>
        <Icon n={v==="Snap"?"squareCheck":"share"} size={16}/>{v}</button>))}
     </div>
@@ -6037,7 +6054,7 @@ export function App(){
     <button role="switch" aria-checked={!!rp.ui[key]} aria-label={label} className="relative h-7 w-12 shrink-0 rounded-full transition-colors"
      style={{background:rp.ui[key]?"var(--accent)":"var(--border-strong)"}}
      onClick={()=>{setReaderPref({ui:{[key]:!rp.ui[key]}});haptic();}}>
-     <span className="toggle-knob absolute top-1 h-5 w-5 rounded-full bg-white shadow" style={{left:rp.ui[key]?24:4}}/></button>
+     <span className="toggle-knob absolute left-1 top-1 h-5 w-5 rounded-full bg-white shadow" style={{transform:rp.ui[key]?"translateX(20px)":"translateX(0)"}}/></button>
    </div>);
   const radioRow=(label:string,group:string,value:string)=>(
    <button key={value} role="radio" aria-checked={rp[group]===value} className="flex w-full items-center gap-3 border-b py-3 text-left text-[15px] font-medium" style={{borderColor:"var(--border-soft)"}}
@@ -6078,7 +6095,7 @@ export function App(){
        <div className="mb-2 text-[11px] font-bold uppercase tracking-[0.14em]" style={{color:"var(--dim)"}}>Page Span</div>
        <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Page span">
         {["Single","Spread"].map(v=>(
-         <button key={v} role="radio" aria-checked={rp.pageSpan===v} className="flex items-center justify-center gap-2 rounded-xl border px-3 py-3 text-sm font-semibold transition-all active:scale-95"
+         <button key={v} role="radio" aria-checked={rp.pageSpan===v} className="flex items-center justify-center gap-2 rounded-xl border px-3 py-3 text-sm font-semibold trans-soft active:scale-95"
           style={segBtn(rp.pageSpan===v)} onClick={()=>{setReaderPref({pageSpan:v});setPageIdx(p=>Math.floor(p/(v==="Spread"?2:1))*(v==="Spread"?2:1));haptic();}}>
           <Icon n="book" size={16}/>{v}</button>))}
        </div>
@@ -6116,7 +6133,7 @@ export function App(){
        <span className="flex-1 text-[15px] font-medium">Grayscale pages</span>
        <button role="switch" aria-checked={!!rp.grayscale} aria-label="Grayscale pages" className="relative h-7 w-12 shrink-0 rounded-full transition-colors"
         style={{background:rp.grayscale?"var(--accent)":"var(--border-strong)"}} onClick={()=>setReaderPref({grayscale:!rp.grayscale})}>
-        <span className="toggle-knob absolute top-1 h-5 w-5 rounded-full bg-white shadow" style={{left:rp.grayscale?24:4}}/></button>
+        <span className="toggle-knob absolute left-1 top-1 h-5 w-5 rounded-full bg-white shadow" style={{transform:rp.grayscale?"translateX(20px)":"translateX(0)"}}/></button>
       </div>
       {!paged&&<>
        <label className="block text-sm font-medium">Page width — {readerWidth}px
@@ -6188,7 +6205,7 @@ export function App(){
          {hasThis?" · has Ch. "+c.number:" · no Ch. "+c.number+" yet"}</p>
         <div className="mt-2 h-1.5 overflow-hidden rounded-full" style={{background:"var(--border)"}}
          role="progressbar" aria-label={`Coverage of ${src.label}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={src.coverage}>
-         <div className="progress-fill h-full rounded-full" style={{width:src.coverage+"%",
+         <div className="progress-fill h-full rounded-full" style={{transform:`scaleX(${Math.min(100,Math.max(0,src.coverage))/100})`,
           background:"linear-gradient(90deg,var(--accent-deep),var(--accent2))"}}/>
         </div>
         <div className="mt-2.5 flex flex-wrap gap-1.5">
@@ -6217,7 +6234,7 @@ export function App(){
         {[...grp].reverse().map((x:D)=>{const active=x.id===chapterId;const read=readChapters.includes(x.id)||data.history.some((h:D)=>h.chapterId===x.id);return(
          <div key={x.id} className="flex items-center gap-3 rounded-xl px-2.5 py-2.5 transition-colors" style={active?{background:"color-mix(in srgb,var(--accent) 18%,transparent)",boxShadow:"inset 3px 0 0 var(--accent2)"}:{}}>
           <button role="checkbox" aria-checked={read} aria-label={`Mark chapter ${x.number} as ${read?"unread":"read"}`}
-           className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border-2 transition-all active:scale-90"
+           className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border-2 trans-soft active:scale-90"
            style={{borderColor:read?"var(--accent)":"var(--muted)",background:read?"var(--accent)":"transparent",color:read?"var(--on-accent)":"var(--dim)"}} onClick={()=>toggleRead(x.id)}>
            {read&&<Icon n="check" size={14}/>}</button>
           <button className="min-w-0 flex-1 text-left" onClick={()=>openChapter(seriesId,x.id)} aria-current={active?"true":undefined}>
@@ -7832,7 +7849,7 @@ export function App(){
      </div>
      <div className="mt-2 h-2.5 overflow-hidden rounded-full" style={{background:"var(--input)"}}
       role="progressbar" aria-label="Chapters on Suica" aria-valuemin={0} aria-valuemax={100} aria-valuenow={coverage}>
-      <div className="progress-fill h-full rounded-full" style={{width:coverage+"%",
+      <div className="progress-fill h-full rounded-full" style={{transform:`scaleX(${Math.min(100,Math.max(0,coverage))/100})`,
        background:"linear-gradient(90deg,var(--accent-deep),var(--accent2))"}}/></div>
      <p className="mt-2 text-xs leading-relaxed" style={{color:"var(--dim)"}}>
       {maxNum===0?"No "+chapterForm.edition+" chapters yet — yours would be the first."
@@ -7963,7 +7980,7 @@ export function App(){
         <b className="shrink-0 tabular-nums">{chapterProgress.percent}%</b></div>
        <div role="progressbar" aria-label="Chapter upload progress" aria-valuemin={0} aria-valuemax={100}
         aria-valuenow={chapterProgress.percent} className="h-2.5 overflow-hidden rounded-full" style={{background:"var(--input)"}}>
-        <div className="progress-fill h-full rounded-full" style={{width:chapterProgress.percent+"%",
+        <div className="progress-fill h-full rounded-full" style={{transform:`scaleX(${Math.min(100,Math.max(0,chapterProgress.percent))/100})`,
          background:"linear-gradient(90deg,var(--accent-deep),var(--accent2))"}}/></div>
       </div>}
      <div className="mt-4 flex flex-wrap gap-2">
@@ -8289,7 +8306,7 @@ export function App(){
  const switchBtn=(on:boolean,label:string,onClick:()=>void)=>(
   <button role="switch" aria-checked={on} aria-label={label} onClick={onClick}
    className="relative h-6 w-11 shrink-0 rounded-full transition-colors" style={{background:on?"var(--accent)":"var(--raised)",minHeight:24}}>
-   <span className="toggle-knob absolute top-0.5 h-5 w-5 rounded-full bg-white shadow" style={{left:on?22:2}}/></button>);
+   <span className="toggle-knob absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow" style={{transform:on?"translateX(20px)":"translateX(0)"}}/></button>);
  const prefToggle=(key:string,label:string,desc:string,def=false)=>{
   const on=prefBool(key,def);
   return <div key={key} className="flex items-center justify-between gap-3 border-b py-3" style={{borderColor:"var(--border-soft)"}}>
@@ -8319,7 +8336,7 @@ export function App(){
      <span className="block text-xs leading-relaxed" style={{color:"var(--dim)"}}>{desc}</span></span>
     <button role="switch" aria-checked={on} aria-label={label} className="relative h-7 w-12 shrink-0 rounded-full transition-colors"
      style={{background:on?"var(--accent)":"var(--border-strong)"}} onClick={()=>fn(!on)}>
-     <span className="toggle-knob absolute top-1 h-5 w-5 rounded-full bg-white" style={{left:on?24:4}}/></button>
+     <span className="toggle-knob absolute left-1 top-1 h-5 w-5 rounded-full bg-white" style={{transform:on?"translateX(20px)":"translateX(0)"}}/></button>
    </div>);
   const field=(label:string,node:ReactNode)=>(<label className="block text-sm"><span className="mb-1 block font-medium">{label}</span>{node}</label>);
   const statCard=(label:string,value:string,sub?:string)=>(
@@ -8380,7 +8397,7 @@ export function App(){
         <div key={x.type} className="mb-2.5">
          <div className="mb-1 flex justify-between text-sm"><span>{x.type}</span><span style={{color:"var(--dim)"}}>{x.count} · {pct}%</span></div>
          <div className="h-2 overflow-hidden rounded-full" style={{background:"var(--border)"}}>
-          <div className="progress-fill h-full rounded-full" style={{width:pct+"%",background:"linear-gradient(90deg,var(--accent-deep),var(--accent2))"}}/></div>
+          <div className="progress-fill h-full rounded-full" style={{transform:`scaleX(${Math.min(100,Math.max(0,pct))/100})`,background:"linear-gradient(90deg,var(--accent-deep),var(--accent2))"}}/></div>
         </div>);})}
        <div className="mt-4 flex flex-wrap gap-2">
         <button className="ghost text-sm" onClick={()=>setAdminTab("Site settings")}>Site settings</button>
@@ -8489,7 +8506,7 @@ export function App(){
          onClick={()=>{const next=[...railsDefault];const tmp=next[i+1]!;next[i+1]=next[i]!;next[i]=tmp;upd({homeRailsDefault:next});}}>↓</button>
         <button type="button" role="switch" aria-checked={item.on} aria-label={`Show ${label} by default`} className="relative h-6 w-11 shrink-0 rounded-full" style={{background:item.on?"var(--accent)":"var(--border-strong)"}}
          onClick={()=>upd({homeRailsDefault:railsDefault.map((x:{id:string;on:boolean})=>x.id===item.id?{...x,on:!x.on}:x)})}>
-         <span className="toggle-knob absolute top-0.5 h-5 w-5 rounded-full bg-white" style={{left:item.on?22:2}}/></button>
+         <span className="toggle-knob absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white" style={{transform:item.on?"translateX(20px)":"translateX(0)"}}/></button>
        </div>);})}</div>
       <button type="button" className="ghost mt-3 text-sm" onClick={()=>upd({homeRailsDefault:[]})}>Reset rails to built-in default</button>
      </section>
@@ -9352,8 +9369,8 @@ export function App(){
       {storageMigrate&&<div className="mt-3">
        <div className="h-2 overflow-hidden rounded-full" style={{background:"var(--input)"}} role="progressbar"
         aria-label="Migration progress" aria-valuemin={0} aria-valuemax={storageMigrate.total||1} aria-valuenow={storageMigrate.done}>
-        <div className="h-full rounded-full transition-all" style={{background:"var(--accent)",
-         width:(storageMigrate.total?Math.min(100,Math.round(storageMigrate.done/storageMigrate.total*100)):100)+"%"}}/></div>
+        <div className="progress-fill h-full rounded-full" style={{background:"var(--accent)",
+         transform:`scaleX(${(storageMigrate.total?Math.min(1,storageMigrate.done/storageMigrate.total):1)})`}}/></div>
        <p className="mt-1.5 text-sm" style={{color:"var(--dim)"}}>
         {storageMigrate.done}/{storageMigrate.total} migrated{storageMigrate.summary?" · "+storageMigrate.summary:""}</p>
        {storageMigrate.report?.length>0&&<ul className="mt-2 max-h-56 space-y-1 overflow-y-auto text-xs" style={{color:"var(--dim)"}}>
@@ -9399,7 +9416,7 @@ export function App(){
        {label==="Uploader groups"&&adminData?badge((adminData.stats.pendingUploaderGroups||0)+(adminData.stats.pendingSeriesRequests||0)+(adminData.stats.pendingChapterReviews||0)):null}
       </button>))}
     </nav>
-    <section className="min-w-0" aria-label={adminTab}>{content}</section>
+    <section key={adminTab} className="anim-tab min-w-0" aria-label={adminTab}>{content}</section>
    </div>
   </main>;
  };
@@ -9675,7 +9692,7 @@ export function App(){
      </div>
      <div className="mt-2 h-2 overflow-hidden rounded-full" style={{background:"var(--border)"}}
       role="progressbar" aria-label="EXP progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={expPct}>
-      <div className="h-full rounded-full transition-all duration-500" style={{width:expPct+"%",background:"linear-gradient(90deg,var(--accent-deep),var(--accent2))"}}/>
+      <div className="progress-fill h-full rounded-full" style={{transform:`scaleX(${Math.min(100,Math.max(0,expPct))/100})`,background:"linear-gradient(90deg,var(--accent-deep),var(--accent2))"}}/>
      </div>
     </div>
     <section>{railHead("Your bookmarks","Bookmarks")}
@@ -10740,8 +10757,8 @@ export function App(){
         </div>
         <div className="relative mx-1 mt-5" aria-hidden="true">
          <span className="absolute inset-x-0 top-1/2 h-px -translate-y-1/2" style={{background:"var(--border-strong)"}}/>
-         <span className="absolute left-0 top-1/2 h-[3px] -translate-y-1/2 rounded-full transition-all duration-500"
-          style={{width:(curIdx<0?0:(curIdx/(d.steps.length-1))*100)+"%",background:"var(--accent)"}}/>
+         <span className="progress-fill absolute left-0 top-1/2 h-[3px] rounded-full"
+          style={{transform:`translateY(-50%) scaleX(${curIdx<0?0:curIdx/(d.steps.length-1)})`,background:"var(--accent)"}}/>
          <span className="relative flex justify-between">{d.steps.map(([need],i)=>(
           <span key={need} className="h-2.5 w-2.5 rounded-full border-2"
            style={{background:i<=curIdx?"var(--accent)":"var(--surface-alt)",borderColor:i<=curIdx?"var(--accent2)":"#4a4a4a"}}/>))}</span>
@@ -11272,7 +11289,7 @@ export function App(){
    const autoCard=(name:string,status:string)=>{
     const items=myBookmarks.filter((b:D)=>b.status===status);
     return <div key={name} className="anim-card">
-     <button className="group block w-full rounded-[18px] border p-2 text-left transition-all duration-300 hover:-translate-y-1"
+     <button className="group block w-full rounded-[18px] border p-2 text-left trans-soft hover:-translate-y-1"
       style={{background:"var(--surface)",borderColor:"var(--border)"}}
       onClick={()=>{setBmF({status:[status],type:[],format:[],pub:[],genres:[],lists:[],options:[]});setBmPreset("Custom");go({name:"profile",section:"Bookmarks"});}}
       aria-label={`Open ${name}, ${items.length} series`}>
@@ -11469,7 +11486,7 @@ export function App(){
     <p className="mt-2 font-mono text-sm"><b>{used}</b> <span style={{color:"var(--dim)"}}>/ {quota.toLocaleString()}</span></p>
     <div className="mt-2.5 h-2 overflow-hidden rounded-full" style={{background:"var(--border)"}} role="progressbar"
      aria-valuenow={used} aria-valuemin={0} aria-valuemax={quota} aria-label="Saved media quota">
-     <div className="progress-fill h-full rounded-full" style={{width:Math.max(used?1.5:0,used/quota*100)+"%",background:"linear-gradient(90deg,var(--accent-deep),var(--accent2))"}}/></div>
+     <div className="progress-fill h-full rounded-full" style={{transform:`scaleX(${Math.max(used?1.5:0,used/quota*100)/100})`,background:"linear-gradient(90deg,var(--accent-deep),var(--accent2))"}}/></div>
     <form className="panel mt-4 grid gap-2 p-3 sm:grid-cols-[1fr_1fr_auto]" aria-label="Upload saved media"
      onSubmit={e=>e.preventDefault()}>
      <Select className="inp" aria-label="Series for saved media" value={momentForm.seriesId}
@@ -11551,7 +11568,7 @@ export function App(){
           <span className="mt-0.5 block text-xs" style={{color:"var(--dim)"}}>Chapter {h.c.number} / {m.lastNum}</span>
           <span className="mt-2 flex items-center gap-2.5">
            <span className="h-1 flex-1 overflow-hidden rounded-full" style={{background:"var(--border)"}}>
-            <span className="progress-fill block h-full rounded-full" style={{width:pct+"%",background:"linear-gradient(90deg,var(--accent-deep),var(--accent2))"}}/></span>
+            <span className="progress-fill block h-full rounded-full" style={{transform:`scaleX(${Math.min(100,Math.max(0,pct))/100})`,background:"linear-gradient(90deg,var(--accent-deep),var(--accent2))"}}/></span>
            <span className="shrink-0 text-[11px]" style={{color:"var(--faint)"}}>
             {m.caughtUp?<span className="rounded px-1.5 py-0.5 font-semibold" style={{background:"var(--input)",color:"var(--dim)"}}>Caught up</span>
              :progLabel}</span>
@@ -11762,7 +11779,7 @@ export function App(){
         {label==="Notifications"&&unread>0&&<span className="ml-auto rounded-full px-1.5 text-[10px] font-bold text-white" style={{background:"var(--accent)"}}>{unread}</span>}
        </button>))}
      </nav></aside>
-    <section className="min-w-0">
+    <section key={section} className="anim-tab min-w-0">
      <h1 className={`mb-4 text-[22px] font-bold tracking-tight ${hideMobileTitle?"sr-only lg:not-sr-only":""}`}>
       {section==="Settings"?"Account settings":section}</h1>
      {content}
@@ -11805,7 +11822,7 @@ export function App(){
   {header}
   {site.maintenance&&me?.role==="admin"&&view.name!=="reader"&&<div className="border-b border-amber-500/40 bg-amber-500/10 px-4 py-2 text-center text-sm text-amber-200">
    Maintenance mode is ON — readers see the maintenance screen. <button className="font-semibold underline" onClick={()=>go({name:"admin"})}>Manage in Admin Dashboard</button></div>}
-  <div key={view.name+"-"+(view.id??"")+"-"+(view.chapterId??"")+"-"+(view.section??"")} className="anim-page">
+  <div key={view.name+"-"+(view.id??"")+"-"+(view.chapterId??"")} className="anim-page">
   {view.name==="home"&&homePage()}
   {view.name==="explore"&&explorePage()}
   {view.name==="foryou"&&forYouPage()}
@@ -11834,10 +11851,10 @@ export function App(){
   {view.name!=="reader"&&view.name!=="premium"&&<>
    <div className="h-20 md:hidden" aria-hidden="true"/>
    <nav className="tabbar fixed inset-x-3 bottom-safe-offset-3 z-40 md:hidden" aria-label="Main">
-    <div className="mx-auto flex max-w-md items-stretch justify-around rounded-full border px-2 py-1.5 shadow-2xl" style={{background:"color-mix(in srgb,var(--surface) 96%,transparent)",borderColor:"var(--border-strong)",backdropFilter:"blur(12px)"}}>
+    <div className="mx-auto flex max-w-md items-stretch justify-around rounded-full border px-2 py-1.5 shadow-2xl" style={{background:"color-mix(in srgb,var(--surface) 97%,transparent)",borderColor:"var(--border-strong)"}}>
      {[["home","Home","home",()=>go({name:"home"})],["compass","Explore","explore",()=>go({name:"explore"})],["bookmark","Library","profile",()=>me?go({name:"profile",section:"Bookmarks"}):setAuthOpen(true)],["msg","Community","community",()=>{setCommMobileView("list");go({name:"community"});}],["user","Profile","profile2",()=>me?go({name:"profile",section:"Overview"}):setAuthOpen(true)]].map(([icon,label,key,fn]:D)=>{
       const active=(key==="home"&&view.name==="home")||(key==="explore"&&view.name==="explore")||(key==="community"&&view.name==="community")||(key==="profile"&&view.name==="profile"&&view.section==="Bookmarks")||(key==="profile2"&&((view.name==="profile"&&view.section!=="Bookmarks")||view.name==="userProfile"));
-      return <button key={key} aria-label={label} className="flex flex-1 items-center justify-center rounded-full py-2 transition-all duration-300"
+      return <button key={key} aria-label={label} className="tabbar-btn flex flex-1 items-center justify-center rounded-full py-2"
        style={active?{color:"var(--on-raised)",transform:"scale(1.08)"}:{color:"var(--dim)"}} aria-current={active?"page":undefined} onClick={fn}>
        <Icon n={icon} size={24}/></button>;})}
     </div></nav></>}

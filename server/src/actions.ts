@@ -1,6 +1,6 @@
 // Suica server actions: auth and all user interactions. Clean install: no dummy seed data.
 import { defineAction, z, type ActionsModule, type Ctx } from "./sdk";
-import { asc, desc, eq, and, isNull, or } from "drizzle-orm";
+import { asc, desc, eq, and, isNull, or, sql } from "drizzle-orm";
 import * as s from "./schema";
 import {
   NOVEL_CONTENT_MAX, isNovelHtml, normalizeNovelContent, novelBlocks,
@@ -95,6 +95,23 @@ function rateRecord(key:string,windowMs:number){
  const hits=ratePrune(key,windowMs);hits.push(Date.now());rateBuckets.set(key,hits);
  if(rateBuckets.size>5000){for(const k of rateBuckets.keys())ratePrune(k,windowMs);}}
 const rateClear=(key:string)=>{rateBuckets.delete(key);};
+// View counting (series + chapter, guest included): one counted view per
+// viewer per item per 30 minutes, so refresh/back-forward/remount and
+// double taps never inflate the number. The client also guards with
+// sessionStorage; this server claim is the backstop. In-memory like the
+// rate limiter above (single-process self-host, resets on restart).
+const VIEW_WINDOW_MS=30*60000;
+const viewClaims=new Map<string,number>();
+function claimView(key:string):boolean{
+ const now=Date.now();
+ if(viewClaims.size>10000)for(const [k,v] of viewClaims)if(now-v>=VIEW_WINDOW_MS)viewClaims.delete(k);
+ const last=viewClaims.get(key);
+ if(last&&now-last<VIEW_WINDOW_MS)return false;
+ viewClaims.set(key,now);return true;}
+const viewerKeyOf=(p:any,user:{id:number}|null,ctx:Ctx)=>{
+ const v=String(p?.viewer||"");
+ if(/^[A-Za-z0-9-]{8,64}$/.test(v))return "v:"+v;
+ return user?"u:"+user.id:"ip:"+ipOf(ctx);};
 const ipOf=(ctx:Ctx)=>ctx.ip||"unknown";
 // Pref keys that must never leave the server in bootstrap prefs.
 const SECRET_PREF_KEYS=new Set(["verifyCode","verifyCodeExp","verifyAttempts",
@@ -1526,8 +1543,48 @@ export const Actions={
   const token=crypto.randomUUID();await db.insert(s.sessions).values({token,userId:u.id});ctx.invalidateQueries();
   return{ok:true,message:"Welcome back, "+displayName(u)+"!",token};
  }}),
- act:defineAction({description:"Performs a signed-in Suica interaction such as bookmarking, rating, commenting, listing, uploading, or joining a group.",request:z.object({token:z.string().max(200),kind:z.string().max(60),payload:z.string().max(40000000)}),response:ok,async handler(ctx,args){
-  const user=await me(ctx,args.token);if(!user)return{ok:false,message:"Sign in first."};
+ act:defineAction({description:"Performs a signed-in Suica interaction such as bookmarking, rating, commenting, listing, uploading, or joining a group. seriesView/chapterView also work for guests.",request:z.object({token:z.string().max(200),kind:z.string().max(60),payload:z.string().max(40000000)}),response:ok,async handler(ctx,args){
+  const user=await me(ctx,args.token);
+  // View counts jalan juga buat guest (kartu seri nunjukin views, jadi
+  // pembaca tanpa akun tetap kehitung). Hanya konten yang memang bisa
+  // dilihat pengunjung itu yang dihitung: seri adult/hidden/draft dan
+  // chapter belum terbit tidak pernah naik angkanya dari guest/free.
+  if(args.kind==="seriesView"||args.kind==="chapterView"){
+   if(user?.banned)return{ok:false,message:"This account has been banned by an admin."};
+   const db=ctx.db<typeof s>();let p:any={};
+   try{p=JSON.parse(args.payload||"{}");}catch{return{ok:false,message:"Bad request."};}
+   const site=await getSite(ctx);
+   if(site.maintenance&&user?.role!=="admin")return{ok:true,message:"View not counted."};
+   const id=Number(p.id);
+   if(!Number.isInteger(id)||id<=0)return{ok:false,message:"Bad request."};
+   const viewer=viewerKeyOf(p,user,ctx);
+   if(args.kind==="seriesView"){
+    const [ser]=await db.select().from(s.series).where(eq(s.series.id,id));
+    if(!ser||!seriesVisibleTo(user,await adultOptedIn(ctx,user),ser))
+     return{ok:true,message:"View not counted."};
+    if(claimView("series:"+id+":"+viewer))
+     await db.update(s.series).set({views:sql`${s.series.views}+1`}).where(eq(s.series.id,id));
+    return{ok:true,message:"View counted."};}
+   const [ch]=await db.select().from(s.chapters).where(eq(s.chapters.id,id));
+   if(!ch)return{ok:true,message:"View not counted."};
+   const readable=user?await canViewChapter(ctx,user,ch)
+    :await (async()=>{const [ser]=await db.select().from(s.series)
+       .where(eq(s.series.id,ch.seriesId));
+      return !!ser&&seriesVisibleTo(null,false,ser)
+       &&(ch.status==="published"
+        ||(ch.status==="scheduled"&&!!ch.scheduledAt
+         &&ch.scheduledAt.getTime()<=Date.now()));})();
+   if(!readable)return{ok:true,message:"View not counted."};
+   if(claimView("chapter:"+id+":"+viewer)){
+    await db.update(s.chapters).set({views:sql`${s.chapters.views}+1`})
+     .where(eq(s.chapters.id,id));
+    // Baca chapter = view seri juga, kecuali seri yang sama baru saja
+    // kehitung dari halaman serinya (claim yang sama, tidak dobel).
+    if(claimView("series:"+ch.seriesId+":"+viewer))
+     await db.update(s.series).set({views:sql`${s.series.views}+1`})
+      .where(eq(s.series.id,ch.seriesId));}
+   return{ok:true,message:"View counted."};}
+  if(!user)return{ok:false,message:"Sign in first."};
   if(user.banned)return{ok:false,message:"This account has been banned by an admin."};
   const db=ctx.db<typeof s>();const p=JSON.parse(args.payload||"{}");const uid=user.id;let message="Done.";
   const site=await getSite(ctx);

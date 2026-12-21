@@ -1,7 +1,7 @@
 @import "tailwindcss";
 @theme{--text-xs:12px;--text-xs--line-height:16px;--text-sm:14px;--text-sm--line-height:20px;--text-base:16px;--text-base--line-height:24px;--text-lg:18px;--text-lg--line-height:28px;--text-xl:20px;--text-xl--line-height:28px;--text-2xl:24px;--text-2xl--line-height:32px;--text-3xl:30px;--text-3xl--line-height:36px;--text-4xl:36px;--text-4xl--line-height:40px;--text-5xl:48px;--text-5xl--line-height:52px;}
 :root{color-scheme:dark;--bg:#171717;--surface:#202020;--panel:#202020;--surface-alt:#262626;--surface-deep:#1c1c1c;--input:#2b2b2b;--raised:#3d3d3d;--raised-soft:#2e2e2e;--ghost-hover:#30343a;--text:#f5f5f5;--text-soft:#d4d4d4;--dim:#a3a3a3;--faint:#777;--muted:#555;--border:#333;--border-soft:#2c2c2c;--border-strong:#3a3a3a;--accent:#2b7de9;--accent2:#38a3f8;--accent-deep:#1d6fe0;--accent-soft:#7dd3fc;--on-accent:#fff;--on-raised:#fff;--skeleton-a:#242424;--danger-soft:#fca5a5;--radius:12px;--ease:cubic-bezier(.22,1,.36,1);--space-surface:var(--surface);--space-surface-alt:var(--surface-alt);--space-muted:var(--dim);--space-border:var(--border);--space-accent:var(--accent);}
-html{scroll-behavior:smooth;max-width:100%;overflow-x:clip}
+html{scroll-behavior:auto;max-width:100%;overflow-x:clip}
 body{background:var(--bg);color:var(--text);font-family:Inter,ui-sans-system,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-tap-highlight-color:transparent;max-width:100%;overflow-x:clip}
 img,video,canvas,svg{max-width:100%}
 @media (max-width:767px){
@@ -44,79 +44,86 @@ img,video,canvas,svg{max-width:100%}
 .no-scrollbar::-webkit-scrollbar{display:none}.no-scrollbar{scrollbar-width:none}
 /* ---- motion ---- */
 @keyframes fadeIn{from{opacity:0}to{opacity:1}}
-@keyframes fadeUp{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
-@keyframes scaleIn{from{opacity:0;transform:translateY(16px) scale(.97)}to{opacity:1;transform:none}}
-@keyframes dropIn{from{opacity:0;transform:translateY(-6px) scale(.98)}to{opacity:1;transform:none}}
-@keyframes slideDown{from{opacity:0;transform:translateY(-10px)}to{opacity:1;transform:none}}
-@keyframes slideInRight{from{opacity:0;transform:translateX(48px)}to{opacity:1;transform:none}}
-@keyframes toastIn{from{opacity:0;transform:translateY(18px) scale(.96)}to{opacity:1;transform:none}}
-@keyframes shimmer{from{background-position:200% 0}to{background-position:-200% 0}}
+@keyframes fadeUp{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@keyframes scaleIn{from{opacity:0;transform:translateY(10px) scale(.98)}to{opacity:1;transform:none}}
+@keyframes dropIn{from{opacity:0;transform:translateY(-4px) scale(.99)}to{opacity:1;transform:none}}
+@keyframes slideDown{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
+@keyframes slideInRight{from{opacity:0;transform:translateX(32px)}to{opacity:1;transform:none}}
+@keyframes toastIn{from{opacity:0;transform:translateY(10px) scale(.98)}to{opacity:1;transform:none}}
+@keyframes tabIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
 @keyframes spin{to{transform:rotate(360deg)}}
-.anim-page{animation:fadeUp .38s var(--ease) backwards}
-.anim-fade{animation:fadeIn .25s var(--ease) backwards}
-.anim-card{animation:fadeUp .45s var(--ease) backwards}
+/* Masuk halaman/tab: satu animasi pendek di pembungkus konten saja.
+   Header, footer, dan tab bar bawah di luar pembungkus ini, jadi chrome
+   tetap diam; halaman lama sudah dilepas React sebelum frame pertama,
+   tidak ada lapisan lama yang menimpa halaman baru. */
+.anim-page{animation:fadeUp .22s var(--ease) backwards}
+.anim-tab{animation:tabIn .2s var(--ease) backwards}
+.anim-fade{animation:fadeIn .18s var(--ease) backwards}
+.anim-card{animation:fadeUp .26s var(--ease) backwards}
 /* Kartu di luar layar: lewati render/paint sampai mendekati viewport (HP). */
 .cv-auto{content-visibility:auto;contain-intrinsic-size:auto 240px}
-.modal-backdrop{animation:fadeIn .22s var(--ease) backwards}
-.modal-panel{animation:scaleIn .32s var(--ease) backwards}
-.dropdown-pop{animation:dropIn .22s var(--ease) backwards;transform-origin:top right}
-.mega-pop{animation:slideDown .3s var(--ease) backwards}
-.drawer-pop{animation:slideInRight .34s var(--ease) backwards}
-.toast-pop{animation:toastIn .34s var(--ease) backwards}
+.modal-backdrop{animation:fadeIn .18s var(--ease) backwards}
+.modal-panel{animation:scaleIn .24s var(--ease) backwards}
+.dropdown-pop{animation:dropIn .18s var(--ease) backwards;transform-origin:top right}
+.mega-pop{animation:slideDown .22s var(--ease) backwards}
+.drawer-pop{animation:slideInRight .26s var(--ease) backwards}
+.toast-pop{animation:toastIn .24s var(--ease) backwards}
 .spinner{width:22px;height:22px;border-radius:50%;border:3px solid color-mix(in srgb,var(--accent2) 25%,transparent);border-top-color:var(--accent2);animation:spin .7s linear infinite}
-.skeleton{border-radius:12px;background:linear-gradient(100deg,var(--skeleton-a) 40%,var(--border) 50%,var(--skeleton-a) 60%);background-size:200% 100%;animation:shimmer 1.4s linear infinite}
+.skeleton{border-radius:12px;background:var(--skeleton-a)}
 /* cover hover: lift + brightness + art zoom */
-.cover{transition:transform .35s var(--ease),filter .35s var(--ease),box-shadow .35s var(--ease)}
-.cover .cover-art{transition:transform .6s var(--ease)}
+.cover{transition:transform .24s var(--ease),filter .24s var(--ease),box-shadow .24s var(--ease)}
+.cover .cover-art{transition:transform .4s var(--ease)}
 .group:hover .cover,button:hover>.cover,a:hover>.cover{transform:translateY(-4px);filter:brightness(1.13);box-shadow:0 14px 30px rgba(0,0,0,.55),0 0 0 1px color-mix(in srgb,var(--accent2) 35%,transparent)}
-.group:hover .cover .cover-art,button:hover>.cover .cover-art{transform:scale(1.14)}
+.group:hover .cover .cover-art,button:hover>.cover .cover-art{transform:scale(1.1)}
+@media (hover:none){.group:hover .cover,button:hover>.cover,a:hover>.cover{transform:none;filter:none;box-shadow:none}.group:hover .cover .cover-art,button:hover>.cover .cover-art{transform:none}}
 /* horizontal rails / sliders */
 .rail{scroll-snap-type:x proximity;scroll-behavior:smooth;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}
 .rail>*{scroll-snap-align:start}
 .rail-btn{transition:opacity .25s var(--ease),transform .2s var(--ease),background .2s,border-color .2s}
 .rail-btn:hover{border-color:var(--accent);background:var(--accent);color:var(--on-accent)}
-.hero-track{transition:transform .65s var(--ease)}
-.hero-dot{min-height:0!important;height:8px;padding:0;border:0;flex:none;transition:width .35s var(--ease),background .3s,opacity .3s}
+.hero-track{transition:transform .48s var(--ease);will-change:transform}
+.hero-dot{min-height:0!important;height:8px;padding:0;border:0;flex:none;transition:transform .24s var(--ease),background .2s,opacity .2s}
 /* segmented control sliding indicator */
 .seg{position:relative}
-.seg-ind{position:absolute;top:4px;bottom:4px;left:0;border-radius:8px;background:linear-gradient(135deg,var(--accent-deep),var(--accent2));box-shadow:0 4px 16px color-mix(in srgb,var(--accent) 40%,transparent);transition:transform .34s var(--ease),width .34s var(--ease)}
-.seg-btn{position:relative;z-index:1;transition:color .25s var(--ease)}
-.tab-btn{position:relative;transition:color .25s var(--ease)}
-.tab-btn::after{content:"";position:absolute;left:10px;right:10px;bottom:-1px;height:2px;border-radius:2px;background:linear-gradient(90deg,var(--accent-deep),var(--accent2));transform:scaleX(0);transition:transform .32s var(--ease)}
+.seg-ind{position:absolute;top:4px;bottom:4px;left:0;width:100px;transform-origin:left center;border-radius:8px;background:linear-gradient(135deg,var(--accent-deep),var(--accent2));box-shadow:0 4px 16px color-mix(in srgb,var(--accent) 40%,transparent);transition:transform .24s var(--ease),opacity .18s var(--ease)}
+.seg-btn{position:relative;z-index:1;transition:color .2s var(--ease)}
+.tab-btn{position:relative;transition:color .2s var(--ease)}
+.tab-btn::after{content:"";position:absolute;left:10px;right:10px;bottom:-1px;height:2px;border-radius:2px;background:linear-gradient(90deg,var(--accent-deep),var(--accent2));transform:scaleX(0);transform-origin:center;transition:transform .22s var(--ease)}
 .tab-btn[aria-selected="true"]::after{transform:scaleX(1)}
-.nav-btn{transition:background .25s var(--ease),color .25s,transform .15s var(--ease)}
+.nav-btn{transition:background .2s var(--ease),color .2s,transform .15s var(--ease)}
 .nav-btn:hover{background:color-mix(in srgb,var(--text) 6%,transparent)}
 .row-hover{transition:background .2s var(--ease),transform .2s var(--ease)}
 .row-hover:hover{background:color-mix(in srgb,var(--accent2) 6%,transparent)}
 /* progress + toggles + range */
-.progress-fill{transition:width .7s var(--ease)}
-.reader-progress{transition:width .12s linear}
-.toggle-knob{transition:left .32s var(--ease),transform .2s var(--ease)}
+.progress-fill{width:100%;transform-origin:left center;transition:transform .45s var(--ease)}
+/* Bar reader mengikuti scroll langsung, tanpa transisi yang mengejar. */
+.reader-progress{width:100%;transform-origin:left center}
+.toggle-knob{transition:transform .22s var(--ease)}
 input[type="range"]{-webkit-appearance:none;appearance:none;min-height:0!important;height:6px;margin:14px 0;border-radius:99px;background:linear-gradient(90deg,var(--accent-deep),var(--accent2));outline:none;cursor:pointer}
 input[type="range"]::-webkit-slider-thumb{-webkit-appearance:none;width:20px;height:20px;border-radius:50%;background:#fff;border:3px solid var(--accent);box-shadow:0 2px 10px color-mix(in srgb,var(--accent) 55%,transparent);transition:transform .18s var(--ease)}
 input[type="range"]::-webkit-slider-thumb:hover{transform:scale(1.18)}
 input[type="range"]::-moz-range-thumb{width:16px;height:16px;border-radius:50%;background:#fff;border:3px solid var(--accent);box-shadow:0 2px 10px color-mix(in srgb,var(--accent) 55%,transparent)}
 input[type="checkbox"]{accent-color:var(--accent)}
 /* reader auto-hide chrome */
-.reader-chrome{transition:transform .38s var(--ease),opacity .3s var(--ease)}
+.reader-chrome{transition:transform .28s var(--ease),opacity .22s var(--ease)}
 .reader-chrome.hidden-chrome{transform:translateY(-110%);opacity:0;pointer-events:none}
-.reader-tools{transition:transform .38s var(--ease),opacity .3s var(--ease)}
+.reader-tools{transition:transform .28s var(--ease),opacity .22s var(--ease)}
 .reader-tools.hidden-chrome{transform:translateX(160%);opacity:0;pointer-events:none}
 @media (prefers-reduced-motion:reduce){
  html{scroll-behavior:auto}
- *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
+ *,*::before,*::after{animation-duration:.01ms!important;animation-delay:0ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;transition-delay:0ms!important}
+ ::view-transition-group(root),::view-transition-old(root),::view-transition-new(root){animation:none!important}
 }
 /* ---- audit round 2: motion, tooltips, accordion, pill sliders ---- */
-::view-transition-old(root){animation:vtOut .22s var(--ease) both}
-::view-transition-new(root){animation:vtIn .3s var(--ease) both}
-@keyframes vtOut{to{opacity:0;transform:translateY(-6px)}}
-@keyframes vtIn{from{opacity:0;transform:translateY(8px)}}
+::view-transition-old(root){animation:none;opacity:0}
+::view-transition-new(root){animation:vtIn .22s var(--ease) both}
+@keyframes vtIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 @keyframes pulseSoft{0%,100%{opacity:1}50%{opacity:.55}}
-.skeleton{animation:shimmer 1.4s linear infinite,pulseSoft 1.8s ease-in-out infinite}
-.acc{display:grid;grid-template-rows:0fr;transition:grid-template-rows .38s var(--ease)}
+.skeleton{animation:pulseSoft 1.6s ease-in-out infinite}
+.acc{display:grid;grid-template-rows:0fr;transition:grid-template-rows .26s var(--ease)}
 .acc.open{grid-template-rows:1fr}
 .acc>div{overflow:hidden;min-height:0}
-.acc-chev{transition:transform .35s var(--ease)}
+.acc-chev{transition:transform .24s var(--ease)}
 .acc-chev.open{transform:rotate(90deg)}
 [data-tip]{position:relative}
 [data-tip]::after{content:attr(data-tip);position:absolute;right:calc(100% + 10px);top:50%;transform:translateY(-50%) translateX(4px);background:var(--border);border:1px solid var(--border-strong);color:var(--text);font-size:12px;font-weight:500;padding:.3rem .65rem;border-radius:999px;white-space:nowrap;opacity:0;pointer-events:none;transition:opacity .2s var(--ease),transform .2s var(--ease);z-index:60;box-shadow:0 8px 24px rgba(0,0,0,.5)}
@@ -131,7 +138,9 @@ input[type="range"].range-pill::-webkit-slider-runnable-track{height:20px;border
 input[type="range"].range-pill::-webkit-slider-thumb{-webkit-appearance:none;width:20px;height:20px;margin-top:0;border-radius:999px;background:#fff;border:3px solid var(--accent);box-shadow:0 2px 10px color-mix(in srgb,var(--accent) 60%,transparent)}
 input[type="range"].range-pill::-moz-range-track{height:20px;border-radius:999px;background:linear-gradient(90deg,var(--accent-deep),var(--accent2))}
 input[type="range"].range-pill::-moz-range-thumb{width:14px;height:14px;border-radius:999px;background:#fff;border:3px solid var(--accent)}
-.tabbar{animation:toastIn .4s var(--ease) backwards}
+.trans-soft{transition:color .2s var(--ease),background-color .2s var(--ease),border-color .2s var(--ease),transform .2s var(--ease),box-shadow .2s var(--ease)}
+.tabbar-btn{transition:color .2s var(--ease),transform .2s var(--ease)}
+.tabbar-btn:active{transform:scale(.92)!important}
 /* Safe-area utilities (hosted platform menyediakan ini; self-host harus
    mendefinisikannya sendiri, kalau tidak tab bar bawah fixed tanpa bottom
    dan jatuh di akhir halaman, tidak terlihat). */
@@ -146,14 +155,14 @@ mark.find-hit{background:var(--accent);color:var(--on-accent);border-radius:3px;
 @media (max-width:640px){.novel-article{padding-right:4.25rem!important}}
 /* ---- reader sheets & paged mode ---- */
 @keyframes sheetUp{from{transform:translateY(102%)}to{transform:none}}
-@keyframes subSheetIn{from{opacity:0;transform:translateX(36px)}to{opacity:1;transform:none}}
+@keyframes subSheetIn{from{opacity:0;transform:translateX(20px)}to{opacity:1;transform:none}}
 @keyframes indicatorPop{from{opacity:0;transform:translate(-50%,8px) scale(.94)}to{opacity:1;transform:translate(-50%,0) scale(1)}}
-.sheet-pop{animation:sheetUp .42s var(--ease) backwards}
-.subsheet-pop{animation:subSheetIn .34s var(--ease) backwards}
-.page-indicator{animation:indicatorPop .28s var(--ease) backwards;transition:opacity .35s var(--ease)}
-.reader-fade{transition:opacity .32s var(--ease),transform .38s var(--ease)}
+.sheet-pop{animation:sheetUp .3s var(--ease) backwards}
+.subsheet-pop{animation:subSheetIn .24s var(--ease) backwards}
+.page-indicator{animation:indicatorPop .22s var(--ease) backwards;transition:opacity .24s var(--ease)}
+.reader-fade{transition:opacity .22s var(--ease),transform .28s var(--ease)}
 .reader-fade.chrome-off{opacity:0;pointer-events:none;transform:translateY(-10px)}
-.reader-fade-b{transition:opacity .32s var(--ease),transform .38s var(--ease)}
+.reader-fade-b{transition:opacity .22s var(--ease),transform .28s var(--ease)}
 .reader-fade-b.chrome-off{opacity:0;pointer-events:none;transform:translateY(12px)}
 .no-anim,.no-anim *{animation-duration:.01ms!important;transition-duration:.01ms!important}
 .reader-scroll::-webkit-scrollbar{width:5px}
@@ -175,7 +184,7 @@ html[data-theme="Jade"]{color-scheme:dark;--bg:#0a1512;--surface:#10201b;--panel
 html[data-theme="Snowfall"]{color-scheme:light;--danger-soft:#b91c1c;--bg:#f2f6fb;--surface:#ffffff;--panel:#ffffff;--surface-alt:#eef3f9;--surface-deep:#e8eff7;--input:#eef3f9;--raised:#dbe7f3;--raised-soft:#e2ebf5;--ghost-hover:#e2ebf5;--text:#16222e;--text-soft:#33475c;--dim:#5b7186;--faint:#8499ad;--muted:#9db2c4;--border:#d5e0ec;--border-soft:#e2ebf5;--border-strong:#b9cbde;--accent:#0284c7;--accent2:#0ea5e9;--accent-deep:#0369a1;--accent-soft:#0369a1;--on-accent:#fff;--on-raised:#16222e;--skeleton-a:#e6eef6}
 html[data-theme="Gingerbread"]{color-scheme:dark;--bg:#201511;--surface:#2c1e17;--panel:#2c1e17;--surface-alt:#37261d;--surface-deep:#261a13;--input:#3a2a20;--raised:#543c2c;--raised-soft:#463325;--ghost-hover:#3d2b1f;--text:#fdf6ec;--text-soft:#f3e2c7;--dim:#c9ab8c;--faint:#9a7c5f;--muted:#75593f;--border:#453124;--border-soft:#38271c;--border-strong:#5a4130;--accent:#e07840;--accent2:#f2a65a;--accent-deep:#c75b26;--accent-soft:#fdba74;--on-accent:#2a1503;--on-raised:#fff;--skeleton-a:#2f2018}
 /* smooth cross-fade while a theme switch is in flight (class added by App) */
-html.theme-anim,html.theme-anim *,html.theme-anim *::before,html.theme-anim *::after{transition:background-color .4s var(--ease),border-color .4s var(--ease),color .4s var(--ease),fill .4s var(--ease),stroke .4s var(--ease)!important}
+html.theme-anim,html.theme-anim *,html.theme-anim *::before,html.theme-anim *::after{transition:background-color .28s var(--ease),border-color .28s var(--ease),color .28s var(--ease),fill .28s var(--ease),stroke .28s var(--ease)!important}
 /* accent utilities follow the theme instead of fixed sky blue */
 .text-sky-200,.text-sky-300{color:var(--accent-soft)}
 .text-sky-400{color:var(--accent2)}
@@ -251,11 +260,12 @@ input[type="number"]::-webkit-outer-spin-button,input[type="number"]::-webkit-in
    - 44px header touch targets, 40px chips, 16px form text (no focus zoom).
    - Sticky section navs sit below the safe-area header, not under the notch. */
 @media (max-width:767px){
- .anim-page{animation:fadeIn .25s var(--ease) backwards}
- /* Tanpa crossfade snapshot halaman lama di HP (lapisan hantu
-    footer/tab bar/tab profil); navigasi HP juga tidak memicu
-    view transition dari App.tsx. */
- ::view-transition-old(root),::view-transition-new(root){animation:none}
+ .anim-page{animation:fadeIn .2s var(--ease) backwards}
+ .anim-tab{animation:fadeIn .18s var(--ease) backwards}
+ /* Tanpa crossfade snapshot halaman lama (lapisan hantu footer/tab
+    bar/tab profil); navigasi tidak memicu view transition lagi. */
+ ::view-transition-old(root){animation:none;opacity:0}
+ ::view-transition-new(root){animation:fadeIn .2s var(--ease) both}
  header button{min-height:44px}
  .chip{min-height:40px}
  input,textarea{font-size:16px}

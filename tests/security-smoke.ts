@@ -124,6 +124,38 @@ await act(aliceTok, "adultOptIn", { confirm: true });
 data = await boot(aliceTok);
 check("adult opt-in reveals adult series", data.series.some((x: any) => x.id === 1));
 
+// --- view counts: guest kehitung, anti dobel 30 menit per viewer ---
+sqlite.exec(`INSERT INTO chapters (id,series_id,number,title,pages,status,created_at)
+  VALUES (3,2,2,'safe ch',1,'published',${Date.now()})`);
+const viewsOf=(table:string,id:number)=>
+ (sqlite.query(`SELECT views FROM ${table} WHERE id=?`).get(id) as any).views;
+check("guest seriesView counts once per viewer (repeat does not double)",
+  (await act("", "seriesView", { id: 2, viewer: "guest-viewer-1" })).ok
+  && (await act("", "seriesView", { id: 2, viewer: "guest-viewer-1" })).ok
+  && viewsOf("series", 2) === 1);
+check("a different guest viewer counts another series view",
+  (await act("", "seriesView", { id: 2, viewer: "guest-viewer-2" })).ok
+  && viewsOf("series", 2) === 2);
+check("guest view never counts adult series",
+  (await act("", "seriesView", { id: 1, viewer: "guest-viewer-3" })).ok
+  && viewsOf("series", 1) === 0);
+check("guest chapterView counts chapter + series once, repeat does not double",
+  (await act("", "chapterView", { id: 3, viewer: "guest-viewer-4" })).ok
+  && (await act("", "chapterView", { id: 3, viewer: "guest-viewer-4" })).ok
+  && viewsOf("chapters", 3) === 1 && viewsOf("series", 2) === 3);
+check("series page then chapter in same window does not double series view",
+  (await act("", "seriesView", { id: 2, viewer: "guest-viewer-5" })).ok
+  && (await act("", "chapterView", { id: 3, viewer: "guest-viewer-5" })).ok
+  && viewsOf("series", 2) === 4 && viewsOf("chapters", 3) === 2);
+check("guest view never counts draft chapter",
+  (await act("", "chapterView", { id: 2, viewer: "guest-viewer-6" })).ok
+  && viewsOf("chapters", 2) === 0);
+check("signed-in seriesView counts too",
+  (await act(aliceTok, "seriesView", { id: 2, viewer: "alice-viewer-1" })).ok
+  && viewsOf("series", 2) === 5);
+check("other signed-in kinds still require sign-in",
+  !(await act("", "bookmark", { seriesId: 2, status: "Reading" })).ok);
+
 // --- content preferences prefs: long JSON round-trips, never grants adult ---
 const longPrefs = JSON.stringify({
   types: { Manga: true, Manhwa: false, Manhua: true, OEL: true, Other: true },
