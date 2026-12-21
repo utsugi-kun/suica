@@ -113,6 +113,15 @@ const viewerKeyOf=(p:any,user:{id:number}|null,ctx:Ctx)=>{
  if(/^[A-Za-z0-9-]{8,64}$/.test(v))return "v:"+v;
  return user?"u:"+user.id:"ip:"+ipOf(ctx);};
 const ipOf=(ctx:Ctx)=>ctx.ip||"unknown";
+// Login app Android lewat web: web (yang lolos Turnstile) minta kode
+// sekali pakai 2 menit terikat state acak dari app, deep link
+// suica://auth membawa kode+state, app menukarnya jadi sesi sendiri.
+// Token sesi tidak pernah lewat deep link. In-memory seperti captcha.
+const appAuthCodes=new Map<string,{userId:number;stateHash:string;exp:number}>();
+const appAuthRandom=()=>{const b=new Uint8Array(32);crypto.getRandomValues(b);
+ return btoa(String.fromCharCode(...b)).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");};
+const appAuthHash=async(v:string)=>{const d=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(v));
+ return [...new Uint8Array(d)].map(x=>x.toString(16).padStart(2,"0")).join("");};
 // Pref keys that must never leave the server in bootstrap prefs.
 const SECRET_PREF_KEYS=new Set(["verifyCode","verifyCodeExp","verifyAttempts",
  "resetCode","resetCodeExp","resetAttempts","apiKey","apiKeyHash",
@@ -1541,6 +1550,33 @@ export const Actions={
   if(isLegacyHash(u.passHash))
    await db.update(s.users).set({passHash:await hashPassword(args.password)}).where(eq(s.users.id,u.id));
   const token=crypto.randomUUID();await db.insert(s.sessions).values({token,userId:u.id});ctx.invalidateQueries();
+  return{ok:true,message:"Welcome back, "+displayName(u)+"!",token};
+ }}),
+ appAuthCode:defineAction({description:"Issues a one-time code so the Suica Android app can finish a web sign-in (Turnstile stays on the web).",request:z.object({token:z.string().max(200),state:z.string().regex(/^[A-Za-z0-9_-]{16,128}$/)}),response:ok,async handler(ctx,args){
+  const user=await me(ctx,args.token);
+  if(!user||user.banned)return{ok:false,message:"Sign in on the web first, then return to the app."};
+  const key="app-auth-code:"+user.id;
+  if(rateExceeded(key,10,10*60000))return{ok:false,message:"Too many app sign-in attempts. Wait a few minutes and try again."};
+  rateRecord(key,10*60000);
+  const code=appAuthRandom(),now=Date.now();
+  for(const[k,v]of appAuthCodes)if(v.exp<now)appAuthCodes.delete(k);
+  appAuthCodes.set(await appAuthHash(code),{userId:user.id,stateHash:await appAuthHash(args.state),exp:now+2*60000});
+  return{ok:true,message:"Returning to the Suica app…",data:code};
+ }}),
+ appAuthExchange:defineAction({description:"Exchanges a one-time web sign-in code from the Android deep link for an app session.",request:z.object({code:z.string().min(20).max(128),state:z.string().regex(/^[A-Za-z0-9_-]{16,128}$/)}),response:ok,async handler(ctx,args){
+  const key="app-auth-exchange:"+ipOf(ctx);
+  if(rateExceeded(key,20,10*60000))return{ok:false,message:"Too many app sign-in attempts. Wait a few minutes and try again."};
+  rateRecord(key,10*60000);
+  const hash=await appAuthHash(args.code),entry=appAuthCodes.get(hash);
+  if(entry)appAuthCodes.delete(hash); // sekali pakai, sukses atau gagal
+  if(!entry||entry.exp<Date.now()||entry.stateHash!==await appAuthHash(args.state))
+   return{ok:false,message:"That app sign-in link expired. Tap Masuk lewat web in the app and try again."};
+  const db=ctx.db<typeof s>();
+  const [u]=await db.select().from(s.users).where(eq(s.users.id,entry.userId));
+  if(!u||u.banned)return{ok:false,message:"This account cannot sign in."};
+  const token=crypto.randomUUID();
+  await db.insert(s.sessions).values({token,userId:u.id});
+  ctx.invalidateQueries();
   return{ok:true,message:"Welcome back, "+displayName(u)+"!",token};
  }}),
  act:defineAction({description:"Performs a signed-in Suica interaction such as bookmarking, rating, commenting, listing, uploading, or joining a group. seriesView/chapterView also work for guests.",request:z.object({token:z.string().max(200),kind:z.string().max(60),payload:z.string().max(40000000)}),response:ok,async handler(ctx,args){

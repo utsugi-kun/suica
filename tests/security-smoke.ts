@@ -99,6 +99,25 @@ check("profile name defaults/backfills to username",
   (await boot(aliceTok)).me.profileName === "alice"
   && (await boot()).users.find((u: any) => u.username === "legacy")?.profileName === "legacy");
 
+// --- login app lewat web: kode sekali pakai terikat state ---
+{
+  const state = "app-test-state-1234567890";
+  check("app auth code requires web sign-in",
+    !(await call("appAuthCode", { token: "", state })).ok);
+  const issued = await call("appAuthCode", { token: aliceTok, state });
+  check("app auth code issued for signed-in web user", issued.ok && issued.data?.length >= 20);
+  check("app auth exchange rejects wrong state (and burns code)",
+    !(await call("appAuthExchange", { code: issued.data, state: "app-wrong-state-123456789" })).ok
+    && !(await call("appAuthExchange", { code: issued.data, state })).ok);
+  const issued2 = await call("appAuthCode", { token: aliceTok, state });
+  const exchanged = await call("appAuthExchange", { code: issued2.data, state });
+  check("app auth exchange creates app session",
+    exchanged.ok && exchanged.token && exchanged.token !== aliceTok
+    && (await boot(exchanged.token)).me.username === "alice");
+  check("app auth code cannot be reused",
+    !(await call("appAuthExchange", { code: issued2.data, state })).ok);
+}
+
 // --- adult gate ---
 sqlite.exec(`INSERT INTO series (id,title,type,status,genres,tags,synopsis,author,artist,year,hue,adult,approved,created_at,updated_at)
   VALUES (1,'Adult Tale','Manga','Ongoing','Romance','18+','secret','A','B',2024,1,1,1,${Date.now()},${Date.now()}),

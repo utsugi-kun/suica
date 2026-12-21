@@ -62,6 +62,12 @@ const DUMMY_COVERS:Record<string,string>={
  "Dungeon Real Estate Agent":coverDungeonRealEstate};
 const coverSrc=(s:any):string|undefined=>{const src=s?.coverUrl||(s?.title?DUMMY_COVERS[s.title]:undefined);
  return src?.startsWith("./")?src.slice(1):src;};
+/* Di dalam app Android (Capacitor) tombol download/install tidak perlu
+   tampil lagi. Bridge Capacitor diinjeksi ke origin suica.web.id; UA
+   SuicaApp jadi cadangan untuk build app berikutnya. */
+const IS_SUICA_APP=(()=>{try{const cap=(window as any).Capacitor;
+ return (!!cap&&(typeof cap.isNativePlatform==="function"?cap.isNativePlatform():cap.getPlatform?.()!=="web"))
+  ||/\bSuicaApp\//.test(navigator.userAgent);}catch{return false;}})();
 /* srcset hanya untuk pola URL yang varian ukurannya memang dikenal
    (MangaDex .256/.512, OpenLibrary -S/-M/-L). Cover upload/Bunny tidak
    punya varian yang bisa ditebak, jadi dibiarkan satu URL; sizes tetap
@@ -995,6 +1001,16 @@ export function App(){
  const [avatarMenu,setAvatarMenu]=useState(false); const [bellMenu,setBellMenu]=useState(false);
  const [searchOpen,setSearchOpen]=useState(false); const [searchQ,setSearchQ]=useState(""); const [searchTab,setSearchTab]=useState("Series");
  const [authOpen,setAuthOpen]=useState(false); const [authMode,setAuthMode]=useState<"login"|"register"|"reset">("login");
+ // Login dari app Android: app membuka /?appLogin=<state acak>, user
+ // masuk di web (Turnstile jalan di sini), lalu web minta kode sekali
+ // pakai dan balik ke app lewat deep link suica://auth.
+ const [appLoginState]=useState(()=>{try{
+   const fromUrl=new URLSearchParams(window.location.search).get("appLogin")||"";
+   const state=/^[A-Za-z0-9_-]{16,128}$/.test(fromUrl)?fromUrl:(sessionStorage.getItem("suica-app-login-state")||"");
+   if(state)sessionStorage.setItem("suica-app-login-state",state);
+   return state;}catch{return "";}});
+ const [appReturnUrl,setAppReturnUrl]=useState("");
+ const appReturnTriedRef=useRef(false);
  const [authForm,setAuthForm]=useState({username:"",profileName:"",email:"",password:"",confirmPassword:"",code:"",honeypot:""}); const [totpNeeded,setTotpNeeded]=useState(false);
  const [authError,setAuthError]=useState("");
  // Captcha login/register: Turnstile bila admin mengisi keys, selain itu
@@ -2086,6 +2102,22 @@ export function App(){
   catch{showToast("Download failed. Check your connection and storage, then try again.");}
   finally{setOfflineBusy(0);}};
  useEffect(()=>{void loadOfflineChapters().then(setOfflineChapters);},[]);
+ useEffect(()=>{
+  if(!appLoginState)return;
+  if(!token){setAuthMode("login");setAuthOpen(true);return;}
+  if(appReturnTriedRef.current)return;
+  appReturnTriedRef.current=true;
+  void (async()=>{
+   try{
+    const r=await api.appAuthCode({token,state:appLoginState});
+    if(!r.ok||!r.data){appReturnTriedRef.current=false;setAuthMode("login");setAuthOpen(true);return;}
+    const url="suica://auth?code="+encodeURIComponent(r.data)+"&state="+encodeURIComponent(appLoginState);
+    setAppReturnUrl(url);
+    try{sessionStorage.removeItem("suica-app-login-state");}catch{/* noop */}
+    window.location.href=url;
+   }catch{appReturnTriedRef.current=false;}
+  })();
+ },[appLoginState,token]); // eslint-disable-line
  const signOut=()=>{localStorage.removeItem("suica-token");setToken("");setAvatarMenu(false);setView({name:"home"});
   // Keluar akun selalu kembali ke beranda, termasuk URL-nya.
   if(window.location.pathname!=="/"||window.location.hash)window.history.pushState(null,"","/");
@@ -2811,7 +2843,7 @@ export function App(){
      <Icon n="search" size={16}/><span className="flex-1">Search series, users, groups…</span><kbd className="rounded border px-1.5 text-[11px]" style={{borderColor:"var(--border-strong)"}}>Ctrl K</kbd>
     </button>
     <div className="ml-auto flex items-center gap-0.5 sm:gap-2">
-     {!["series","group","groupPost"].includes(view.name)&&<button className="!p-2 md:hidden" aria-label="Get the Android app" onClick={()=>go({name:"doc",id:"Install"})}><Icon n="download"/></button>}
+     {!IS_SUICA_APP&&!["series","group","groupPost"].includes(view.name)&&<button className="!p-2 md:hidden" aria-label="Get the Android app" onClick={()=>go({name:"doc",id:"Install"})}><Icon n="download"/></button>}
      <div className="relative">
       <button className="relative !p-2" aria-label={unread?`Notifications, ${unread} unread`:"Notifications"} onClick={()=>{if(!me){setAuthOpen(true);return;}
        if(window.innerWidth<768){setNotifTab("All");setNotifShown(8);setNotifOpen(true);}else{setBellMenu(!bellMenu);setAvatarMenu(false);}}}><Icon n="bell"/>
@@ -2857,7 +2889,7 @@ export function App(){
   ["Browse",[["Home","home",()=>go({name:"home"})],["Explore","compass",()=>go({name:"explore"})],["For You","flame",()=>go({name:"foryou"})],["Browse Lists","list",()=>go({name:"lists"})],["Popular Manga","book",()=>preset({type:"Manga",sort:"Most Popular"})],["Popular Manhwa","book",()=>preset({type:"Manhwa",sort:"Most Popular"})],["Popular Manhua","book",()=>preset({type:"Manhua",sort:"Most Popular"})],["Popular Novels","book",()=>preset({type:"Novel",sort:"Most Popular"})]]],
   ["Community",[["Community feed","msg",()=>{setCommMobileView("list");go({name:"community"});}],["Groups","users",()=>go({name:"groups"})],...(site.leaderboardEnabled?[["Leaderboard","trophy",()=>go({name:"leaderboard"})] as [string,string,()=>void]]:[]),["Upload a series","upload",()=>go({name:"upload"})],...(site.premiumPageEnabled?[["Premium","crown",()=>go({name:"premium"})] as [string,string,()=>void]]:[])]],
   ["Account",[["Bookmarks","bookmark",()=>me?go({name:"profile",section:"Bookmarks"}):setAuthOpen(true)],["My lists","list",()=>me?go({name:"profile",section:"My lists"}):setAuthOpen(true)],["History","clock",()=>me?go({name:"profile",section:"History"}):setAuthOpen(true)],["Notifications","bell",()=>me?go({name:"profile",section:"Notifications"}):setAuthOpen(true)],["Settings","settings",()=>me?go({name:"profile",section:"Settings"}):setAuthOpen(true)]]],
-  ["Help",[["Rules","shield",()=>go({name:"doc",id:"Rules"})],["Guide","book",()=>go({name:"doc",id:"Guide"})],["Privacy","lock",()=>go({name:"doc",id:"Privacy"})],["Changelog","list",()=>go({name:"doc",id:"Changelog"})],["Install the app","download",()=>go({name:"doc",id:"Install"})]]]];
+  ["Help",[["Rules","shield",()=>go({name:"doc",id:"Rules"})],["Guide","book",()=>go({name:"doc",id:"Guide"})],["Privacy","lock",()=>go({name:"doc",id:"Privacy"})],["Changelog","list",()=>go({name:"doc",id:"Changelog"})],...(IS_SUICA_APP?[]:[["Install the app","download",()=>go({name:"doc",id:"Install"})] as [string,string,()=>void]])]]];
  const footer=view.name!=="premium"&&view.name!=="reader"&&(
   <footer className="mt-16 border-t" style={{borderColor:"var(--border)",background:"var(--surface-deep)"}}>
    <div className="mx-auto max-w-[1170px] px-4 py-8 md:hidden">
@@ -3140,7 +3172,7 @@ export function App(){
      {burgerRow("Guide","book",()=>go({name:"doc",id:"Guide"}))}
      {burgerRow("Privacy","lock",()=>go({name:"doc",id:"Privacy"}))}
      {burgerRow("Changelog","list",()=>go({name:"doc",id:"Changelog"}))}
-     {burgerRow("Install the app","download",()=>go({name:"doc",id:"Install"}))}
+     {!IS_SUICA_APP&&burgerRow("Install the app","download",()=>go({name:"doc",id:"Install"}))}
     </div>
    </aside></div>}
   {contOpen&&sheetShell("Continue reading options","Continue reading",()=>setContOpen(false),<>
@@ -3550,7 +3582,7 @@ export function App(){
       [...allSeries].sort((a:D,b:D)=>(commentCount(b.id)*3+Math.abs(8-b.rating)*10)-(commentCount(a.id)*3+Math.abs(8-a.rating)*10)),()=>preset({sort:"Highest Rated"}));
     default:return null;}};
   return <main className="mx-auto max-w-[1170px] px-4 pb-4 sm:px-4">
-   {!appBannerGone&&<div className="anim-fade mt-3 flex items-center gap-2.5 rounded-2xl border px-3.5 py-2.5 md:hidden" style={{borderColor:"var(--border)",background:"var(--surface)"}} role="region" aria-label="Android app">
+   {!IS_SUICA_APP&&!appBannerGone&&<div className="anim-fade mt-3 flex items-center gap-2.5 rounded-2xl border px-3.5 py-2.5 md:hidden" style={{borderColor:"var(--border)",background:"var(--surface)"}} role="region" aria-label="Android app">
     <span className="shrink-0" style={{color:"var(--dim)"}}><Icon n="android" size={26}/></span>
     <p className="min-w-0 flex-1 text-[15px]">Try the Android app</p>
     <button className="ghost shrink-0 !px-4 !py-2 text-sm font-semibold" onClick={async()=>{
@@ -11934,6 +11966,8 @@ export function App(){
  return <div className="min-h-screen" style={{background:view.name==="reader"?"#000":"var(--bg)",color:"var(--text)"}}>
   <SafeAreaTopScrim backgroundColor={view.name==="reader"?"#000":"var(--bg)"}/>
   {header}
+  {appReturnUrl&&<div className="border-b px-4 py-3 text-center text-sm" style={{borderColor:"var(--border)",background:"var(--surface-alt)"}}>
+   Sudah masuk. <a className="btn ml-2 inline-block !px-4 !py-2" href={appReturnUrl}>Kembali ke aplikasi Suica</a></div>}
   {site.maintenance&&me?.role==="admin"&&view.name!=="reader"&&<div className="border-b border-amber-500/40 bg-amber-500/10 px-4 py-2 text-center text-sm text-amber-200">
    Maintenance mode is ON — readers see the maintenance screen. <button className="font-semibold underline" onClick={()=>go({name:"admin"})}>Manage in Admin Dashboard</button></div>}
   <div key={[view.name,view.id??"",view.chapterId??"",view.groupId??"",view.seriesId??""].join("-")} data-anim="page" className="anim-page">
