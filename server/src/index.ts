@@ -406,7 +406,7 @@ async function handleRequest(req: Request, server: Bun.Server<undefined>): Promi
     catch { rel = "index.html"; }
     const distBase = resolve(CLIENT_DIST);
     const filePath = resolve(distBase, "." + sep + normalize(rel));
-    if (filePath.startsWith(distBase + sep) && existsSync(filePath)) {
+    if (filePath.startsWith(distBase + sep) && existsSync(filePath) && statSync(filePath).isFile()) {
       const ext = filePath.slice(filePath.lastIndexOf("."));
       if (ext === ".html") {
         // index.html menunjuk bundle ber-hash terbaru: selalu revalidasi,
@@ -427,6 +427,16 @@ async function handleRequest(req: Request, server: Bun.Server<undefined>): Promi
         "cache-control": "public, max-age=31536000, immutable",
       } });
     }
+    // Aset yang hilang harus 404 beneran, bukan fallback HTML SPA:
+    // bundle/gambar basi yang dibalas 200 text/html membuat browser
+    // gagal parse diam-diam dan cache menyimpan HTML sebagai aset.
+    // Hanya ekstensi aset dikenal; rute SPA (tanpa ekstensi) tetap
+    // jatuh ke index.html di bawah.
+    if (/\.(js|mjs|css|map|json|jpe?g|png|webp|gif|svg|ico|woff2?|ttf|mp4|webm)$/i.test(rel))
+      return new Response("Not found", { status: 404, headers: {
+        ...SECURITY_HEADERS, "content-type": "text/plain; charset=utf-8",
+        "cache-control": "no-store",
+      } });
     const index = join(CLIENT_DIST, "index.html");
     if (existsSync(index)) {
       const st = statSync(index);

@@ -1256,6 +1256,14 @@ try {
       .includes("script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com"));
   const traversal = await fetch(base + "/blobs/..%2fsuica.config.json");
   check("blob traversal 404", traversal.status === 404);
+  const missingAsset = await fetch(base + "/main-deadbeef.js");
+  check("missing asset is a real 404, not SPA HTML",
+    missingAsset.status === 404
+    && !(missingAsset.headers.get("content-type") || "").includes("text/html"));
+  const spaRoute = await fetch(base + "/series/some-slug");
+  check("SPA route still falls back to index.html",
+    spaRoute.status === 200
+    && (spaRoute.headers.get("content-type") || "").includes("text/html"));
   const challenge = await (await fetch(base + "/actions", {
     method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ action: "captchaChallenge", args: {} }),

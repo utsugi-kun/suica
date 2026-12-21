@@ -61,7 +61,21 @@ img,video,canvas,svg{max-width:100%}
 .anim-fade{animation:fadeIn .18s var(--ease) backwards}
 .anim-card{animation:fadeUp .26s var(--ease) backwards}
 /* Kartu di luar layar: lewati render/paint sampai mendekati viewport (HP). */
-.cv-auto{content-visibility:auto;contain-intrinsic-size:auto 240px}
+.cv-auto{content-visibility:auto;contain-intrinsic-size:auto 254px}
+@media (min-width:640px){.cv-auto{contain-intrinsic-size:auto 290px}}
+.cv-auto-list{content-visibility:auto;contain-intrinsic-size:auto 270px}
+/* Section home: render di luar layar dilewati browser, tinggi rail
+   dicadangkan supaya scrollbar stabil. Margin/padding negatif memberi
+   ruang napas agar paint containment tidak memotong tombol rail
+   (-left-2/-right-2) dan bayangan hover kartu. */
+.home-section{content-visibility:auto;contain-intrinsic-size:auto 340px;margin-inline:-12px;padding-inline:12px}
+.home-section-pending{min-height:340px}
+/* Saat scroll aktif, efek mahal dimatikan sementara: blur header sticky
+   dan bayangan/transisi cover adalah biaya paint terbesar di HP.
+   Kelas is-scrolling dipasang main.tsx, lepas ~140ms setelah berhenti. */
+html.is-scrolling header{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;background:var(--bg)!important}
+html.is-scrolling .backdrop-blur-sm{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+html.is-scrolling .cover{transition:none;box-shadow:none!important;filter:none!important}
 .modal-backdrop{animation:fadeIn .18s var(--ease) backwards}
 .modal-panel{animation:scaleIn .24s var(--ease) backwards}
 .dropdown-pop{animation:dropIn .18s var(--ease) backwards;transform-origin:top right}

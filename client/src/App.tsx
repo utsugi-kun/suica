@@ -9,6 +9,7 @@ import { LANG_KEY, applyLanguage, initialLang, isLang, type Lang } from "./i18n"
 import { SynopsisText } from "./synopsis";
 import { isHttpsImageSrc, normalizeNovelContent, novelBlocks, novelContentToText, sanitizeNovelHtml } from "../../server/src/novel-html";
 import { AdBody, ReaderAdSlot } from "./ad-slot";
+import { BufferedPageImage } from "./reader-preload";
 /* Dummy catalog covers: original anime-style illustrations generated for
    Suica's seeded series (no copyrighted manga art). Stored as owned build
    assets; a real uploaded cover (coverUrl) always takes precedence. */
@@ -61,6 +62,17 @@ const DUMMY_COVERS:Record<string,string>={
  "Dungeon Real Estate Agent":coverDungeonRealEstate};
 const coverSrc=(s:any):string|undefined=>{const src=s?.coverUrl||(s?.title?DUMMY_COVERS[s.title]:undefined);
  return src?.startsWith("./")?src.slice(1):src;};
+/* srcset hanya untuk pola URL yang varian ukurannya memang dikenal
+   (MangaDex .256/.512, OpenLibrary -S/-M/-L). Cover upload/Bunny tidak
+   punya varian yang bisa ditebak, jadi dibiarkan satu URL; sizes tetap
+   dikirim supaya browser memilih varian yang pas bila srcset ada. */
+const coverSrcSet=(src:string|undefined):string|undefined=>{
+ if(!src)return undefined;
+ if(/uploads\.mangadex\.org\/covers\/.+\.512\.jpg$/.test(src))
+  return src.replace(/\.512\.jpg$/,".256.jpg")+" 256w, "+src+" 512w";
+ if(/covers\.openlibrary\.org\/b\/id\/\d+-L\.jpg$/.test(src))
+  return src.replace(/-L\.jpg$/,"-S.jpg")+" 90w, "+src.replace(/-L\.jpg$/,"-M.jpg")+" 180w, "+src+" 360w";
+ return undefined;};
 /* Dummy avatars, group icons/banners, and character portraits: original
    anime-style illustrations generated for Suica's seeded users, groups,
    and characters (no copyrighted art, no text). Owned build assets; an
@@ -584,7 +596,7 @@ function Cover({s,small}:{s:D;small?:boolean}){
  const h=s?.hue??212;
  const src=coverSrc(s);
  if(src)return <div className="cover relative w-full overflow-hidden rounded-lg shrink-0" style={{aspectRatio:"2/3",background:"var(--surface-alt)"}} role="img" aria-label={`Cover of ${s?.title}`}>
-  <img src={src} alt="" width={400} height={600} loading="lazy" decoding="async" className="cover-art absolute inset-0 h-full w-full object-cover"/>
+  <img src={src} srcSet={coverSrcSet(src)} sizes={small?"(max-width:640px) 128px, 150px":"(max-width:640px) 45vw, 320px"} alt="" width={400} height={600} loading="lazy" decoding="async" fetchPriority={small?"low":undefined} className="cover-art absolute inset-0 h-full w-full object-cover"/>
   {!small&&<><div className="absolute inset-x-0 bottom-0 p-2.5" style={{background:"linear-gradient(transparent,rgba(0,0,0,.82))"}}>
    <div className="text-[13px] font-bold leading-tight text-white line-clamp-3 break-words">{s?.title}</div>
    <div className="text-[10px] text-white/70 mt-0.5 truncate">{s?.author}</div></div>
@@ -652,22 +664,68 @@ function Rail({children,ariaLabel,mandatory}:{children:ReactNode;ariaLabel:strin
   <button className="rail-btn absolute -right-2 top-[38%] z-10 hidden h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border text-lg opacity-0 shadow-xl md:flex md:group-hover/rail:opacity-100" style={{background:"color-mix(in srgb,var(--surface) 94%,transparent)",borderColor:"var(--border-strong)"}} aria-label={`Scroll ${ariaLabel} right`} onClick={()=>slide(1)}>›</button>
  </div>;
 }
+/* Section home di bawah layar tidak di-mount sama sekali sampai mendekati
+   viewport (rootMargin 700px): DOM/gambar awal hanya hero + section
+   pertama, bukan 24 rail sekaligus. Placeholder mencadangkan tinggi
+   rail (content-visibility + contain-intrinsic-size di theme.css)
+   supaya scrollbar stabil dan tidak ada lompatan layout. Sekali tampil,
+   section tetap terpasang. Tanpa IntersectionObserver langsung tampil. */
+function LazyHomeSection({eager,render}:{eager?:boolean;render:()=>ReactNode}){
+ const ref=useRef<HTMLDivElement|null>(null);
+ const [shown,setShown]=useState(!!eager);
+ useEffect(()=>{
+  if(shown)return;
+  const el=ref.current;
+  if(!el||typeof IntersectionObserver==="undefined"){setShown(true);return;}
+  const io=new IntersectionObserver(entries=>{
+   if(entries.some(en=>en.isIntersecting)){setShown(true);io.disconnect();}
+  },{rootMargin:"700px 0px",threshold:0});
+  io.observe(el);
+  return()=>io.disconnect();
+ },[shown]);
+ if(shown)return <div className="home-section">{render()}</div>;
+ return <div ref={ref} className="home-section home-section-pending" aria-hidden="true"/>;
+}
 function HeroSlider({items,onOpen,onExplore}:{items:D[];onOpen:(id:number)=>void;onExplore:()=>void}){
  const [idx,setIdx]=useState(0); const [paused,setPaused]=useState(false);
+ const [inView,setInView]=useState(true); const [docHidden,setDocHidden]=useState(false);
+ // Hero memang disembunyikan CSS di HP (hidden md:block); jangan mount
+ // sama sekali di layar kecil supaya gambar + timer autoplay-nya tidak
+ // ikut membebani scroll HP. Resize/rotasi ke >=768px memunculkannya.
+ const [isDesktop,setIsDesktop]=useState(()=>typeof window!=="undefined"&&window.matchMedia("(min-width:768px)").matches);
  const touchX=useRef<number|null>(null);
- useEffect(()=>{if(paused||items.length<2)return;if(window.matchMedia("(prefers-reduced-motion: reduce)").matches)return;
-  const t=window.setInterval(()=>{if(!document.hidden)setIdx(i=>(i+1)%items.length);},5200);return()=>window.clearInterval(t);},[paused,items.length]);
+ const sectionRef=useRef<HTMLElement|null>(null);
+ useEffect(()=>{
+  const mq=window.matchMedia("(min-width:768px)");
+  const onChange=()=>setIsDesktop(mq.matches);onChange();
+  mq.addEventListener("change",onChange);
+  return()=>mq.removeEventListener("change",onChange);},[]);
+ // Autoplay berhenti total saat hero di luar layar atau tab disembunyikan,
+ // bukan sekadar melewatkan tick interval.
+ useEffect(()=>{
+  const el=sectionRef.current;
+  if(!el||typeof IntersectionObserver==="undefined")return;
+  const io=new IntersectionObserver(entries=>{
+   setInView(entries.some(en=>en.isIntersecting));},{threshold:0.15});
+  io.observe(el);
+  return()=>io.disconnect();},[isDesktop]);
+ useEffect(()=>{
+  const onVis=()=>setDocHidden(document.hidden);onVis();
+  document.addEventListener("visibilitychange",onVis);
+  return()=>document.removeEventListener("visibilitychange",onVis);},[]);
+ useEffect(()=>{if(paused||!inView||docHidden||!isDesktop||items.length<2)return;if(window.matchMedia("(prefers-reduced-motion: reduce)").matches)return;
+  const t=window.setInterval(()=>setIdx(i=>(i+1)%items.length),5200);return()=>window.clearInterval(t);},[paused,inView,docHidden,isDesktop,items.length]);
  useEffect(()=>{if(idx>=items.length)setIdx(0);},[items.length,idx]);
- if(!items.length)return null;
+ if(!items.length||!isDesktop)return null;
  const goTo=(i:number)=>setIdx(((i%items.length)+items.length)%items.length);
- return <section className="relative mt-4 overflow-hidden rounded-2xl border" style={{borderColor:"var(--border)"}} aria-roledescription="carousel" aria-label="Trending series"
+ return <section ref={sectionRef} className="relative mt-4 overflow-hidden rounded-2xl border" style={{borderColor:"var(--border)"}} aria-roledescription="carousel" aria-label="Trending series"
   onMouseEnter={()=>setPaused(true)} onMouseLeave={()=>setPaused(false)}
   onTouchStart={e=>{touchX.current=e.touches[0]?.clientX??null;setPaused(true);}}
   onTouchEnd={e=>{const x=e.changedTouches[0]?.clientX;if(touchX.current!==null&&x!==undefined&&Math.abs(x-touchX.current)>42)goTo(idx+(x<touchX.current?1:-1));touchX.current=null;window.setTimeout(()=>setPaused(false),4000);}}>
   <div className="hero-track flex" style={{transform:`translateX(-${idx*100}%)`}}>
    {items.map((hero:D,i:number)=>(
     <div key={hero.id} className="relative w-full shrink-0 overflow-hidden" style={{background:`linear-gradient(110deg,hsl(${hero.hue} 55% 22%),#1b1b1b 65%)`}} aria-hidden={i!==idx}>
-     {coverSrc(hero)&&<><img src={coverSrc(hero)} alt="" aria-hidden="true" loading={i===0?"eager":"lazy"} fetchPriority={i===0?"high":"low"} decoding="async"
+     {coverSrc(hero)&&Math.abs(i-idx)<=1&&<><img src={coverSrc(hero)} srcSet={coverSrcSet(coverSrc(hero))} sizes="(max-width:1170px) 100vw, 1170px" alt="" aria-hidden="true" loading={i===0?"eager":"lazy"} fetchPriority={i===0?"high":"low"} decoding="async"
        className="absolute inset-0 h-full w-full object-cover" style={{objectPosition:"72% 22%",opacity:0.5}}/>
       <div className="absolute inset-0" aria-hidden="true" style={{background:"linear-gradient(100deg,rgba(12,12,16,.94) 30%,rgba(12,12,16,.55) 62%,rgba(12,12,16,.18))"}}/></>}
      <div className="relative flex items-center gap-5 p-5 pb-9 sm:p-7 sm:pb-10">
@@ -2273,7 +2331,9 @@ export function App(){
   if(placement==="reader")return <ReaderAdSlot label={label} cfg={data.site}
    closeSeconds={data.site?.adReaderCloseSeconds??5}
    onPremium={()=>go({name:"premium"})}/>;
-  return <aside aria-label="Advertisement" className="mx-auto my-4 w-full max-w-[720px] rounded-xl border border-dashed px-4 py-5 text-center" style={{borderColor:"var(--border-strong)",background:"var(--surface-alt)"}}>
+  // Tinggi dicadangkan sebelum kreatif iklan (gambar/iframe) selesai
+  // dimuat, supaya konten di bawahnya tidak melompat (CLS).
+  return <aside aria-label="Advertisement" className="mx-auto my-4 flex w-full max-w-[720px] flex-col items-center justify-center rounded-xl border border-dashed px-4 py-5 text-center" style={{borderColor:"var(--border-strong)",background:"var(--surface-alt)",minHeight:168}}>
     <span className="block text-[10px] font-bold uppercase tracking-[0.2em]" style={{color:"var(--faint)"}}>Ad · {label}</span>
     {adBody(data.site)}
     <button className="mt-2 text-xs font-semibold text-sky-300 hover:underline" onClick={()=>go({name:"premium"})}>Remove ads with Premium</button>
@@ -2551,9 +2611,11 @@ export function App(){
    <span className="mt-1.5 block text-sm font-medium" style={{color:on?"var(--text)":"var(--dim)"}}>{t.name}</span>
   </button>);};
 
- function SeriesCard({s,idx=0}:{s:D;idx?:number}){
+ function SeriesCard({s}:{s:D;idx?:number}){
   const chs=chaptersOf(s.id);const last=chs[chs.length-1];const bm=bookmarkOf(s.id);
-  return <div className="group anim-card cv-auto min-w-0" style={{animationDelay:Math.min(idx,7)*24+"ms"}}>
+  // Tanpa animasi masuk per kartu: ratusan animasi fadeUp serentak adalah
+  // sumber jank utama home di HP; transisi halaman tetap ada di wrapper.
+  return <div className="group cv-auto min-w-0">
    <button className="relative block w-full text-left" onClick={()=>openSeries(s.id)} aria-label={`Open ${s.title}`}>
     <Cover s={s} small/>
     <span className="absolute left-0 top-0 z-10 flex overflow-hidden rounded-br-lg text-[10px] font-bold leading-5 text-white shadow">
@@ -3321,9 +3383,9 @@ export function App(){
   // Lists rails stay off the homepage entirely while there are no lists to show.
   const listRail=(title:string,lists:D[],label:string)=>lists.length?(
    <div>{listSectionHead(title)}
-    <Rail ariaLabel={label} mandatory>{lists.slice(0,10).map((l:D,i:number)=><div key={l.id} className="w-[86vw] max-w-[520px] shrink-0 snap-start sm:w-[460px]">{listCard(l,i)}</div>)}</Rail></div>):null;
+    <Rail ariaLabel={label} mandatory>{lists.slice(0,8).map((l:D,i:number)=><div key={l.id} className="w-[86vw] max-w-[520px] shrink-0 snap-start sm:w-[460px]">{listCard(l,i)}</div>)}</Rail></div>):null;
   const seriesRail=(id:string,title:string,list:D[],action?:()=>void)=>(
-   <div key={id}>{sectionHead(title,"book",action)}{list.length?rail(list.slice(0,18)):emptyState(2,"book","Nothing here yet","This shelf is still empty, but new series will land here as the catalog grows.","Explore",()=>go({name:"explore"}))}</div>);
+   <div key={id}>{sectionHead(title,"book",action)}{list.length?rail(list.slice(0,12)):emptyState(2,"book","Nothing here yet","This shelf is still empty, but new series will land here as the catalog grows.","Explore",()=>go({name:"explore"}))}</div>);
   const seedSeries=cont[0]?.s||myBm[0]||popular[0];
   const spotlightGenre=allGenres[Math.floor(Date.now()/86400000)%allGenres.length]!;
   const layout=homeLayout();
@@ -3341,7 +3403,7 @@ export function App(){
       </span></div>
      {cont.length?contPrefs.display==="Poster"
       ?<div className="rail flex gap-3 overflow-x-auto pb-2 no-scrollbar" aria-label="Continue reading" style={{scrollSnapType:"x mandatory"}}>
-        {cont.map((x:D)=>{const{h,s,c}=x;const m=contMeta(x);return(
+        {cont.slice(0,18).map((x:D)=>{const{h,s,c}=x;const m=contMeta(x);return(
          <button key={h.id} className="w-[118px] shrink-0 snap-start self-start text-left sm:w-[142px]"
           onClick={()=>openChapter(s.id,c.id)} aria-label={`Continue ${s.title} chapter ${c.number}`}>
           <span className="relative block overflow-hidden rounded-lg">
@@ -3396,7 +3458,7 @@ export function App(){
       [...byUpdated].sort((a:D,b:D)=>(genreScore(b)*1e13+new Date(b.updatedAt).getTime())-(genreScore(a)*1e13+new Date(a.updatedAt).getTime())),
       ()=>go({name:"foryou"}));
     case "bookmarks":return <div key={id}>{sectionHead("Your Bookmarks","bookmark",me?()=>go({name:"profile",section:"Bookmarks"}):undefined)}
-     {myBm.length?rail(myBm.slice(0,18)):emptyState(1,"bookmark","Your library is empty",me?"Open a series and set its reading status — that's all it takes to start your library.":"Sign in first, then start adding the series you love.",me?"Browse popular":"Sign in",me?()=>preset({sort:"Most Popular"}):()=>setAuthOpen(true))}</div>;
+     {myBm.length?rail(myBm.slice(0,12)):emptyState(1,"bookmark","Your library is empty",me?"Open a series and set its reading status — that's all it takes to start your library.":"Sign in first, then start adding the series you love.",me?"Browse popular":"Sign in",me?()=>preset({sort:"Most Popular"}):()=>setAuthOpen(true))}</div>;
     case "hotUpdates":return seriesRail(id,"Hot Updates",
       [...byUpdated.slice(0,14)].sort((a:D,b:D)=>b.views-a.views),()=>preset({sort:"Recently Updated"}));
     case "updated":return seriesRail(id,"Recently Updated",byUpdated,()=>preset({sort:"Recently Updated"}));
@@ -3406,7 +3468,7 @@ export function App(){
        <h2 className="text-xl font-semibold tracking-tight sm:text-2xl">Popular</h2>
        <span className="transition-transform duration-300 group-hover:translate-x-1" style={{color:"var(--dim)"}}><Icon n="chev" size={19}/></span></button>
       <Segmented ariaLabel="Popular period" options={["1D","1W","1M","All"]} value={period} onChange={setPeriod}/></div>
-     {rail([...allSeries].sort((a:D,b:D)=>((b.trendingPin||0)-(a.trendingPin||0))||((b.views*periodFactor[period]!+b.follows)-(a.views*periodFactor[period]!+a.follows))))}</div>;
+     {rail([...allSeries].sort((a:D,b:D)=>((b.trendingPin||0)-(a.trendingPin||0))||((b.views*periodFactor[period]!+b.follows)-(a.views*periodFactor[period]!+a.follows))).slice(0,12))}</div>;
     case "rising":return seriesRail(id,"Rising",
       [...allSeries].sort((a:D,b:D)=>(b.follows/Math.max(1,(Date.now()-new Date(b.createdAt).getTime())/86400000))-(a.follows/Math.max(1,(Date.now()-new Date(a.createdAt).getTime())/86400000))),
       ()=>preset({sort:"Trending Now"}));
@@ -3476,7 +3538,7 @@ export function App(){
     <button className="btn mt-4" onClick={()=>requestSafe(!safeMode)}>{safeMode?"Switch to 18+ mode":"Back to Safe mode"}</button>
    </div>:<>
    <div className="hidden md:block"><HeroSlider items={[...new Map([...allSeries.filter((x:D)=>x.featured),...allSeries.filter((x:D)=>x.trendingPin&&!x.featured),...popular].map((x:D)=>[x.id,x])).values()].slice(0,5)} onOpen={openSeries} onExplore={()=>go({name:"explore"})}/></div>
-   {layout.filter(x=>x.on).map(x=>renderSection(x.id))}
+   {layout.filter(x=>x.on).map((x,i)=><LazyHomeSection key={x.id} eager={i<2} render={()=>renderSection(x.id)}/>) }
    </>}
    <div className="mt-10 flex justify-center">
     <button className="ghost inline-flex items-center gap-2 !px-5 !py-2.5 font-semibold" onClick={()=>setCustomizeOpen(true)}>
@@ -3645,10 +3707,10 @@ export function App(){
      </span>;
  };
  // Wide list card: slanted cover-strip collage, big title overlay, stats footer.
- const listCard=(l:D,idx=0)=>{
+ const listCard=(l:D,_idx=0)=>{
   const items=listItemsOf(l.id);
   const owner=userById(l.userId);
-  return <div key={l.id} className="anim-card" style={{animationDelay:Math.min(idx,7)*24+"ms"}}>
+  return <div key={l.id} className="cv-auto-list">
    <div className="group block w-full rounded-[18px] border p-2 text-left trans-soft hover:-translate-y-1 hover:shadow-[0_18px_40px_rgba(0,0,0,.55)]"
     style={{background:"var(--surface)",borderColor:"var(--border)"}}>
     <button className="block w-full text-left" onClick={()=>openListPage(l.id)} aria-label={`Open list ${l.name} by ${dname(owner)}, ${items.length} series`}>
@@ -5828,6 +5890,10 @@ export function App(){
   const chapterComments=data.comments.filter((x:D)=>x.chapterId===chapterId&&!x.parentId);
   const chapterCommentTotal=data.comments.filter((x:D)=>x.chapterId===chapterId).length;
   const isNovel=s.type==="Novel";
+  // Buffer komik per gambar ada di panel(): tiap halaman di balik
+  // placeholder sampai gambarnya sendiri termuat + ter-decode, halaman
+  // yang sudah selesai langsung tampil tanpa menunggu yang lain.
+  // Novel tidak ikut: teksnya langsung tampil seperti sebelumnya.
   const paged=!isNovel&&rp.direction!=="Vertical";
   const rtl=rp.direction==="RTL";
   const step=rp.pageSpan==="Spread"?2:1;
@@ -5849,31 +5915,45 @@ export function App(){
   const panel=(i:number,spread=false)=>{
    const pageUrl=(c.pageUrls||[])[i];
    if(pageUrl)return (
-   <div key={i} className="relative select-none" role="img" aria-label={`Page ${i+1} of ${c.pages}`}
-    style={paged?{width:spread?`min(49vw,72dvh)`:`min(100vw,75dvh)`,maxWidth:spread?560:820,height:"100dvh"}
-     :{width:"100%"}}>
-    <img src={pageUrl} alt={`${s.title} chapter ${c.number}, page ${i+1}`} draggable={false}
-     className={paged?"h-full w-full object-contain":"block h-auto w-full"}
-     loading={i<3?"eager":"lazy"} decoding="async" fetchPriority={i===0?"high":"auto"}/>
+   <BufferedPageImage key={i} src={pageUrl} pageNumber={i+1} totalPages={c.pages}
+    alt={`${s.title} chapter ${c.number}, page ${i+1}`}
+    centerPlaceholder={paged}
+    fetchPriority={i===0?"high":"auto"}
+    boxClassName="relative select-none"
+    boxStyle={paged?{width:spread?`min(49vw,72dvh)`:`min(100vw,75dvh)`,maxWidth:spread?560:820,height:"100dvh"}
+     :{width:"100%"}}
+    className={paged?"h-full w-full object-contain":"block h-auto w-full"}>
     <div className="absolute bottom-3 right-3 rounded bg-black/60 px-2 py-0.5 font-mono text-xs text-white">{i+1} / {c.pages}</div>
-   </div>);
+   </BufferedPageImage>);
    const art=coverSrc(s);
-   return (
-   <div key={i} className="relative overflow-hidden rounded-md select-none" role="img" aria-label={`Page ${i+1} of ${c.pages}`}
-    style={{width:spread?`min(49vw,72dvh)`:`min(100vw,75dvh)`,maxWidth:spread?560:820,aspectRatio:"3/4",
-     background:`linear-gradient(${150+i*35}deg,hsl(${(s.hue+i*28)%360} 55% ${26+(i%3)*7}%),hsl(${(s.hue+80+i*20)%360} 60% 12%))`}}>
-    {art
-     ?<><img src={art} alt="" draggable={false} loading={i<3?"eager":"lazy"} decoding="async"
-        className="absolute inset-0 h-full w-full object-cover"
-        style={{objectPosition:["50% 16%","26% 38%","74% 52%","50% 74%","20% 24%","80% 30%"][i%6],
-         transform:`scale(${[1.12,1.45,1.4,1.3,1.55,1.5][i%6]})`}}/>
-       <div className="absolute inset-x-0 bottom-0 h-28" aria-hidden="true"
-        style={{background:"linear-gradient(transparent,rgba(0,0,0,.55))"}}/></>
-     :<><div className="absolute rounded-full opacity-40" style={{width:"70%",aspectRatio:"1",right:"-20%",top:"-15%",background:`radial-gradient(circle,hsl(${(s.hue+50)%360} 90% 78%),transparent 70%)`}}/>
-    <div className="absolute rounded-full border border-white/20" style={{width:"55%",aspectRatio:"1",left:"-18%",bottom:"12%"}}/></>}
+   const dummyBox={width:spread?`min(49vw,72dvh)`:`min(100vw,75dvh)`,maxWidth:spread?560:820,aspectRatio:"3/4",
+     background:`linear-gradient(${150+i*35}deg,hsl(${(s.hue+i*28)%360} 55% ${26+(i%3)*7}%),hsl(${(s.hue+80+i*20)%360} 60% 12%))`};
+   const dummyOverlay=<>
     <div className="absolute left-[17%] top-[10%] max-w-[68%] rounded-2xl rounded-bl-sm bg-white px-3 py-2 text-sm font-medium text-black shadow sm:left-[8%] sm:max-w-[75%]">{lines[i%lines.length]}</div>
     <div className="absolute bottom-3 right-3 rounded bg-black/60 px-2 py-0.5 font-mono text-xs text-white">{i+1} / {c.pages}</div>
     <div className="absolute bottom-3 left-3 max-w-[60%] truncate text-xs font-bold uppercase tracking-widest text-white/60">{s.title}</div>
+   </>;
+   // Halaman dummy bersampul ikut buffer per gambar: panelnya di balik
+   // placeholder sampai sampul halaman itu termuat + ter-decode. Tanpa
+   // sampul tidak ada gambar yang ditunggu, panel langsung tampil.
+   if(art)return (
+   <BufferedPageImage key={i} src={art} pageNumber={i+1} totalPages={c.pages} alt=""
+    centerPlaceholder={paged}
+    fetchPriority={i===0?"high":"auto"}
+    boxClassName="relative overflow-hidden rounded-md select-none" boxStyle={dummyBox}
+    className="absolute inset-0 h-full w-full object-cover"
+    style={{objectPosition:["50% 16%","26% 38%","74% 52%","50% 74%","20% 24%","80% 30%"][i%6],
+     transform:`scale(${[1.12,1.45,1.4,1.3,1.55,1.5][i%6]})`}}>
+    <div className="absolute inset-x-0 bottom-0 h-28" aria-hidden="true"
+     style={{background:"linear-gradient(transparent,rgba(0,0,0,.55))"}}/>
+    {dummyOverlay}
+   </BufferedPageImage>);
+   return (
+   <div key={i} className="relative overflow-hidden rounded-md select-none" role="img" aria-label={`Page ${i+1} of ${c.pages}`}
+    style={dummyBox}>
+    <div className="absolute rounded-full opacity-40" style={{width:"70%",aspectRatio:"1",right:"-20%",top:"-15%",background:`radial-gradient(circle,hsl(${(s.hue+50)%360} 90% 78%),transparent 70%)`}}/>
+    <div className="absolute rounded-full border border-white/20" style={{width:"55%",aspectRatio:"1",left:"-18%",bottom:"12%"}}/>
+    {dummyOverlay}
    </div>);};
   const graphicsFilter=`brightness(${rp.brightness}%) contrast(${rp.contrast}%)${rp.grayscale?" grayscale(1)":""}`;
   // ----- gestures: swipe / pinch / double-tap / tap zones / long press -----
@@ -6056,12 +6136,6 @@ export function App(){
      onClick={()=>{setReaderPref({ui:{[key]:!rp.ui[key]}});haptic();}}>
      <span className="toggle-knob absolute left-1 top-1 h-5 w-5 rounded-full bg-white shadow" style={{transform:rp.ui[key]?"translateX(20px)":"translateX(0)"}}/></button>
    </div>);
-  const radioRow=(label:string,group:string,value:string)=>(
-   <button key={value} role="radio" aria-checked={rp[group]===value} className="flex w-full items-center gap-3 border-b py-3 text-left text-[15px] font-medium" style={{borderColor:"var(--border-soft)"}}
-    onClick={()=>{setReaderPref({[group]:value});haptic();}}>
-    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2" style={{borderColor:rp[group]===value?"var(--accent2)":"var(--muted)"}}>
-     {rp[group]===value&&<span className="h-2.5 w-2.5 rounded-full" style={{background:"var(--accent2)"}}/>}</span>
-    <span className="flex-1">{label}</span></button>);
   const sheetTitle=(title:string,back:boolean)=>(
    <div className="mb-2 flex items-center gap-2">
     {back&&<button className="flex h-9 w-9 items-center justify-center rounded-full transition-transform active:scale-90" style={{background:"var(--input)"}}
@@ -6171,15 +6245,8 @@ export function App(){
       {toggleRow("book","Chapter progress","chapterProgress")}
      </div></div>;
     case "performance":return <div>{sheetTitle("Performance",true)}
-     <div className="mb-1 text-[11px] font-bold uppercase tracking-[0.14em]" style={{color:"var(--dim)"}}>Preload pages</div>
-     <div role="radiogroup" aria-label="Preload pages">
-      {["Off","Next page","Next 3 pages","All pages"].map(v=>radioRow(v,"preload",v))}
-     </div>
-     <div className="mb-1 mt-5 text-[11px] font-bold uppercase tracking-[0.14em]" style={{color:"var(--dim)"}}>Image loading</div>
-     <div role="radiogroup" aria-label="Image loading">
-      {["Progressive","Full page first"].map(v=>radioRow(v,"loading",v))}
-     </div>
-     <p className="mt-4 text-xs leading-relaxed" style={{color:"var(--faint)"}}>Preloading keeps upcoming pages ready so swipes stay smooth. Progressive loading shows pages as they arrive; full page first waits for the complete page.</p>
+     <div className="mb-1 text-[11px] font-bold uppercase tracking-[0.14em]" style={{color:"var(--dim)"}}>Chapter buffering</div>
+     <p className="text-sm leading-relaxed" style={{color:"var(--dim)"}}>Each page image loads on its own: a page stays behind a placeholder until its image is ready, while pages that finished show right away. Novel chapters open right away.</p>
     </div>;
     case "source":return <div>{sheetTitle("Translation source",true)}
      <p className="mb-3 text-sm leading-relaxed" style={{color:"var(--dim)"}}>
@@ -6340,9 +6407,11 @@ export function App(){
    if(e.key==="ArrowRight")paged?pageStep(rtl?-1:1):next&&openChapter(seriesId,next.id);
    else if(e.key==="ArrowLeft")paged?pageStep(rtl?1:-1):prev&&openChapter(seriesId,prev.id);
    else if(e.key==="Escape")setReaderChrome(v=>!v);};
-  return <main className={`fixed inset-0 overflow-hidden ${rp.ui.uiAnimation?"":"no-anim"}`} style={{background:"#000"}}
-   aria-label={`Reading ${s.title} chapter ${c.number}`}>
-   {paged
+  // Badan reader (paged + vertikal, termasuk slot iklan sela halaman dan
+  // sesudah bab): halaman komik tampil per gambar begitu siap (panel()),
+  // novel langsung tampil. Iklan sela tetap di posisinya selagi halaman
+  // di sekitarnya masih placeholder.
+  const readerBody=paged
     ?<div ref={viewportRef} className="absolute inset-0 overflow-hidden" style={{touchAction:"none"}}
       onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}>
       <div className="absolute inset-0" style={{transform:`scale(${zoom.scale}) translate(${zoom.x/Math.max(1,zoom.scale)}px,${zoom.y/Math.max(1,zoom.scale)}px)`,transition:gestureRef.current?"none":"transform .38s cubic-bezier(.22,1,.36,1)",filter:graphicsFilter}}>
@@ -6377,7 +6446,10 @@ export function App(){
        <button className="ghost py-2.5" onClick={()=>setReaderDrawer("comments")}>Chapter comments ({chapterCommentTotal})</button>
        {adSlot("after chapter")}
       </div>
-     </div>}
+     </div>;
+  return <main className={`fixed inset-0 overflow-hidden ${rp.ui.uiAnimation?"":"no-anim"}`} style={{background:"#000"}}
+   aria-label={`Reading ${s.title} chapter ${c.number}`}>
+   {readerBody}
    {chrome}
    {readerDrawer&&<>
     <div className="modal-backdrop fixed inset-0 z-50 bg-black/55" onClick={()=>setReaderDrawer("")}/>

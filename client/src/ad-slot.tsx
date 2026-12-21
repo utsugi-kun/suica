@@ -58,8 +58,9 @@ export function AdBody({ cfg }: { cfg: D }) {
   if (cfg?.adMode === "image") {
     const img = safeAdHttpsUrl(String(cfg?.adImageUrl || ""));
     if (img) {
+      // minHeight mencadangkan ruang sebelum gambar iklan termuat (CLS).
       const image = <img src={img} alt={cfg?.adText || "Advertisement"} loading="lazy" decoding="async"
-        className="mx-auto block h-auto max-w-full rounded-lg" />;
+        className="mx-auto block h-auto max-w-full rounded-lg" style={{ minHeight: 90 }} />;
       return link
         ? <a className="mt-2 block" href={link} target="_blank" rel="noreferrer sponsored">{image}</a>
         : <div className="mt-2">{image}</div>;
@@ -132,7 +133,7 @@ export function ReaderAdSlot({ label, cfg, closeSeconds, onPremium }: {
     : Math.min(100, Math.max(0, ((total - remaining) / total) * 100));
   return <aside ref={slotRef} aria-label="Advertisement"
     className="relative mx-auto my-4 w-full max-w-[720px] overflow-hidden rounded-xl border border-dashed px-4 pb-5 pt-12 text-center"
-    style={{ borderColor: "var(--border-strong)", background: "var(--surface-alt)" }}>
+    style={{ borderColor: "var(--border-strong)", background: "var(--surface-alt)", minHeight: 240 }}>
     {total > 0 && <div className="absolute inset-x-0 top-0 h-1" role="progressbar"
       aria-label="Ad close countdown" aria-valuemin={0} aria-valuemax={total}
       aria-valuenow={total - remaining}

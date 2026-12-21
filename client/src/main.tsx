@@ -23,6 +23,22 @@ if (!rootEl) {
 // `.hatch-space-root[data-hatch-space-root]` to apply mobile safe-area
 // insets (notches, gesture bars, etc.), correct viewport sizing, and the
 // hosting header/chrome offsets — dropping either breaks layout silently.
+/* Tandai <html> selama scroll aktif supaya theme.css bisa mematikan
+   backdrop-blur header + bayangan cover sementara (jank HP). Pasif +
+   rAF-throttled; kelas lepas 140ms setelah scroll berhenti. */
+{
+  let raf = 0;
+  let idle = 0;
+  window.addEventListener("scroll", () => {
+    if (!raf) raf = requestAnimationFrame(() => {
+      raf = 0;
+      document.documentElement.classList.add("is-scrolling");
+    });
+    window.clearTimeout(idle);
+    idle = window.setTimeout(() =>
+      document.documentElement.classList.remove("is-scrolling"), 140);
+  }, { passive: true, capture: true });
+}
 createRoot(rootEl).render(
   <StrictMode>
     <QueryClientProvider client={spaceQueryClient}>
