@@ -592,11 +592,16 @@ function Slider({className="",min=0,max=100,step=1,value,onChange,"aria-label":a
  </div>;
 }
 
+const reducedMotion=()=>typeof window!=="undefined"
+ &&window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 function Cover({s,small}:{s:D;small?:boolean}){
  const h=s?.hue??212;
  const src=coverSrc(s);
  if(src)return <div className="cover relative w-full overflow-hidden rounded-lg shrink-0" style={{aspectRatio:"2/3",background:"var(--surface-alt)"}} role="img" aria-label={`Cover of ${s?.title}`}>
-  <img src={src} srcSet={coverSrcSet(src)} sizes={small?"(max-width:640px) 128px, 150px":"(max-width:640px) 45vw, 320px"} alt="" width={400} height={600} loading="lazy" decoding="async" fetchPriority={small?"low":undefined} className="cover-art absolute inset-0 h-full w-full object-cover"/>
+  <img src={src} srcSet={coverSrcSet(src)} sizes={small?"(max-width:640px) 128px, 150px":"(max-width:640px) 45vw, 320px"} alt="" width={400} height={600} loading="lazy" decoding="async" fetchPriority={small?"low":undefined} className="cover-art absolute inset-0 h-full w-full object-cover"
+   ref={el=>{if(el?.complete&&el.naturalWidth)el.classList.add("img-in");}}
+   onLoad={e=>e.currentTarget.classList.add("img-in")}
+   onError={e=>e.currentTarget.classList.add("img-in")}/>
   {!small&&<><div className="absolute inset-x-0 bottom-0 p-2.5" style={{background:"linear-gradient(transparent,rgba(0,0,0,.82))"}}>
    <div className="text-[13px] font-bold leading-tight text-white line-clamp-3 break-words">{s?.title}</div>
    <div className="text-[10px] text-white/70 mt-0.5 truncate">{s?.author}</div></div>
@@ -984,6 +989,8 @@ export function App(){
  // View awal dari URL (deep link /series/<publicId>, legacy /series/123,
  // atau hash #/series/<publicId> dari hosted); tak dikenal -> 404.
  const [view,setView]=useState<D>(()=>viewFromLocation());
+ const [pendingView,setPendingView]=useState<D>(null);
+ const navTimerRef=useRef<number|null>(null); const navApplyRef=useRef<(()=>void)|null>(null);
  const [toast,setToast]=useState("");
  const [avatarMenu,setAvatarMenu]=useState(false); const [bellMenu,setBellMenu]=useState(false);
  const [searchOpen,setSearchOpen]=useState(false); const [searchQ,setSearchQ]=useState(""); const [searchTab,setSearchTab]=useState("Series");
@@ -2135,6 +2142,26 @@ export function App(){
    catch(e){if((e as D)?.name==="AbortError")return;/* lanjut ke clipboard */}}
   try{await navigator.clipboard.writeText(url);showToast("Link copied — paste it anywhere to share.");}
   catch{showToast("Could not copy on this device.");}};
+ /* Fade-through tanpa ghost (port persis hosted): konten lama memudar
+    keluar 85ms sampai benar-benar hilang, BARU view ditukar (scroll
+    dilompatkan saat layar kosong), lalu konten baru masuk lewat
+    .anim-page/.anim-content. Tap beruntun: exit tidak diulang dari
+    opacity 1, tujuan terakhir yang menang. */
+ const viewKeyOf=(v:D)=>[v?.name??"",v?.id??"",v?.chapterId??"",v?.section??"",
+  v?.room??"",v?.cat??"",v?.postId??"",v?.groupId??"",v?.seriesId??""].join("-");
+ const swapWithMotion=(selectors:string[],apply:()=>void)=>{
+  if(reducedMotion()){apply();return;}
+  if(navTimerRef.current!==null){navApplyRef.current=apply;return;}
+  let el:HTMLElement|null=null;
+  for(const sel of selectors){el=document.querySelector<HTMLElement>(sel);if(el)break;}
+  if(!el||typeof el.animate!=="function"){apply();return;}
+  navApplyRef.current=apply;
+  el.animate([{opacity:window.getComputedStyle(el).opacity},{opacity:0}],
+   {duration:85,easing:"cubic-bezier(.3,0,.8,.15)",fill:"forwards"});
+  navTimerRef.current=window.setTimeout(()=>{
+   navTimerRef.current=null;const fn=navApplyRef.current;navApplyRef.current=null;
+   if(fn)fn();
+  },92);};
  const go=(v:D)=>{
   // Post grup butuh groupId untuk path /group/<publicId>/post/<publicId>.
   if(v?.name==="groupPost"&&v.groupId==null)
@@ -2148,8 +2175,22 @@ export function App(){
    if(isSameView(current?resolveRouteView(current):null,v))window.history.replaceState(null,"",path);
    else window.history.pushState(null,"",path);
   }catch{/* URL gagal diperbarui tidak boleh menggagalkan navigasi */}
-  setView(v);setBurgerOpen(false);setNavMenuOpen(false);setAvatarMenu(false);setBellMenu(false);setBmMenu("");
-  window.scrollTo({top:0,behavior:"instant" as ScrollBehavior});};
+  const closeMenus=()=>{setBurgerOpen(false);setNavMenuOpen(false);setAvatarMenu(false);
+   setBellMenu(false);setBmMenu("");};
+  // Tap tab yang sudah aktif: jangan kedipkan halaman yang sama.
+  if(viewKeyOf(v)===viewKeyOf(view)&&navTimerRef.current===null){
+   closeMenus();
+   window.scrollTo({top:0,behavior:reducedMotion()?"auto":"smooth"});
+   return;}
+  setPendingView(v);
+  const selectors=view.name==="profile"&&v.name==="profile"
+   ?['[data-anim="profile-content"]','[data-anim="page"]']
+   :view.name==="community"&&v.name==="community"
+    ?['[data-anim="community-content"]','[data-anim="page"]']
+    :['[data-anim="page"]'];
+  swapWithMotion(selectors,()=>{
+   setView(v);setPendingView(null);closeMenus();
+   window.scrollTo({top:0,behavior:"instant" as ScrollBehavior});});};
  // Back/Forward browser: view mengikuti URL, scroll kembali ke atas.
  // Hash jangkar biasa (mis. #doc-… di halaman doc) bukan rute, abaikan.
  useEffect(()=>{
@@ -3846,7 +3887,7 @@ export function App(){
     </div>
     {shown.length?<div className="mt-4 grid grid-cols-3 gap-x-3 gap-y-5 sm:grid-cols-4 md:grid-cols-6">
      {shown.map((s:D,i:number)=>{const bm=bookmarkOf(s.id);return(
-      <div key={s.id} className="group anim-card cv-auto relative min-w-0" style={{animationDelay:Math.min(i,7)*24+"ms"}}>
+      <div key={s.id} className="group anim-card cv-auto relative min-w-0" style={{animationDelay:Math.min(i,7)*16+"ms"}}>
        <button className="relative block w-full text-left" onClick={()=>openSeries(s.id)} aria-label={`Open ${s.title}`}>
         <Cover s={s}/>
         {bm&&<span className="absolute left-1.5 top-8 rounded px-1.5 py-0.5 text-[10px] font-bold text-white shadow" style={{background:"var(--accent-deep)"}}>{bm.status}</span>}
@@ -7340,12 +7381,13 @@ export function App(){
     </div></main>;
   }
   if(isMobile){
-   if(commMobileView==="chat")return mobileChat;
-   if(commMobileView==="dm")return mobileDm;
-   if(commMobileView==="forumHome")return mobileForumHome;
-   if(commMobileView==="forumCategory")return mobileCategory;
-   if(commMobileView==="forumSearch")return mobileSearch;
-   return mobileList;
+   const inner=commMobileView==="chat"?mobileChat
+    :commMobileView==="dm"?mobileDm
+    :commMobileView==="forumHome"?mobileForumHome
+    :commMobileView==="forumCategory"?mobileCategory
+    :commMobileView==="forumSearch"?mobileSearch
+    :mobileList;
+   return <div key={commMobileView+"-"+(detailId??"")} data-anim="community-content" className="anim-content">{inner}</div>;
   }
   return <main className="mx-auto max-w-[1240px] px-3 pb-6 sm:px-4">
    <div className="mt-5 flex flex-wrap items-center gap-3">
@@ -7355,7 +7397,7 @@ export function App(){
    <div className={`mt-4 grid items-start gap-4 ${mode==="forums"
      ?"grid-cols-[260px_minmax(0,1fr)_300px]":"grid-cols-[260px_minmax(0,1fr)]"}`}>
     {sidebar}
-    {mode==="chats"?chatPane(false):mode==="dm"?dmPane:<>{forumPane}{rightRail}</>}
+    {mode==="chats"?<div key={mode} data-anim="community-content" className="anim-content min-w-0">{chatPane(false)}</div>:mode==="dm"?<div key={mode} data-anim="community-content" className="anim-content min-w-0">{dmPane}</div>:<>{forumPane}{rightRail}</>}
    </div></main>;
  };
  // ---------- Edit Series ----------
@@ -11851,7 +11893,7 @@ export function App(){
         {label==="Notifications"&&unread>0&&<span className="ml-auto rounded-full px-1.5 text-[10px] font-bold text-white" style={{background:"var(--accent)"}}>{unread}</span>}
        </button>))}
      </nav></aside>
-    <section key={section} className="anim-tab min-w-0">
+    <section key={section} data-anim="profile-content" className="anim-content min-w-0">
      <h1 className={`mb-4 text-[22px] font-bold tracking-tight ${hideMobileTitle?"sr-only lg:not-sr-only":""}`}>
       {section==="Settings"?"Account settings":section}</h1>
      {content}
@@ -11894,7 +11936,7 @@ export function App(){
   {header}
   {site.maintenance&&me?.role==="admin"&&view.name!=="reader"&&<div className="border-b border-amber-500/40 bg-amber-500/10 px-4 py-2 text-center text-sm text-amber-200">
    Maintenance mode is ON — readers see the maintenance screen. <button className="font-semibold underline" onClick={()=>go({name:"admin"})}>Manage in Admin Dashboard</button></div>}
-  <div key={view.name+"-"+(view.id??"")+"-"+(view.chapterId??"")} className="anim-page">
+  <div key={[view.name,view.id??"",view.chapterId??"",view.groupId??"",view.seriesId??""].join("-")} data-anim="page" className="anim-page">
   {view.name==="home"&&homePage()}
   {view.name==="explore"&&explorePage()}
   {view.name==="foryou"&&forYouPage()}
@@ -11923,12 +11965,23 @@ export function App(){
   {view.name!=="reader"&&view.name!=="premium"&&<>
    <div className="h-20 md:hidden" aria-hidden="true"/>
    <nav className="tabbar fixed inset-x-3 bottom-safe-offset-3 z-40 md:hidden" aria-label="Main">
-    <div className="mx-auto flex max-w-md items-stretch justify-around rounded-full border px-2 py-1.5 shadow-2xl" style={{background:"color-mix(in srgb,var(--surface) 97%,transparent)",borderColor:"var(--border-strong)"}}>
-     {[["home","Home","home",()=>go({name:"home"})],["compass","Explore","explore",()=>go({name:"explore"})],["bookmark","Library","profile",()=>me?go({name:"profile",section:"Bookmarks"}):setAuthOpen(true)],["msg","Community","community",()=>{setCommMobileView("list");go({name:"community"});}],["user","Profile","profile2",()=>me?go({name:"profile",section:"Overview"}):setAuthOpen(true)]].map(([icon,label,key,fn]:D)=>{
-      const active=(key==="home"&&view.name==="home")||(key==="explore"&&view.name==="explore")||(key==="community"&&view.name==="community")||(key==="profile"&&view.name==="profile"&&view.section==="Bookmarks")||(key==="profile2"&&((view.name==="profile"&&view.section!=="Bookmarks")||view.name==="userProfile"));
-      return <button key={key} aria-label={label} className="tabbar-btn flex flex-1 items-center justify-center rounded-full py-2"
-       style={active?{color:"var(--on-raised)",transform:"scale(1.08)"}:{color:"var(--dim)"}} aria-current={active?"page":undefined} onClick={fn}>
-       <Icon n={icon} size={24}/></button>;})}
+    <div className="relative mx-auto flex max-w-md items-stretch justify-around rounded-full border px-2 py-1.5 shadow-2xl" style={{background:"var(--surface)",borderColor:"var(--border-strong)"}}>
+     {(()=>{const items:D[]=[["home","Home","home",()=>go({name:"home"})],["compass","Explore","explore",()=>go({name:"explore"})],["bookmark","Library","profile",()=>me?go({name:"profile",section:"Bookmarks"}):setAuthOpen(true)],["msg","Community","community",()=>{setCommMobileView("list");go({name:"community"});}],["user","Profile","profile2",()=>me?go({name:"profile",section:"Overview"}):setAuthOpen(true)]];
+      // Tujuan tap (pendingView) yang ditampilkan, jadi pill mulai meluncur
+      // pada frame yang sama dengan jari terangkat, bukan 92ms kemudian.
+      const shown=pendingView||view;
+      const isActive=(key:string)=>(key==="home"&&shown.name==="home")||(key==="explore"&&shown.name==="explore")||(key==="community"&&(shown.name==="community"||shown.name==="communityPost"))||(key==="profile"&&shown.name==="profile"&&shown.section==="Bookmarks")||(key==="profile2"&&((shown.name==="profile"&&shown.section!=="Bookmarks")||shown.name==="userProfile"));
+      const activeIdx=items.findIndex(([, ,key]:D)=>isActive(key));
+      return <>
+       <span className="tabbar-ind" aria-hidden="true"
+        style={{transform:`translateX(${Math.max(0,activeIdx)*100}%)`,opacity:activeIdx>=0?1:0}}><span/></span>
+       {items.map(([icon,label,key,fn]:D,i:number)=>{
+        const active=i===activeIdx;
+        return <button key={key} aria-label={label} className="tabbar-btn flex flex-1 items-center justify-center rounded-full py-2"
+         style={active?{color:"var(--on-raised)",transform:"scale(1.1)"}:{color:"var(--dim)",transform:"scale(1)"}}
+         aria-current={active?"page":undefined} onClick={fn}>
+         <Icon n={icon} size={24}/></button>;})}
+      </>;})()}
     </div></nav></>}
   {modals}
  </div>;

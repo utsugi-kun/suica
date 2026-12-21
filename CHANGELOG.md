@@ -3,12 +3,14 @@
 ## Unreleased
 
 ### Minor fixes
+- Self-host animations now match the hosted build: fade-through page transitions (old content fades out before the view swaps), content/tab rise, card stagger, cover fade-in, and a sliding spring pill on the mobile bottom nav.
 - Reader pages now buffer per image: each comic page stays behind a skeleton placeholder until that image has loaded and decoded, then appears on its own; a slow or failed page no longer holds back the rest and has its own retry.
 - Home page jank reduced: sections below the first ones mount just before scrolling into view, rails are capped, the hero does not mount on phones and pauses off-screen, covers load lazily with async decoding, and blur/shadows pause while scrolling. Missing asset files now return a real 404 instead of the app shell.
 - Animations smoothed: page/tab transitions no longer stack a ghost layer of the old page, card stagger is shorter, and `prefers-reduced-motion` now disables animation delays too.
 - Series/chapter view counts now actually increase, including for guests (one view per visitor per item per 30 minutes, so refreshes do not double-count); content a visitor cannot see is not counted.
 
 ### Perbaikan minor (Bahasa Indonesia)
+- Animasi self-host sekarang sama seperti hosted: transisi halaman fade-through (konten lama memudar keluar sebelum view ditukar), konten/tab naik pelan, stagger kartu, cover fade-in, dan pill bottom nav HP meluncur dengan spring.
 - Halaman reader sekarang buffer per gambar: tiap halaman komik tetap di balik placeholder skeleton sampai gambar itu selesai dimuat dan di-decode, lalu tampil sendiri; halaman lambat/gagal tidak menahan yang lain dan punya tombol coba lagi sendiri.
 - Jank halaman home dikurangi: section di bawah yang pertama baru dimount sesaat sebelum masuk layar, rail dibatasi, hero tidak dimount di HP dan berhenti saat di luar layar, cover dimuat lazy dengan decode async, dan blur/shadow berhenti selama scroll. File aset yang hilang sekarang 404 sungguhan, bukan shell aplikasi.
 - Animasi diperhalus: transisi halaman/tab tidak lagi menumpuk lapisan ghost halaman lama, stagger kartu lebih singkat, dan `prefers-reduced-motion` kini mematikan delay animasi juga.

@@ -1,6 +1,6 @@
 @import "tailwindcss";
 @theme{--text-xs:12px;--text-xs--line-height:16px;--text-sm:14px;--text-sm--line-height:20px;--text-base:16px;--text-base--line-height:24px;--text-lg:18px;--text-lg--line-height:28px;--text-xl:20px;--text-xl--line-height:28px;--text-2xl:24px;--text-2xl--line-height:32px;--text-3xl:30px;--text-3xl--line-height:36px;--text-4xl:36px;--text-4xl--line-height:40px;--text-5xl:48px;--text-5xl--line-height:52px;}
-:root{color-scheme:dark;--bg:#171717;--surface:#202020;--panel:#202020;--surface-alt:#262626;--surface-deep:#1c1c1c;--input:#2b2b2b;--raised:#3d3d3d;--raised-soft:#2e2e2e;--ghost-hover:#30343a;--text:#f5f5f5;--text-soft:#d4d4d4;--dim:#a3a3a3;--faint:#777;--muted:#555;--border:#333;--border-soft:#2c2c2c;--border-strong:#3a3a3a;--accent:#2b7de9;--accent2:#38a3f8;--accent-deep:#1d6fe0;--accent-soft:#7dd3fc;--on-accent:#fff;--on-raised:#fff;--skeleton-a:#242424;--danger-soft:#fca5a5;--radius:12px;--ease:cubic-bezier(.22,1,.36,1);--space-surface:var(--surface);--space-surface-alt:var(--surface-alt);--space-muted:var(--dim);--space-border:var(--border);--space-accent:var(--accent);}
+:root{color-scheme:dark;--bg:#171717;--surface:#202020;--panel:#202020;--surface-alt:#262626;--surface-deep:#1c1c1c;--input:#2b2b2b;--raised:#3d3d3d;--raised-soft:#2e2e2e;--ghost-hover:#30343a;--text:#f5f5f5;--text-soft:#d4d4d4;--dim:#a3a3a3;--faint:#777;--muted:#555;--border:#333;--border-soft:#2c2c2c;--border-strong:#3a3a3a;--accent:#2b7de9;--accent2:#38a3f8;--accent-deep:#1d6fe0;--accent-soft:#7dd3fc;--on-accent:#fff;--on-raised:#fff;--skeleton-a:#242424;--danger-soft:#fca5a5;--radius:12px;--ease:cubic-bezier(.2,0,0,1);--ease-out:cubic-bezier(.05,.7,.1,1);--ease-in:cubic-bezier(.3,0,.8,.15);--ease-sheet:cubic-bezier(.32,.72,0,1);--ease-spring:cubic-bezier(.34,1.25,.64,1);--ease-fade:cubic-bezier(.4,0,.2,1);--space-surface:var(--surface);--space-surface-alt:var(--surface-alt);--space-muted:var(--dim);--space-border:var(--border);--space-accent:var(--accent);}
 html{scroll-behavior:auto;max-width:100%;overflow-x:clip}
 body{background:var(--bg);color:var(--text);font-family:Inter,ui-sans-system,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-tap-highlight-color:transparent;max-width:100%;overflow-x:clip}
 img,video,canvas,svg{max-width:100%}
@@ -42,24 +42,28 @@ img,video,canvas,svg{max-width:100%}
 .chip.on{background:linear-gradient(135deg,var(--accent-deep),var(--accent2));border-color:transparent;color:var(--on-accent);box-shadow:0 4px 16px color-mix(in srgb,var(--accent) 35%,transparent)}
 .panel{background:var(--panel);border:1px solid var(--border);border-radius:14px}
 .no-scrollbar::-webkit-scrollbar{display:none}.no-scrollbar{scrollbar-width:none}
-/* ---- motion ---- */
+/* ---- motion (port persis hosted) ----
+   Fade-through ala Material, tanpa ghost overlap: konten lama memudar
+   keluar 85ms (WAAPI di App.tsx, --ease-in) sampai benar-benar hilang,
+   view ditukar + scroll ke atas saat layar kosong, lalu masuk opacity
+   280ms --ease-fade dan gerakan naik terpisah yang lebih panjang dengan
+   --ease-out. Page wrapper opacity-saja: transform di wrapper membuat
+   anak position:fixed menempel ke halaman panjang selama animasi. */
 @keyframes fadeIn{from{opacity:0}to{opacity:1}}
-@keyframes fadeUp{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
-@keyframes scaleIn{from{opacity:0;transform:translateY(10px) scale(.98)}to{opacity:1;transform:none}}
-@keyframes dropIn{from{opacity:0;transform:translateY(-4px) scale(.99)}to{opacity:1;transform:none}}
-@keyframes slideDown{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
-@keyframes slideInRight{from{opacity:0;transform:translateX(32px)}to{opacity:1;transform:none}}
-@keyframes toastIn{from{opacity:0;transform:translateY(10px) scale(.98)}to{opacity:1;transform:none}}
-@keyframes tabIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+@keyframes riseIn{from{transform:translate3d(0,10px,0)}to{transform:none}}
+@keyframes riseInSm{from{transform:translate3d(0,7px,0)}to{transform:none}}
+@keyframes cardIn{from{transform:translate3d(0,14px,0)}to{transform:none}}
+@keyframes scaleIn{from{opacity:0;transform:translate3d(0,14px,0) scale(.965)}to{opacity:1;transform:none}}
+@keyframes dropIn{from{opacity:0;transform:translateY(-7px) scale(.97)}to{opacity:1;transform:none}}
+@keyframes slideDown{from{opacity:0;transform:translateY(-12px)}to{opacity:1;transform:none}}
+@keyframes slideInRight{from{transform:translate3d(104%,0,0)}to{transform:none}}
+@keyframes toastIn{from{opacity:0;transform:translate3d(0,14px,0) scale(.96)}to{opacity:1;transform:none}}
 @keyframes spin{to{transform:rotate(360deg)}}
-/* Masuk halaman/tab: satu animasi pendek di pembungkus konten saja.
-   Header, footer, dan tab bar bawah di luar pembungkus ini, jadi chrome
-   tetap diam; halaman lama sudah dilepas React sebelum frame pertama,
-   tidak ada lapisan lama yang menimpa halaman baru. */
-.anim-page{animation:fadeUp .22s var(--ease) backwards}
-.anim-tab{animation:tabIn .2s var(--ease) backwards}
-.anim-fade{animation:fadeIn .18s var(--ease) backwards}
-.anim-card{animation:fadeUp .26s var(--ease) backwards}
+.anim-page{animation:fadeIn .28s var(--ease-fade) backwards}
+.anim-content{animation:fadeIn .26s var(--ease-fade) backwards,riseIn .42s var(--ease-out) backwards}
+.anim-tab{animation:fadeIn .24s var(--ease-fade) backwards,riseInSm .38s var(--ease-out) backwards}
+.anim-fade{animation:fadeIn .24s var(--ease-fade) backwards}
+.anim-card{animation:fadeIn .22s var(--ease-fade) backwards,cardIn .5s var(--ease-out) backwards}
 /* Kartu di luar layar: lewati render/paint sampai mendekati viewport (HP). */
 .cv-auto{content-visibility:auto;contain-intrinsic-size:auto 254px}
 @media (min-width:640px){.cv-auto{contain-intrinsic-size:auto 290px}}
@@ -76,19 +80,21 @@ img,video,canvas,svg{max-width:100%}
 html.is-scrolling header{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;background:var(--bg)!important}
 html.is-scrolling .backdrop-blur-sm{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
 html.is-scrolling .cover{transition:none;box-shadow:none!important;filter:none!important}
-.modal-backdrop{animation:fadeIn .18s var(--ease) backwards}
-.modal-panel{animation:scaleIn .24s var(--ease) backwards}
-.dropdown-pop{animation:dropIn .18s var(--ease) backwards;transform-origin:top right}
-.mega-pop{animation:slideDown .22s var(--ease) backwards}
-.drawer-pop{animation:slideInRight .26s var(--ease) backwards}
-.toast-pop{animation:toastIn .24s var(--ease) backwards}
+.modal-backdrop{animation:fadeIn .24s var(--ease-fade) backwards}
+.modal-panel{animation:scaleIn .36s var(--ease-sheet) backwards}
+.dropdown-pop{animation:dropIn .22s var(--ease-out) backwards;transform-origin:top right}
+.mega-pop{animation:slideDown .32s var(--ease-out) backwards}
+.drawer-pop{animation:slideInRight .42s var(--ease-sheet) backwards}
+.toast-pop{animation:toastIn .38s var(--ease-spring) backwards}
 .spinner{width:22px;height:22px;border-radius:50%;border:3px solid color-mix(in srgb,var(--accent2) 25%,transparent);border-top-color:var(--accent2);animation:spin .7s linear infinite}
 .skeleton{border-radius:12px;background:var(--skeleton-a)}
 /* cover hover: lift + brightness + art zoom */
-.cover{transition:transform .24s var(--ease),filter .24s var(--ease),box-shadow .24s var(--ease)}
-.cover .cover-art{transition:transform .4s var(--ease)}
+.cover img{opacity:0;transition:opacity .38s var(--ease-fade),transform .6s var(--ease-out)}
+.cover img.img-in{opacity:1}
+.cover{transition:transform .35s var(--ease),filter .35s var(--ease),box-shadow .35s var(--ease)}
+.cover .cover-art{transition:transform .6s var(--ease)}
 .group:hover .cover,button:hover>.cover,a:hover>.cover{transform:translateY(-4px);filter:brightness(1.13);box-shadow:0 14px 30px rgba(0,0,0,.55),0 0 0 1px color-mix(in srgb,var(--accent2) 35%,transparent)}
-.group:hover .cover .cover-art,button:hover>.cover .cover-art{transform:scale(1.1)}
+.group:hover .cover .cover-art,button:hover>.cover .cover-art{transform:scale(1.14)}
 @media (hover:none){.group:hover .cover,button:hover>.cover,a:hover>.cover{transform:none;filter:none;box-shadow:none}.group:hover .cover .cover-art,button:hover>.cover .cover-art{transform:none}}
 /* horizontal rails / sliders */
 .rail{scroll-snap-type:x proximity;scroll-behavior:smooth;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}
@@ -274,12 +280,10 @@ input[type="number"]::-webkit-outer-spin-button,input[type="number"]::-webkit-in
    - 44px header touch targets, 40px chips, 16px form text (no focus zoom).
    - Sticky section navs sit below the safe-area header, not under the notch. */
 @media (max-width:767px){
- .anim-page{animation:fadeIn .2s var(--ease) backwards}
- .anim-tab{animation:fadeIn .18s var(--ease) backwards}
  /* Tanpa crossfade snapshot halaman lama (lapisan hantu footer/tab
     bar/tab profil); navigasi tidak memicu view transition lagi. */
  ::view-transition-old(root){animation:none;opacity:0}
- ::view-transition-new(root){animation:fadeIn .2s var(--ease) both}
+ ::view-transition-new(root){animation:fadeIn .28s var(--ease-fade) both}
  header button{min-height:44px}
  .chip{min-height:40px}
  input,textarea{font-size:16px}
@@ -340,3 +344,20 @@ input[type="number"]::-webkit-outer-spin-button,input[type="number"]::-webkit-in
    meluber keluar slot di HP. */
 .ad-code img{max-width:100%;height:auto}
 .ad-code a{color:#7dd3fc}
+
+/* ---- navigasi bawah: pill aktif meluncur antar ikon (hosted) ---- */
+.tabbar{animation:toastIn .45s var(--ease-spring) backwards}
+@media (max-width:767px){.tabbar{animation:none}}
+.tabbar-ind{position:absolute;top:.375rem;bottom:.375rem;left:.5rem;
+ width:calc((100% - 1rem)/5);pointer-events:none;
+ transition:transform .48s var(--ease-spring),opacity .22s var(--ease-fade)}
+.tabbar-ind>span{display:block;height:100%;margin:0 .3rem;border-radius:999px;
+ background:color-mix(in srgb,var(--accent) 24%,transparent)}
+.tabbar-btn{position:relative;z-index:1;
+ transition:color .25s var(--ease-fade),transform .38s var(--ease-spring)}
+.tabbar-btn:active{transform:scale(.9)!important;transition-duration:.07s}
+@media (prefers-reduced-motion:reduce){
+ html{scroll-behavior:auto}
+ *,*::before,*::after{animation-duration:.01ms!important;animation-delay:0ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;transition-delay:0ms!important}
+ .cover img{opacity:1}
+}
