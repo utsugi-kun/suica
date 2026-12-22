@@ -8,6 +8,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   Actions, allowedCandidateCoverUrl, parseNaverCandidates,
+  parseWebtoonEnCandidates, enrichWebtoonEnCandidate,
+  parseAniListNovelCandidates, parseKitsuNovelCandidates,
+  parseSyosetuCandidates,
+  parseGoogleBooksCandidates,
 } from "../server/src/actions";
 import {
   assertStorageTestOverrides, cacheBusted, cloudObjectSize, deleteCloudObject,
@@ -343,6 +347,22 @@ const created = await act(aliceTok, "createSeries",
   { title: "Forced Adult", type: "Manga", genres: "18+,Action", tags: "", adult: false, groupId: 1 });
 check("createSeries with 18+ genre forced adult",
   created.ok && (sqlite.query("SELECT adult FROM series WHERE title='Forced Adult'").get() as any).adult === 1);
+// Parity hosted new-series: content rating tersimpan, tipe OEL, tahun
+// kandidat tidak diketahui = 0, credit non-admin tetap butuh grup tapi
+// boleh dipakai anggota grup (groupId series null seperti hosted).
+const creditCreated = await act(aliceTok, "createSeries",
+  { title: "Credit OEL", type: "OEL", genres: "Action", tags: "explicit",
+    adult: false, contentRating: "Suggestive", year: 0,
+    sourceType: "credit", sourceName: "Moonlight Scans" });
+const creditRow = sqlite.query(
+  "SELECT type,year,adult,content_rating,group_id FROM series WHERE title='Credit OEL'").get() as any;
+check("createSeries OEL + explicit token + rating + year 0 + credit group null",
+  creditCreated.ok && creditRow.type === "OEL" && creditRow.year === 0
+  && creditRow.adult === 1 && creditRow.content_rating === "Suggestive"
+  && creditRow.group_id === null);
+check("credit without uploader group rejected",
+  !(await act(carolTok, "createSeries",
+    { title: "No Group Credit", sourceType: "credit", sourceName: "Moonlight Scans" })).ok);
 
 // --- DM: participant, attest, block, legacy migration ---
 check("DM without attestation rejected",
@@ -1041,10 +1061,109 @@ check("clearing Turnstile secret falls back to slider",
   check("naver garbage/empty responses yield no candidates",
     parseNaverCandidates(null).length === 0 && parseNaverCandidates({}).length === 0
     && parseNaverCandidates({ searchWebtoonResult: { searchViewList: "nope" } }).length === 0);
+  const en = parseWebtoonEnCandidates(
+    '<a href="/en/fantasy/tower-of-god/list?title_no=95"><img src="https://webtoon-phinf.pstatic.net/x.jpg" alt="Tower of God"><p class="title">Tower of God</p><p class="author">SIU</p></a>'
+    + '<a href="/en/canvas/foo/list?title_no=1"><p class="title">Canvas Foo</p></a>');
+  const enFull = enrichWebtoonEnCandidate(en[0],
+    '<p class="genre">Fantasy, Action</p><p class="summary">Climb &amp; survive.</p><span>COMPLETED</span>');
+  check("webtoon EN originals candidate parsed + enriched, canvas skipped",
+    en.length === 1 && en[0].source === "Naver Webtoon" && en[0].year === 0
+    && enFull.genres === "Fantasy,Action" && enFull.synopsis === "Climb & survive."
+    && enFull.status === "Completed" && !("detailUrl" in enFull));
+  const anilist = parseAniListNovelCandidates({ data: { Page: { media: [{
+    id: 123, title: { english: "Test Novel", romaji: "Tesuto", native: "テスト" },
+    synonyms: ["Test Novel", "Alt Name"], description: "A <br>story &amp; more.",
+    status: "FINISHED", startDate: { year: 2020 }, genres: ["Fantasy", "Ecchi"],
+    tags: [{ name: "Magic", rank: 80 }, { name: "Spoiler Tag", rank: 99, isMediaSpoiler: true }],
+    isAdult: false, coverImage: { extraLarge: "https://s4.anilist.co/file/x.jpg" },
+    staff: { edges: [{ role: "Art", node: { name: { full: "Artist A" } } },
+      { role: "Story", node: { name: { full: "Author A" } } }] },
+  }, { id: 123, title: { english: "Duplicate" } }, { title: { english: "No id" } }] } } });
+  check("anilist novel candidate parsed (novel, author, alt, cover)",
+    anilist.length === 1 && anilist[0].source === "AniList" && anilist[0].type === "Novel"
+    && anilist[0].format === "Novel" && anilist[0].author === "Author A"
+    && anilist[0].altTitles === "Tesuto, テスト, Alt Name" && anilist[0].year === 2020
+    && anilist[0].coverUrl === "https://s4.anilist.co/file/x.jpg");
+  check("anilist status/rating/genres/tags/synopsis, spoiler tag dropped",
+    anilist[0].status === "Completed" && anilist[0].contentRating === "Suggestive"
+    && anilist[0].adult === false && anilist[0].genres === "Fantasy"
+    && anilist[0].tags.includes("Magic") && !anilist[0].tags.includes("Spoiler Tag")
+    && anilist[0].synopsis === "A story & more."
+    && parseAniListNovelCandidates(null).length === 0);
+const kitsu = parseKitsuNovelCandidates({ data: [{
+    id: "42", type: "manga", attributes: {
+      canonicalTitle: "Tesuto Novel", subtype: "novel", status: "finished",
+      titles: { en: "Test Novel", en_jp: "Tesuto Novel", ja_jp: "テスト" },
+      abbreviatedTitles: ["TN"], synopsis: "A <b>light</b> story &amp; more.",
+      startDate: "2021-04-01", ageRating: "PG", nsfw: false,
+      posterImage: { large: "https://media.kitsu.app/manga/poster_images/42/large.jpg" },
+    }, relationships: {
+      categories: { data: [{ id: "1", type: "categories" }] },
+      genres: { data: [{ id: "2", type: "genres" }] },
+    },
+  }, { id: "42", type: "manga", attributes: { canonicalTitle: "Duplicate", subtype: "novel" } },
+  { id: "43", type: "manga", attributes: { canonicalTitle: "Comic Only", subtype: "manga" } },
+  { id: "44", type: "manga", attributes: { canonicalTitle: "Adult Novel", subtype: "novel",
+      ageRating: "R18", nsfw: true } }],
+    included: [
+      { id: "1", type: "categories", attributes: { title: "Fantasy" } },
+      { id: "2", type: "genres", attributes: { name: "Magic" } },
+    ] });
+  check("kitsu novel candidate parsed (novel only, alt, genre/tag, cover)",
+    kitsu.length === 2 && kitsu[0].source === "Kitsu" && kitsu[0].externalId === "42"
+    && kitsu[0].type === "Novel" && kitsu[0].format === "Novel"
+    && kitsu[0].title === "Test Novel" && kitsu[0].altTitles.includes("TN")
+    && kitsu[0].status === "Completed" && kitsu[0].year === 2021
+    && kitsu[0].genres === "Fantasy" && kitsu[0].tags.includes("Magic")
+    && kitsu[0].synopsis === "A light story & more."
+    && kitsu[0].coverUrl === "https://media.kitsu.app/manga/poster_images/42/large.jpg");
+  check("kitsu R18/nsfw is adult, garbage yields no candidates",
+    kitsu[1].adult === true && kitsu[1].contentRating === "Pornographic"
+    && parseKitsuNovelCandidates(null).length === 0
+    && parseKitsuNovelCandidates({ data: "nope" }).length === 0);
+  const syosetu = parseSyosetuCandidates([{ allcount: 2 }, {
+    title: "テスト小説", ncode: "N1234AB", writer: "作者", story: " あらすじ  です ",
+    genre: 201, keyword: "異世界 魔法", general_firstup: "2019-05-01 00:00:00",
+    end: 1, isstop: 0, isr15: 1, istensei: 1,
+  }, { title: "完結作", ncode: "n5678cd", writer: "B", story: "", genre: 102,
+    keyword: "", general_firstup: "2021-01-01 00:00:00", end: 0, isstop: 0, isr15: 0 }]);
+  check("syosetu candidates parsed (allcount skipped, genre/status/year)",
+    syosetu.length === 2 && syosetu[0].source === "Syosetu"
+    && syosetu[0].externalId === "n1234ab" && syosetu[0].type === "Novel"
+    && syosetu[0].genres === "Fantasy" && syosetu[0].status === "Ongoing"
+    && syosetu[0].year === 2019 && syosetu[1].status === "Completed"
+    && syosetu[1].genres === "Romance");
+  check("syosetu R15 is suggestive not adult, keywords become tags",
+    syosetu[0].contentRating === "Suggestive" && syosetu[0].adult === false
+    && syosetu[0].tags.includes("異世界") && syosetu[0].tags.includes("Reincarnation")
+    && syosetu[0].synopsis === "あらすじ です"
+    && parseSyosetuCandidates([{ allcount: 0 }]).length === 0
+    && parseSyosetuCandidates(null).length === 0);
+  const gbooks = parseGoogleBooksCandidates({ items: [{
+    id: "gb1", volumeInfo: { title: "Book Novel", subtitle: "Vol. 1",
+      authors: ["Writer G"], publishedDate: "2018-03-01",
+      categories: ["Fiction / Fantasy", "Fiction / Romance"],
+      description: "Desc <b>here</b>.", maturityRating: "NOT_MATURE",
+      imageLinks: { thumbnail: "http://books.google.com/books/content?id=gb1" } },
+  }, { id: "gb1", volumeInfo: { title: "Duplicate" } }, { volumeInfo: {} }] });
+  check("google books novel candidate parsed (https cover, genres)",
+    gbooks.length === 1 && gbooks[0].source === "Google Books"
+    && gbooks[0].type === "Novel" && gbooks[0].author === "Writer G"
+    && gbooks[0].year === 2018 && gbooks[0].genres === "Fantasy,Romance"
+    && gbooks[0].coverUrl === "https://books.google.com/books/content?id=gb1"
+    && gbooks[0].synopsis === "Desc here."
+    && parseGoogleBooksCandidates(null).length === 0);
   check("candidate cover allowlist: known https hosts only",
     allowedCandidateCoverUrl("https://image-comic.pstatic.net/a.jpg") !== ""
     && allowedCandidateCoverUrl("https://uploads.mangadex.org/a.jpg") !== ""
     && allowedCandidateCoverUrl("https://covers.openlibrary.org/a.jpg") !== ""
+    && allowedCandidateCoverUrl("https://webtoon-phinf.pstatic.net/a.jpg") !== ""
+    && allowedCandidateCoverUrl("https://swebtoon-phinf.pstatic.net/a.jpg") !== ""
+    && allowedCandidateCoverUrl("https://s4.anilist.co/a.jpg") !== ""
+    && allowedCandidateCoverUrl("https://media.kitsu.app/a.jpg") !== ""
+    && allowedCandidateCoverUrl("https://media.kitsu.app.evil.com/a.jpg") === ""
+    && allowedCandidateCoverUrl("https://books.google.com/a.jpg") !== ""
+    && allowedCandidateCoverUrl("https://s4.anilist.co.evil.com/a.jpg") === ""
     && allowedCandidateCoverUrl("http://image-comic.pstatic.net/a.jpg") === ""
     && allowedCandidateCoverUrl("https://evil.pstatic.net/a.jpg") === ""
     && allowedCandidateCoverUrl("https://image-comic.pstatic.net.evil.com/a.jpg") === ""
@@ -1058,7 +1177,7 @@ check("clearing Turnstile secret falls back to slider",
     themeCss.includes(".bottom-safe-offset-3{bottom:calc(.75rem + env(safe-area-inset-bottom))}")
     && appSrc.includes('className="tabbar fixed inset-x-3 bottom-safe-offset-3'));
   check("Source field editable in add + edit series, default Manual",
-    appSrc.split('aria-label="Source"').length === 3
+    appSrc.split('aria-label="Source"').length === 4
     && appSrc.includes('externalSource:"Manual"')
     && appSrc.includes('list="series-source-options"'));
 }

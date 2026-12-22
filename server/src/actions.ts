@@ -135,13 +135,18 @@ const JSON_PREF_KEYS=new Set(["contentPrefs","homeLayout","continueReading","boo
 const publicPrefs=(rows:{key:string;value:string}[])=>
  Object.fromEntries(rows.filter(r=>!SECRET_PREF_KEYS.has(r.key)).map(r=>[r.key,r.value]));
 // Adult = flagged, or an 18+ rating/genre/tag token (client mirrors this).
-const ADULT_TOKENS=new Set(["18+","adult","erotica","pornographic","hentai"]);
+const ADULT_TOKENS=new Set(["18+","adult","erotica","pornographic","hentai","explicit"]);
 const adultTokensIn=(v:unknown)=>String(v||"").split(",")
  .some(x=>ADULT_TOKENS.has(x.trim().toLowerCase()));
-const isAdultSeries=(x:{adult:number;genres:string;tags:string})=>
- !!x.adult||adultTokensIn(x.genres)||adultTokensIn(x.tags);
+const isAdultSeries=(x:{adult:number;genres:string;tags:string;contentRating?:string})=>
+ !!x.adult||adultTokensIn(x.genres)||adultTokensIn(x.tags)
+ ||["erotica","pornographic"].includes(String(x.contentRating||"").toLowerCase());
+const CONTENT_RATINGS=["Safe","Suggestive","Erotica","Pornographic"];
+const normalizeContentRating=(p:any)=>{const raw=String(p?.contentRating||p?.rating||"").trim();
+ const hit=CONTENT_RATINGS.find(r=>r.toLowerCase()===raw.toLowerCase());
+ return hit||(forcesAdult(p)?"Erotica":"");};
 const forcesAdult=(p:any)=>!!p?.adult||adultTokensIn(p?.genres)||adultTokensIn(p?.tags)
- ||["18+","adult","erotica","pornographic"].includes(String(p?.rating||p?.contentRating||"").trim().toLowerCase());
+ ||["erotica","pornographic"].includes(String(p?.rating||p?.contentRating||"").trim().toLowerCase());
 // DM channels are ID-based: dm:<minUserId>:<maxUserId>. Username channels
 // from before this change are migrated in bootstrap (see migrateLegacyDms).
 const dmChannel=(a:number,b:number)=>"dm:"+Math.min(a,b)+":"+Math.max(a,b);
@@ -172,7 +177,7 @@ function sniffImage(b:Uint8Array):string|null{
 // boleh diambil server dari host katalog yang dikenal persis ini, lewat
 // https. Host lain (termasuk subdomain pstatic lain) ditolak supaya
 // candidateCoverUrl tidak jadi celah SSRF/fetch sembarang.
-export const CANDIDATE_COVER_HOSTS=["uploads.mangadex.org","covers.openlibrary.org","image-comic.pstatic.net"];
+export const CANDIDATE_COVER_HOSTS=["uploads.mangadex.org","covers.openlibrary.org","image-comic.pstatic.net","webtoon-phinf.pstatic.net","swebtoon-phinf.pstatic.net","s4.anilist.co","media.kitsu.app","books.google.com","books.googleusercontent.com"];
 export function allowedCandidateCoverUrl(raw:unknown):string{
  try{const u=new URL(String(raw||""));
   return u.protocol==="https:"&&CANDIDATE_COVER_HOSTS.includes(u.hostname)?u.toString():"";}
@@ -202,18 +207,235 @@ export function parseNaverCandidates(json:any):any[]{
   seen.add(externalId);
   const author=String(t.displayAuthor||t.author||t.writer
    ||(Array.isArray(t.communityArtists)?t.communityArtists[0]?.name:"")||"").trim();
-  const genres=[...new Set((Array.isArray(t.genreList)?t.genreList:[])
-   .map((g:any)=>NAVER_GENRES[String(g?.type||"").toUpperCase()]
-    ||NAVER_GENRES[String(g?.description||"").trim()]).filter(Boolean))].slice(0,8);
+  const rawGenres=(Array.isArray(t.genreList)?t.genreList:[])
+   .map((g:any)=>({mapped:NAVER_GENRES[String(g?.type||"").toUpperCase()]
+    ||NAVER_GENRES[String(g?.description||"").trim()],
+    raw:String(g?.description||g?.type||"").trim()}));
+  const genres=[...new Set(rawGenres.map((g:any)=>g.mapped).filter(Boolean))].slice(0,8);
+  const tags=[...new Set(rawGenres.filter((g:any)=>!g.mapped&&g.raw).map((g:any)=>g.raw))].slice(0,8);
   out.push({source:"Naver",externalId,title,altTitles:"",
    type:"Manhwa",format:"Comic",
-   status:(t.finished||t.finish||t.completed)?"Completed":"Ongoing",
-   author,artist:"",year:new Date().getFullYear(),
-   genres:(genres.length?genres:["Fantasy"]).join(","),tags:"",
+   status:(t.finished||t.finish||t.completed)?"Completed":(t.rest||t.hiatus||t.isRest)?"Hiatus":"Ongoing",
+   author,artist:"",year:0,contentRating:(t.adult||t.nineteen||t.isAdult)?"Erotica":"Safe",
+   genres:(genres.length?genres:["Fantasy"]).join(","),tags:tags.join(","),
    synopsis:String(t.synopsis||t.description||"").replace(/\s+/g," ").trim().slice(0,2000),
    adult:!!(t.adult||t.nineteen||t.isAdult),
    coverUrl:allowedCandidateCoverUrl(t.thumbnailUrl||t.thumbnail||t.imageUrl||t.coverUrl||"")});
-  if(out.length>=8)break;}
+  if(out.length>=6)break;}
+ return out;}
+
+// WEBTOON Inggris (webtoons.com Originals): kartu hasil search + halaman
+// seri untuk genre/sinopsis/status. Metadata saja, parse defensif;
+// kegagalan sumber ini menghasilkan [] seperti sumber lain.
+const decodeHtml=(v:string)=>v.replace(/&amp;/g,"&").replace(/&quot;/g,'"')
+ .replace(/&#39;|&apos;/g,"'").replace(/&lt;/g,"<").replace(/&gt;/g,">")
+ .replace(/&#(\d+);/g,(_,n)=>String.fromCodePoint(Number(n)||32))
+ .replace(/<[^>]*>/g," ").replace(/\s+/g," ").replace(/\s+([.,!?;:])/g,"$1").trim();
+const WEBTOON_GENRES:Record<string,string>={fantasy:"Fantasy",action:"Action",
+ romance:"Romance",drama:"Drama",comedy:"Comedy",horror:"Horror",
+ thriller:"Thriller",mystery:"Mystery","slice-of-life":"Slice of Life",
+ sports:"Sports",superhero:"Superhero",historical:"Historical",
+ "martial-arts":"Martial Arts","sci-fi":"Sci-Fi",supernatural:"Supernatural",
+ "heartwarming":"Slice of Life","informative":"Other","tips":"Other"};
+export function parseWebtoonEnCandidates(html:string):any[]{
+ const out:any[]=[];const seen=new Set<string>();
+ const cardRe=/<a[^>]+href="([^"]*\/en\/([^/"]+)\/[^"]*\/list\?title_no=(\d+)[^"]*)"[^>]*>([\s\S]*?)<\/a>/gi;
+ for(const m of String(html||"").matchAll(cardRe)){
+  const href=decodeHtml(m[1]!),genreSlug=m[2]!.toLowerCase(),externalId=m[3]!;
+  if(genreSlug==="canvas"||seen.has(externalId))continue;
+  const body=m[4]!;
+  const title=decodeHtml((body.match(/class="[^"]*\btitle\b[^"]*"[^>]*>([\s\S]*?)<\//i)||[])[1]
+   ||(body.match(/alt="([^"]+)"/i)||[])[1]||"");
+  if(!title)continue;seen.add(externalId);
+  const author=decodeHtml((body.match(/class="[^"]*\bauthor\b[^"]*"[^>]*>([\s\S]*?)<\//i)||[])[1]||"");
+  const cover=(body.match(/<img[^>]+src="([^"]+)"/i)||[])[1]||"";
+  const adult=/data-title-unsuitable-for-children="true"|class="[^"]*\badult\b/i.test(m[0]);
+  const genre=WEBTOON_GENRES[genreSlug];
+  out.push({source:"Naver Webtoon",externalId,title,altTitles:"",type:"Manhwa",
+   format:"Comic",status:"Ongoing",author,artist:"",year:0,
+   genres:genre||"Fantasy",tags:genre?"":genreSlug,synopsis:"",adult,
+   contentRating:adult?"Erotica":"Safe",
+   coverUrl:allowedCandidateCoverUrl(decodeHtml(cover)),
+   detailUrl:"https://www.webtoons.com"+(href.startsWith("/")?href:"/"+href)});
+  if(out.length>=6)break;}
+ return out;}
+export function enrichWebtoonEnCandidate(c:any,html:string):any{
+ const h=String(html||"");
+ const meta=(name:string)=>decodeHtml((h.match(new RegExp(
+  '<meta[^>]+(?:property|name)="'+name+'"[^>]+content="([^"]*)"',"i"))||[])[1]||"");
+ const genreText=decodeHtml((h.match(/class="[^"]*\bgenre\b[^"]*"[^>]*>([\s\S]*?)<\//i)||[])[1]||"");
+ const genres=[...new Set(genreText.split(/[,/]/).map(x=>x.trim()).filter(Boolean)
+  .map(x=>WEBTOON_GENRES[x.toLowerCase().replace(/\s+/g,"-")]||x))].slice(0,8);
+ const synopsis=decodeHtml((h.match(/class="[^"]*\bsummary\b[^"]*"[^>]*>([\s\S]*?)<\/p>/i)||[])[1]
+  ||meta("og:description")).slice(0,2000);
+ const status=/\bCOMPLETED\b|class="[^"]*\bcompleted\b/i.test(h)?"Completed"
+  :/\bHIATUS\b/i.test(h)?"Hiatus":"Ongoing";
+ const author=c.author||decodeHtml((h.match(/class="[^"]*\bauthor\b[^"]*"[^>]*>([\s\S]*?)<\//i)||[])[1]||"");
+ const {detailUrl,...rest}=c;
+ return{...rest,author,status,synopsis,
+  genres:(genres.length?genres:[c.genres||"Fantasy"]).join(",")}; }
+
+// ---- Sumber novel eksternal (metadata saja, seperti sumber komik) ----
+// Dulu novel cuma Open Library (katalog buku umum, sering tidak ketemu
+// light/web novel). Sekarang ditambah AniList (light novel, format NOVEL),
+// Kitsu (light novel, subtype novel), Syosetu/Narou (web novel Jepang,
+// API resmi), dan Google Books; Open
+// Library tetap jadi pelengkap. Semua parser defensif: respons rusak
+// menghasilkan [] dan sumber lain tetap jalan.
+const NOVEL_KNOWN_GENRES=["Action","Adventure","Comedy","Drama","Fantasy",
+ "Historical","Horror","Martial Arts","Music","Mystery","Romance","School",
+ "Sci-Fi","Slice of Life","Supernatural","Cyberpunk"];
+const GENRE_ALIASES:Record<string,string>={"science fiction":"Sci-Fi",
+ "sci fi":"Sci-Fi","slice-of-life":"Slice of Life","martial arts":"Martial Arts",
+ "wuxia":"Martial Arts","xianxia":"Martial Arts","xuanhuan":"Martial Arts"};
+function splitCandidateGenres(raw:string[]):{genres:string,tags:string}{
+ const genres:string[]=[];const tags:string[]=[];
+ for(const item of raw){
+  const clean=String(item||"").replace(/\s+/g," ").trim();if(!clean)continue;
+  const known=NOVEL_KNOWN_GENRES.find(g=>g.toLowerCase()===clean.toLowerCase())
+   ||GENRE_ALIASES[clean.toLowerCase()];
+  if(known){if(!genres.includes(known))genres.push(known);}
+  else if(!tags.includes(clean))tags.push(clean);}
+ return{genres:(genres.length?genres:["Fantasy"]).slice(0,8).join(","),
+  tags:tags.slice(0,8).join(",")};}
+export function parseAniListNovelCandidates(json:any):any[]{
+ const list=Array.isArray(json)?json:json?.data?.Page?.media||json?.Page?.media||[];
+ if(!Array.isArray(list))return[];
+ const out:any[]=[];const seen=new Set<string>();
+ for(const m of list){
+  if(!m||typeof m!=="object")continue;
+  const externalId=String(m.id??"").trim();
+  const title=String(m.title?.english||m.title?.romaji||m.title?.native||"").trim();
+  if(!externalId||!title||seen.has(externalId))continue;
+  seen.add(externalId);
+  const alt=[m.title?.romaji,m.title?.native,...(Array.isArray(m.synonyms)?m.synonyms:[])]
+   .map((x:any)=>String(x||"").trim()).filter(x=>x&&x!==title);
+  const staff=Array.isArray(m.staff?.edges)?m.staff.edges:[];
+  const author=String((staff.find((e:any)=>/story|original creator/i.test(String(e?.role||"")))
+   ||staff[0])?.node?.name?.full||"").trim();
+  const rawGenres=Array.isArray(m.genres)?m.genres.map(String):[];
+  const {genres,tags:genreTags}=splitCandidateGenres(rawGenres);
+  const tagNames=(Array.isArray(m.tags)?m.tags:[])
+   .filter((t:any)=>t&&!t.isMediaSpoiler&&!t.isGeneralSpoiler)
+   .sort((a:any,b:any)=>(Number(b.rank)||0)-(Number(a.rank)||0))
+   .map((t:any)=>String(t.name||"").trim()).filter(Boolean);
+  const tags=[...new Set([...(genreTags?genreTags.split(","):[]),...tagNames])].slice(0,8);
+  const adult=!!m.isAdult||rawGenres.some((g:string)=>/^hentai$/i.test(g));
+  out.push({source:"AniList",externalId,title,
+   altTitles:[...new Set(alt)].slice(0,6).join(", "),
+   type:"Novel",format:"Novel",
+   status:m.status==="FINISHED"?"Completed"
+    :m.status==="HIATUS"||m.status==="CANCELLED"?"Hiatus":"Ongoing",
+   author,artist:"",year:Number(m.startDate?.year)||0,
+   contentRating:adult?"Pornographic"
+    :rawGenres.some((g:string)=>/^ecchi$/i.test(g))?"Suggestive":"Safe",
+   genres,tags:tags.join(","),
+   synopsis:decodeHtml(String(m.description||"")).slice(0,2000),adult,
+   coverUrl:allowedCandidateCoverUrl(m.coverImage?.extraLarge||m.coverImage?.large||"")});
+  if(out.length>=6)break;}
+ return out;}
+export function parseKitsuNovelCandidates(json:any):any[]{
+ const list=Array.isArray(json?.data)?json.data:[];
+ const included=Array.isArray(json?.included)?json.included:[];
+ const includedByKey=new Map<string,any>();
+ for(const item of included){
+  if(item&&typeof item==="object"&&item.id!=null&&item.type)
+   includedByKey.set(String(item.type)+":"+String(item.id),item);}
+ const out:any[]=[];const seen=new Set<string>();
+ for(const m of list){
+  const at=m?.attributes;if(!at||typeof at!=="object")continue;
+  // Filter subtype di query, tapi tetap jaga di parser: katalog Kitsu
+  // mencampur manga/manhwa/novel, yang diambil hanya novel.
+  if(at.subtype&&String(at.subtype).toLowerCase()!=="novel")continue;
+  const externalId=String(m.id??"").trim();
+  const titles=at.titles&&typeof at.titles==="object"?at.titles:{};
+  const title=String(titles.en||at.canonicalTitle||titles.en_jp||titles.ja_jp||"").trim();
+  if(!externalId||!title||seen.has(externalId))continue;
+  seen.add(externalId);
+  const alt=[at.canonicalTitle,titles.en_jp,titles.ja_jp,
+   ...(Array.isArray(at.abbreviatedTitles)?at.abbreviatedTitles:[])]
+   .map((x:any)=>String(x||"").trim()).filter(x=>x&&x!==title);
+  const relNames=(rel:any)=>((Array.isArray(rel?.data)?rel.data:[])
+   .map((ref:any)=>includedByKey.get(String(ref?.type)+":"+String(ref?.id)))
+   .map((item:any)=>String(item?.attributes?.title||item?.attributes?.name||"").trim())
+   .filter(Boolean));
+  const rawGenres=[...relNames(m.relationships?.categories),
+   ...relNames(m.relationships?.genres)];
+  const {genres,tags}=splitCandidateGenres(rawGenres);
+  const ageRating=String(at.ageRating||"").trim().toUpperCase();
+  const adult=!!at.nsfw||ageRating==="R18";
+  const poster=at.posterImage&&typeof at.posterImage==="object"?at.posterImage:{};
+  out.push({source:"Kitsu",externalId,title,
+   altTitles:[...new Set(alt)].slice(0,6).join(", "),
+   type:"Novel",format:"Novel",
+   status:String(at.status||"").toLowerCase()==="finished"?"Completed":"Ongoing",
+   author:"",artist:"",year:Number(String(at.startDate||"").slice(0,4))||0,
+   contentRating:adult?"Pornographic":ageRating==="R"?"Suggestive":"Safe",
+   genres,tags,
+   synopsis:decodeHtml(String(at.synopsis||at.description||"")).slice(0,2000),
+   adult,
+   coverUrl:allowedCandidateCoverUrl(poster.large||poster.medium||poster.small||poster.original||"")});
+  if(out.length>=6)break;}
+ return out;}
+const SYOSETU_GENRES:Record<number,string[]>={101:["Romance","Fantasy"],
+ 102:["Romance"],201:["Fantasy"],202:["Fantasy"],301:["Drama"],
+ 302:["Drama"],303:["Historical"],304:["Mystery"],305:["Horror"],
+ 306:["Action"],307:["Comedy"],401:["Sci-Fi"],402:["Sci-Fi"],
+ 403:["Sci-Fi"],404:["Horror","Sci-Fi"],9901:["Fantasy"],9902:[],
+ 9903:[],9904:["Fantasy"],9999:[],9801:[]};
+export function parseSyosetuCandidates(json:any):any[]{
+ // Respons API resmi: elemen pertama {allcount}, sisanya novel.
+ const list=Array.isArray(json)?json.slice(1):[];
+ const out:any[]=[];const seen=new Set<string>();
+ for(const n of list){
+  if(!n||typeof n!=="object")continue;
+  const externalId=String(n.ncode||"").trim().toLowerCase();
+  const title=String(n.title||"").trim();
+  if(!externalId||!title||seen.has(externalId))continue;
+  seen.add(externalId);
+  const genreNames=SYOSETU_GENRES[Number(n.genre)]||[];
+  const {genres}=splitCandidateGenres(genreNames);
+  const keywords=String(n.keyword||"").split(/\s+/).map(x=>x.trim()).filter(Boolean);
+  const tags=[...keywords,
+   ...(Number(n.isbl)?["BL"]:[]),...(Number(n.isgl)?["GL"]:[]),
+   ...(Number(n.istensei)?["Reincarnation"]:[]),
+   ...(Number(n.istenni)?["Transported to Another World"]:[])];
+  out.push({source:"Syosetu",externalId,title,altTitles:"",
+   type:"Novel",format:"Novel",
+   status:Number(n.isstop)?"Hiatus":Number(n.end)===0?"Completed":"Ongoing",
+   author:String(n.writer||"").trim(),artist:"",
+   year:Number(String(n.general_firstup||"").slice(0,4))||0,
+   // R15 bukan 18+: Suggestive saja, tidak disembunyikan gerbang adult.
+   contentRating:Number(n.isr15)?"Suggestive":"Safe",
+   genres,tags:[...new Set(tags)].slice(0,8).join(","),
+   synopsis:String(n.story||"").replace(/\s+/g," ").trim().slice(0,2000),
+   adult:false,coverUrl:""});
+  if(out.length>=6)break;}
+ return out;}
+export function parseGoogleBooksCandidates(json:any):any[]{
+ const list=Array.isArray(json?.items)?json.items:[];
+ const out:any[]=[];const seen=new Set<string>();
+ for(const item of list){
+  const v=item?.volumeInfo;if(!v||typeof v!=="object")continue;
+  const externalId=String(item.id||"").trim();
+  const title=String(v.title||"").trim();
+  if(!externalId||!title||seen.has(externalId))continue;
+  seen.add(externalId);
+  const categories=(Array.isArray(v.categories)?v.categories:[])
+   .flatMap((c:any)=>String(c).split("/").map(x=>x.trim()).filter(Boolean));
+  const {genres,tags}=splitCandidateGenres(categories);
+  const mature=String(v.maturityRating||"").toUpperCase()==="MATURE";
+  const cover=String(v.imageLinks?.thumbnail||v.imageLinks?.smallThumbnail||"")
+   .replace(/^http:\/\//,"https://");
+  out.push({source:"Google Books",externalId,title,
+   altTitles:String(v.subtitle||"").trim(),
+   type:"Novel",format:"Novel",status:"Ongoing",
+   author:String((Array.isArray(v.authors)?v.authors[0]:"")||"").trim(),artist:"",
+   year:Number(String(v.publishedDate||"").slice(0,4))||0,
+   contentRating:mature?"Suggestive":"Safe",genres,tags,
+   synopsis:decodeHtml(String(v.description||"")).slice(0,2000),
+   adult:mature,coverUrl:allowedCandidateCoverUrl(cover)});
+  if(out.length>=5)break;}
  return out;}
 // Admin notification switches: master + five categories. Verification/reset
 // codes pass force=true so an admin switch can never lock a reader out of
@@ -460,7 +682,7 @@ const SITE_DEFAULTS:SiteSettings={
  footerText:"",rulesText:"",logoUrl:"",faviconUrl:"",footerLinks:"",guideText:"",
  defaultTheme:"Classic",homeRailsDefault:[],
  chapterMaxPages:200,chapterPageMaxMb:4,chapterMaxTotalMb:300,
- newUploaderDailyCap:5,trustedAutoApprovedChapters:10,
+ newUploaderDailyCap:5,trustedAutoApprovedChapters:0,
  scheduledReleasesEnabled:true,seriesRequestsEnabled:true,groupCreationEnabled:true,
  groupCapPerUser:50,groupChatReputationGate:10,dmEnabled:true,communityPostingEnabled:true,
  leaderboardEnabled:true,commentMaxLength:2000,autoHideReportThreshold:0,
@@ -524,7 +746,7 @@ async function getSite(ctx:Ctx):Promise<SiteSettings>{
   chapterPageMaxMb:num("chapterPageMaxMb",4,1,25),
   chapterMaxTotalMb:num("chapterMaxTotalMb",300,1,2000),
   newUploaderDailyCap:num("newUploaderDailyCap",5,0,100),
-  trustedAutoApprovedChapters:num("trustedAutoApprovedChapters",10,0,1000),
+  trustedAutoApprovedChapters:num("trustedAutoApprovedChapters",0,0,1000),
   scheduledReleasesEnabled:bool("scheduledReleasesEnabled",true),
   seriesRequestsEnabled:bool("seriesRequestsEnabled",true),
   groupCreationEnabled:bool("groupCreationEnabled",true),
@@ -1438,7 +1660,10 @@ async function resolveSource(ctx:Ctx,user:typeof s.users.$inferSelect,p:any){
   if(user.role!=="admin")return{ok:false as const,message:"Only admins can publish as Official.",group:null,sourceType:type,sourceName:"Official"};
   return{ok:true as const,message:"",group:null,sourceType:type,sourceName:"Official"};}
  if(type==="credit"){
-  if(user.role!=="admin")return{ok:false as const,message:"Only admins can publish with a translator credit. Publish under one of your uploader groups.",group:null,sourceType:type,sourceName:""};
+  // Credit tidak bypass gate grup: non-admin tetap harus punya grup
+  // uploader; admin tanpa grup boleh credit/Official.
+  if(user.role!=="admin"&&!(await uploadGroupsForUser(ctx,user)).length)
+   return{ok:false as const,message:UPLOAD_DENIED,group:null,sourceType:type,sourceName:""};
   const name=String(p.sourceName||"").trim().slice(0,60);
   if(name.length<2)return{ok:false as const,message:"Enter the translator credit for this source (e.g. the scanlation team name).",group:null,sourceType:type,sourceName:name};
   return{ok:true as const,message:"",group:null,sourceType:type,sourceName:name};}
@@ -2286,7 +2511,8 @@ export const Actions={
       out.push({source:"MangaDex",externalId:m.id,title:String(title),altTitles:alt,
        type:lang==="ko"?"Manhwa":lang==="zh"||lang==="zh-hk"?"Manhua":"Manga",format:"Comic",
        status:a.status==="completed"?"Completed":a.status==="hiatus"||a.status==="cancelled"?"Hiatus":"Ongoing",
-       author:nameOf("author"),artist:nameOf("artist"),year:a.year||new Date().getFullYear(),
+       author:nameOf("author"),artist:nameOf("artist"),year:a.year||0,
+       contentRating:normalizeContentRating({contentRating:String(a.contentRating||"").replace(/^./,x=>x.toUpperCase())}),
        genres:genres.join(","),tags:"",synopsis:String(a.description?.en||"").replace(/\[[^\]]*\]/g,"").trim().slice(0,2000),
        adult:a.contentRating==="erotica"||a.contentRating==="pornographic",
        coverUrl:coverFile?"https://uploads.mangadex.org/covers/"+m.id+"/"+coverFile+".512.jpg":""});}
@@ -2294,20 +2520,67 @@ export const Actions={
      // chapter scraping; failure just yields no Naver candidates).
      const naver=await fetchJson("https://comic.naver.com/api/search/all?keyword="+encodeURIComponent(q));
      out.push(...parseNaverCandidates(naver));
-     // Novels/books: Open Library public search.
-     const ol=await fetchJson("https://openlibrary.org/search.json?limit=5&title="+encodeURIComponent(q)
-      +"&fields=key,title,author_name,first_publish_year,cover_i,subject");
+     // WEBTOON Inggris Originals: search HTML lalu halaman seri tiap
+     // kandidat (maks 6) untuk genre/sinopsis/status; gagal = lewati.
+     const fetchText=async(url:string):Promise<string>=>{
+      const ctl=new AbortController();const timer=setTimeout(()=>ctl.abort(),9000);
+      try{const r=await fetch(url,{signal:ctl.signal,headers:{accept:"text/html",
+       "user-agent":"Suica/1.0 (series duplicate check)"}});
+       return r.ok?await r.text():"";}catch{return "";}finally{clearTimeout(timer);}};
+     const enCards=parseWebtoonEnCandidates(await fetchText(
+      "https://www.webtoons.com/en/search/originals?keyword="+encodeURIComponent(q)));
+     for(const c of enCards){
+      const detail=c.detailUrl?await fetchText(c.detailUrl):"";
+      out.push(detail?enrichWebtoonEnCandidate(c,detail)
+       :(()=>{const{detailUrl,...rest}=c;return rest;})());}
+     // Novel: AniList + Kitsu (light novel) + Syosetu (web novel
+     // Jepang) + Google Books + Open Library, diambil bareng supaya tidak saling
+     // menunggu; metadata saja, gagal di satu sumber tidak menggagalkan lain.
+     const fetchJsonPost=async(url:string,body:any):Promise<any>=>{
+      const ctl=new AbortController();const timer=setTimeout(()=>ctl.abort(),9000);
+      try{const r=await fetch(url,{method:"POST",signal:ctl.signal,
+       headers:{accept:"application/json","content-type":"application/json",
+        "user-agent":"Suica/1.0 (series duplicate check)"},
+       body:JSON.stringify(body)});
+       if(!r.ok)return null;return await r.json();}catch{return null;}
+      finally{clearTimeout(timer);}};
+     const [anilist,kitsu,syosetu,googleBooks,ol]=await Promise.all([
+      fetchJsonPost("https://graphql.anilist.co",{
+       query:"query($search:String){Page(perPage:6){media(search:$search,type:MANGA,format:NOVEL,sort:SEARCH_MATCH){id title{english romaji native} synonyms description(asHtml:false) status startDate{year} genres tags{name rank isMediaSpoiler isGeneralSpoiler} isAdult coverImage{extraLarge large} staff(perPage:8){edges{role node{name{full}}}}}}}",
+       variables:{search:q}}),
+      fetchJson("https://kitsu.io/api/edge/manga?filter%5Btext%5D="+encodeURIComponent(q)
+       +"&filter%5Bsubtype%5D=novel&page%5Blimit%5D=6&include=categories,genres"),
+      fetchJson("https://api.syosetu.com/novelapi/api/?out=json&lim=6&order=hyoka&title=1&word="
+       +encodeURIComponent(q)),
+      fetchJson("https://www.googleapis.com/books/v1/volumes?maxResults=5&printType=books&orderBy=relevance"
+       +"&fields=items(id,volumeInfo(title,subtitle,authors,publishedDate,categories,description,imageLinks,maturityRating))"
+       +"&q="+encodeURIComponent("intitle:"+q)),
+      fetchJson("https://openlibrary.org/search.json?limit=5&title="+encodeURIComponent(q)
+       +"&fields=key,title,author_name,first_publish_year,cover_i,subject")]);
+     out.push(...parseAniListNovelCandidates(anilist));
+     out.push(...parseKitsuNovelCandidates(kitsu));
+     out.push(...parseSyosetuCandidates(syosetu));
+     out.push(...parseGoogleBooksCandidates(googleBooks));
      for(const d of (ol?.docs||[])){
       if(!d.title)continue;
       const known=["Action","Adventure","Comedy","Drama","Fantasy","Historical","Horror","Martial Arts","Music","Mystery","Romance","School","Sci-Fi","Slice of Life","Supernatural"];
       const genres=known.filter(g=>(d.subject||[]).some((x:string)=>String(x).toLowerCase().includes(g.toLowerCase())));
       out.push({source:"Open Library",externalId:String(d.key||d.title),title:String(d.title),altTitles:"",
        type:"Novel",format:"Novel",status:"Ongoing",author:(d.author_name||[])[0]||"",artist:"",
-       year:d.first_publish_year||new Date().getFullYear(),genres:(genres.length?genres:["Fantasy"]).join(","),
+       year:d.first_publish_year||0,contentRating:"Safe",genres:(genres.length?genres:["Fantasy"]).join(","),
        tags:"",synopsis:"",adult:false,
        coverUrl:d.cover_i?"https://covers.openlibrary.org/b/id/"+d.cover_i+"-L.jpg":""});}
-     return{ok:true,message:out.length?out.length+" external candidate(s) found.":"No external candidates found for that title.",
-      data:JSON.stringify(out)};}
+     const adultOk=user.role==="admin"||await adultOptedIn(ctx,user);
+     const filtered=adultOk?out:out.filter(c=>!c.adult&&!forcesAdult(c));
+     // Judul sama dari beberapa katalog (mis. AniList + Kitsu)
+     // cukup tampil sekali; yang pertama (paling kaya metadata) menang.
+     const seenTitles=new Set<string>();const visible:any[]=[];
+     for(const c of filtered){
+      const key=String(c.format||"")+"|"+String(c.title||"").toLowerCase()
+       .replace(/[^\p{L}\p{N}]+/gu," ").trim();
+      if(seenTitles.has(key))continue;seenTitles.add(key);visible.push(c);}
+     return{ok:true,message:visible.length?visible.length+" external candidate(s) found.":"No external candidates found for that title.",
+      data:JSON.stringify(visible)};}
    case "createSeries":{const access=await resolveSource(ctx,user,p);
      if(!access.ok)return{ok:false,message:access.message};
      const title=String(p.title||"").trim().slice(0,120);
@@ -2315,7 +2588,7 @@ export const Actions={
      const all=await db.select().from(s.series);
      if(all.some(x=>x.title.toLowerCase()===title.toLowerCase()))
       return{ok:false,message:"“"+title+"” is already on Suica. Open it from the duplicate check and upload chapters there instead."};
-     const type=["Manga","Manhwa","Manhua","Novel"].includes(String(p.type))?String(p.type):"Manga";
+     const type=["Manga","Manhwa","Manhua","OEL","Other","Novel"].includes(String(p.type))?String(p.type):"Manga";
      // Optional cover: uploaded with the form (cropped 2:3 + compressed in the
      // browser), or fetched once from the external candidate and stored as
      // Suica's own blob. Only the known candidate hosts are allowed
@@ -2340,7 +2613,7 @@ export const Actions={
        // Thumbnail Naver menolak hotlink tanpa Referer comic.naver.com
        // (403); host kandidat lain tidak perlu header tambahan.
        const r=await fetch(u.toString(),{signal:ctl.signal,
-        headers:u.hostname==="image-comic.pstatic.net"?{referer:"https://comic.naver.com/"}:undefined});
+        headers:u.hostname.endsWith("pstatic.net")?{referer:u.hostname==="image-comic.pstatic.net"?"https://comic.naver.com/":"https://www.webtoons.com/"}:undefined});
        clearTimeout(timer);
        if(!r.ok)throw new Error("fetch");
        const buf=new Uint8Array(await r.arrayBuffer());
@@ -2355,8 +2628,8 @@ export const Actions={
       genres:String(p.genres||"Fantasy").slice(0,200),tags:String(p.tags||"").slice(0,200),
       synopsis:String(p.synopsis||"").slice(0,2000),author:String(p.author||displayName(user)).slice(0,80),
       artist:type==="Novel"?"":String(p.artist||"").slice(0,80),
-      year:Math.min(2100,Math.max(1900,Number(p.year)||new Date().getFullYear())),hue:212,rating:0,views:0,follows:0,
-      adult:forcesAdult(p)?1:0,approved:needsApproval?0:1,uploaderId:uid,groupId:access.group?.id??null,
+      year:Number(p.year)>0?Math.min(2100,Math.max(1900,Number(p.year))):0,hue:212,rating:0,views:0,follows:0,
+      adult:forcesAdult(p)?1:0,contentRating:normalizeContentRating(p),approved:needsApproval?0:1,uploaderId:uid,groupId:access.group?.id??null,
       aiAssistance:type==="Novel"?String(p.aiAssistance||"").slice(0,80):"",
       externalSource:String(p.externalSource||"").trim().slice(0,40)||"Manual",externalId:String(p.externalId||"").slice(0,80)}).returning());
      if(!row)return{ok:false,message:"The series could not be created. Try again."};
@@ -2370,8 +2643,8 @@ export const Actions={
      await addExp(ctx,uid,50);
      if(needsApproval)await notifyAdmins(ctx,displayName(user)+" submitted new series “"+title+"” for review.","Upload Reviews");
      return{ok:true,data:String(row.id),
-      message:(needsApproval?"Series submitted for admin review. Finish its details and characters in Edit Series; chapters can already be added as drafts and publish once the series is approved."
-       :"Series published"+(access.group?" under "+access.group.name:access.sourceType==="official"?" as Official":access.sourceType==="credit"?" with credit to "+access.sourceName:"")+". Finish its details and characters in Edit Series.")+coverNote};}
+      message:(needsApproval?"Series submitted for admin review. Edit its details and add its characters here; chapters can be added as drafts meanwhile."
+       :"Series published"+(access.group?" under "+access.group.name:access.sourceType==="official"?" as Official":access.sourceType==="credit"?" with credit to "+access.sourceName:"")+". Edit its details and add its characters here.")+coverNote};}
    case "chapterPageUpload":{
      // Upload halaman untuk chapter yang sudah ada (edit rilis grup /
      // antrean / Admin, termasuk gambar di chapter novel): izinnya izin
@@ -3566,17 +3839,19 @@ export const Actions={
       return{ok:false,message:"“"+title+"” is already on Suica. Series titles must stay unique."};
      const genres=String(p.genres??ser.genres).slice(0,300);
      const tags=String(p.tags??ser.tags).slice(0,300);
-     await db.update(s.series).set({title,
-      type:["Manga","Manhwa","Manhua","Novel"].includes(String(p.type))?String(p.type):ser.type,
+     const nextType=["Manga","Manhwa","Manhua","OEL","Other","Novel"].includes(String(p.type))?String(p.type):ser.type;
+     await db.update(s.series).set({title,type:nextType,
       status:["Ongoing","Completed","Hiatus"].includes(String(p.status))?String(p.status):ser.status,
       genres,tags,altTitles:String(p.altTitles??ser.altTitles).slice(0,300),
       synopsis:String(p.synopsis??ser.synopsis).slice(0,2000),
       author:String(p.author??ser.author).slice(0,80),
-      artist:String(p.artist??ser.artist).slice(0,80),
+      artist:nextType==="Novel"?"":String(p.artist??ser.artist).slice(0,80),
+      aiAssistance:nextType==="Novel"?String(p.aiAssistance??ser.aiAssistance).slice(0,80):"",
       externalSource:p.externalSource===undefined?ser.externalSource
        :(String(p.externalSource).trim().slice(0,40)||"Manual"),
-      year:Math.min(2100,Math.max(1900,Number(p.year)||ser.year)),
-      adult:forcesAdult({genres,tags})?1:(p.adult===undefined?ser.adult:(p.adult?1:0)),
+      year:p.year===undefined?ser.year:(Number(p.year)>0?Math.min(2100,Math.max(1900,Number(p.year))):0),
+      adult:forcesAdult({genres,tags,adult:p.adult,contentRating:p.contentRating})?1:(p.adult===undefined?ser.adult:(p.adult?1:0)),
+      contentRating:p.contentRating===undefined&&p.adult===undefined?ser.contentRating:normalizeContentRating({genres,tags,adult:p.adult,contentRating:p.contentRating}),
       updatedAt:new Date()}).where(eq(s.series.id,ser.id));
      message="Series updated.";break;}
    // Karakter seri dari Edit Series: tambah (tanpa characterId) atau
@@ -3601,8 +3876,8 @@ export const Actions={
      if(p.characterId&&(!existing||existing.seriesId!==ser.id))
       return{ok:false,message:"That character no longer belongs to this series. Reload Edit Series and try again."};
      const siblings=await db.select().from(s.characters).where(eq(s.characters.seriesId,ser.id));
-     if(!existing&&siblings.length>=50)
-      return{ok:false,message:"A series can have at most 50 characters. Remove one before adding another."};
+     if(!existing&&siblings.length>=60)
+      return{ok:false,message:"A series can have at most 60 characters. Remove one before adding another."};
      if(siblings.some(c=>c.id!==existing?.id&&c.name.toLowerCase()===name.toLowerCase()))
       return{ok:false,message:"“"+name+"” is already a character on this series."};
      // Gambar baru (opsional): validasi sama seperti cover seri.
@@ -3622,7 +3897,7 @@ export const Actions={
       await db.update(s.characters).set({name,role}).where(eq(s.characters.id,existing.id));
      }else{
       const [row]=await db.insert(s.characters)
-       .values({seriesId:ser.id,name,role,hue:ser.hue}).returning();
+       .values({seriesId:ser.id,name,role,hue:[...name].reduce((a,c)=>a+c.charCodeAt(0),0)%360}).returning();
       if(!row)return{ok:false,message:"The character could not be added. Try again."};
       characterId=row.id;}
      let imageNote="";
@@ -3636,6 +3911,7 @@ export const Actions={
      else if(p.removeImage&&existing?.imageBlobKey){
       await ctx.blobs.delete(existing.imageBlobKey).catch(()=>undefined);
       await db.update(s.characters).set({imageBlobKey:null}).where(eq(s.characters.id,characterId));}
+     await db.update(s.series).set({updatedAt:new Date()}).where(eq(s.series.id,ser.id));
      return{ok:true,data:String(characterId),
       message:(existing?"Character updated: ":"Character added: ")+name+"."+imageNote};}
    // Hapus karakter seri (beserta favorit pembaca + file gambarnya).
@@ -3650,6 +3926,7 @@ export const Actions={
      if(ch.imageBlobKey)await ctx.blobs.delete(ch.imageBlobKey).catch(()=>undefined);
      await db.delete(s.favChars).where(eq(s.favChars.characterId,ch.id));
      await db.delete(s.characters).where(eq(s.characters.id,ch.id));
+     await db.update(s.series).set({updatedAt:new Date()}).where(eq(s.series.id,ser.id));
      message="Character removed: "+ch.name+".";break;}
    case "totpSetup":{
      if(user.totpEnabled)return{ok:false,message:"Two-factor authentication is already on. Turn it off first to re-set it up."};
@@ -3868,7 +4145,7 @@ export const Actions={
      "emailVerificationRequired"];
     const numKeys:Record<string,[number,number,number]>={chapterMaxPages:[200,1,1000],
      chapterPageMaxMb:[4,1,25],chapterMaxTotalMb:[300,1,2000],
-     newUploaderDailyCap:[5,0,100],trustedAutoApprovedChapters:[10,0,1000],
+     newUploaderDailyCap:[5,0,100],trustedAutoApprovedChapters:[0,0,1000],
      groupCapPerUser:[50,1,500],groupChatReputationGate:[10,0,100000],
      savedMediaQuota:[2000,1,100000],commentMaxLength:[2000,50,10000],
      adReaderEveryPages:[5,1,50],adReaderEveryParagraphs:[8,1,50],
@@ -4025,16 +4302,19 @@ export const Actions={
     if(!ser)return{ok:false,message:"Series not found."};
     const f=p.fields||{};const set:Record<string,unknown>={};
     if(f.title!==undefined){if(!String(f.title).trim())return{ok:false,message:"Title cannot be empty."};set.title=String(f.title).slice(0,120);}
-    if(f.type!==undefined)set.type=["Manga","Manhwa","Manhua","Novel"].includes(f.type)?f.type:ser.type;
+    if(f.type!==undefined)set.type=["Manga","Manhwa","Manhua","OEL","Other","Novel"].includes(f.type)?f.type:ser.type;
     if(f.status!==undefined)set.status=["Ongoing","Completed","Hiatus"].includes(f.status)?f.status:ser.status;
     for(const k of["genres","tags"] as const)if(f[k]!==undefined)set[k]=String(f[k]).slice(0,300);
     if(f.altTitles!==undefined)set.altTitles=String(f.altTitles).slice(0,300);
     if(f.synopsis!==undefined)set.synopsis=String(f.synopsis).slice(0,2000);
     if(f.author!==undefined)set.author=String(f.author).slice(0,80);
-    if(f.artist!==undefined)set.artist=String(f.artist).slice(0,80);
-    if(f.year!==undefined)set.year=Math.min(2100,Math.max(1900,Number(f.year)||ser.year));
+    if(f.artist!==undefined)set.artist=(set.type??ser.type)==="Novel"?"":String(f.artist).slice(0,80);
+    if(f.aiAssistance!==undefined)set.aiAssistance=(set.type??ser.type)==="Novel"?String(f.aiAssistance).slice(0,80):"";
+    if(f.externalSource!==undefined)set.externalSource=String(f.externalSource).trim().slice(0,40)||"Manual";
+    if(f.year!==undefined)set.year=Number(f.year)>0?Math.min(2100,Math.max(1900,Number(f.year))):0;
     if(f.adult!==undefined)set.adult=f.adult?1:0;
-    if(forcesAdult({genres:f.genres??ser.genres,tags:f.tags??ser.tags}))set.adult=1;
+    if(f.contentRating!==undefined||f.adult!==undefined)set.contentRating=normalizeContentRating({genres:f.genres??ser.genres,tags:f.tags??ser.tags,adult:f.adult,contentRating:f.contentRating});
+    if(forcesAdult({genres:f.genres??ser.genres,tags:f.tags??ser.tags,adult:f.adult,contentRating:f.contentRating}))set.adult=1;
     if(f.featured!==undefined)set.featured=f.featured?1:0;
     if(f.trendingPin!==undefined)set.trendingPin=f.trendingPin?1:0;
     if(f.approved!==undefined)set.approved=f.approved?1:0;

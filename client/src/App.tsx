@@ -202,7 +202,7 @@ const FIELDS: any = new Proxy({}, { get: () => new Proxy({}, { get: () => ({}) }
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type D = any;
 const GENRES = ["Action","Adventure","Comedy","Drama","Fantasy","Historical","Horror","Martial Arts","Music","Mystery","Romance","School","Sci-Fi","Slice of Life","Supernatural","Cyberpunk"];
-const TYPES = ["Manga","Manhwa","Manhua","Novel"];
+const TYPES = ["Manga","Manhwa","Manhua","OEL","Other","Novel"];
 // Content preferences (bottom sheet): type toggles carry a flag chip, format
 // splits comics from novels, and the rating toggles only bite inside their
 // own mode — Erotica/Pornographic in 18+ mode, Safe/Suggestive in Safe mode.
@@ -672,7 +672,7 @@ function Avatar({u,size=36,img}:{u:D;size?:number;img?:string}){
  // itu pecah, jadi normalisasi ke root (dist memang diserve dari root).
  const src=rawSrc?.startsWith("./")?rawSrc.slice(1):rawSrc;
  if(src)return <img src={src} alt={`${dname(u)} avatar`} width={size} height={size} loading="lazy" decoding="async" className="rounded-full object-cover shrink-0" style={{width:size,height:size}}/>;
- return <span className="inline-flex items-center justify-center rounded-full font-bold text-white shrink-0" style={{width:size,height:size,fontSize:size*0.38,background:`linear-gradient(135deg,hsl(${u?.hue??212} 70% 50%),hsl(${((u?.hue??212)+60)%360} 70% 32%))`}}>{initials(dname(u))}</span>;}
+ return <span className="inline-flex items-center justify-center rounded-full font-bold text-white shrink-0" style={{width:size,height:Math.round(size*4/3),fontSize:size*0.38,background:`linear-gradient(135deg,hsl(${u?.hue??212} 70% 50%),hsl(${((u?.hue??212)+60)%360} 70% 32%))`}}>{initials(dname(u))}</span>;}
 function GroupIcon({g,size=56,round=false}:{g:D;size?:number;round?:boolean}){
  const art=groupArt(g);
  if(art?.icon)return <img src={art.icon} alt="" aria-hidden="true" width={size} height={size} loading="lazy" decoding="async"
@@ -1217,7 +1217,7 @@ export function App(){
  const [bannerCrop,setBannerCrop]=useState<D>(null); const [bannerZoom,setBannerZoom]=useState(1); const [bannerPos,setBannerPos]=useState({x:0,y:0});
  const [bannerBusy,setBannerBusy]=useState(false); const [bannerError,setBannerError]=useState("");
  const bannerFileRef=useRef<HTMLInputElement|null>(null); const bannerDrag=useRef<D>(null);
- const [uploadForm,setUploadForm]=useState({title:"",altTitles:"",format:"Comic",type:"Manga",status:"Ongoing",genres:"Fantasy",tags:"",synopsis:"",author:"",artist:"",year:new Date().getFullYear(),adult:false,aiAssistance:"",groupId:0,sourceType:"group",sourceName:"",candidateCoverUrl:"",externalSource:"Manual",externalId:""});
+ const [uploadForm,setUploadForm]=useState({title:"",altTitles:"",format:"Comic",type:"Manga",status:"Ongoing",genres:"Fantasy",tags:"",synopsis:"",author:"",artist:"",year:new Date().getFullYear(),adult:false,contentRating:"Safe",aiAssistance:"",groupId:0,sourceType:"group",sourceName:"",candidateCoverUrl:"",externalSource:"Manual",externalId:""});
  const [chapterForm,setChapterForm]=useState({seriesId:0,number:1,title:"",pages:10,content:"",groupId:0,sourceType:"group",sourceName:"",edition:"Standard",volume:"",scheduledAt:""});
  const [queueEdit,setQueueEdit]=useState<D>(null);
  // Upload workflow steps: hub -> search (duplicate check) -> manual -> chapter queue
@@ -1780,7 +1780,7 @@ export function App(){
    const r=await api.act({token,kind:"createSeries",payload:JSON.stringify({
     title:c.title,altTitles:c.altTitles||"",type:c.type||"Manga",status:c.status||"Ongoing",
     genres:c.genres||"Fantasy",tags:c.tags||"",synopsis:c.synopsis||"",author:c.author||"",
-    artist:c.artist||"",year:c.year||new Date().getFullYear(),adult:!!c.adult,aiAssistance:"",
+    artist:c.artist||"",year:c.year||0,adult:!!c.adult,contentRating:c.contentRating||(c.adult?"Erotica":"Safe"),aiAssistance:"",
     groupId:source.groupId,sourceType:source.sourceType,sourceName:uploadForm.sourceName,candidateCoverUrl:c.coverUrl||"",
     externalSource:c.source||"",externalId:c.externalId||"",coverDataBase64:"",coverMimeType:""})});
    if(!r.ok){setDupError(r.message);setCandidateBusy("");return;}
@@ -1793,7 +1793,7 @@ export function App(){
   setCandidateBusy("");};
  const cantFindIt=()=>{
   setUploadForm(f=>({...f,title:dupQ.trim(),altTitles:"",synopsis:"",author:"",artist:"",
-   candidateCoverUrl:"",externalSource:"Manual",externalId:""}));
+   candidateCoverUrl:"",externalSource:"",externalId:""}));
   clearNewCover();setNewSeriesError("");setUploadStep("manual");};
  // Draft autosave: chapter metadata + novel text survive a reload on this device.
  useEffect(()=>{
@@ -2116,7 +2116,7 @@ export function App(){
    if(!r.ok){setNewSeriesError(r.message);setNewSeriesBusy(false);return;}
    showToast(r.message);qc.invalidateQueries({queryKey:["suica"]});
    clearNewCover();
-   setUploadForm({title:"",altTitles:"",format:"Comic",type:"Manga",status:"Ongoing",genres:"Fantasy",tags:"",synopsis:"",author:"",artist:"",year:new Date().getFullYear(),adult:false,aiAssistance:"",groupId:source.groupId,sourceType:source.sourceType,sourceName:uploadForm.sourceName,candidateCoverUrl:"",externalSource:"Manual",externalId:""});
+   setUploadForm({title:"",altTitles:"",format:"Comic",type:"Manga",status:"Ongoing",genres:"Fantasy",tags:"",synopsis:"",author:"",artist:"",year:new Date().getFullYear(),adult:false,contentRating:"Safe",aiAssistance:"",groupId:source.groupId,sourceType:source.sourceType,sourceName:uploadForm.sourceName,candidateCoverUrl:"",externalSource:"Manual",externalId:""});
    setDupQ("");setDupSearchedFor("");setCandidates([]);
    const seriesId=Number(r.data)||0;
    setUploadStep("hub");
@@ -2136,27 +2136,28 @@ export function App(){
   setEditBusy(true);setEditError("");
   try{
    const r=await api.act({token,kind:"updateSeries",payload:JSON.stringify(
-    {id:seriesId,...editForm,year:Number(editForm.year)||undefined,adult:!!editForm.adult})});
+    {id:seriesId,...editForm,year:Number(editForm.year)||0,adult:!!editForm.adult})});
    if(!r.ok){setEditError(r.message);setEditBusy(false);return;}
    showToast(r.message);qc.invalidateQueries({queryKey:["suica"]});
   }catch{setEditError("That didn't save. Check your connection and try again.");}
   setEditBusy(false);};
- // Gambar karakter: potong tengah persegi + kompres di browser (pola
+ // Gambar karakter: potong tengah 3:4 + kompres di browser (pola
  // yang sama seperti avatar), lalu kirim base64 bersama nama karakter.
  const pickCharacterImage=async(file:File|undefined)=>{
   if(!file)return;setCharError("");
   if(!["image/jpeg","image/png","image/webp"].includes(file.type)){
    setCharError("Choose a JPG, PNG, or WebP image for the character.");return;}
-  if(file.size>12*1024*1024){setCharError("That image is over 12 MB. Pick a smaller one.");return;}
+  if(file.size>25*1024*1024){setCharError("That image is over 25 MB. Pick a smaller one.");return;}
   try{
    const url=URL.createObjectURL(file);
    const img=await new Promise<HTMLImageElement>((resolve,reject)=>{
     const i=new Image();i.onload=()=>resolve(i);i.onerror=()=>reject(new Error("load"));i.src=url;});
-   const side=Math.min(img.naturalWidth,img.naturalHeight);
-   if(!side)throw new Error("empty");
-   const canvas=document.createElement("canvas");canvas.width=512;canvas.height=512;
+   const sideW=Math.min(img.naturalWidth,img.naturalHeight*3/4);
+   const sideH=sideW*4/3;
+   if(!sideW||!sideH)throw new Error("empty");
+   const canvas=document.createElement("canvas");canvas.width=600;canvas.height=800;
    const cx=canvas.getContext("2d");if(!cx)throw new Error("canvas");
-   cx.drawImage(img,(img.naturalWidth-side)/2,(img.naturalHeight-side)/2,side,side,0,0,512,512);
+   cx.drawImage(img,(img.naturalWidth-sideW)/2,(img.naturalHeight-sideH)/2,sideW,sideH,0,0,600,800);
    URL.revokeObjectURL(url);
    const blob=await new Promise<Blob|null>(resolve=>canvas.toBlob(resolve,"image/jpeg",0.88));
    if(!blob)throw new Error("encode");
@@ -2487,7 +2488,7 @@ export function App(){
   const s=data.series.find((x:D)=>x.id===view.id);if(!s)return;
   setEditForm({title:s.title,altTitles:s.altTitles||"",type:s.type,status:s.status,
    genres:s.genres||"",tags:s.tags||"",synopsis:s.synopsis||"",author:s.author||"",
-   artist:s.artist||"",year:s.year,adult:!!s.adult,
+   artist:s.artist||"",year:s.year||"",adult:!!s.adult,contentRating:s.contentRating||(s.adult?"Erotica":"Safe"),aiAssistance:s.aiAssistance||"",
    externalSource:String(s.externalSource||"").trim()||"Manual"});
   setEditFormForId(view.id);setEditLoadingId(0);
  },[view.name,view.id,data,editFormForId]); // eslint-disable-line
@@ -2548,7 +2549,7 @@ export function App(){
     {adBody(data.site)}
     <button className="mt-2 text-xs font-semibold text-sky-300 hover:underline" onClick={()=>go({name:"premium"})}>Remove ads with Premium</button>
    </aside>;};
- const site=data.site||{siteName:"Suica",tagline:"Manga, manhwa, manhua, and novels, all in one place — keep your library tidy, make lists you'll actually come back to, and hang out with other readers.",announcement:"",announcementOn:false,maintenance:false,maintenanceMessage:"",registrationOpen:true,uploadApproval:false,commentsOpen:true,defaultContent:"safe",customGenres:[],customTags:[],seoDescription:"",seoKeywords:"",footerText:"",rulesText:"",defaultTheme:"Classic",chapterMaxPages:200,newUploaderDailyCap:5,groupCapPerUser:50,groupChatReputationGate:10,dmEnabled:true,communityPostingEnabled:true,leaderboardEnabled:true,publicApiKeysEnabled:true,premiumPageEnabled:true,premiumPriceText:"",adsEnabled:false,adText:"",adLink:"",adMode:"text",adImageUrl:"",adCode:"",adJsEnabled:false,adJsCode:"",adsReaderEnabled:true,adsBelowEnabled:true,adReaderEveryPages:5,adReaderEveryParagraphs:8,adReaderCloseSeconds:5,savedMediaQuota:2000,commentImageAttachmentsEnabled:true,adminTwoFactorRequired:false,logoUrl:"",faviconUrl:"",footerLinks:"",guideText:"",homeRailsDefault:[],chapterPageMaxMb:4,chapterMaxTotalMb:300,trustedAutoApprovedChapters:10,scheduledReleasesEnabled:true,seriesRequestsEnabled:true,groupCreationEnabled:true,commentMaxLength:2000,autoHideReportThreshold:0,notificationsEnabled:true,notifNewChaptersEnabled:true,notifUploadReviewsEnabled:true,notifGroupsEnabled:true,notifSocialEnabled:true,notifAccountEnabled:true,premiumPerksText:"",emailVerificationRequired:false,sessionLifetimeDays:30,emailConfigured:false,paymentConfigured:false,captchaMode:"slider",turnstileSiteKey:""};
+ const site=data.site||{siteName:"Suica",tagline:"Manga, manhwa, manhua, and novels, all in one place — keep your library tidy, make lists you'll actually come back to, and hang out with other readers.",announcement:"",announcementOn:false,maintenance:false,maintenanceMessage:"",registrationOpen:true,uploadApproval:false,commentsOpen:true,defaultContent:"safe",customGenres:[],customTags:[],seoDescription:"",seoKeywords:"",footerText:"",rulesText:"",defaultTheme:"Classic",chapterMaxPages:200,newUploaderDailyCap:5,groupCapPerUser:50,groupChatReputationGate:10,dmEnabled:true,communityPostingEnabled:true,leaderboardEnabled:true,publicApiKeysEnabled:true,premiumPageEnabled:true,premiumPriceText:"",adsEnabled:false,adText:"",adLink:"",adMode:"text",adImageUrl:"",adCode:"",adJsEnabled:false,adJsCode:"",adsReaderEnabled:true,adsBelowEnabled:true,adReaderEveryPages:5,adReaderEveryParagraphs:8,adReaderCloseSeconds:5,savedMediaQuota:2000,commentImageAttachmentsEnabled:true,adminTwoFactorRequired:false,logoUrl:"",faviconUrl:"",footerLinks:"",guideText:"",homeRailsDefault:[],chapterPageMaxMb:4,chapterMaxTotalMb:300,trustedAutoApprovedChapters:0,scheduledReleasesEnabled:true,seriesRequestsEnabled:true,groupCreationEnabled:true,commentMaxLength:2000,autoHideReportThreshold:0,notificationsEnabled:true,notifNewChaptersEnabled:true,notifUploadReviewsEnabled:true,notifGroupsEnabled:true,notifSocialEnabled:true,notifAccountEnabled:true,premiumPerksText:"",emailVerificationRequired:false,sessionLifetimeDays:30,emailConfigured:false,paymentConfigured:false,captchaMode:"slider",turnstileSiteKey:""};
  const siteName=site.siteName||"Suica";
  const allGenres:string[]=[...GENRES,...(site.customGenres||[]).filter((g:string)=>!GENRES.includes(g))];
  const adminQy=useQuery({queryKey:["suica-admin",token],queryFn:()=>api.adminData({token}),
@@ -3161,7 +3162,7 @@ export function App(){
    thumb:<span className="w-10 shrink-0"><Cover s={s} small/></span>,
    open:()=>{rememberSearch(searchQ||s.title);setSearchOpen(false);openSeries(s.id);}}))
   :searchTab==="Users"?searchResults.users.map((u:D)=>({key:"u"+u.id,title:dname(u),
-   meta:`@${u.username} · Level ${level(u.exp)} · ${fmt(u.exp)} EXP`,
+   meta:`@${u.username} · ${fmt(u.exp)} EXP`,
    thumb:<Avatar u={u} size={40}/>,
    open:()=>{rememberSearch(searchQ||u.username);setSearchOpen(false);openUserProfile(u);}}))
   :searchTab==="Groups"?searchResults.groups.map((g:D)=>({key:"g"+g.id,title:g.name,
@@ -5591,7 +5592,7 @@ export function App(){
       {topReviews.length?<>
        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         {topReviews.map((r:D,i:number)=>{const u=userById(r.userId);return(
-         <article key={r.id} className={`panel cursor-pointer p-4 text-left trans-soft hover:-translate-y-0.5 ${i>0?"hidden sm:block":""}`}
+         <article key={r.id} className={`panel min-w-0 cursor-pointer p-4 text-left trans-soft hover:-translate-y-0.5 ${i>0?"hidden sm:block":""}`}
           onClick={()=>scrollToDiscussion("Reviews")}
           aria-label={`Review by ${dname(u)}: ${String(r.body).slice(0,60)}`}>
           <span className="flex items-baseline gap-2">
@@ -5600,9 +5601,9 @@ export function App(){
           <span className="mt-1.5 block text-sm leading-relaxed line-clamp-3" style={{color:"var(--dim)"}}>{r.body}</span>
           {r.imageUrl&&<img src={r.imageUrl} alt="" loading="lazy"
            className="mt-2 block max-h-36 w-auto max-w-full rounded-lg object-contain"/>}
-          <span className="mt-3 flex items-center gap-2 text-xs" style={{color:"var(--dim)"}}>
+          <span className="mt-3 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs" style={{color:"var(--dim)"}}>
            {userAvatarLink(u,22)}{authorName(u)}
-           <span>{ago(r.createdAt)}</span></span>
+           <span className="shrink-0">{ago(r.createdAt)}</span></span>
          </article>);})}
        </div>
        <div className="mt-2.5 text-right">
@@ -7860,9 +7861,9 @@ export function App(){
    ||(!charForm.removeImage&&editingChar?charPortrait(editingChar,s.title):undefined);
   return <main className="mx-auto max-w-[900px] px-4 pb-10 pt-6">
    <button className="mb-4 inline-flex items-center gap-1 text-sm font-medium text-sky-300"
-    onClick={()=>openSeries(id)}>
+    onClick={()=>go({name:"upload"})}>
     <span className="inline-flex" style={{transform:"rotate(180deg)"}}><Icon n="chev" size={16}/></span>
-    Back to series</button>
+    Uploads</button>
    <div className="flex items-start gap-4">
     <div className="w-16 shrink-0 sm:w-20"><Cover s={s} small/></div>
     <div className="min-w-0 flex-1">
@@ -7876,6 +7877,12 @@ export function App(){
        Upload chapters</button>}
       {canManage&&<button className="ghost !py-1.5 text-sm" onClick={()=>pickArt(id,"cover")}>Cover</button>}
       {canManage&&<button className="ghost !py-1.5 text-sm" onClick={()=>pickArt(id,"banner")}>Banner</button>}
+      {canManage&&s.coverUrl&&<button className="ghost !py-1.5 text-sm text-red-300"
+       onClick={()=>askConfirm("Remove cover?","The series cover image will be deleted from storage.",
+        ()=>act("coverRemove",{seriesId:id}))}>Remove cover</button>}
+      {canManage&&s.bannerUrl&&<button className="ghost !py-1.5 text-sm text-red-300"
+       onClick={()=>askConfirm("Remove banner?","The series banner image will be deleted from storage.",
+        ()=>act("bannerRemove",{seriesId:id}))}>Remove banner</button>}
      </div>
     </div>
    </div>
@@ -7899,24 +7906,43 @@ export function App(){
       {STATUSES.map(t2=><option key={t2}>{t2}</option>)}</Select>)}
     {field("Author",<input className="inp" aria-label="Author" maxLength={80}
       value={editForm.author} onChange={e=>setEditForm({...editForm,author:e.target.value})}/>)}
-    {field("Artist",<input className="inp" aria-label="Artist" maxLength={80}
+    {editForm.type!=="Novel"&&field("Artist",<input className="inp" aria-label="Artist" maxLength={80}
       value={editForm.artist} onChange={e=>setEditForm({...editForm,artist:e.target.value})}/>)}
-    {field("Genres (comma separated)",<input className="inp" aria-label="Genres" maxLength={300}
-      value={editForm.genres} onChange={e=>setEditForm({...editForm,genres:e.target.value})}/>)}
+    <div className="sm:col-span-2"><span className="mb-1 block text-sm font-medium">Genres</span>
+     <div className="flex flex-wrap gap-1.5">{allGenres.map(g=>{const list=String(editForm.genres||"")
+       .split(",").map((x:string)=>x.trim()).filter(Boolean);const on=list.includes(g);
+      return <button type="button" key={g} aria-pressed={on} className={"chip"+(on?" on":"")}
+       onClick={()=>setEditForm({...editForm,genres:(on?list.filter((x:string)=>x!==g):[...list,g]).join(",")})}>{g}</button>;})}
+     </div></div>
     {field("Tags (comma separated)",<input className="inp" aria-label="Tags" maxLength={300}
       value={editForm.tags} onChange={e=>setEditForm({...editForm,tags:e.target.value})}/>)}
     {field("Year",<input type="number" className="inp" aria-label="Year" min={1900} max={2100}
-      value={editForm.year} onChange={e=>setEditForm({...editForm,year:e.target.value})}/>)}
+      placeholder="Unknown" value={editForm.year}
+      onChange={e=>setEditForm({...editForm,year:e.target.value})}/>)}
+    {editForm.type==="Novel"&&field("AI assistance",
+     <Select className="inp" aria-label="AI assistance" value={editForm.aiAssistance||""}
+      onChange={e=>setEditForm({...editForm,aiAssistance:e.target.value})}>
+      <option value="">None</option>
+      {["AI-assisted translation","AI-assisted editing","Fully AI-generated"].map(x=><option key={x}>{x}</option>)}
+     </Select>)}
     {field("Source",<><input className="inp" aria-label="Source" maxLength={40}
-      list="series-source-options" placeholder="Manual"
+      list="series-source-options" placeholder="Manual, MangaDex, Naver Webtoon…"
       value={editForm.externalSource??"Manual"}
       onChange={e=>setEditForm({...editForm,externalSource:e.target.value})}/>
      <datalist id="series-source-options">
-      {["Manual","MangaDex","Naver","Open Library"].map(o=><option key={o} value={o}/>)}
+      {["Manual","MangaDex","Naver","Naver Webtoon","AniList","Kitsu","Syosetu","Google Books","Open Library"].map(o=><option key={o} value={o}/>)}
      </datalist></>)}
+    {field("Content rating",<Select className="inp" aria-label="Content rating"
+      value={editForm.contentRating||"Safe"}
+      onChange={e=>{const v=e.target.value;setEditForm({...editForm,contentRating:v,
+       adult:v==="Erotica"||v==="Pornographic"?true:editForm.adult});}}>
+      {CONTENT_RATINGS.map(r=><option key={r}>{r}</option>)}</Select>)}
     <label className="flex items-center gap-2 self-end pb-2 text-sm">
      <Checkbox aria-label="18+ adult content" checked={!!editForm.adult}
-      onChange={e=>setEditForm({...editForm,adult:e.target.checked})}/>18+ adult content</label>
+      onChange={e=>setEditForm({...editForm,adult:e.target.checked,
+       contentRating:e.target.checked
+        ?(["Erotica","Pornographic"].includes(editForm.contentRating)?editForm.contentRating:"Erotica")
+        :"Safe"})}/>18+ adult content</label>
     <div className="sm:col-span-2">{field("Synopsis",
      <textarea className="inp" rows={4} aria-label="Synopsis" maxLength={2000}
       value={editForm.synopsis} onChange={e=>setEditForm({...editForm,synopsis:e.target.value})}/>)}</div>
@@ -7930,7 +7956,7 @@ export function App(){
    </form>
 
    <section className="panel mt-4 p-4 sm:p-5" aria-label="Series characters">
-    <h2 className="text-lg font-bold">Characters</h2>
+    <h2 className="text-lg font-bold">Characters {chars.length}</h2>
     <p className="mt-0.5 text-sm" style={{color:"var(--dim)"}}>
      Add the characters readers will see on the series page. A name is
      enough; an image is optional. With no characters, the section stays
@@ -7972,7 +7998,7 @@ export function App(){
        onChange={e=>setCharForm({...charForm,role:e.target.value})}>
        {["Main","Supporting"].map(r=><option key={r}>{r}</option>)}</Select>)}
      <div className="flex flex-wrap items-center gap-3 sm:col-span-2">
-      <span className="relative flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl"
+      <span className="relative flex h-[85px] w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl"
        style={{background:"var(--surface-alt)"}} role="img"
        aria-label={charForm.name?`Image of ${charForm.name}`:"Character image preview"}>
        {charPreview
@@ -7994,7 +8020,7 @@ export function App(){
       role="alert">{charError}</p>}
      <div className="flex flex-wrap gap-2 sm:col-span-2">
       <button className="btn" disabled={charBusy||!charForm.name.trim()}>
-       {charBusy?"Saving…":charForm.id?"Save character":"Add character"}</button>
+       {charBusy?"Saving…":charForm.id?"Save character":"＋ Add character"}</button>
       {charForm.id!==0&&<button type="button" className="ghost" disabled={charBusy}
        onClick={resetCharacterForm}>Cancel edit</button>}
      </div>
@@ -8028,7 +8054,7 @@ export function App(){
      {uploadGroups.map((g:D)=><option key={g.id} value={"group:"+g.id}>
       {g.name} ({g.type} group · {myGroupRole(g)})</option>)}
      {me?.role==="admin"&&<option value="official">Official</option>}
-     {me?.role==="admin"&&<option value="credit">Translator credit…</option>}
+     <option value="credit">Translator credit…</option>
     </Select>
     {eff.sourceType==="credit"&&<input className="inp mt-2" aria-label="Translator credit name"
      placeholder="Translator / team name, e.g. Moonlight Scans" maxLength={60} disabled={disabled}
@@ -8154,7 +8180,7 @@ export function App(){
   if(!canUpload)return <main className="mx-auto max-w-[900px] px-4 pb-4 pt-6">
    <div className="flex flex-col items-start gap-2.5">
     <button className="btn !rounded-lg !px-3 !py-2 text-sm font-semibold"
-     onClick={()=>{setSeriesRequestError("");go({name:"seriesRequest"});}}>＋ New series</button>
+     onClick={()=>{setSeriesRequestError("");go({name:"seriesRequest"});}}>＋ Request a series</button>
     <button className="ghost !rounded-lg !px-3 !py-2 text-sm font-medium"
      disabled={!!pendingApplication}
      onClick={()=>{setStartGroupError("");setStartGroupOpen(true);}}>Start an uploader group</button>
@@ -8231,7 +8257,7 @@ export function App(){
         <span className="min-w-0 flex-1">
          <b className="block truncate text-sm">{c.title}</b>
          <span className="block truncate text-xs" style={{color:"var(--dim)"}}>
-          {c.type} · {c.year}{c.author?" · "+c.author:""} · via {c.source}</span>
+          {c.type}{c.year?" · "+c.year:""}{c.author?" · "+c.author:""} · via {c.source}</span>
         </span>
         <span className="hidden shrink-0 rounded-[7px] px-2 py-0.5 text-[11px] font-bold sm:block"
          style={{background:"color-mix(in srgb,var(--accent) 20%,transparent)",color:"var(--accent-soft)"}}>New on Suica</span>
@@ -8248,7 +8274,7 @@ export function App(){
       <button className="btn mt-3 !rounded-lg" onClick={cantFindIt}>Can't find it — add manually</button>
      </div>}
     {!dupSearchedFor&&<p className="mt-4 text-sm" style={{color:"var(--dim)"}}>
-     Search looks through the Suica catalog, plus MangaDex for comics, Naver for manhwa, and Open Library for novels.</p>}
+     Search looks through the Suica catalog, plus MangaDex for comics, Naver for manhwa, and AniList, Kitsu, Syosetu, Google Books, and Open Library for novels.</p>}
     {startGroupSheet}
    </main>;
   }
@@ -8314,22 +8340,23 @@ export function App(){
        min={1900} max={2100} value={uploadForm.year}
        onChange={e=>setUploadForm({...uploadForm,year:Number(e.target.value)})}/></label>
       {sourceSelect(uploadForm,setUploadForm,"Publish as")}
-      <label className="text-sm">Source<input className="inp mt-1" aria-label="Source"
-       maxLength={40} list="series-source-options" placeholder="Manual"
-       value={uploadForm.externalSource}
-       onChange={e=>setUploadForm({...uploadForm,externalSource:e.target.value})}/>
-       <datalist id="series-source-options">
-        {["Manual","MangaDex","Naver","Open Library"].map(o=><option key={o} value={o}/>)}
-       </datalist></label>
       {uploadForm.format==="Novel"&&<label className="text-sm">AI assistance
        <Select className="inp mt-1" aria-label="AI assistance" value={uploadForm.aiAssistance}
         onChange={e=>setUploadForm({...uploadForm,aiAssistance:e.target.value})}>
         <option value="">None</option>
         {["AI-assisted translation","AI-assisted editing","Fully AI-generated"].map(t=><option key={t}>{t}</option>)}
        </Select></label>}
+      <label className="text-sm">Content rating
+       <Select className="inp mt-1" aria-label="Content rating" value={uploadForm.contentRating||"Safe"}
+        onChange={e=>{const v=e.target.value;setUploadForm({...uploadForm,contentRating:v,
+         adult:v==="Erotica"||v==="Pornographic"?true:uploadForm.adult});}}>
+        {CONTENT_RATINGS.map(r=><option key={r}>{r}</option>)}</Select></label>
       <label className="flex items-end pb-1 text-sm"><span className="flex items-center gap-2">
        <Checkbox aria-label="18+ adult content" checked={uploadForm.adult}
-        onChange={e=>setUploadForm({...uploadForm,adult:e.target.checked})}/>18+ adult content</span></label>
+        onChange={e=>setUploadForm({...uploadForm,adult:e.target.checked,
+         contentRating:e.target.checked
+          ?(["Erotica","Pornographic"].includes(uploadForm.contentRating)?uploadForm.contentRating:"Erotica")
+          :"Safe"})}/>18+ adult content</span></label>
      </div>
      <div className="mt-4">
       <span className="block text-sm font-medium">Genres</span>
@@ -8342,6 +8369,13 @@ export function App(){
      <label className="mt-3 block text-sm">Tags (comma separated)
       <input className="inp mt-1" aria-label="Tags" value={uploadForm.tags} maxLength={200}
        onChange={e=>setUploadForm({...uploadForm,tags:e.target.value})}/></label>
+     <label className="mt-3 block text-sm">Source (optional)<input className="inp mt-1" aria-label="Source"
+       maxLength={40} list="series-source-options" placeholder="Manual, MangaDex, Naver Webtoon…"
+       value={uploadForm.externalSource}
+       onChange={e=>setUploadForm({...uploadForm,externalSource:e.target.value})}/>
+       <datalist id="series-source-options">
+        {["Manual","MangaDex","Naver","Naver Webtoon","AniList","Kitsu","Syosetu","Google Books","Open Library"].map(o=><option key={o} value={o}/>)}
+       </datalist></label>
      <label className="mt-3 block text-sm">Synopsis
       <textarea className="inp mt-1" rows={4} aria-label="Synopsis" value={uploadForm.synopsis} maxLength={2000}
        onChange={e=>setUploadForm({...uploadForm,synopsis:e.target.value})}/></label>
@@ -9049,7 +9083,7 @@ export function App(){
        defaultTheme:f.defaultTheme??"Classic",homeRailsDefault:railsDefault,
        chapterMaxPages:f.chapterMaxPages??200,chapterPageMaxMb:f.chapterPageMaxMb??4,
        chapterMaxTotalMb:f.chapterMaxTotalMb??300,newUploaderDailyCap:f.newUploaderDailyCap??5,
-       trustedAutoApprovedChapters:f.trustedAutoApprovedChapters??10,
+       trustedAutoApprovedChapters:f.trustedAutoApprovedChapters??0,
        scheduledReleasesEnabled:f.scheduledReleasesEnabled!==false,
        seriesRequestsEnabled:f.seriesRequestsEnabled!==false,
        groupCreationEnabled:f.groupCreationEnabled!==false,
@@ -9141,7 +9175,7 @@ export function App(){
        {numField("Page image max size (MB)","chapterPageMaxMb",4,1,25,"Largest page image after browser compression; the server rejects bigger pages.")}
        {numField("Chapter total max size (MB)","chapterMaxTotalMb",300,1,2000,"Largest total of a chapter's uploaded pages; enforced by the server when the chapter is created.")}
        {numField("New-uploader daily cap","newUploaderDailyCap",5,0,100,"Chapters a non-trusted uploader may submit per day. 0 pauses new-uploader submissions.")}
-       {numField("Auto-trusted after published chapters","trustedAutoApprovedChapters",10,0,1000,"Uploaders become trusted automatically at this many published chapters. 0 = manual only. Lowering it promotes existing uploaders on save.")}
+       {numField("Auto-trusted after published chapters","trustedAutoApprovedChapters",0,0,1000,"Uploaders become trusted automatically at this many published chapters. 0 = manual only. Lowering it promotes existing uploaders on save.")}
       </div>
       <div className="divide-y" style={{borderColor:"var(--border-soft)"}}>
        {toggle("Scheduled releases","Allow choosing a future release time for chapters. Turning this off rejects new schedules; already-scheduled chapters still publish when due, and approving a scheduled chapter publishes it immediately.",f.scheduledReleasesEnabled!==false,v=>upd({scheduledReleasesEnabled:v}))}
@@ -9392,7 +9426,7 @@ export function App(){
        {seriesEdit?.id===x.id&&<form className="mt-3 grid gap-3 border-t pt-3 sm:grid-cols-2" style={{borderColor:"var(--border-soft)"}}
         onSubmit={e=>{e.preventDefault();adminAct("seriesUpdate",{id:x.id,fields:{title:seriesEdit.title,type:seriesEdit.type,
          status:seriesEdit.status,genres:seriesEdit.genres,tags:seriesEdit.tags,synopsis:seriesEdit.synopsis,altTitles:seriesEdit.altTitles||"",
-         author:seriesEdit.author,artist:seriesEdit.artist,year:seriesEdit.year,adult:!!seriesEdit.adult}});setSeriesEdit(null);}}>
+         author:seriesEdit.author,artist:seriesEdit.artist,year:seriesEdit.year,adult:!!seriesEdit.adult,contentRating:seriesEdit.contentRating||"Safe",externalSource:seriesEdit.externalSource||"Manual",aiAssistance:seriesEdit.aiAssistance||""}});setSeriesEdit(null);}}>
         {field("Title",<input className="inp" aria-label="Series title" value={seriesEdit.title} onChange={e=>setSeriesEdit({...seriesEdit,title:e.target.value})} required/>)}
         {field("Other names (comma separated)",<input className="inp" aria-label="Other names" value={seriesEdit.altTitles||""} onChange={e=>setSeriesEdit({...seriesEdit,altTitles:e.target.value})}/>)}
         {field("Type",<Select className="inp" aria-label="Series type" value={seriesEdit.type} onChange={e=>setSeriesEdit({...seriesEdit,type:e.target.value})}>{TYPES.map(t2=><option key={t2}>{t2}</option>)}</Select>)}
@@ -9400,9 +9434,12 @@ export function App(){
         {field("Artist",<input className="inp" aria-label="Artist" value={seriesEdit.artist} onChange={e=>setSeriesEdit({...seriesEdit,artist:e.target.value})}/>)}
         {field("Genres (comma separated)",<input className="inp" aria-label="Genres" value={seriesEdit.genres} onChange={e=>setSeriesEdit({...seriesEdit,genres:e.target.value})}/>)}
         {field("Tags (comma separated)",<input className="inp" aria-label="Tags" value={seriesEdit.tags} onChange={e=>setSeriesEdit({...seriesEdit,tags:e.target.value})}/>)}
-        {field("Year",<input type="number" className="inp" aria-label="Year" value={seriesEdit.year} onChange={e=>setSeriesEdit({...seriesEdit,year:Number(e.target.value)})}/>)}
+        {field("Year",<input type="number" className="inp" aria-label="Year" placeholder="Unknown" value={seriesEdit.year||""} onChange={e=>setSeriesEdit({...seriesEdit,year:e.target.value?Number(e.target.value):0})}/>)}
+        {field("Source",<input className="inp" aria-label="Source" maxLength={40} placeholder="Manual, MangaDex, Naver Webtoon…" value={seriesEdit.externalSource||""} onChange={e=>setSeriesEdit({...seriesEdit,externalSource:e.target.value})}/>)}
+        {seriesEdit.type==="Novel"&&field("AI assistance",<Select className="inp" aria-label="AI assistance" value={seriesEdit.aiAssistance||""} onChange={e=>setSeriesEdit({...seriesEdit,aiAssistance:e.target.value})}><option value="">None</option>{["AI-assisted translation","AI-assisted editing","Fully AI-generated"].map(x=><option key={x}>{x}</option>)}</Select>)}
+        {field("Content rating",<Select className="inp" aria-label="Content rating" value={seriesEdit.contentRating||"Safe"} onChange={e=>{const v=e.target.value;setSeriesEdit({...seriesEdit,contentRating:v,adult:v==="Erotica"||v==="Pornographic"?1:seriesEdit.adult});}}>{CONTENT_RATINGS.map(r=><option key={r}>{r}</option>)}</Select>)}
         <label className="flex items-center gap-2 self-end pb-2 text-sm">
-         <Checkbox aria-label="18+ adult content" checked={!!seriesEdit.adult} onChange={e=>setSeriesEdit({...seriesEdit,adult:e.target.checked?1:0})}/>18+ adult content</label>
+         <Checkbox aria-label="18+ adult content" checked={!!seriesEdit.adult} onChange={e=>setSeriesEdit({...seriesEdit,adult:e.target.checked?1:0,contentRating:e.target.checked?(["Erotica","Pornographic"].includes(seriesEdit.contentRating)?seriesEdit.contentRating:"Erotica"):"Safe"})}/>18+ adult content</label>
         <div className="sm:col-span-2">{field("Synopsis",<textarea className="inp" rows={3} aria-label="Synopsis" value={seriesEdit.synopsis} onChange={e=>setSeriesEdit({...seriesEdit,synopsis:e.target.value})}/>)}</div>
         <div className="flex gap-2 sm:col-span-2">
          <button className="btn">Save series</button>
@@ -10221,14 +10258,15 @@ export function App(){
     <span className="relative z-10 -mt-12 shrink-0 rounded-full"
      style={{boxShadow:"0 0 0 4px var(--bg)"}}><Avatar u={u} size={84}/></span>
     <div className="min-w-0 flex-1">
-     <h1 className="flex flex-wrap items-center gap-2 break-words text-2xl font-black leading-tight">
-      <span data-no-i18n className="min-w-0 break-words">{dname(u)}</span>{repPill(u)}{userBadges(u,true)}
+     <h1 className="break-words text-2xl font-black leading-tight">
+      <span data-no-i18n className="min-w-0 break-words">{dname(u)}</span>
      </h1>
-     <p className="mt-0.5 text-sm" style={{color:"var(--dim)"}}>@{u.username}</p>
-     <p className="mt-1 text-sm" style={{color:"var(--dim)"}}>
-      {fmt(u.exp||0)} EXP
-      {(u.uploaderPoints||0)>0?` · ${fmt(u.uploaderPoints)} uploader pts`:""}
-      {memberSince?` · Member since ${memberSince}`:""}</p>
+     {/* Urutan sama di semua permukaan: @username EXP ikon badge. */}
+     <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-sm" style={{color:"var(--dim)"}}>
+      <span data-no-i18n>@{u.username}</span>{repPill(u)}{userBadges(u,true)}</p>
+     {((u.uploaderPoints||0)>0||memberSince)&&<p className="mt-1 text-sm" style={{color:"var(--dim)"}}>
+      {(u.uploaderPoints||0)>0?`${fmt(u.uploaderPoints)} uploader pts`:""}
+      {memberSince?`${(u.uploaderPoints||0)>0?" · ":""}Member since ${memberSince}`:""}</p>}
     </div>
     <div className="flex w-full shrink-0 sm:w-auto flex-wrap gap-1.5">
      <button className="ghost inline-flex items-center gap-1.5 !rounded-[7px] text-sm"
@@ -10707,7 +10745,7 @@ export function App(){
     {editing&&<section className="panel p-4" aria-label="Showcased badges">
      <h3 className="text-[15px] font-bold">Showcased badges</h3>
      <p className="mt-0.5 text-sm" style={{color:"var(--dim)"}}>
-      Pick the badges visitors see first. {badgePremium?"Premium slots included.":"Free accounts can show 5."}</p>
+      Pick the badges visitors see first. {equippedBadges.length}/{badgeSlotLimit(badgePremium)} slots used. {badgePremium?"Premium slots included.":"Free accounts can show 5."}</p>
      {earnedBadges.length?<div className="mt-2 divide-y" style={{borderColor:"var(--border-soft)"}}>
       {earnedBadges.map(d=>(
        <div key={d.id} className="flex items-center justify-between gap-3 py-2.5">
@@ -10715,7 +10753,7 @@ export function App(){
          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full"
           style={{background:d.color+"21",color:d.color}}><Icon n={d.icon} size={17}/></span>
          <span className="min-w-0"><b className="block truncate text-sm">{d.name}</b>
-         <span className="block truncate text-xs" style={{color:"var(--dim)"}}>{d.desc}</span></span></span>
+         <span className="block text-xs leading-snug line-clamp-2" style={{color:"var(--dim)"}}>{d.desc}</span></span></span>
         {switchBtn(equippedBadges.includes(d.id),`Show ${d.name} on profile`,()=>toggleShowcase(d.id))}
        </div>))}
      </div>
@@ -11494,12 +11532,14 @@ export function App(){
         <div className="flex items-start justify-between gap-3">
          <span>
           <span className="inline-flex items-center gap-1.5 rounded px-2 py-0.5 text-xs font-semibold"
-           style={{background:d.color+"2e",color:d.color}}><Icon n={d.icon} size={13}/>{d.name}{!earned&&<Icon n="lock" size={11}/>}</span>
+           style={{background:d.color+"2e",color:d.color}}><Icon n={d.icon} size={13}/>{d.name}</span>
+          {!earned&&<span className="ml-1.5 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider"
+           style={{background:"var(--input)",color:"var(--dim)"}}><Icon n="lock" size={10}/>Locked</span>}
           <span className="mt-1.5 block text-sm" style={{color:"var(--dim)"}}>{d.desc}</span>
          </span>
          {switchBtn(on,earned?`Show ${d.name} next to username`:`${d.name} is locked`,()=>toggleEquip(d.id),!earned)}
         </div>
-        <div className="relative mx-1 mt-5" aria-hidden="true">
+        {d.steps.length>1&&<><div className="relative mx-1 mt-5" aria-hidden="true">
          <span className="absolute inset-x-0 top-1/2 h-px -translate-y-1/2" style={{background:"var(--border-strong)"}}/>
          <span className="progress-fill absolute left-0 top-1/2 h-[3px] rounded-full"
           style={{transform:`translateY(-50%) scaleX(${curIdx<0?0:d.steps.length>1?curIdx/(d.steps.length-1):1})`,background:"var(--accent)"}}/>
@@ -11507,12 +11547,13 @@ export function App(){
           <span key={need} className="h-2.5 w-2.5 rounded-full border-2"
            style={{background:i<=curIdx?"var(--accent)":"var(--surface-alt)",borderColor:i<=curIdx?"var(--accent2)":"#4a4a4a"}}/>))}</span>
         </div>
-        <div className="mt-1.5 flex justify-between text-[10px]" style={{color:"var(--faint)"}}>
-         {d.steps.map(([,label],i)=><span key={label} className={i===0?"text-left":i===d.steps.length-1?"text-right":"text-center"}
+        <div className="mt-1.5 grid text-[10px] leading-tight" lang={lang} style={{color:"var(--faint)",
+         gridTemplateColumns:`repeat(${d.steps.length},minmax(0,1fr))`}}>
+         {d.steps.map(([,label],i)=><span key={label} className={`min-w-0 break-words px-0.5 hyphens-auto ${i===0?"text-left":i===d.steps.length-1?"text-right":"text-center"}`}
           style={{color:i<=curIdx?"var(--dim)":"#666"}}>{label}</span>)}
-        </div>
+        </div></>}
         <div className="mt-2.5 flex items-center justify-between text-xs" style={{color:"var(--dim)"}}>
-         <span>{next?`${d.value} / ${next[0]} to ${next[1]}`:`${d.value} · Max tier reached`}</span>
+         <span>{d.steps.length===1?(d.criteria||d.steps[0]![1]):next?`${fmt(d.value)} / ${fmt(next[0])} to ${next[1]}`:`${fmt(d.value)} · Max tier reached`}</span>
          {d.name==="Reputation"&&<span>Top {topPct.toFixed(topPct<1?2:1)}%</span>}
         </div>
        </div>;})}
