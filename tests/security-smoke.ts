@@ -423,6 +423,13 @@ check("bookmark note survives a status change, clears on demand",
   && (await boot(aliceTok)).bookmarks.find((b: any) => b.seriesId === 2)?.note === "lanjut bab 4"
   && (await act(aliceTok, "bookmarkNote", { seriesId: 2, note: "" })).ok
   && (await boot(aliceTok)).bookmarks.find((b: any) => b.seriesId === 2)?.note === "");
+await act(bobTok, "bookmark", { seriesId: 2, status: "Reading" });
+await act(aliceTok, "rate", { seriesId: 2, score: 8 });
+await act(bobTok, "rate", { seriesId: 2, score: 10 });
+check("bootstrap bookmarkCount/rating from real rows (home rails)",
+  await (async () => { const s2 = (await boot()).series.find((x: any) => x.id === 2);
+    return s2.bookmarkCount >= 2 && s2.follows === s2.bookmarkCount
+      && s2.ratingCount >= 2 && s2.rating >= 8; })());
 const bmViews = JSON.stringify([{ name: "Bab baru", state: { q: "", view: "list",
   sort: "Updated", dir: "desc", f: { status: [], type: [], format: [], pub: [],
   genres: [], lists: [], options: ["unread"] } } }]);
@@ -570,6 +577,21 @@ check("sanitizer keeps formatting, heading alignment, quote, list, safe link, ow
   && cleanHtml.includes("<li>one</li>")
   && cleanHtml.includes('href="https://example.com"')
   && cleanHtml.includes('src="/blobs/chapter-pages/1/up/0.jpg"'));
+check("novel HTML mid-text/encoded/inline renders, not raw code",
+  novelBlocks("Intro <p>Para <strong>bold</strong></p><p>Two</p>").map((b) => b.text).join("|") === "Intro|Para bold|Two"
+  && novelBlocks("&lt;p&gt;Encoded&lt;/p&gt;&lt;p&gt;Two&lt;/p&gt;").map((b) => b.text).join("|") === "Encoded|Two"
+  && novelBlocks('<span style="color:red">Span text</span>').map((b) => b.text).join("|") === "Span text"
+  && !novelBlocks("Intro <p>Para</p>").some((b) => b.html.includes("&lt;p&gt;")));
+check("novel HTML single/structural/namespace/double-encoded tags render, entities decode",
+  novelBlocks("Line one<br>Line two").map((b) => b.text).join("|") === "Line one\nLine two"
+  && novelBlocks("Hello <em>world").map((b) => b.text).join("|") === "Hello world"
+  && novelBlocks("<table><tr><td>Cell</td></tr></table>").map((b) => b.text).join("|") === "Cell"
+  && novelBlocks("<p>Word<o:p></o:p> text</p>").map((b) => b.text).join("|") === "Word text"
+  && novelBlocks("&amp;lt;p&amp;gt;Hi&amp;lt;/p&amp;gt;").map((b) => b.text).join("|") === "Hi"
+  && novelBlocks("<p>Line one&lt;br&gt;Line two</p>")[0]!.html === "<p>Line one<br>Line two</p>"
+  && novelBlocks("Caf&eacute; &rarr; &alpha;")[0]!.text === "Café → α"
+  && novelBlocks("Use &lt;div&gt; for layout")[0]!.text === "Use <div> for layout"
+  && novelContentToText("&quot;Hi&quot; &mdash; ok") === '"Hi" — ok');
 check("plain chapter text converts to paragraphs and stays readable",
   normalizeNovelContent("First <3 line\n\nSecond para") === "<p>First &lt;3 line</p><p>Second para</p>"
   && novelBlocks("Line one\nLine two").map((b) => b.text).join("|") === "Line one|Line two"
@@ -578,6 +600,13 @@ check("plain chapter text converts to paragraphs and stays readable",
 const novelSeries = await act(aliceTok, "createSeries",
   { title: "Rich Novel", type: "Novel", genres: "Fantasy", tags: "", adult: false, groupId: 1 });
 check("group uploader creates novel series", novelSeries.ok);
+const demoSeries = await act(aliceTok, "createSeries",
+  { title: "Demo Series", type: "Manga", genres: "Action", tags: "School", demographic: "seinen", groupId: 1 });
+const demoRow = sqlite.query("SELECT demographic FROM series WHERE id=?").get(Number(demoSeries.data)) as any;
+check("demographic saved normalized, invalid rejected to empty",
+  demoSeries.ok && demoRow.demographic === "Seinen"
+  && (await act(aliceTok, "updateSeries", { id: Number(demoSeries.data), demographic: "Bogus" })).ok
+  && (sqlite.query("SELECT demographic FROM series WHERE id=?").get(Number(demoSeries.data)) as any).demographic === "");
 const novelSeriesId = Number(novelSeries.data);
 const richChapter = await act(aliceTok, "createChapter", {
   seriesId: novelSeriesId, number: 1, title: "Rich", groupId: 1, intent: "publish",
@@ -1396,13 +1425,44 @@ const kitsu = parseKitsuNovelCandidates({ data: [{
     !(await act(carolTok, "pref", { key: "equippedBadges", value: "Premium Member" })).ok
     && (await act(bobTok, "pref",
       { key: "equippedBadges", value: "Premium Member,Early Adopter" })).ok
-    && validateEquippedBadges("Reputation,Keyboard Warrior,Power Reader",
+    && validateEquippedBadges("Reputation,Keyboard Warrior",
+      { comments: 5, reputation: 10 }, false).ok
+    && !validateEquippedBadges("Reputation,Keyboard Warrior,Power Reader",
       { comments: 5, bookmarks: 9, reputation: 10 }, false).ok
+    && validateEquippedBadges(
+      "Reputation,Early Adopter,Keyboard Warrior,Power Reader,List Curator",
+      { comments: 5, bookmarks: 9, lists: 2, reputation: 10, early: 1 }, true).ok
     && !validateEquippedBadges(
       "Reputation,Early Adopter,Keyboard Warrior,Power Reader,List Curator,Forum Poster",
-      { comments: 5, bookmarks: 9, lists: 2, forumPosts: 2, reputation: 10, early: 1 }, false).ok);
+      { comments: 5, bookmarks: 9, lists: 2, forumPosts: 2, reputation: 10, early: 1 }, true).ok);
   sqlite.query("INSERT INTO prefs (user_id,key,value) VALUES (?,?,?)")
     .run(carolId, "equippedBadges", "Admin,Reading Streak,Early Adopter");
+  check("badge overlimit copy matches plan (free 2 / premium 5)",
+    (() => { const free = validateEquippedBadges(
+        "Reputation,Keyboard Warrior,Power Reader",
+        { comments: 5, bookmarks: 9, reputation: 10 }, false);
+      const prem = validateEquippedBadges(
+        "Reputation,Early Adopter,Keyboard Warrior,Power Reader,List Curator,Forum Poster",
+        { comments: 5, bookmarks: 9, lists: 2, forumPosts: 2, reputation: 10, early: 1 }, true);
+      return !free.ok && free.message.includes("Free accounts can show 2")
+        && !prem.ok && prem.message.includes("up to 5")
+        && !prem.message.includes("Premium opens"); })());
+  check("rating score validated 1-10 integer, exp only first rating",
+    !(await act(carolTok, "rate", { seriesId: 2, score: 9999 })).ok
+    && !(await act(carolTok, "rate", { seriesId: 2, score: 0 })).ok
+    && !(await act(carolTok, "rate", { seriesId: 2, score: 7.5 })).ok
+    && !(await act(carolTok, "rate", { seriesId: 2, score: "x" })).ok
+    && await (async () => {
+      const expOf = () => (sqlite.query("SELECT exp FROM users WHERE id=?")
+        .get(carolId) as any).exp;
+      const before = expOf();
+      const first = await act(carolTok, "rate", { seriesId: 2, score: 9 });
+      const mid = expOf();
+      const again = await act(carolTok, "rate", { seriesId: 2, score: 8 });
+      const row = sqlite.query(
+        "SELECT score FROM ratings WHERE user_id=? AND series_id=2").get(carolId) as any;
+      return first.ok && again.ok && mid === before + 3
+        && expOf() === mid && row.score === 8; })());
   check("legacy locked equipped badge filtered, legacy names map to stable id",
     (await boot()).users.find((u: any) => u.id === carolId)
       ?.equippedBadges?.join(",") === "early-adopter");

@@ -209,7 +209,7 @@ const TYPES = ["Manga","Manhwa","Manhua","OEL","Other","Novel"];
 // The server adult gate stays the authority; these prefs never grant 18+.
 const CONTENT_TYPES:[string,string][]=[["Manga","🇯🇵"],["Manhwa","🇰🇷"],["Manhua","🇨🇳"],["OEL","🇺🇸"],["Other","🌍"]];
 const CONTENT_RATINGS=["Safe","Suggestive","Erotica","Pornographic"];
-const DEMOGRAPHICS=["Shounen","Shoujo","Seinen","Josei","Kodomomuke"];
+const DEMOGRAPHICS=["Shounen","Shoujo","Seinen","Josei"];
 const CONTENT_PREFS_DEFAULT={types:{Manga:true,Manhwa:true,Manhua:true,OEL:true,Other:true},
  format:{Comics:true,Novels:true},
  rating:{Safe:true,Suggestive:true,Erotica:true,Pornographic:true},excluded:[] as string[]};
@@ -219,7 +219,10 @@ const normalizeContentPrefs=(raw:D)=>{
   format:boolMap(["Comics","Novels"],raw?.format,CONTENT_PREFS_DEFAULT.format),
   rating:boolMap(CONTENT_RATINGS,raw?.rating,CONTENT_PREFS_DEFAULT.rating),
   excluded:Array.isArray(raw?.excluded)
-   ?[...new Set(raw.excluded.filter((x:D)=>typeof x==="string"&&x.trim()).map((x:string)=>x.trim().slice(0,60)))].slice(0,200)
+   ?raw.excluded.filter((x:D)=>typeof x==="string"&&x.trim())
+     .map((x:string)=>x.trim().slice(0,60))
+     .filter((x:string,i:number,a:string[])=>a.findIndex(y=>y.toLowerCase()===x.toLowerCase())===i)
+     .slice(0,200)
    :[]};};
 // Homepage sections (rails) in built-in order; the reader's saved layout and
 // the admin default both normalize against this list.
@@ -1217,7 +1220,7 @@ export function App(){
  const [bannerCrop,setBannerCrop]=useState<D>(null); const [bannerZoom,setBannerZoom]=useState(1); const [bannerPos,setBannerPos]=useState({x:0,y:0});
  const [bannerBusy,setBannerBusy]=useState(false); const [bannerError,setBannerError]=useState("");
  const bannerFileRef=useRef<HTMLInputElement|null>(null); const bannerDrag=useRef<D>(null);
- const [uploadForm,setUploadForm]=useState({title:"",altTitles:"",format:"Comic",type:"Manga",status:"Ongoing",genres:"Fantasy",tags:"",synopsis:"",author:"",artist:"",year:new Date().getFullYear(),adult:false,contentRating:"Safe",aiAssistance:"",groupId:0,sourceType:"group",sourceName:"",candidateCoverUrl:"",externalSource:"Manual",externalId:""});
+ const [uploadForm,setUploadForm]=useState({title:"",altTitles:"",format:"Comic",type:"Manga",status:"Ongoing",genres:"Fantasy",tags:"",synopsis:"",author:"",artist:"",year:new Date().getFullYear(),adult:false,contentRating:"Safe",demographic:"",aiAssistance:"",groupId:0,sourceType:"group",sourceName:"",candidateCoverUrl:"",externalSource:"Manual",externalId:""});
  const [chapterForm,setChapterForm]=useState({seriesId:0,number:1,title:"",pages:10,content:"",groupId:0,sourceType:"group",sourceName:"",edition:"Standard",volume:"",scheduledAt:""});
  const [queueEdit,setQueueEdit]=useState<D>(null);
  // Upload workflow steps: hub -> search (duplicate check) -> manual -> chapter queue
@@ -1780,7 +1783,7 @@ export function App(){
    const r=await api.act({token,kind:"createSeries",payload:JSON.stringify({
     title:c.title,altTitles:c.altTitles||"",type:c.type||"Manga",status:c.status||"Ongoing",
     genres:c.genres||"Fantasy",tags:c.tags||"",synopsis:c.synopsis||"",author:c.author||"",
-    artist:c.artist||"",year:c.year||0,adult:!!c.adult,contentRating:c.contentRating||(c.adult?"Erotica":"Safe"),aiAssistance:"",
+    artist:c.artist||"",year:c.year||0,adult:!!c.adult,contentRating:c.contentRating||(c.adult?"Erotica":"Safe"),demographic:c.demographic||"",aiAssistance:"",
     groupId:source.groupId,sourceType:source.sourceType,sourceName:uploadForm.sourceName,candidateCoverUrl:c.coverUrl||"",
     externalSource:c.source||"",externalId:c.externalId||"",coverDataBase64:"",coverMimeType:""})});
    if(!r.ok){setDupError(r.message);setCandidateBusy("");return;}
@@ -2116,7 +2119,7 @@ export function App(){
    if(!r.ok){setNewSeriesError(r.message);setNewSeriesBusy(false);return;}
    showToast(r.message);qc.invalidateQueries({queryKey:["suica"]});
    clearNewCover();
-   setUploadForm({title:"",altTitles:"",format:"Comic",type:"Manga",status:"Ongoing",genres:"Fantasy",tags:"",synopsis:"",author:"",artist:"",year:new Date().getFullYear(),adult:false,contentRating:"Safe",aiAssistance:"",groupId:source.groupId,sourceType:source.sourceType,sourceName:uploadForm.sourceName,candidateCoverUrl:"",externalSource:"Manual",externalId:""});
+   setUploadForm({title:"",altTitles:"",format:"Comic",type:"Manga",status:"Ongoing",genres:"Fantasy",tags:"",synopsis:"",author:"",artist:"",year:new Date().getFullYear(),adult:false,contentRating:"Safe",demographic:"",aiAssistance:"",groupId:source.groupId,sourceType:source.sourceType,sourceName:uploadForm.sourceName,candidateCoverUrl:"",externalSource:"Manual",externalId:""});
    setDupQ("");setDupSearchedFor("");setCandidates([]);
    const seriesId=Number(r.data)||0;
    setUploadStep("hub");
@@ -2217,18 +2220,93 @@ export function App(){
     if(view.name==="resetPassword")go({name:"home"});}},
   onError:(e)=>{showToast(String(e));failAuth("Could not reach the server. Check your connection and try again.",[]);
    if(authMode!=="resetLink")void refreshCaptcha();}});
- const stopTts=()=>{try{window.speechSynthesis?.cancel();}catch{/* noop */}setTtsOn(false);};
+ const ttsTimerRef=useRef(0);
+ const ttsGenRef=useRef(0);
+ const ttsBusyRef=useRef(false);
+ const stopTts=()=>{ttsGenRef.current++;ttsBusyRef.current=false;
+  window.clearInterval(ttsTimerRef.current);
+  try{window.speechSynthesis?.cancel();}catch{/* noop */}setTtsOn(false);};
  const speak=async(text:string,chapterId?:number)=>{
-  if(ttsOn){stopTts();return;}
-  if(!("speechSynthesis" in window)){showToast("Text-to-speech is not available in this browser.");return;}
+  if(ttsOn||ttsBusyRef.current){stopTts();return;}
+  if(!("speechSynthesis" in window)||typeof SpeechSynthesisUtterance==="undefined"){
+   showToast("Text-to-speech is not available in this browser.");return;}
+  const clean=novelContentToText(String(text||"")).replace(/\s+/g," ").trim();
+  if(!clean){showToast("Nothing to read aloud in this chapter.");return;}
   // Listen mode is Premium: the server authorizes before any speech.
   if(!token){setAuthOpen(true);showToast("Listen mode is a Premium perk. Sign in first.");return;}
+  ttsBusyRef.current=true;
+  const gen=++ttsGenRef.current;
+  const alive=()=>ttsGenRef.current===gen;
+  // Unlock speech inside the tap gesture: mobile Chrome drops speak()
+  // calls made after an await, which made Listen look dead. The silent
+  // unlock is left to finish on its own; cancelling right before the
+  // real utterance makes Chrome drop the whole queue.
+  try{const unlock=new SpeechSynthesisUtterance(" ");unlock.volume=0;
+   window.speechSynthesis.speak(unlock);}catch{/* gate below still runs */}
   try{const r=await api.act({token,kind:"listen",payload:JSON.stringify({chapterId})});
-   if(!r.ok){showToast(r.message);return;}}
-  catch{showToast("Could not check Premium status. Try again.");return;}
-  window.speechSynthesis.cancel();
-  const u=new SpeechSynthesisUtterance(text);u.rate=1;u.onend=()=>setTtsOn(false);u.onerror=()=>setTtsOn(false);
-  window.speechSynthesis.speak(u);setTtsOn(true);};
+   if(!alive())return;
+   if(!r.ok){stopTts();showToast(r.message);return;}}
+  catch{if(alive()){stopTts();showToast("Could not check Premium status. Try again.");}return;}
+  // Voices often arrive asynchronously; wait briefly for voiceschanged
+  // instead of forcing a language with no installed voice.
+  let voices=window.speechSynthesis.getVoices();
+  if(!voices.length){
+   voices=await new Promise<SpeechSynthesisVoice[]>(resolve=>{
+    const done=()=>{window.speechSynthesis.removeEventListener("voiceschanged",done);
+     resolve(window.speechSynthesis.getVoices());};
+    window.speechSynthesis.addEventListener("voiceschanged",done);
+    window.setTimeout(done,900);});
+   if(!alive())return;}
+  // Chunk per sentence: one giant utterance stalls/stops in Chrome.
+  const chunks:string[]=[];
+  for(const part of clean.split(/(?<=[.!?…])\s+/)){
+   let rest=part.trim();
+   while(rest.length>180){const cut=rest.lastIndexOf(" ",180);
+    chunks.push(rest.slice(0,cut>60?cut:180));rest=rest.slice(cut>60?cut+1:180).trim();}
+   if(rest)chunks.push(rest);}
+  // Language follows the chapter text, not the UI language.
+  const words=clean.toLowerCase().match(/[a-z']+/g)||[];
+  const idHits=words.filter(w=>["yang","dan","di","ke","dari","ini","itu","tidak","dengan","untuk","adalah","dia","mereka","saya","aku","kamu","pada","dalam","akan","sudah"].includes(w)).length;
+  const enHits=words.filter(w=>["the","and","of","to","in","is","was","he","she","they","with","for","that","had","her","his","not","but","were"].includes(w)).length;
+  const wantId=idHits>enHits||(idHits===enHits&&lang==="id");
+  const voice=voices.find(v=>v.lang.toLowerCase().startsWith(wantId?"id":"en"))
+   ||voices.find(v=>v.default)||voices[0];
+  setTtsOn(true);
+  let started=false;
+  const failStart=window.setTimeout(()=>{
+   if(alive()&&!started&&!window.speechSynthesis.speaking){
+    stopTts();showToast("Text-to-speech could not start in this browser. Try Listen again.");}},3000);
+  // Enqueue one chunk at a time so long chapters never flood the queue,
+  // and guard every callback with the generation so a stopped session
+  // cannot cancel a newer one.
+  const speakChunk=(idx:number,retried=false)=>{
+   if(!alive())return;
+   if(idx>=chunks.length){window.clearTimeout(failStart);stopTts();return;}
+   const u=new SpeechSynthesisUtterance(chunks[idx]);u.rate=1;
+   if(voice&&!retried){u.voice=voice;u.lang=voice.lang;}
+   else u.lang=retried?"en-US":(wantId?"id-ID":"en-US");
+   u.onstart=()=>{if(alive())started=true;};
+   u.onend=()=>{if(alive())speakChunk(idx+1);};
+   u.onerror=e=>{
+    if(!alive()||e.error==="interrupted"||e.error==="canceled")return;
+    if(!retried&&(e.error==="language-unavailable"||e.error==="voice-unavailable"||e.error==="synthesis-failed")){
+     speakChunk(idx,true);return;}
+    window.clearTimeout(failStart);stopTts();
+    showToast("Text-to-speech stopped. Try Listen again.");};
+   window.speechSynthesis.speak(u);};
+  speakChunk(0);
+  // Chrome pauses long speech; nudge resume while speaking.
+  window.clearInterval(ttsTimerRef.current);
+  let idleTicks=0;
+  ttsTimerRef.current=window.setInterval(()=>{
+   if(!alive())return;
+   if(window.speechSynthesis.speaking&&window.speechSynthesis.paused)
+    window.speechSynthesis.resume();
+   if(!window.speechSynthesis.speaking&&!window.speechSynthesis.pending){
+    if(started)stopTts();
+    else if(++idleTicks>1){window.clearTimeout(failStart);stopTts();
+     showToast("Text-to-speech could not start in this browser. Try Listen again.");}}
+   else idleTicks=0;},5000);};
  const downloadOffline=async(chapterId:number)=>{
   if(!token){setAuthOpen(true);showToast("Offline library is a Premium perk. Sign in first.");return;}
   if(offlineBusy)return;setOfflineBusy(chapterId);
@@ -2434,7 +2512,7 @@ export function App(){
  },[view.name,view.id,view.chapterId,token]); // eslint-disable-line
 
  useEffect(()=>{const h=(e:D)=>{e.preventDefault();setInstallEvt(e);};window.addEventListener("beforeinstallprompt",h);return()=>window.removeEventListener("beforeinstallprompt",h);},[]);
- useEffect(()=>()=>{try{window.speechSynthesis?.cancel();}catch{/* noop */}},[view.chapterId]);
+ useEffect(()=>()=>{stopTts();},[view.chapterId]); // eslint-disable-line
  useEffect(()=>{const h=(e:KeyboardEvent)=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="k"){e.preventDefault();setSearchOpen(true);}if(e.key==="Escape"){setSearchOpen(false);setBurgerOpen(false);setNavMenuOpen(false);setContentOpen(false);setNotifOpen(false);setAuthOpen(false);setSeriesOverflowOpen(false);setAgeConfirmOpen(false);setListAddOpen(false);setConfirmBox(null);}};window.addEventListener("keydown",h);return()=>window.removeEventListener("keydown",h);},[]);
  useEffect(()=>{if(!autoScroll)return;const t=window.setInterval(()=>{const el=scrollRef.current;if(el)el.scrollTop+=autoScroll;else window.scrollBy({top:autoScroll});},50);return()=>window.clearInterval(t);},[autoScroll]);
  useEffect(()=>{const onResize=()=>setViewportW(window.innerWidth);window.addEventListener("resize",onResize);return()=>window.removeEventListener("resize",onResize);},[]);
@@ -2488,7 +2566,7 @@ export function App(){
   const s=data.series.find((x:D)=>x.id===view.id);if(!s)return;
   setEditForm({title:s.title,altTitles:s.altTitles||"",type:s.type,status:s.status,
    genres:s.genres||"",tags:s.tags||"",synopsis:s.synopsis||"",author:s.author||"",
-   artist:s.artist||"",year:s.year||"",adult:!!s.adult,contentRating:s.contentRating||(s.adult?"Erotica":"Safe"),aiAssistance:s.aiAssistance||"",
+   artist:s.artist||"",year:s.year||"",adult:!!s.adult,contentRating:s.contentRating||(s.adult?"Erotica":"Safe"),demographic:s.demographic||"",aiAssistance:s.aiAssistance||"",
    externalSource:String(s.externalSource||"").trim()||"Manual"});
   setEditFormForId(view.id);setEditLoadingId(0);
  },[view.name,view.id,data,editFormForId]); // eslint-disable-line
@@ -2618,7 +2696,7 @@ export function App(){
  const isAdultSeries=(s:D)=>!!s&&(s.adult===1||s.adult===true
   ||String(s.tags||"").split(",").concat(String(s.genres||"").split(","))
    .some((t:string)=>t.trim().toLowerCase()==="18+"));
- const seriesTokens=(s:D)=>[...String(s?.genres||"").split(","),...String(s?.tags||"").split(",")]
+ const seriesTokens=(s:D)=>[...String(s?.genres||"").split(","),...String(s?.tags||"").split(","),String(s?.demographic||"")]
   .map(t=>t.trim()).filter(Boolean);
  const seriesRating=(s:D)=>{const t=seriesTokens(s).map(x=>x.toLowerCase());
   if(t.includes("pornographic")||t.includes("hentai"))return "Pornographic";
@@ -2709,6 +2787,28 @@ export function App(){
   const el=commChatScrollRef.current;if(el)el.scrollTop=el.scrollHeight;
  },[data.posts.length]); // eslint-disable-line
  const allTags:string[]=[...new Set([...data.series.filter((s:D)=>isAdultSeries(s)!==safeMode).flatMap((s:D)=>String(s.tags).split(",").map((t:string)=>t.trim()).filter(Boolean)),...(site.customTags||[])])] as string[];
+ // Exclude picker: hanya genre/tags/demographic yang benar-benar ada
+ // di database (seri yang terlihat di mode ini), bukan daftar statis.
+ const dbTokens=(pick:(s:D)=>string):[string,number][]=>{
+  const counts=new Map<string,{name:string;n:number}>();
+  for(const ser of data.series.filter((x:D)=>isAdultSeries(x)!==safeMode)){
+   const seen=new Set<string>();
+   for(const raw of String(pick(ser)||"").split(",")){
+    const name=raw.trim();const key=name.toLowerCase();
+    if(!name||seen.has(key))continue;seen.add(key);
+    const cur=counts.get(key)||{name,n:0};cur.n++;counts.set(key,cur);}}
+  return [...counts.values()].map(x=>[x.name,x.n] as [string,number])
+   .sort((a,b)=>a[0].localeCompare(b[0]));};
+ const dbGenres=dbTokens((s:D)=>s.genres);
+ const dbTags=dbTokens((s:D)=>s.tags);
+ const dbDemographics=dbTokens((s:D)=>s.demographic||"")
+  .filter(([name])=>DEMOGRAPHICS.includes(name));
+ // Hitungan gabungan per token (genre+tag+demographic) supaya token
+ // yang sama di beberapa grup tampil sekali dengan jumlah seri unik.
+ const dbTokenUnion=new Map<string,number>();
+ for(const ser of data.series.filter((x:D)=>isAdultSeries(x)!==safeMode))
+  for(const key of new Set(seriesTokens(ser).map(t=>t.toLowerCase())))
+   dbTokenUnion.set(key,(dbTokenUnion.get(key)||0)+1);
  const toggleIn=(arr:string[],v:string,set:(x:string[])=>void)=>set(arr.includes(v)?arr.filter(x=>x!==v):[...arr,v]);
  const setSafe=(v:boolean)=>{safeTouchedRef.current=true;setSafeMode(v);localStorage.setItem("suica-safe",v?"1":"0");if(token)actMut.mutate({kind:"pref",payload:{key:"safeMode",value:v?"1":"0"}});};
  // Konfirmasi umur 18+ hanya satu kali: tanda di perangkat
@@ -3537,8 +3637,8 @@ export function App(){
    const excluded:string[]=draft.excluded||[];
    const sections:{id:string;on:boolean}[]=Array.isArray(draft.sections)?draft.sections:homeLayout();
    const setDraft=(patch:D)=>setContentDraft({...draft,...patch});
-   const toggleExcluded=(name:string)=>setDraft({excluded:excluded.includes(name)
-    ?excluded.filter(x=>x!==name):[...excluded,name]});
+   const toggleExcluded=(name:string)=>setDraft({excluded:excluded.some(x=>x.toLowerCase()===name.toLowerCase())
+    ?excluded.filter(x=>x.toLowerCase()!==name.toLowerCase()):[...excluded,name]});
    const moveSection=(from:number,to:number)=>{if(to<0||to>=sections.length||from===to)return;
     const next=[...sections];const [item]=next.splice(from,1);next.splice(to,0,item!);
     setDraft({sections:next});};
@@ -3577,35 +3677,44 @@ export function App(){
       ?"Erotica and Pornographic only apply in 18+ mode. Safe mode never shows 18+ series."
       :"Safe and Suggestive only apply in Safe mode. 18+ mode shows only 18+ series."}</p>
     {divider}
-    {head("Excluded genres & tags")}
+    {head("Excluded genres, tags & demographics")}
     {selectedChips}
     {browseRow("Browse",excluded.length?`${excluded.length} excluded`:"None excluded","excluded")}
     {divider}
     {head("Sections")}
     {browseRow("Arrange",`${sections.filter(x=>x.on).length} of ${sections.length} shown`,"sections")}
    </>;
-   const excludedGroups:[string,string[]][]=[["Genres",allGenres],["Demographics",DEMOGRAPHICS],["Tags",allTags]];
+   const excludedGroups:[string,[string,number][]][]=[["Genres",dbGenres],["Demographics",dbDemographics],["Tags",dbTags]];
    const q=excludedQ.trim().toLowerCase();
+   // Dedupe antar grup: token sama (mis. Shounen genre+demographic,
+   // Romance genre+tag) hanya tampil di grup pertama, hitungannya
+   // jumlah seri unik dari semua field.
+   const seenExcluded=new Set<string>();
    const shownGroups=excludedGroups
-    .map(([label,items]):[string,string[]]=>[label,[...new Set(items)].filter(x=>!q||x.toLowerCase().includes(q))])
+    .map(([label,items]):[string,[string,number][]]=>[label,items
+     .filter(([x])=>!q||x.toLowerCase().includes(q))
+     .filter(([x])=>{const k=x.toLowerCase();
+      if(seenExcluded.has(k))return false;seenExcluded.add(k);return true;})
+     .map(([x,count]):[string,number]=>[x,dbTokenUnion.get(x.toLowerCase())||count])])
     .filter(([,items])=>items.length);
    const excludedView=<>
     <div className="relative mb-2">
      <span className="absolute left-3 top-1/2 -translate-y-1/2" style={{color:"var(--dim)"}}><Icon n="search" size={16}/></span>
-     <input className="inp !pl-9" placeholder="Search genres and tags…" aria-label="Search genres and tags"
+     <input className="inp !pl-9" placeholder="Search genres, tags, demographics…" aria-label="Search genres, tags, and demographics"
       value={excludedQ} onChange={e=>setExcludedQ(e.target.value)}/></div>
     {selectedChips}
     {shownGroups.length?shownGroups.map(([label,items])=>(
      <div key={label}>
       {head(label)}
-      {items.map(name=>{const on=excluded.includes(name);return(
+      {items.map(([name,count])=>{const on=excluded.some(x=>x.toLowerCase()===name.toLowerCase());return(
        <div key={label+"|"+name} className="flex items-center gap-3 py-2.5">
-        <span className="min-w-0 flex-1 truncate text-[15.5px]" style={{color:on?"var(--dim)":"var(--text)"}}>{name}</span>
+        <span className="min-w-0 flex-1 truncate text-[15.5px]" style={{color:on?"var(--dim)":"var(--text)"}}>{name}
+         <span className="ml-2 text-xs" style={{color:"var(--faint)"}}>{count}</span></span>
         <Checkbox aria-label={`Exclude ${name}`} checked={on} onChange={()=>toggleExcluded(name)}/>
        </div>);})}
      </div>))
      :<p className="py-6 text-center text-sm" style={{color:"var(--dim)"}}>
-       No genres or tags match “{excludedQ.trim()}”.</p>}
+       No genres, tags, or demographics match “{excludedQ.trim()}”.</p>}
    </>;
    const sectionsView=<>
     <p className="mb-3 text-sm leading-relaxed" style={{color:"var(--dim)"}}>
@@ -3644,7 +3753,7 @@ export function App(){
     saveContentPrefs(draft);saveHomeLayout(sections);
     setContentOpen(false);showToast("Content preferences saved.");};
    return sheetShell("Content preferences",
-    contentView==="excluded"?"Excluded genres & tags"
+    contentView==="excluded"?"Excluded genres, tags & demographics"
      :contentView==="sections"?"Arrange sections":"Content preferences",
     ()=>setContentOpen(false),
     contentView==="excluded"?excludedView:contentView==="sections"?sectionsView:mainView,
@@ -3871,9 +3980,13 @@ export function App(){
        </div>
       :contAll.length?emptyState(2,"filter","Nothing matches these statuses","Your history has series under other statuses. Turn more statuses on to see them here.","Continue reading options",()=>setContOpen(true))
       :emptyState(2,"clock","Nothing in progress",me?"Start a chapter in any series and we'll keep your place right here.":"Sign in, and we'll remember where you left off.",me?"Explore series":"Sign in",me?()=>go({name:"explore"}):()=>setAuthOpen(true))}</div>;
-    case "updatesForYou":return seriesRail(id,"Updates For You",
-      [...byUpdated].sort((a:D,b:D)=>(genreScore(b)*1e13+new Date(b.updatedAt).getTime())-(genreScore(a)*1e13+new Date(a.updatedAt).getTime())),
-      ()=>go({name:"foryou"}));
+    case "updatesForYou":{const latestChapterAt=(sid:number)=>Math.max(0,...chaptersOf(sid)
+      .filter((c:D)=>!c.status||c.status==="published")
+      .map((c:D)=>new Date(c.createdAt).getTime()||0));
+     const mine=[...myBm].sort((a:D,b:D)=>(latestChapterAt(b.id)-latestChapterAt(a.id))
+      ||(new Date(b.updatedAt).getTime()-new Date(a.updatedAt).getTime()));
+     return <div key={id}>{sectionHead("Updates For You","bell",me?()=>go({name:"profile",section:"Bookmarks"}):undefined)}
+      {mine.length?rail(mine.slice(0,12)):emptyState(1,"bookmark","No bookmark updates yet",me?"Bookmark a series and its latest updates will show up here, newest first.":"Sign in and bookmark a series, and its updates will show up here.",me?"Browse popular":"Sign in",me?()=>preset({sort:"Most Popular"}):()=>setAuthOpen(true))}</div>;}
     case "bookmarks":return <div key={id}>{sectionHead("Your Bookmarks","bookmark",me?()=>go({name:"profile",section:"Bookmarks"}):undefined)}
      {myBm.length?rail(myBm.slice(0,12)):emptyState(1,"bookmark","Your library is empty",me?"Open a series and set its reading status — that's all it takes to start your library.":"Sign in first, then start adding the series you love.",me?"Browse popular":"Sign in",me?()=>preset({sort:"Most Popular"}):()=>setAuthOpen(true))}</div>;
     case "hotUpdates":return seriesRail(id,"Hot Updates",
@@ -3892,7 +4005,8 @@ export function App(){
     case "hotArrivals":return seriesRail(id,"Hot Arrivals",
       [...byAdded.slice(0,14)].sort((a:D,b:D)=>b.views-a.views),()=>preset({sort:"Recently Added"}));
     case "mostBookmarked":return seriesRail(id,"Most Bookmarked",
-      [...allSeries].sort((a:D,b:D)=>b.follows-a.follows),()=>preset({sort:"Most Followed"}));
+      allSeries.filter((s:D)=>(s.bookmarkCount??s.follows)>0)
+       .sort((a:D,b:D)=>((b.bookmarkCount??b.follows)-(a.bookmarkCount??a.follows))||(b.views-a.views)),()=>preset({sort:"Most Followed"}));
     case "recommended":return seriesRail(id,"Recommended For You",
       [...allSeries].sort((a:D,b:D)=>(genreScore(b)*10+b.rating)-(genreScore(a)*10+a.rating)),()=>go({name:"foryou"}));
     case "because":return seedSeries?seriesRail(id,`Because you read ${seedSeries.title}`,
@@ -3911,7 +4025,8 @@ export function App(){
       [...allSeries].sort((a:D,b:D)=>commentCount(b.id)-commentCount(a.id)||b.views-a.views),()=>go({name:"community"}));
     case "added":return seriesRail(id,"Recently Added",byAdded,()=>preset({sort:"Recently Added"}));
     case "rated":return seriesRail(id,"Top Rated",
-      [...allSeries].sort((a:D,b:D)=>b.rating-a.rating),()=>preset({sort:"Highest Rated"}));
+      allSeries.filter((s:D)=>(s.ratingCount||0)>0)
+       .sort((a:D,b:D)=>(b.rating-a.rating)||((b.ratingCount||0)-(a.ratingCount||0))||(b.views-a.views)),()=>preset({sort:"Highest Rated"}));
     case "hotLists":return <div key={id}>{listRail("Hot Lists",
       [...pubLists].sort((a:D,b:D)=>(b.views||0)-(a.views||0)),"Hot lists")}</div>;
     case "hiddenGems":return <div key={id}>{listRail("Hidden Gems",
@@ -3987,8 +4102,8 @@ export function App(){
  const exploreResults=useMemo(()=>{
   let list=allSeries.filter((s:D)=>{
    const t=exQ.trim().toLowerCase();
-   if(t&&!(s.title+" "+s.author+" "+s.artist+" "+s.genres+" "+s.tags).toLowerCase().includes(t))return false;
-   if(exGenres.length&&!exGenres.every(g=>String(s.genres).split(",").includes(g)))return false;
+   if(t&&!(s.title+" "+s.author+" "+s.artist+" "+s.genres+" "+s.tags+" "+(s.demographic||"")).toLowerCase().includes(t))return false;
+   if(exGenres.length&&!exGenres.every(g=>String(s.genres).split(",").map((x:string)=>x.trim()).includes(g)||s.demographic===g))return false;
    if(exTypes.length&&!exTypes.includes(s.type))return false;
    if(exStatus.length&&!exStatus.includes(s.status))return false;
    if(exTags.length&&!exTags.every(g=>String(s.tags).split(",").map((x:string)=>x.trim()).includes(g)))return false;
@@ -4011,8 +4126,8 @@ export function App(){
     case "Recently updated":return list.sort((a:D,b:D)=>new Date(b.updatedAt).getTime()-new Date(a.updatedAt).getTime());
     case "Recently added":return list.sort((a:D,b:D)=>new Date(b.createdAt).getTime()-new Date(a.createdAt).getTime());
     case "Hot arrivals":return list.sort((a:D,b:D)=>hot(b,b.createdAt)-hot(a,a.createdAt));
-    case "Top rated":return list.sort((a:D,b:D)=>(b.rating-a.rating)||(b.views-a.views));
-    case "Most bookmarked":return list.sort((a:D,b:D)=>(b.follows-a.follows)||(b.views-a.views));
+    case "Top rated":return list.filter((s:D)=>(s.ratingCount||0)>0).sort((a:D,b:D)=>(b.rating-a.rating)||((b.ratingCount||0)-(a.ratingCount||0))||(b.views-a.views));
+    case "Most bookmarked":return list.filter((s:D)=>(s.bookmarkCount??s.follows)>0).sort((a:D,b:D)=>((b.bookmarkCount??b.follows)-(a.bookmarkCount??a.follows))||(b.views-a.views));
     case "Most talked about":return list.sort((a:D,b:D)=>(talk(b)-talk(a))||(b.views-a.views));
     case "Binge-worthy":{const done=list.filter((x:D)=>x.status==="Completed");
      return (done.length?done:list).sort((a:D,b:D)=>(chN(b)*Math.max(1,b.rating))-(chN(a)*Math.max(1,a.rating)));}
@@ -4036,7 +4151,7 @@ export function App(){
       return (h^(h>>>16))>>>0;};
      return list.sort((a:D,b:D)=>hash(a)-hash(b));}
    }}
-  const by:Record<string,(a:D,b:D)=>number>={"Most Popular":(a,b)=>b.views-a.views,"Trending Now":(a,b)=>b.follows-a.follows,"Highest Rated":(a,b)=>b.rating-a.rating,"Most Followed":(a,b)=>b.follows-a.follows,"Most Viewed":(a,b)=>b.views-a.views,"Recently Updated":(a,b)=>new Date(b.updatedAt).getTime()-new Date(a.updatedAt).getTime(),"Recently Added":(a,b)=>new Date(b.createdAt).getTime()-new Date(a.createdAt).getTime(),"Oldest Added":(a,b)=>new Date(a.createdAt).getTime()-new Date(b.createdAt).getTime(),"Title A–Z":(a,b)=>a.title.localeCompare(b.title),"Title Z–A":(a,b)=>b.title.localeCompare(a.title),"Most Chapters":(a,b)=>chaptersOf(b.id).length-chaptersOf(a.id).length,"Fewest Chapters":(a,b)=>chaptersOf(a.id).length-chaptersOf(b.id).length,"Newest Year":(a,b)=>b.year-a.year,"Oldest Year":(a,b)=>a.year-b.year,"Rating: Low to High":(a,b)=>a.rating-b.rating,"Views: Low to High":(a,b)=>a.views-b.views,"Follows: Low to High":(a,b)=>a.follows-b.follows,"Random":(a,b)=>((a.id*2654435761)%997)-((b.id*2654435761)%997)};
+  const by:Record<string,(a:D,b:D)=>number>={"Most Popular":(a,b)=>b.views-a.views,"Trending Now":(a,b)=>b.follows-a.follows,"Highest Rated":(a,b)=>(b.rating-a.rating)||((b.ratingCount||0)-(a.ratingCount||0))||(b.views-a.views),"Most Followed":(a,b)=>((b.bookmarkCount??b.follows)-(a.bookmarkCount??a.follows))||(b.views-a.views),"Most Viewed":(a,b)=>b.views-a.views,"Recently Updated":(a,b)=>new Date(b.updatedAt).getTime()-new Date(a.updatedAt).getTime(),"Recently Added":(a,b)=>new Date(b.createdAt).getTime()-new Date(a.createdAt).getTime(),"Oldest Added":(a,b)=>new Date(a.createdAt).getTime()-new Date(b.createdAt).getTime(),"Title A–Z":(a,b)=>a.title.localeCompare(b.title),"Title Z–A":(a,b)=>b.title.localeCompare(a.title),"Most Chapters":(a,b)=>chaptersOf(b.id).length-chaptersOf(a.id).length,"Fewest Chapters":(a,b)=>chaptersOf(a.id).length-chaptersOf(b.id).length,"Newest Year":(a,b)=>b.year-a.year,"Oldest Year":(a,b)=>a.year-b.year,"Rating: Low to High":(a,b)=>a.rating-b.rating,"Views: Low to High":(a,b)=>a.views-b.views,"Follows: Low to High":(a,b)=>a.follows-b.follows,"Random":(a,b)=>((a.id*2654435761)%997)-((b.id*2654435761)%997)};
   return list.sort(by[exSort]||by["Most Popular"]);
  },[data,exQ,exGenres,exTypes,exTags,exStatus,exSort,exBrowse,exRandomSeed,yearMin,yearMax,chMin,chMax,safeMode,contentPrefs]); // eslint-disable-line
 
@@ -4447,7 +4562,13 @@ export function App(){
    const names=parseEquippedBadges(me&&u.id===me.id
      ?(data.prefs.equippedBadges??u.equippedBadges):u.equippedBadges);
    const defs=new Map(badgeDefsOf(u).map(d=>[d.id,d]));
-   return names.map(name=>defs.get(name)).filter((d):d is NonNullable<typeof d>=>!!d&&d.earned);};
+   // Pref lama bisa melebihi limit sekarang (Premium habis / limit
+   // diturunkan 10->5, 5->2): tampilkan hanya sejumlah slot, sama
+   // seperti bootstrap server, jangan semua ikon bocor ke username.
+   const st=badgeStatsOf(u);
+   return names.map(name=>defs.get(name))
+    .filter((d):d is NonNullable<typeof d>=>!!d&&d.earned)
+    .slice(0,badgeSlotLimit(!!st.premium||!!st.admin));};
  const userBadges=(u:D,force=false)=>{
    if(!u||(!force&&data.prefs.commentBadges==="0"))return null;
    const show=(me&&u.id===me.id)?data.prefs.showNameBadges!=="0":u.showNameBadges!==false;
@@ -5984,6 +6105,10 @@ export function App(){
          {i>0&&<span aria-hidden="true" style={{color:"var(--faint)"}}>·</span>}
          <button className="font-medium hover:text-sky-300" onClick={()=>preset({genre:g})}>{g}</button>
         </span>))}
+       {s.demographic&&<span className="inline-flex items-center gap-1.5">
+        {genres.length>0&&<span aria-hidden="true" style={{color:"var(--faint)"}}>·</span>}
+        <button className="font-medium hover:text-sky-300" onClick={()=>preset({genre:s.demographic})}>{s.demographic}</button>
+       </span>}
        {s.adult===1&&<span className="ml-1 rounded bg-red-600 px-2 py-0.5 text-[11px] font-bold text-white">18+</span>}
       </div>
       {tags.length>0&&<div className="mt-2.5 flex flex-wrap gap-1.5">
@@ -6020,9 +6145,10 @@ export function App(){
         <div key={l}><div className="font-bold">{v}</div>
          <div className="text-xs" style={{color:"var(--dim)"}}>{l}</div></div>))}
       </div>}
-      <dl className="mt-5 grid grid-cols-2 gap-x-4 gap-y-3 border-t pt-4 sm:grid-cols-3 lg:grid-cols-5"
+      <dl className={`mt-5 grid grid-cols-2 gap-x-4 gap-y-3 border-t pt-4 sm:grid-cols-3 ${s.demographic?"lg:grid-cols-6":"lg:grid-cols-5"}`}
        style={{borderColor:"var(--border-soft)"}}>
        {[["Type",s.type],["Status",s.status],["Year",String(s.year)],
+         ...(s.demographic?[["Demographic",s.demographic]]:[]),
          ["Authors",s.author||"—"]].map(([k,v])=>(
         <div key={k} className="min-w-0">
          <dt className="text-[11px] font-bold uppercase tracking-[0.12em]" style={{color:"var(--dim)"}}>{k}</dt>
@@ -6177,6 +6303,7 @@ export function App(){
      <div className="mt-5 flex flex-wrap gap-2" aria-label="Genres">
       {(genresOpen?genres:genres.slice(0,7)).map((g:string)=>(
        <button key={g} className="series-genre-chip" onClick={()=>preset({genre:g})}>{g}</button>))}
+      {s.demographic&&<button className="series-genre-chip" onClick={()=>preset({genre:s.demographic})}>{s.demographic}</button>}
       {s.adult===1&&<span className="series-genre-chip font-bold text-white" style={{background:"#dc2626"}}>18+</span>}
       {genres.length>7&&<button className="series-genre-chip" aria-expanded={genresOpen}
        onClick={()=>setGenresOpen(!genresOpen)}>
@@ -6634,7 +6761,7 @@ export function App(){
         <button className="ghost inline-flex items-center gap-2 text-sm" aria-pressed={data.likedChapterIds.includes(chapterId)} onClick={()=>act("likeChapter",{id:chapterId})}><Icon n="heart" size={15}/>{data.likedChapterIds.includes(chapterId)?"Liked":"Like chapter"}</button>
         <button className="ghost inline-flex items-center gap-2 text-sm" onClick={()=>act("bookmark",{seriesId,status:bookmarkOf(seriesId)?.status||"Reading"})}><Icon n="bookmark" size={15}/>Bookmark</button>
         <button className="ghost inline-flex items-center gap-2 text-sm" onClick={capturePage}><Icon n="star" size={15}/>Save moment</button>
-        {isNovel&&expOn("expListenMode")&&<button className="ghost inline-flex items-center gap-2 text-sm" aria-pressed={ttsOn} onClick={()=>void speak(lines.join(". "),chapterId)}><Icon n={ttsOn?"pause":"headphones"} size={15}/>{ttsOn?"Stop listening":isPremium?"Listen":"Listen · Premium"}</button>}
+        {isNovel&&expOn("expListenMode")&&<button className="ghost inline-flex items-center gap-2 text-sm" aria-pressed={ttsOn} onClick={()=>void speak(lines.filter(Boolean).join("\n"),chapterId)}><Icon n={ttsOn?"pause":"headphones"} size={15}/>{ttsOn?"Stop listening":isPremium?"Listen":"Listen · Premium"}</button>}
         <button className="ghost inline-flex items-center gap-2 text-sm" disabled={offlineBusy===chapterId}
          aria-pressed={offlineChapters.some((x:D)=>x.chapterId===chapterId)}
          onClick={()=>void downloadOffline(chapterId)}><Icon n="download" size={15}/>{offlineBusy===chapterId?"Downloading…":offlineChapters.some((x:D)=>x.chapterId===chapterId)?"Downloaded offline":"Download offline"+(isPremium?"":" · Premium")}</button>
@@ -6854,7 +6981,7 @@ export function App(){
        <div data-no-i18n className="novel-rich" dangerouslySetInnerHTML={{__html:highlightHtml(block.html)}}/>
       </div>
       <div className={`para-actions absolute -right-1 top-0 flex gap-1 sm:-right-3 ${paraIdx===i?"show":""}`}>
-       <button className="ghost !p-1.5" data-tip="Listen" aria-label={`Listen to paragraph ${i+1}`} disabled={!l} onClick={()=>void speak(l,chapterId)}><Icon n="headphones" size={15}/></button>
+       {expOn("expListenMode")&&<button className="ghost !p-1.5" data-tip={ttsOn?"Stop listening":"Listen"} aria-label={ttsOn?"Stop listening":`Listen to paragraph ${i+1}`} aria-pressed={ttsOn} disabled={!l} onClick={()=>void speak(l,chapterId)}><Icon n={ttsOn?"pause":"headphones"} size={15}/></button>}
        <button className="ghost !p-1.5" data-tip="Save passage" aria-label={`Save paragraph ${i+1} as a passage`} disabled={!l} onClick={()=>{const selected=String(window.getSelection?.()||"").trim();openMomentDraft({seriesId,chapterId,chapterNumber:c.number,quote:(selected||l).slice(0,1000)});}}><Icon n="bookmark" size={15}/></button>
        <button className="ghost relative !p-1.5" data-tip="Paragraph comments" aria-label={`Comments on paragraph ${i+1}`} onClick={()=>{setParaIdx(i);setReaderDrawer("paragraph");}}>
         <Icon n="msg" size={15}/>{pc.length>0&&<span className="absolute -right-1.5 -top-1.5 rounded-[7px] bg-sky-500 px-1 text-[9px] font-bold text-white">{pc.length}</span>}</button>
@@ -7937,6 +8064,11 @@ export function App(){
       onChange={e=>{const v=e.target.value;setEditForm({...editForm,contentRating:v,
        adult:v==="Erotica"||v==="Pornographic"?true:editForm.adult});}}>
       {CONTENT_RATINGS.map(r=><option key={r}>{r}</option>)}</Select>)}
+    {field("Demographic",<Select className="inp" aria-label="Demographic"
+      value={editForm.demographic||""}
+      onChange={e=>setEditForm({...editForm,demographic:e.target.value})}>
+      <option value="">Not set</option>
+      {DEMOGRAPHICS.map(d=><option key={d}>{d}</option>)}</Select>)}
     <label className="flex items-center gap-2 self-end pb-2 text-sm">
      <Checkbox aria-label="18+ adult content" checked={!!editForm.adult}
       onChange={e=>setEditForm({...editForm,adult:e.target.checked,
@@ -8351,6 +8483,11 @@ export function App(){
         onChange={e=>{const v=e.target.value;setUploadForm({...uploadForm,contentRating:v,
          adult:v==="Erotica"||v==="Pornographic"?true:uploadForm.adult});}}>
         {CONTENT_RATINGS.map(r=><option key={r}>{r}</option>)}</Select></label>
+      <label className="text-sm">Demographic
+       <Select className="inp mt-1" aria-label="Demographic" value={uploadForm.demographic||""}
+        onChange={e=>setUploadForm({...uploadForm,demographic:e.target.value})}>
+        <option value="">Not set</option>
+        {DEMOGRAPHICS.map(d=><option key={d}>{d}</option>)}</Select></label>
       <label className="flex items-end pb-1 text-sm"><span className="flex items-center gap-2">
        <Checkbox aria-label="18+ adult content" checked={uploadForm.adult}
         onChange={e=>setUploadForm({...uploadForm,adult:e.target.checked,
@@ -9389,7 +9526,7 @@ export function App(){
    }
    else if(adminTab==="Series"){
     const q=adminQ.trim().toLowerCase();
-    const rows=adminData.series.filter((x:D)=>!q||(x.title+" "+x.author+" "+x.uploader+" "+x.type+" "+x.status).toLowerCase().includes(q));
+    const rows=adminData.series.filter((x:D)=>!q||(x.title+" "+x.author+" "+x.uploader+" "+x.type+" "+x.status+" "+(x.demographic||"")+" "+(x.genres||"")+" "+(x.tags||"")).toLowerCase().includes(q));
     content=<div>
      <input className="inp mb-3" placeholder="Search series, author, uploader…" aria-label="Search series" value={adminQ} onChange={e=>setAdminQ(e.target.value)}/>
      <p className="mb-3 text-sm" style={{color:"var(--dim)"}}>{rows.length} series · ★ featured and 📌 pinned appear first in the home hero; pinned also leads Popular.</p>
@@ -9399,7 +9536,7 @@ export function App(){
         <button className="w-11 shrink-0" onClick={()=>openSeries(x.id)} aria-label={`Open ${x.title}`}>{ser?<Cover s={ser} small/>:<span className="block rounded-lg" style={{aspectRatio:"2/3",background:"var(--border)"}}/>}</button>
         <div className="min-w-0 flex-1">
          <b data-no-i18n className="block truncate text-sm">{x.title}</b>
-         <span className="block truncate text-xs" style={{color:"var(--dim)"}}>{x.type} · {x.status} · {x.chapterCount} ch · {fmt(x.views)} views · by {userLink(x.uploader)}
+         <span className="block truncate text-xs" style={{color:"var(--dim)"}}>{x.type}{x.demographic?" · "+x.demographic:""} · {x.status} · {x.chapterCount} ch · {fmt(x.views)} views · by {userLink(x.uploader)}
           {!x.approved&&<span className="ml-1.5 rounded bg-amber-500 px-1.5 py-0.5 font-bold text-black">Pending</span>}
           {x.hidden===1&&<span className="ml-1.5 rounded bg-red-500/20 px-1.5 py-0.5 font-bold text-red-300">Hidden (reports)</span>}
           {x.featured===1&&<span className="ml-1.5 text-sky-300">★ Featured</span>}
@@ -9426,7 +9563,7 @@ export function App(){
        {seriesEdit?.id===x.id&&<form className="mt-3 grid gap-3 border-t pt-3 sm:grid-cols-2" style={{borderColor:"var(--border-soft)"}}
         onSubmit={e=>{e.preventDefault();adminAct("seriesUpdate",{id:x.id,fields:{title:seriesEdit.title,type:seriesEdit.type,
          status:seriesEdit.status,genres:seriesEdit.genres,tags:seriesEdit.tags,synopsis:seriesEdit.synopsis,altTitles:seriesEdit.altTitles||"",
-         author:seriesEdit.author,artist:seriesEdit.artist,year:seriesEdit.year,adult:!!seriesEdit.adult,contentRating:seriesEdit.contentRating||"Safe",externalSource:seriesEdit.externalSource||"Manual",aiAssistance:seriesEdit.aiAssistance||""}});setSeriesEdit(null);}}>
+         author:seriesEdit.author,artist:seriesEdit.artist,year:seriesEdit.year,adult:!!seriesEdit.adult,contentRating:seriesEdit.contentRating||"Safe",demographic:seriesEdit.demographic||"",externalSource:seriesEdit.externalSource||"Manual",aiAssistance:seriesEdit.aiAssistance||""}});setSeriesEdit(null);}}>
         {field("Title",<input className="inp" aria-label="Series title" value={seriesEdit.title} onChange={e=>setSeriesEdit({...seriesEdit,title:e.target.value})} required/>)}
         {field("Other names (comma separated)",<input className="inp" aria-label="Other names" value={seriesEdit.altTitles||""} onChange={e=>setSeriesEdit({...seriesEdit,altTitles:e.target.value})}/>)}
         {field("Type",<Select className="inp" aria-label="Series type" value={seriesEdit.type} onChange={e=>setSeriesEdit({...seriesEdit,type:e.target.value})}>{TYPES.map(t2=><option key={t2}>{t2}</option>)}</Select>)}
@@ -9438,6 +9575,7 @@ export function App(){
         {field("Source",<input className="inp" aria-label="Source" maxLength={40} placeholder="Manual, MangaDex, Naver Webtoon…" value={seriesEdit.externalSource||""} onChange={e=>setSeriesEdit({...seriesEdit,externalSource:e.target.value})}/>)}
         {seriesEdit.type==="Novel"&&field("AI assistance",<Select className="inp" aria-label="AI assistance" value={seriesEdit.aiAssistance||""} onChange={e=>setSeriesEdit({...seriesEdit,aiAssistance:e.target.value})}><option value="">None</option>{["AI-assisted translation","AI-assisted editing","Fully AI-generated"].map(x=><option key={x}>{x}</option>)}</Select>)}
         {field("Content rating",<Select className="inp" aria-label="Content rating" value={seriesEdit.contentRating||"Safe"} onChange={e=>{const v=e.target.value;setSeriesEdit({...seriesEdit,contentRating:v,adult:v==="Erotica"||v==="Pornographic"?1:seriesEdit.adult});}}>{CONTENT_RATINGS.map(r=><option key={r}>{r}</option>)}</Select>)}
+        {field("Demographic",<Select className="inp" aria-label="Demographic" value={seriesEdit.demographic||""} onChange={e=>setSeriesEdit({...seriesEdit,demographic:e.target.value})}><option value="">Not set</option>{DEMOGRAPHICS.map(d=><option key={d}>{d}</option>)}</Select>)}
         <label className="flex items-center gap-2 self-end pb-2 text-sm">
          <Checkbox aria-label="18+ adult content" checked={!!seriesEdit.adult} onChange={e=>setSeriesEdit({...seriesEdit,adult:e.target.checked?1:0,contentRating:e.target.checked?(["Erotica","Pornographic"].includes(seriesEdit.contentRating)?seriesEdit.contentRating:"Erotica"):"Safe"})}/>18+ adult content</label>
         <div className="sm:col-span-2">{field("Synopsis",<textarea className="inp" rows={3} aria-label="Synopsis" value={seriesEdit.synopsis} onChange={e=>setSeriesEdit({...seriesEdit,synopsis:e.target.value})}/>)}</div>
@@ -10689,8 +10827,8 @@ export function App(){
     if(!def?.earned){showToast((def?.name||name)+" is still locked and cannot be shown yet.");return;}
     const has=equippedBadges.includes(name);
     if(!has&&equippedBadges.length>=badgeSlotLimit(badgePremium)){
-     showToast(badgePremium?"You can show up to 10 badges."
-      :"Free accounts can show 5 badges. Premium adds 5 more slots.");return;}
+     showToast(badgePremium?"You can show up to 5 badges."
+      :"Free accounts can show 2 badges. Premium opens 5 slots.");return;}
     act("pref",{key:"equippedBadges",
      value:(has?equippedBadges.filter((x:string)=>x!==name):[...equippedBadges,name]).join(",")});};
    const eyeRow=(label:string,key:string,body:D)=>{
@@ -10745,7 +10883,7 @@ export function App(){
     {editing&&<section className="panel p-4" aria-label="Showcased badges">
      <h3 className="text-[15px] font-bold">Showcased badges</h3>
      <p className="mt-0.5 text-sm" style={{color:"var(--dim)"}}>
-      Pick the badges visitors see first. {equippedBadges.length}/{badgeSlotLimit(badgePremium)} slots used. {badgePremium?"Premium slots included.":"Free accounts can show 5."}</p>
+      Pick the badges visitors see first. {equippedBadges.length}/{badgeSlotLimit(badgePremium)} slots used. {badgePremium?"Premium slots included.":"Free accounts can show 2."}</p>
      {earnedBadges.length?<div className="mt-2 divide-y" style={{borderColor:"var(--border-soft)"}}>
       {earnedBadges.map(d=>(
        <div key={d.id} className="flex items-center justify-between gap-3 py-2.5">
@@ -11481,8 +11619,8 @@ export function App(){
     if(!def?.earned){showToast((def?.name||name)+" is still locked and cannot be shown yet.");return;}
     const has=equipped.includes(name);
     if(!has&&equipped.length>=badgeSlotLimit(badgePremium)){
-     showToast(badgePremium?"You can show up to 10 badges."
-      :"Free accounts can show 5 badges. Premium adds 5 more slots.");return;}
+     showToast(badgePremium?"You can show up to 5 badges."
+      :"Free accounts can show 2 badges. Premium opens 5 slots.");return;}
     act("pref",{key:"equippedBadges",value:(has?equipped.filter((x:string)=>x!==name):[...equipped,name]).join(",")});};
    const rank=data.users.findIndex((u:D)=>u.id===me.id);
    const topPct=data.users.length?Math.max(0.1,(rank+1)/data.users.length*100):100;
@@ -11517,7 +11655,7 @@ export function App(){
       </div>);})
       :<p className="px-1 py-2 text-sm" style={{color:"var(--dim)"}}>No badges on show yet. Switch one on below and it'll appear on your profile.</p>}
      {!badgePremium&&<div className="mt-2 flex items-center gap-2 rounded-[10px] px-2.5 py-2 text-sm" style={{background:"#222",color:"var(--dim)"}}>
-      <Icon n="lock" size={14}/>5 more with Premium
+      <Icon n="lock" size={14}/>3 more with Premium
       <button className="ml-auto text-sm font-semibold text-sky-300 hover:underline" onClick={()=>go({name:"profile",section:"Premium"})}>Upgrade</button></div>}
     </div>
     {defs.map(([cat,list])=>(

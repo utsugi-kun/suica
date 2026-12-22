@@ -31,6 +31,32 @@ const NAMED_ENTITIES: Record<string, string> = {
   hellip: "…", mdash: "—", ndash: "–", lsquo: "‘", rsquo: "’",
   ldquo: "“", rdquo: "”", laquo: "«", raquo: "»", copy: "©",
   reg: "®", trade: "™", deg: "°", middot: "·", bull: "•",
+  // Simbol, panah, Yunani, dan tanda baca yang sering muncul di novel.
+  rarr: "→", larr: "←", uarr: "↑", darr: "↓", harr: "↔",
+  alpha: "α", beta: "β", gamma: "γ", delta: "δ", epsilon: "ε",
+  zeta: "ζ", eta: "η", theta: "θ", iota: "ι", kappa: "κ",
+  lambda: "λ", mu: "μ", nu: "ν", xi: "ξ", pi: "π", rho: "ρ",
+  sigma: "σ", tau: "τ", upsilon: "υ", phi: "φ", chi: "χ",
+  psi: "ψ", omega: "ω", infin: "∞", ne: "≠", le: "≤", ge: "≥",
+  times: "×", divide: "÷", plusmn: "±", minus: "−", lowast: "∗",
+  radic: "√", prop: "∝", part: "∂", int: "∫", sum: "∑", prod: "∏",
+  dagger: "†", Dagger: "‡", permil: "‰", prime: "′", Prime: "″",
+  lsaquo: "‹", rsaquo: "›", euro: "€", pound: "£", yen: "¥", cent: "¢",
+  curren: "¤", brvbar: "¦", sect: "§", uml: "¨", ordf: "ª", ordm: "º",
+  para: "¶", shy: "\u00ad", macr: "¯", acute: "´", micro: "µ",
+  cedil: "¸", sup1: "¹", sup2: "²", sup3: "³", frac14: "¼",
+  frac12: "½", frac34: "¾", iexcl: "¡", iquest: "¿", szlig: "ß",
+  agrave: "à", aacute: "á", acirc: "â", atilde: "ã", auml: "ä",
+  aring: "å", aelig: "æ", ccedil: "ç", egrave: "è", eacute: "é",
+  ecirc: "ê", euml: "ë", igrave: "ì", iacute: "í", icirc: "î",
+  iuml: "ï", eth: "ð", ntilde: "ñ", ograve: "ò", oacute: "ó",
+  ocirc: "ô", otilde: "õ", ouml: "ö", oslash: "ø", ugrave: "ù",
+  uacute: "ú", ucirc: "û", uuml: "ü", yacute: "ý", thorn: "þ",
+  yuml: "ÿ", oelig: "œ", scaron: "š", fnof: "ƒ", circ: "ˆ",
+  tilde: "˜", ensp: "\u2002", emsp: "\u2003", thinsp: "\u2009",
+  zwnj: "\u200c", zwj: "\u200d", lrm: "\u200e", rlm: "\u200f",
+  sbquo: "‚", bdquo: "„", hearts: "♥", spades: "♠", clubs: "♣",
+  diams: "♦", star: "☆", starf: "★", check: "✓", cross: "✗",
 };
 
 // Decode entity HTML (nama umum + numerik) sebelum teks di-escape ulang,
@@ -57,10 +83,33 @@ const escapeAttr = (text: string) => escapeHtml(text).replace(/"/g, "&quot;");
 const cleanText = (text: string) =>
   decodeEntities(text).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u202a-\u202e\u2066-\u2069\ufeff]/g, "");
 
-// Chapter lama berupa teks polos. HTML editor selalu diawali tag blok,
-// jadi teks yang mengandung "<" di tengah kalimat tidak ikut ter-parse.
+// Chapter lama berupa teks polos. HTML editor biasanya diawali tag
+// blok, tapi hasil paste/import bisa diawali teks, tag inline tunggal
+// di tengah kalimat (<br>, <em> tanpa penutup), tag struktural
+// (<section>/<table>), tag namespace Word (<o:p>), atau ter-encode
+// (&lt;p&gt;, bahkan dobel &amp;lt;p&amp;gt;) — semuanya harus
+// dirender sebagai HTML, bukan ditampilkan mentah di reader. Teks
+// polos yang cuma menyebut satu "<" di tengah kalimat tidak ikut,
+// dan penyebutan satu tag ter-encode tanpa pasangan tidak ikut.
+const KNOWN_TAG = "p|h1|h2|h3|h4|h5|h6|blockquote|ul|ol|li|div|span|strong|em|u|s|b|i|strike|del|br|hr|img|a|figure|figcaption|section|article|main|header|footer|table|thead|tbody|tr|td|th|pre|code|font|center|small|sub|sup|mark";
+const ENCODED_TAG_RE = new RegExp(
+  "&(?:amp;)?lt;(\\/?(?:" + KNOWN_TAG + ")\\b[^&]*?)&(?:amp;)?gt;", "gi");
 export function isNovelHtml(content: string): boolean {
-  return /^\s*<(p|h2|h3|h4|blockquote|ul|ol|hr|div|figure)[\s>]/i.test(content || "");
+  const raw = String(content || "").replace(/^\ufeff/, "");
+  if (new RegExp("<\\/?(?:" + KNOWN_TAG + "|[a-z]+:[a-z]+)\\b[^>]*>", "i").test(raw)) return true;
+  const encoded = raw.match(ENCODED_TAG_RE) || [];
+  if (encoded.length >= 2) return true;
+  // Satu tag ter-encode hanya HTML bila void (br/hr/img) di tengah teks.
+  return encoded.length === 1 && /&(?:amp;)?lt;(?:br|hr|img)\b/i.test(encoded[0]!);
+}
+
+// Isi ter-encode di-decode sebelum sanitasi; sanitizer tetap penentu
+// akhir tag/atribut yang lolos. Ini juga menyembuhkan chapter lama
+// yang terlanjur tersimpan ter-escape (<p>Line&lt;br&gt;Line</p>)
+// dan salinan offline lama, karena reader melewati jalur yang sama.
+function decodeEncodedHtml(raw: string): string {
+  return raw.replace(ENCODED_TAG_RE, (_whole, inner: string) =>
+    "<" + decodeEntities(inner) + ">");
 }
 
 // Teks polos -> paragraf HTML (baris kosong = paragraf baru, satu newline
@@ -138,7 +187,7 @@ type OpenTag = { source: string; emitted: string[] };
 // tag berbahaya dibuang beserta isinya, semua atribut event/style dibuang
 // kecuali text-align. Hasilnya selalu well-formed.
 export function sanitizeNovelHtml(html: string, opts?: NovelHtmlOptions): string {
-  const input = String(html || "").slice(0, NOVEL_CONTENT_MAX * 2);
+  const input = decodeEncodedHtml(String(html || "")).slice(0, NOVEL_CONTENT_MAX * 2);
   const out: string[] = [];
   const stack: OpenTag[] = [];
   let dropDepth = 0;
@@ -163,7 +212,7 @@ export function sanitizeNovelHtml(html: string, opts?: NovelHtmlOptions): string
     if (i >= 0) closeThrough(i);
   };
 
-  const tokenRe = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<![^>]*>|<\?[\s\S]*?\?>|<\/\s*([a-zA-Z][a-zA-Z0-9-]*)[^>]*>|<([a-zA-Z][a-zA-Z0-9-]*)((?:\s+[^\s"'<>\/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'<>=`]+))?)*)\s*(\/?)>|[^<]+|</g;
+  const tokenRe = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<![^>]*>|<\?[\s\S]*?\?>|<\/\s*([a-zA-Z][a-zA-Z0-9:-]*)[^>]*>|<([a-zA-Z][a-zA-Z0-9:-]*)((?:\s+[^\s"'<>\/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'<>=`]+))?)*)\s*(\/?)>|[^<]+|</g;
   let m: RegExpExecArray | null;
   while ((m = tokenRe.exec(input))) {
     const [whole, closeName, openName, rawAttrs, selfClose] = m;
@@ -293,10 +342,11 @@ export function normalizeNovelContent(content: string, opts?: NovelHtmlOptions):
 // Teks polos dari isi chapter (untuk word count, TTS, pencarian, validasi).
 export function novelContentToText(content: string): string {
   const raw = String(content || "");
-  if (!isNovelHtml(raw)) return raw.trim();
+  if (!isNovelHtml(raw)) return cleanText(raw).trim();
   return decodeEntities(
     sanitizeNovelHtml(raw)
       .replace(/<br>/g, "\n")
+      .replace(/<(li|ul|ol)>/g, "\n")
       .replace(/<\/(p|h2|h3|h4|blockquote|li|ul|ol)>/g, "\n\n")
       .replace(/<hr>/g, "\n\n")
       .replace(/<[^>]+>/g, ""),
@@ -311,7 +361,7 @@ export function novelBlocks(content: string, opts?: NovelHtmlOptions): NovelBloc
   const raw = String(content || "");
   if (!isNovelHtml(raw)) {
     return raw.replace(/\r\n?/g, "\n").split("\n").map((line) => line.trim()).filter(Boolean)
-      .map((line) => ({ html: "<p>" + escapeHtml(cleanText(line)) + "</p>", text: line }));
+      .map((line) => ({ html: "<p>" + escapeHtml(cleanText(line)) + "</p>", text: cleanText(line) }));
   }
   const html = sanitizeNovelHtml(raw, opts);
   const blocks: NovelBlock[] = [];

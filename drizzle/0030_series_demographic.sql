@@ -1,0 +1,1 @@
+ALTER TABLE series ADD COLUMN demographic TEXT NOT NULL DEFAULT '';

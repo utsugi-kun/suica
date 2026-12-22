@@ -37,7 +37,7 @@ export function ageGateDecision(input: {
 // showNameBadges menyala, dan tier pertamanya sudah terpenuhi; yang
 // belum memenuhi kriteria terkunci, tidak bisa di-equip (server menolak)
 // dan tidak ditampilkan. Di samping username badge tampil ikon saja
-// sesudah EXP: @username EXP [ikon badge...]. Slot 5 gratis, 10 Premium.
+// sesudah EXP: @username EXP [ikon badge...]. Slot 2 gratis, 5 Premium.
 // Statistiknya dihitung server (badgeStats per user di bootstrap).
 export type BadgeStats = Record<string, number>;
 export const emptyBadgeStats = (): BadgeStats => ({});
@@ -161,7 +161,7 @@ export function parseEquippedBadges(value: unknown): string[] {
   const rows = Array.isArray(value) ? value : String(value || "").split(",");
   return [...new Set(rows.map(normalizeBadgeId).filter(Boolean))];
 }
-export const badgeSlotLimit = (premium: boolean) => premium ? 10 : 5;
+export const badgeSlotLimit = (premium: boolean) => premium ? 5 : 2;
 // Validasi equip: semua badge harus dikenal + sudah earned + dalam slot.
 // Mengembalikan daftar id ternormalisasi, atau pesan error.
 export function validateEquippedBadges(
@@ -174,7 +174,9 @@ export function validateEquippedBadges(
     return { ok: false, message: "That badge does not exist." };
   const slots = badgeSlotLimit(premium);
   if (badges.length > slots)
-    return { ok: false, message: "You have " + slots + " badge slots. Unequip one first, or Premium opens 10." };
+    return { ok: false, message: premium
+      ? "You can show up to 5 badges. Unequip one first."
+      : "Free accounts can show 2 badges. Premium opens 5 slots." };
   for (const id of badges) {
     const def = badgeDefById.get(id);
     if (!def || !badgeEarned(stats, def))

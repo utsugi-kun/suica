@@ -142,6 +142,8 @@ const isAdultSeries=(x:{adult:number;genres:string;tags:string;contentRating?:st
  !!x.adult||adultTokensIn(x.genres)||adultTokensIn(x.tags)
  ||["erotica","pornographic"].includes(String(x.contentRating||"").toLowerCase());
 const CONTENT_RATINGS=["Safe","Suggestive","Erotica","Pornographic"];
+const DEMOGRAPHICS=["Shounen","Shoujo","Seinen","Josei"];
+const normalizeDemographic=(v:unknown)=>DEMOGRAPHICS.find(d=>d.toLowerCase()===String(v||"").trim().toLowerCase())||"";
 const normalizeContentRating=(p:any)=>{const raw=String(p?.contentRating||p?.rating||"").trim();
  const hit=CONTENT_RATINGS.find(r=>r.toLowerCase()===raw.toLowerCase());
  return hit||(forcesAdult(p)?"Erotica":"");};
@@ -1945,9 +1947,23 @@ export const Actions={
    bannerUrl:g.bannerBlobKey?await ctx.blobs.getUrl(g.bannerBlobKey).catch(()=>null):null,
    rep:repOf(g.id),points:groupPoints.get(g.id)||0,
    releases:allChapters.filter(c=>(c.groupId===g.id||allSeries.find(x=>x.id===c.seriesId)?.groupId===g.id)&&visibleChapterIds.has(c.id)).length})));
-  const seriesOut=await Promise.all(visibleSeries.map(async x=>({...x,
+  // Most Bookmarked / Top Rated dari data asli: jumlah bookmark semua
+  // user dan rata-rata rating semua user (kolom follows/rating lama
+  // hanya seed, tidak pernah di-update saat bookmark/rate).
+  const [allBookmarkRows,allRatingRows]=await Promise.all([
+   db.select({seriesId:s.bookmarks.seriesId}).from(s.bookmarks),
+   db.select({seriesId:s.ratings.seriesId,score:s.ratings.score}).from(s.ratings)]);
+  const bookmarkCountOf=new Map<number,number>();
+  for(const r of allBookmarkRows)bookmarkCountOf.set(r.seriesId,(bookmarkCountOf.get(r.seriesId)||0)+1);
+  const ratingAggOf=new Map<number,{sum:number;n:number}>();
+  for(const r of allRatingRows){const cur=ratingAggOf.get(r.seriesId)||{sum:0,n:0};
+   cur.sum+=r.score;cur.n++;ratingAggOf.set(r.seriesId,cur);}
+  const seriesOut=await Promise.all(visibleSeries.map(async x=>{
+   const agg=ratingAggOf.get(x.id);const bookmarkCount=bookmarkCountOf.get(x.id)||0;
+   return{...x,bookmarkCount,follows:bookmarkCount,
+   ratingCount:agg?.n||0,rating:agg?Math.round(agg.sum/agg.n*10)/10:0,
    coverUrl:x.coverBlobKey?await ctx.blobs.getUrl(x.coverBlobKey).catch(()=>null):null,
-   bannerUrl:x.bannerBlobKey?await ctx.blobs.getUrl(x.bannerBlobKey).catch(()=>null):null})));
+   bannerUrl:x.bannerBlobKey?await ctx.blobs.getUrl(x.bannerBlobKey).catch(()=>null):null};}));
   const linkRows=await db.select().from(s.prefs).where(eq(s.prefs.key,"integrations"));
   const linksOf=new Map(linkRows.map(r=>{try{return[r.userId,JSON.parse(r.value)];}catch{return[r.userId,{}];}}));
   const visibleLists=allLists.filter(l=>l.isPublic===1||(user&&l.userId===user.id));
@@ -2332,7 +2348,18 @@ export const Actions={
      message=note.trim()?"Note saved.":"Note cleared.";break;}
    case "rate":{const [rser]=await db.select().from(s.series).where(eq(s.series.id,p.seriesId));
      if(!rser||!await canViewSeries(ctx,user,rser))return{ok:false,message:"That series is not available."};
-     await db.delete(s.ratings).where(and(eq(s.ratings.userId,uid),eq(s.ratings.seriesId,p.seriesId)));await db.insert(s.ratings).values({userId:uid,seriesId:p.seriesId,score:p.score});await addExp(ctx,uid,3);message="Rated "+p.score+"/10.";break;}
+     // Skor hanya bilangan bulat 1-10 (UI bintang/select); nilai lain
+     // (9999, 0, desimal, string) ditolak supaya rata-rata Top Rated
+     // tidak bisa dimanipulasi dari payload mentah.
+     const score=Number(p.score);
+     if(!Number.isInteger(score)||score<1||score>10)
+      return{ok:false,message:"Rating must be a whole number from 1 to 10."};
+     const [prevRating]=await db.select().from(s.ratings)
+      .where(and(eq(s.ratings.userId,uid),eq(s.ratings.seriesId,p.seriesId)));
+     await db.delete(s.ratings).where(and(eq(s.ratings.userId,uid),eq(s.ratings.seriesId,p.seriesId)));
+     await db.insert(s.ratings).values({userId:uid,seriesId:p.seriesId,score});
+     if(!prevRating)await addExp(ctx,uid,3);
+     message="Rated "+score+"/10.";break;}
    case "comment":{if(!site.commentsOpen&&user.role!=="admin")return{ok:false,message:"Comments are off for now."};
      // Series and chapter comments are fully separate scopes: the series page
      // shows only comments with no chapterId, the reader only that chapter's.
@@ -2514,7 +2541,7 @@ export const Actions={
        author:nameOf("author"),artist:nameOf("artist"),year:a.year||0,
        contentRating:normalizeContentRating({contentRating:String(a.contentRating||"").replace(/^./,x=>x.toUpperCase())}),
        genres:genres.join(","),tags:"",synopsis:String(a.description?.en||"").replace(/\[[^\]]*\]/g,"").trim().slice(0,2000),
-       adult:a.contentRating==="erotica"||a.contentRating==="pornographic",
+       adult:a.contentRating==="erotica"||a.contentRating==="pornographic",demographic:normalizeDemographic(a.publicationDemographic),
        coverUrl:coverFile?"https://uploads.mangadex.org/covers/"+m.id+"/"+coverFile+".512.jpg":""});}
      // Manhwa: Naver Webtoon public search JSON (metadata only, no
      // chapter scraping; failure just yields no Naver candidates).
@@ -2629,7 +2656,7 @@ export const Actions={
       synopsis:String(p.synopsis||"").slice(0,2000),author:String(p.author||displayName(user)).slice(0,80),
       artist:type==="Novel"?"":String(p.artist||"").slice(0,80),
       year:Number(p.year)>0?Math.min(2100,Math.max(1900,Number(p.year))):0,hue:212,rating:0,views:0,follows:0,
-      adult:forcesAdult(p)?1:0,contentRating:normalizeContentRating(p),approved:needsApproval?0:1,uploaderId:uid,groupId:access.group?.id??null,
+      adult:forcesAdult(p)?1:0,contentRating:normalizeContentRating(p),demographic:normalizeDemographic(p.demographic),approved:needsApproval?0:1,uploaderId:uid,groupId:access.group?.id??null,
       aiAssistance:type==="Novel"?String(p.aiAssistance||"").slice(0,80):"",
       externalSource:String(p.externalSource||"").trim().slice(0,40)||"Manual",externalId:String(p.externalId||"").slice(0,80)}).returning());
      if(!row)return{ok:false,message:"The series could not be created. Try again."};
@@ -3568,7 +3595,7 @@ export const Actions={
      if(key==="showNameBadges"&&!["0","1"].includes(value))
       return{ok:false,message:"That setting only accepts on or off."};
      // Badge terkunci tidak bisa diaktifkan: nama harus dikenal,
-     // sudah earned dari statistik asli, dan dalam slot (5/Premium 10).
+     // sudah earned dari statistik asli, dan dalam slot (gratis 2/Premium 5).
      if(key==="equippedBadges"){
       const premiumIds=await premiumUserIds(ctx);
       const stats=(await loadBadgeData(ctx,[user],premiumIds)).get(uid)?.stats;
@@ -3852,6 +3879,7 @@ export const Actions={
       year:p.year===undefined?ser.year:(Number(p.year)>0?Math.min(2100,Math.max(1900,Number(p.year))):0),
       adult:forcesAdult({genres,tags,adult:p.adult,contentRating:p.contentRating})?1:(p.adult===undefined?ser.adult:(p.adult?1:0)),
       contentRating:p.contentRating===undefined&&p.adult===undefined?ser.contentRating:normalizeContentRating({genres,tags,adult:p.adult,contentRating:p.contentRating}),
+      demographic:p.demographic===undefined?ser.demographic:normalizeDemographic(p.demographic),
       updatedAt:new Date()}).where(eq(s.series.id,ser.id));
      message="Series updated.";break;}
    // Karakter seri dari Edit Series: tambah (tanpa characterId) atau
@@ -4060,8 +4088,9 @@ export const Actions={
    seriesCount:allSeries.filter(x=>x.uploaderId===u.id).length,
    chapterCount:allChapters.filter(x=>x.uploaderId===u.id).length,
    commentCount:allComments.filter(c=>c.userId===u.id).length}));
-  const series=allSeries.map(x=>({id:x.id,title:x.title,type:x.type,status:x.status,genres:x.genres,tags:x.tags,
-   synopsis:x.synopsis,author:x.author,artist:x.artist,year:x.year,adult:x.adult,featured:x.featured,
+  const series=allSeries.map(x=>({id:x.id,title:x.title,altTitles:x.altTitles,type:x.type,status:x.status,genres:x.genres,tags:x.tags,
+   synopsis:x.synopsis,author:x.author,artist:x.artist,year:x.year,adult:x.adult,contentRating:x.contentRating,
+   demographic:x.demographic,externalSource:x.externalSource,aiAssistance:x.aiAssistance,featured:x.featured,
    trendingPin:x.trendingPin,approved:x.approved,hidden:x.hidden,views:x.views,rating:x.rating,follows:x.follows,
    uploader:nameOf(x.uploaderId),uploaderProfileName:displayOf(x.uploaderId),groupId:x.groupId,
    group:allGroups.find(g=>g.id===x.groupId)?.name||"",
@@ -4311,6 +4340,7 @@ export const Actions={
     if(f.artist!==undefined)set.artist=(set.type??ser.type)==="Novel"?"":String(f.artist).slice(0,80);
     if(f.aiAssistance!==undefined)set.aiAssistance=(set.type??ser.type)==="Novel"?String(f.aiAssistance).slice(0,80):"";
     if(f.externalSource!==undefined)set.externalSource=String(f.externalSource).trim().slice(0,40)||"Manual";
+    if(f.demographic!==undefined)set.demographic=normalizeDemographic(f.demographic);
     if(f.year!==undefined)set.year=Number(f.year)>0?Math.min(2100,Math.max(1900,Number(f.year))):0;
     if(f.adult!==undefined)set.adult=f.adult?1:0;
     if(f.contentRating!==undefined||f.adult!==undefined)set.contentRating=normalizeContentRating({genres:f.genres??ser.genres,tags:f.tags??ser.tags,adult:f.adult,contentRating:f.contentRating});
@@ -4650,10 +4680,25 @@ export const Actions={
   if(!ownerUser||ownerUser.banned)return{ok:false,message:"API key owner is unavailable.",data:""};
   await setPref(ctx,owner.userId,"apiKeyLastUsed",new Date().toISOString());
   const allSeries=(await db.select().from(s.series)).filter(x=>x.approved&&!x.adult&&!x.hidden);
-  const pubSeries=(x:typeof s.series.$inferSelect)=>({id:x.id,title:x.title,type:x.type,status:x.status,
+  // Rating/follows sama seperti bootstrap: dari baris rating/bookmark
+  // asli, bukan kolom seed lama.
+  const [apiBookmarks,apiRatings]=await Promise.all([
+   db.select({seriesId:s.bookmarks.seriesId}).from(s.bookmarks),
+   db.select({seriesId:s.ratings.seriesId,score:s.ratings.score}).from(s.ratings)]);
+  const apiBookmarkCount=new Map<number,number>();
+  for(const r of apiBookmarks)apiBookmarkCount.set(r.seriesId,(apiBookmarkCount.get(r.seriesId)||0)+1);
+  const apiRatingAgg=new Map<number,{sum:number;n:number}>();
+  for(const r of apiRatings){const cur=apiRatingAgg.get(r.seriesId)||{sum:0,n:0};
+   cur.sum+=r.score;cur.n++;apiRatingAgg.set(r.seriesId,cur);}
+  const pubSeries=(x:typeof s.series.$inferSelect)=>{const agg=apiRatingAgg.get(x.id);
+   const bookmarkCount=apiBookmarkCount.get(x.id)||0;
+   return{id:x.id,title:x.title,type:x.type,status:x.status,
    genres:x.genres.split(",").map(v=>v.trim()).filter(Boolean),tags:x.tags.split(",").map(v=>v.trim()).filter(Boolean),
-   synopsis:x.synopsis,author:x.author,artist:x.artist,year:x.year,rating:x.rating,views:x.views,follows:x.follows,
-   featured:!!x.featured,updatedAt:x.updatedAt.toISOString()});
+   demographic:x.demographic||"",contentRating:x.contentRating||"",
+   synopsis:x.synopsis,author:x.author,artist:x.artist,year:x.year,
+   rating:agg?Math.round(agg.sum/agg.n*10)/10:0,ratingCount:agg?.n||0,
+   views:x.views,follows:bookmarkCount,bookmarkCount,
+   featured:!!x.featured,updatedAt:x.updatedAt.toISOString()};};
   switch(args.resource){
    case "series":return{ok:true,message:"",data:JSON.stringify({site:site.siteName,series:allSeries.slice(0,100).map(pubSeries)})};
    case "search":{const t=args.query.trim().toLowerCase();
