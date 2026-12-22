@@ -89,11 +89,12 @@ function writeLocal(key: string, bytes: Uint8Array) {
   writeFileSync(path, bytes);
 }
 
-function makeCtx(ip?: string): Ctx {
+function makeCtx(ip?: string, origin?: string): Ctx {
   const cfg = readConfig()!;
   const { db, sqlite } = openDb(cfg.dbPath);
   return {
     ip,
+    origin,
     db: () => db as never,
     blobs: {
       // New uploads go to the active cloud provider when one is configured
@@ -370,7 +371,14 @@ async function handleRequest(req: Request, server: Bun.Server<undefined>): Promi
       if (!def) return json({ ok: false, message: "Unknown action." }, 404);
       try {
         const args = def.request.parse(body!.args ?? {});
-        const result = await def.handler(makeCtx(server.requestIP(req)?.address), args);
+        // Origin publik untuk link email: hormati X-Forwarded-Proto/Host dari
+        // reverse proxy (mis. Cloudflare Worker), fallback URL request.
+        const fwdHost = (req.headers.get("x-forwarded-host") || "").split(",")[0]!.trim();
+        const fwdProto = (req.headers.get("x-forwarded-proto") || "").split(",")[0]!.trim();
+        const origin = /^[A-Za-z0-9.-]+(?::\d+)?$/.test(fwdHost)
+          ? (fwdProto === "http" ? "http" : "https") + "://" + fwdHost
+          : url.origin;
+        const result = await def.handler(makeCtx(server.requestIP(req)?.address, origin), args);
         return json(result);
       } catch (e) {
         return json({ ok: false, message: e instanceof Error ? e.message : "Action failed." }, 500);

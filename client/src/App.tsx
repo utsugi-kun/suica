@@ -682,18 +682,45 @@ function GroupIcon({g,size=56,round=false}:{g:D;size?:number;round?:boolean}){
   style={{width:size,height:size,fontSize:size*0.34,background:`linear-gradient(140deg,hsl(${g?.hue??212} 70% 46%),hsl(${((g?.hue??212)+60)%360} 72% 28%))`,border:size>=28?"2px solid var(--surface)":"none"}} aria-hidden="true">{initials(g?.name||"?")}</span>;}
 
 
-function Segmented({options,value,onChange,ariaLabel,className="",icons}:{options:string[];value:string;onChange:(v:string)=>void;ariaLabel:string;className?:string;icons?:Record<string,string>}){
- const wrapRef=useRef<HTMLDivElement|null>(null); const btnRefs=useRef<(HTMLButtonElement|null)[]>([]);
+// Spinner loading untuk tombol: ikon berputar, bukan teks "One moment".
+function Spinner({size=16}:{size?:number}){
+ return <span className="spinner inline-block shrink-0" aria-hidden="true"
+  style={{width:size,height:size,borderWidth:2,verticalAlign:"-3px"}}/>;}
+type SegOption=string|{value:string;label?:string;icon?:string;badge?:number|string;disabled?:boolean;ariaLabel?:string};
+// Segmented Control: indikator meluncur mengikuti opsi aktif. Opsi bisa
+// string polos atau objek (label/ikon/badge/disabled); scrollable untuk
+// tab yang lebih lebar dari wadahnya (indikator tetap terukur benar).
+function Segmented({options,value,onChange,ariaLabel,className="",icons,scrollable}:
+ {options:SegOption[];value:string;onChange:(v:string)=>void;ariaLabel:string;
+  className?:string;icons?:Record<string,string>;scrollable?:boolean}){
+ const opts=options.map(o=>typeof o==="string"?{value:o}:o);
+ const btnRefs=useRef<(HTMLButtonElement|null)[]>([]);
  const [ind,setInd]=useState({x:0,w:0,ready:false});
- const measure=()=>{const i=options.indexOf(value);const b=btnRefs.current[i];if(b)setInd(prev=>prev.x===b.offsetLeft&&prev.w===b.offsetWidth&&prev.ready?prev:{x:b.offsetLeft,w:b.offsetWidth,ready:true});};
+ const measure=()=>{const i=opts.findIndex(o=>o.value===value);const b=btnRefs.current[i];
+  if(b)setInd(prev=>prev.x===b.offsetLeft&&prev.w===b.offsetWidth&&prev.ready?prev
+   :{x:b.offsetLeft,w:b.offsetWidth,ready:true});};
  // Ukur sebelum paint supaya indikator langsung di posisi benar pada
  // frame pertama; ukur ulang sesudah font/layout menetap + saat resize.
- useLayoutEffect(()=>{measure();const t=window.setTimeout(measure,60);window.addEventListener("resize",measure);return()=>{window.clearTimeout(t);window.removeEventListener("resize",measure);};},[value,options.join("|")]); // eslint-disable-line
- return <div ref={wrapRef} className={`seg flex rounded-xl p-1 ${className}`} style={{background:"var(--input)"}} role="tablist" aria-label={ariaLabel}>
+ const optKey=opts.map(o=>o.value+"|"+(o.label||"")+"|"+(o.badge??"")).join(",");
+ useLayoutEffect(()=>{measure();const tm=window.setTimeout(measure,60);
+  window.addEventListener("resize",measure);
+  return()=>{window.clearTimeout(tm);window.removeEventListener("resize",measure);};
+ },[value,optKey]); // eslint-disable-line
+ return <div className={`seg flex rounded-xl p-1 ${scrollable?"overflow-x-auto no-scrollbar":""} ${className}`}
+  style={{background:"var(--input)"}} role="tablist" aria-label={ariaLabel}>
   <span className="seg-ind" style={{transform:`translateX(${ind.x}px) scaleX(${ind.w/100})`,opacity:ind.ready?1:0}} aria-hidden="true"/>
-  {options.map((o,i)=><button type="button" key={o} ref={el=>{btnRefs.current[i]=el;}} role="tab" aria-selected={value===o}
-   className="seg-btn flex flex-1 items-center justify-center whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-medium"
-   style={{color:value===o?"var(--on-accent)":"var(--dim)"}} onClick={()=>onChange(o)}>{icons?.[o]&&<span className="mr-1.5 inline-flex"><Icon n={icons[o]} size={15}/></span>}{o}</button>)}
+  {opts.map((o,i)=>{const icon=o.icon||icons?.[o.value];return(
+   <button type="button" key={o.value} ref={el=>{btnRefs.current[i]=el;}} role="tab"
+    data-active={value===o.value?"true":"false"} aria-label={o.ariaLabel}
+    aria-selected={value===o.value} disabled={o.disabled}
+    className={`seg-btn flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-medium disabled:opacity-40 ${scrollable?"shrink-0":"flex-1"}`}
+    style={{color:value===o.value?"var(--on-accent)":"var(--dim)"}}
+    onClick={()=>onChange(o.value)}>
+    {icon&&<Icon n={icon} size={15}/>}{o.label??o.value}
+    {o.badge!==undefined&&o.badge!==""&&<span className="rounded-[6px] px-1 text-[11px] font-bold leading-4"
+     style={{background:value===o.value?"rgba(255,255,255,.22)":"var(--surface-alt)",
+      color:value===o.value?"#fff":"var(--dim)"}}>{o.badge}</span>}
+   </button>);})}
  </div>;
 }
 function Rail({children,ariaLabel,mandatory}:{children:ReactNode;ariaLabel:string;mandatory?:boolean}){
@@ -1030,7 +1057,8 @@ export function App(){
  const [toast,setToast]=useState("");
  const [avatarMenu,setAvatarMenu]=useState(false); const [bellMenu,setBellMenu]=useState(false);
  const [searchOpen,setSearchOpen]=useState(false); const [searchQ,setSearchQ]=useState(""); const [searchTab,setSearchTab]=useState("Series"); const [searchActive,setSearchActive]=useState(0);
- const [authOpen,setAuthOpen]=useState(false); const [authMode,setAuthMode]=useState<"login"|"register"|"reset">("login");
+ const [authOpen,setAuthOpen]=useState(false); const [authMode,setAuthMode]=useState<"login"|"register"|"forgot"|"resetLink">("login");
+ const [resetToken,setResetToken]=useState(""); const [authNotice,setAuthNotice]=useState("");
  // Login dari app Android: app membuka /?appLogin=<state acak>, user
  // masuk di web (Turnstile jalan di sini), lalu web minta kode sekali
  // pakai dan balik ke app lewat deep link suica://auth.
@@ -1054,7 +1082,7 @@ export function App(){
   if(m.includes("email"))return["email"];
   if(m.includes("passwords don't match"))return["confirmPassword"];
   if(m.includes("password"))return["password"];
-  if(m.includes("authenticator code")||m.includes("reset code"))return["code"];
+  if(m.includes("authenticator code"))return["code"];
   if(m.includes("captcha")||m.includes("verification")||m.includes("slide"))return["captcha"];
   return[];};
  // Tampilkan error auth + tandai field-nya. Class error dilepas satu
@@ -1098,6 +1126,10 @@ export function App(){
  const [rateOpen,setRateOpen]=useState(false); const [tagsOpen,setTagsOpen]=useState(false); const [genresOpen,setGenresOpen]=useState(false); const [statsOpen,setStatsOpen]=useState(false); const [altOpen,setAltOpen]=useState(false);
  const [seriesOverflowOpen,setSeriesOverflowOpen]=useState(false); const [seriesSection,setSeriesSection]=useState("Overview");
  const [commentSort,setCommentSort]=useState("Relevant"); const [momentsShown,setMomentsShown]=useState(false);
+ // Filter tab Moments series: chapter, All/Mine, Top/Newest.
+ const [momentChapter,setMomentChapter]=useState("All");
+ const [momentScope,setMomentScope]=useState("All");
+ const [momentSort,setMomentSort]=useState("Top");
  const [commentBody,setCommentBody]=useState(""); const [replyTo,setReplyTo]=useState<number|null>(null);
  const [commentImage,setCommentImage]=useState<D>(null); const [commentImageBusy,setCommentImageBusy]=useState(false); const [commentImageError,setCommentImageError]=useState("");
  const [readerWidth,setReaderWidth]=useState(760); const [readerGap,setReaderGap]=useState(16); const [autoScroll,setAutoScroll]=useState(0); const [readerDrawer,setReaderDrawer]=useState(""); const [pageIdx,setPageIdx]=useState(0);
@@ -1209,6 +1241,12 @@ export function App(){
  const [chapterBusy,setChapterBusy]=useState(false);
  const [chapterExtracting,setChapterExtracting]=useState("");
  const [chapterProgress,setChapterProgress]=useState<D>(null);
+ // Tombol post chapter berubah jadi progress (peak-end): intent yang
+ // sedang jalan + state publish antrean (per chapter / semua ready).
+ const [chapterIntent,setChapterIntent]=useState<string|null>(null);
+ const [fbForm,setFbForm]=useState<D>({category:"Bug",message:"",name:"",email:"",website:""});
+ const [fbBusy,setFbBusy]=useState(false);const [fbDone,setFbDone]=useState(false);const [fbError,setFbError]=useState("");
+ const [queuePub,setQueuePub]=useState<D>(null);
  const [chapterError,setChapterError]=useState("");
  const chapterFileRef=useRef<HTMLInputElement|null>(null);
  const [newCover,setNewCover]=useState<D>(null); const [newSeriesBusy,setNewSeriesBusy]=useState(false); const [newSeriesError,setNewSeriesError]=useState("");
@@ -1316,7 +1354,16 @@ export function App(){
    setCaptcha((c:D)=>({mode:d.mode||"slider",id:d.id||"",siteKey:d.siteKey||"",
     token:"",done:false,holdMs:0,nonce:(c.nonce||0)+1}));
   }catch{setCaptcha((c:D)=>({...c,mode:"slider",id:"",done:false,nonce:(c.nonce||0)+1}));}};
- useEffect(()=>{if(authOpen&&authMode!=="reset")void refreshCaptcha();},[authOpen,authMode]); // eslint-disable-line
+ useEffect(()=>{if(authOpen&&authMode!=="resetLink")void refreshCaptcha();},[authOpen,authMode]);
+ // Link reset password dari email (/reset-password?token=...): ambil
+ // tokennya, bersihkan dari URL (tidak tertinggal di history/share),
+ // lalu buka form password baru.
+ useEffect(()=>{if(view.name!=="resetPassword")return;
+  try{const tok=new URLSearchParams(window.location.search).get("token")||"";
+   if(tok)setResetToken(tok);
+   window.history.replaceState(null,"","/reset-password");}catch{/* abaikan */}
+  setAuthMode("resetLink");setAuthError("");setAuthNotice("");setAuthOpen(true);
+ },[view.name]); // eslint-disable-line // eslint-disable-line
  // Turnstile widget (script Cloudflare, render eksplisit, reset tiap gagal).
  useEffect(()=>{
   if(!authOpen||captcha.mode!=="turnstile"||!captcha.siteKey)return;
@@ -1845,7 +1892,7 @@ export function App(){
   const ser=data.series.find((s:D)=>s.id===chapterForm.seriesId);
   if(!ser){setChapterError("Choose a series first.");return;}
   if(!token){setAuthOpen(true);showToast("Sign in to upload a chapter.");return;}
-  setChapterError("");
+  setChapterError("");setChapterIntent(intent);
   const scheduledAt=chapterForm.scheduledAt?new Date(chapterForm.scheduledAt).toISOString():"";
   if(ser.type==="Novel"){
    if(!novelContentToText(chapterForm.content)&&!/<img[\s>]/i.test(chapterForm.content)){setChapterError("Write the chapter text first.");return;}
@@ -1861,8 +1908,8 @@ export function App(){
     qc.invalidateQueries({queryKey:["suica"]});
     try{localStorage.removeItem("suica-chapter-draft-"+chapterForm.seriesId);}catch{/* noop */}
     setChapterForm(f=>({...f,number:f.number+1,title:"",content:"",scheduledAt:""}));
-    window.setTimeout(()=>setChapterProgress(null),3200);
-   }catch(e){setChapterProgress(null);setChapterError(e instanceof Error?e.message:"Saving failed. Try again.");}
+    window.setTimeout(()=>{setChapterProgress(null);setChapterIntent(null);},3200);
+   }catch(e){setChapterProgress(null);setChapterIntent(null);setChapterError(e instanceof Error?e.message:"Saving failed. Try again.");}
    setChapterBusy(false);return;
   }
   if(!chapterBatches.length){setChapterError("Drop at least one .cbz/.zip, a folder of images, or page images first.");return;}
@@ -1903,13 +1950,34 @@ export function App(){
    batches.forEach((b:D)=>b.pages.forEach((x:D)=>URL.revokeObjectURL(x.url)));
    setChapterBatches([]);void clearDraftBatches(chapterForm.seriesId);
    setChapterForm(f=>({...f,scheduledAt:""}));
-   window.setTimeout(()=>setChapterProgress(null),4200);
+   window.setTimeout(()=>{setChapterProgress(null);setChapterIntent(null);},4200);
   }catch(e){
-   setChapterProgress(null);
+   setChapterProgress(null);setChapterIntent(null);
    setChapterError((e instanceof Error?e.message:"Upload failed.")+" Your queue is still here — fix the problem and try again.");
   }
   setChapterBusy(false);
  };
+ // Publish dari antrean: tombolnya sendiri jadi bar progress, lalu
+ // centang hijau sebentar sebelum kembali normal (peak-end).
+ const publishQueue=async(key:string,kind:string,payload:D)=>{
+  if(queuePub)return;
+  setQueuePub({key,pct:12,done:false});
+  const timer=window.setInterval(()=>setQueuePub((q:D)=>q&&q.key===key&&!q.done
+   ?{...q,pct:Math.min(90,q.pct+14)}:q),220);
+  try{
+   const r=await api.act({token,kind,payload:JSON.stringify(payload)});
+   window.clearInterval(timer);
+   if(!r.ok)throw new Error(r.message);
+   setQueuePub({key,pct:100,done:true});showToast(r.message);
+   qc.invalidateQueries({queryKey:["suica"]});
+   window.setTimeout(()=>setQueuePub(null),1800);
+  }catch(e){window.clearInterval(timer);setQueuePub(null);
+   showToast(e instanceof Error?e.message:"Publishing failed. Try again.");}};
+ // Isi tombol progress: isian + label tahap/persen, atau centang selesai.
+ const progressBtnInner=(pct:number,done:boolean,label:string)=>(
+  <><span className="progress-btn-fill" style={{["--p" as string]:Math.min(100,Math.max(0,pct))/100}} aria-hidden="true"/>
+   {done?<span className="relative inline-flex items-center gap-1.5"><span className="check-pop"><Icon n="check" size={17}/></span>Done</span>
+    :<span className="relative inline-flex items-center gap-1.5">{label}<b className="tabular-nums">{Math.round(pct)}%</b></span>}</>);
  const uploadAvatar=async(dataBase64:string,mimeType:string)=>{
   setAvatarBusy(true);setAvatarError("");
   try{const r=await api.act({token,kind:"avatarUpload",payload:JSON.stringify({dataBase64,mimeType})});
@@ -2140,19 +2208,22 @@ export function App(){
   setCharBusy(false);};
  const authMut=useMutation({mutationFn:()=>api.auth({mode:authMode,username:authForm.username.trim(),
    profileName:authMode==="register"?authForm.profileName.trim():"",
-   email:authForm.email.trim(),password:authForm.password,
-   confirmPassword:authMode==="login"?"":authForm.confirmPassword,
-   code:authForm.code.trim(),
+   email:authForm.email.trim(),password:authMode==="forgot"?"":authForm.password,
+   confirmPassword:authMode==="login"||authMode==="forgot"?"":authForm.confirmPassword,
+   code:authForm.code.trim(),token:authMode==="resetLink"?resetToken:"",
    captchaId:captcha.id||"",captchaHoneypot:authForm.honeypot,
    captchaHoldMs:captcha.holdMs||0,turnstileToken:captcha.token||""}),
   onSuccess:(r)=>{showToast(r.message);
    if(!r.ok){failAuth(r.message,r.data==="totp-required"?(authForm.code.trim()?["code"]:[]):undefined);
-    if(authMode!=="reset")void refreshCaptcha();}
+    if(authMode!=="resetLink")void refreshCaptcha();}
    if(!r.ok&&r.data==="totp-required")setTotpNeeded(true);
-   if(r.ok&&r.token){localStorage.setItem("suica-token",r.token);setToken(r.token);setAuthOpen(false);setTotpNeeded(false);setAuthError("");setAuthFieldErrors([]);
-    setAuthForm({username:"",profileName:"",email:"",password:"",confirmPassword:"",code:"",honeypot:""});}},
+   // Link reset terkirim: tampilkan pemberitahuannya di form.
+   if(r.ok&&authMode==="forgot"){setAuthNotice(r.message);setAuthError("");}
+   if(r.ok&&r.token){localStorage.setItem("suica-token",r.token);setToken(r.token);setAuthOpen(false);setTotpNeeded(false);setAuthError("");setAuthNotice("");setAuthFieldErrors([]);setResetToken("");
+    setAuthForm({username:"",profileName:"",email:"",password:"",confirmPassword:"",code:"",honeypot:""});
+    if(view.name==="resetPassword")go({name:"home"});}},
   onError:(e)=>{showToast(String(e));failAuth("Could not reach the server. Check your connection and try again.",[]);
-   if(authMode!=="reset")void refreshCaptcha();}});
+   if(authMode!=="resetLink")void refreshCaptcha();}});
  const stopTts=()=>{try{window.speechSynthesis?.cancel();}catch{/* noop */}setTtsOn(false);};
  const speak=async(text:string,chapterId?:number)=>{
   if(ttsOn){stopTts();return;}
@@ -2264,11 +2335,11 @@ export function App(){
   if(!el||typeof el.animate!=="function"){apply();return;}
   navApplyRef.current=apply;
   el.animate([{opacity:window.getComputedStyle(el).opacity},{opacity:0}],
-   {duration:85,easing:"cubic-bezier(.3,0,.8,.15)",fill:"forwards"});
+   {duration:150,easing:"cubic-bezier(.3,0,.8,.15)",fill:"forwards"});
   navTimerRef.current=window.setTimeout(()=>{
    navTimerRef.current=null;const fn=navApplyRef.current;navApplyRef.current=null;
    if(fn)fn();
-  },92);};
+  },160);};
  const go=(v:D)=>{
   // Post grup butuh groupId untuk path /group/<publicId>/post/<publicId>.
   if(v?.name==="groupPost"&&v.groupId==null)
@@ -2341,7 +2412,7 @@ export function App(){
   setCharForm({id:0,name:"",role:"Supporting",image:null,removeImage:false});setCharError("");
   setEditLoadingId(seriesById(id)?0:id);
   setSeriesOverflowOpen(false);go({name:"seriesEdit",id});};
- const openSeries=(id:number)=>{setSeriesTab("Comments");setSeriesSection("Overview");setSeriesOverflowOpen(false);setChQ("");setChFilter("Overview");setChSearchOpen(false);setChUploader("All");setRateOpen(false);setTagsOpen(false);setGenresOpen(false);setStatsOpen(false);setAltOpen(false);setMomentsShown(false);setReplyTo(null);go({name:"series",id});};
+ const openSeries=(id:number)=>{setSeriesTab("Comments");setSeriesSection("Overview");setSeriesOverflowOpen(false);setChQ("");setChFilter("Overview");setChSearchOpen(false);setChUploader("All");setRateOpen(false);setTagsOpen(false);setGenresOpen(false);setStatsOpen(false);setAltOpen(false);setMomentsShown(false);setMomentChapter("All");setMomentScope("All");setMomentSort("Top");setReplyTo(null);go({name:"series",id});};
  const openListPage=(id:number)=>{setListTab("Series");setListSort("Author's order");setHideBookmarked(false);setListAddOpen(false);setListAddQ("");setReplyTo(null);go({name:"list",id});
   if(token)api.act({token,kind:"listView",payload:JSON.stringify({id})}).then(()=>qc.invalidateQueries({queryKey:["suica"]})).catch(()=>{});};
  const openChapter=(seriesId:number,chapterId:number,page=0)=>{setReplyTo(null);setReaderWidth(seriesById(seriesId)?.type==="Novel"?560:760);setFindQ("");stopTts();setPageIdx(page);setReaderDrawer("");setReaderChrome(true);setReaderProgress(0);setDragX(0);setZoom({scale:1,x:0,y:0});lastScrollY.current=0;go({name:"reader",seriesId,chapterId});
@@ -2371,7 +2442,7 @@ export function App(){
 
  useEffect(()=>{const h=(e:D)=>{e.preventDefault();setInstallEvt(e);};window.addEventListener("beforeinstallprompt",h);return()=>window.removeEventListener("beforeinstallprompt",h);},[]);
  useEffect(()=>()=>{try{window.speechSynthesis?.cancel();}catch{/* noop */}},[view.chapterId]);
- useEffect(()=>{const h=(e:KeyboardEvent)=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="k"){e.preventDefault();setSearchOpen(true);}if(e.key==="Escape"){setSearchOpen(false);setBurgerOpen(false);setNavMenuOpen(false);setContentOpen(false);setNotifOpen(false);setAuthOpen(false);setSeriesOverflowOpen(false);setAgeConfirmOpen(false);setListAddOpen(false);}};window.addEventListener("keydown",h);return()=>window.removeEventListener("keydown",h);},[]);
+ useEffect(()=>{const h=(e:KeyboardEvent)=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="k"){e.preventDefault();setSearchOpen(true);}if(e.key==="Escape"){setSearchOpen(false);setBurgerOpen(false);setNavMenuOpen(false);setContentOpen(false);setNotifOpen(false);setAuthOpen(false);setSeriesOverflowOpen(false);setAgeConfirmOpen(false);setListAddOpen(false);setConfirmBox(null);}};window.addEventListener("keydown",h);return()=>window.removeEventListener("keydown",h);},[]);
  useEffect(()=>{if(!autoScroll)return;const t=window.setInterval(()=>{const el=scrollRef.current;if(el)el.scrollTop+=autoScroll;else window.scrollBy({top:autoScroll});},50);return()=>window.clearInterval(t);},[autoScroll]);
  useEffect(()=>{const onResize=()=>setViewportW(window.innerWidth);window.addEventListener("resize",onResize);return()=>window.removeEventListener("resize",onResize);},[]);
  // Dropdown desktop: klik di luar panel/tombolnya menutup; menyusut ke
@@ -2434,7 +2505,9 @@ export function App(){
    const wrap=profileTabsRef.current;const btn=wrap?.querySelector('[data-active="true"]') as HTMLElement|null;
    // Instan, bukan smooth: tab yang meluncur setelah ganti section
    // terlihat terpotong-potong di tengah transisi halaman di HP.
-   if(wrap&&btn)wrap.scrollTo({left:Math.max(0,btn.offsetLeft-wrap.clientWidth/2+btn.offsetWidth/2),behavior:"auto"});
+   // Yang digeser wadah Segmented-nya (scrollable), bukan pembungkus luar.
+   const scroller=btn?.parentElement;
+   if(scroller&&btn)scroller.scrollTo({left:Math.max(0,btn.offsetLeft-scroller.clientWidth/2+btn.offsetWidth/2),behavior:"auto"});
   },60);
   return()=>window.clearTimeout(t);
   // q.data ikut jadi pemicu: saat load pertama tab belum ter-render
@@ -2854,6 +2927,22 @@ export function App(){
     <button className="ghost" onClick={()=>go({name:"explore"})}>Explore series</button>
     <button className="ghost" onClick={()=>setSearchOpen(true)}>Search Suica</button></div></main>);
 
+ // Halaman latar link reset password: formnya sendiri modal auth
+ // (mode resetLink) yang dibuka efek di atas; halaman ini jadi tempat
+ // mendarat bila modal ditutup.
+ const resetPasswordPage=()=>(
+  <main className="mx-auto max-w-[1170px] px-4 py-14 text-center sm:px-4">
+   <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-full text-sky-300"
+    style={{background:"color-mix(in srgb,var(--accent) 16%,transparent)"}}><Icon n="lock" size={26}/></span>
+   <h1 className="mt-4 text-2xl font-black">Reset password</h1>
+   <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed" style={{color:"var(--dim)"}}>
+    {resetToken?"Choose a new password in the form. The link from your email works once and expires in 60 minutes."
+     :"This page needs the reset link from your email. Request a new one from Sign in → Forgot password."}</p>
+   <div className="mt-6 flex flex-wrap justify-center gap-2">
+    <button className="btn" onClick={()=>{setAuthMode(resetToken?"resetLink":"forgot");setAuthOpen(true);}}>
+     {resetToken?"Choose a new password":"Send me a reset link"}</button>
+    <button className="ghost" onClick={()=>go({name:"home"})}>Back home</button></div></main>);
+
  // ---------- Dropdown navbar desktop ----------
  // Panel dua kolom (~480px) menempel di bawah hamburger/logo, pola layout
  // referensi: SUICA, BROWSE, ACCOUNT, lalu baris tema + Safe/18+.
@@ -2876,9 +2965,8 @@ export function App(){
   ["Community","msg",()=>{setCommMobileView("list");go({name:"community"});}],
   ...(site.leaderboardEnabled?[["Leaderboard","trophy",()=>go({name:"leaderboard"})] as [string,string,()=>void]]:[]),
   ["Guide","book",()=>go({name:"doc",id:"Guide"})],
-  // Send feedback: Community forum kategori Feedback (form-nya ikut kategori itu).
-  ["Send feedback","send",()=>{setCommMode("forums");setCommCat("Feedback");
-   setCommForm(f=>({...f,category:"Feedback"}));go({name:"community"});}]];
+  // Send feedback: halaman Feedback khusus (guest boleh kirim).
+  ["Send feedback","send",()=>go({name:"feedback"})]];
  const navSuicaRight:[string,string,()=>void][]=[
   ["User lists","list",()=>go({name:"lists"})],
   ["Groups","users",()=>go({name:"groups"})],
@@ -2922,14 +3010,9 @@ export function App(){
      onClick={()=>{setNavMenuOpen(false);setThemePickerOpen(true);}}>
      <span style={{color:"var(--text-soft)"}}><Icon n="palette" size={17}/></span>
      <span className="text-xs" style={{color:"var(--dim)"}}>{themeName}</span></button>
-    <div className="flex w-[168px] rounded-[7px] p-1" style={{background:"var(--input)"}}
-     role="tablist" aria-label="Content mode">
-     {([["Safe",true],["18+",false]] as [string,boolean][]).map(([label,isSafe])=>(
-      <button key={label} role="tab" aria-selected={safeMode===isSafe}
-       className="flex-1 rounded-[7px] py-1 text-[13px] font-semibold trans-soft"
-       style={safeMode===isSafe?{background:"var(--raised)",color:"var(--on-raised)",boxShadow:"0 2px 10px rgba(0,0,0,.4)"}:{color:"var(--dim)"}}
-       onClick={()=>requestSafe(isSafe)}>{label}</button>))}
-    </div>
+    <Segmented className="w-[168px] [&_button]:!py-1 [&_button]:text-[13px] [&_button]:font-semibold"
+     ariaLabel="Content mode" options={["Safe","18+"]}
+     value={safeMode?"Safe":"18+"} onChange={v=>requestSafe(v==="Safe")}/>
    </div>
   </div>);
 
@@ -3004,7 +3087,7 @@ export function App(){
   ["Browse",[["Home","home",()=>go({name:"home"})],["Explore","compass",()=>go({name:"explore"})],["For You","flame",()=>go({name:"foryou"})],["Browse Lists","list",()=>go({name:"lists"})],["Popular Manga","book",()=>preset({type:"Manga",sort:"Most Popular"})],["Popular Manhwa","book",()=>preset({type:"Manhwa",sort:"Most Popular"})],["Popular Manhua","book",()=>preset({type:"Manhua",sort:"Most Popular"})],["Popular Novels","book",()=>preset({type:"Novel",sort:"Most Popular"})]]],
   ["Community",[["Community feed","msg",()=>{setCommMobileView("list");go({name:"community"});}],["Groups","users",()=>go({name:"groups"})],...(site.leaderboardEnabled?[["Leaderboard","trophy",()=>go({name:"leaderboard"})] as [string,string,()=>void]]:[]),["Upload a series","upload",()=>go({name:"upload"})],...(site.premiumPageEnabled?[["Premium","crown",()=>go({name:"premium"})] as [string,string,()=>void]]:[])]],
   ["Account",[["Bookmarks","bookmark",()=>me?go({name:"profile",section:"Bookmarks"}):setAuthOpen(true)],["My lists","list",()=>me?go({name:"profile",section:"My lists"}):setAuthOpen(true)],["History","clock",()=>me?go({name:"profile",section:"History"}):setAuthOpen(true)],["Notifications","bell",()=>me?go({name:"profile",section:"Notifications"}):setAuthOpen(true)],["Settings","settings",()=>me?go({name:"profile",section:"Settings"}):setAuthOpen(true)]]],
-  ["Help",[["Rules","shield",()=>go({name:"doc",id:"Rules"})],["Guide","book",()=>go({name:"doc",id:"Guide"})],["Privacy","lock",()=>go({name:"doc",id:"Privacy"})],["Changelog","list",()=>go({name:"doc",id:"Changelog"})],...(IS_SUICA_APP?[]:[["Install the app","download",()=>go({name:"doc",id:"Install"})] as [string,string,()=>void]])]]];
+  ["Help",[["Rules","shield",()=>go({name:"doc",id:"Rules"})],["Guide","book",()=>go({name:"doc",id:"Guide"})],["Privacy","lock",()=>go({name:"doc",id:"Privacy"})],["Changelog","list",()=>go({name:"doc",id:"Changelog"})],["Send feedback","send",()=>go({name:"feedback"})],...(IS_SUICA_APP?[]:[["Install the app","download",()=>go({name:"doc",id:"Install"})] as [string,string,()=>void]])]]];
  const footer=view.name!=="premium"&&view.name!=="reader"&&(
   <footer className="mt-16 border-t" style={{borderColor:"var(--border)",background:"var(--surface-deep)"}}>
    <div className="mx-auto max-w-[1170px] px-4 py-8 md:hidden">
@@ -3132,14 +3215,11 @@ export function App(){
      {searchQ&&<button className="ghost shrink-0 !p-1.5" aria-label="Clear search"
        onClick={()=>{setSearchQ("");setSearchActive(0);}}><Icon n="x" size={15}/></button>}
      <button className="shrink-0 px-2 py-1.5 text-sm font-semibold text-sky-300" onClick={()=>setSearchOpen(false)}>Cancel</button></div>
-    <div className="flex shrink-0 gap-1.5 overflow-x-auto border-b px-3 py-2 no-scrollbar" style={{borderColor:"var(--border)"}} role="tablist" aria-label="Search categories">
-     {["Series","Users","Groups","Lists","Characters"].map(tab=>(
-      <button key={tab} role="tab" aria-selected={searchTab===tab}
-       className={`chip inline-flex shrink-0 items-center gap-1.5 ${searchTab===tab?"on":""}`}
-       onClick={()=>{setSearchTab(tab);setSearchActive(0);}}>{tab}
-       <span className="rounded-[6px] px-1 text-[11px] font-bold leading-4"
-        style={{background:searchTab===tab?"rgba(255,255,255,.22)":"var(--surface-alt)",
-         color:searchTab===tab?"#fff":"var(--dim)"}}>{searchCounts[tab]}</span></button>))}
+    <div className="shrink-0 border-b px-3 py-2" style={{borderColor:"var(--border)"}}>
+     <Segmented scrollable ariaLabel="Search categories" value={searchTab}
+      onChange={tab=>{setSearchTab(tab);setSearchActive(0);}}
+      options={["Series","Users","Groups","Lists","Characters"]
+       .map(tab=>({value:tab,badge:searchCounts[tab]}))}/>
     </div>
     <div id="search-results" role="listbox" aria-label={`${searchTab} results`}
      className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-2 sm:max-h-[56vh]">
@@ -3187,8 +3267,21 @@ export function App(){
    </div></div>}
   {authOpen&&<div className="modal-backdrop fixed inset-0 z-50 flex items-end justify-center bg-black/70 sm:items-center sm:p-3" onClick={()=>setAuthOpen(false)}>
    <form noValidate className="panel modal-panel max-h-[94dvh] w-full max-w-sm overflow-x-clip overflow-y-auto !rounded-b-none !rounded-t-[26px] p-5 pb-safe shadow-2xl sm:!rounded-[14px] sm:p-6" onClick={e=>e.stopPropagation()}
-    onSubmit={e=>{e.preventDefault();setAuthError("");setAuthFieldErrors([]);
+    onSubmit={e=>{e.preventDefault();setAuthError("");setAuthNotice("");setAuthFieldErrors([]);
      // Validasi klien per field: yang salah kena border merah + shake.
+     if(authMode==="forgot"){
+      if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(authForm.email.trim())){
+       failAuth("Enter a valid email address.",["email"]);return;}
+      if(!captcha.done){failAuth("Complete the verification first.",["captcha"]);return;}
+      authMut.mutate();return;}
+     if(authMode==="resetLink"){
+      if(!resetToken){failAuth("That reset link is invalid or has expired. Request a new one from Sign in → Forgot password.",[]);return;}
+      if(!authForm.password){failAuth("Enter your password.",["password"]);return;}
+      if(!passwordStrong(authForm.password)){
+       failAuth("Your password doesn't tick every box below yet.",["password"]);return;}
+      if(authForm.confirmPassword!==authForm.password){
+       failAuth("Those passwords don't match.",["confirmPassword"]);return;}
+      authMut.mutate();return;}
      if(!authForm.username.trim()){failAuth("Enter your username.",["username"]);return;}
      if(authMode==="register"&&!/^[A-Za-z0-9_.-]{3,30}$/.test(authForm.username.trim())){
       failAuth("Username must be 3-30 characters: letters, numbers, dot, dash, or underscore.",["username"]);return;}
@@ -3198,45 +3291,49 @@ export function App(){
      if(authMode==="register"&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(authForm.email.trim())){
       failAuth("Enter a valid email address.",["email"]);return;}
      if(!authForm.password){failAuth("Enter your password.",["password"]);return;}
-     if(authMode!=="login"&&!passwordStrong(authForm.password)){
+     if(authMode==="register"&&!passwordStrong(authForm.password)){
       failAuth("Your password doesn't tick every box below yet.",["password"]);return;}
-     if(authMode!=="login"&&authForm.confirmPassword!==authForm.password){
+     if(authMode==="register"&&authForm.confirmPassword!==authForm.password){
       failAuth("Those passwords don't match.",["confirmPassword"]);return;}
-     if(authMode==="reset"&&!authForm.code.trim()){
-      failAuth("Enter the reset code from an admin.",["code"]);return;}
      if(authMode==="login"&&totpNeeded&&authForm.code.trim().length<6){
       failAuth("Enter the 6-digit code from your authenticator app.",["code"]);return;}
-     if(authMode!=="reset"&&!captcha.done){
-      failAuth("Complete the verification first.",["captcha"]);return;}
+     if(!captcha.done){failAuth("Complete the verification first.",["captcha"]);return;}
      authMut.mutate();}} role="dialog" aria-label="Account">
     <div className="mb-1 text-center text-2xl font-black tracking-[0.18em]">{siteName.toUpperCase()}</div>
-    <p className="mb-5 text-center text-sm" style={{color:"var(--dim)"}}>{authMode==="register"?"Create your account — the very first one becomes the admin.":authMode==="reset"?"Type in the reset code from an admin, then pick a new password.":"Welcome back, reader."}</p>
-    {authMode!=="reset"&&<Segmented className="mb-4" ariaLabel="Account mode" options={["Sign in","Register"]} value={authMode==="login"?"Sign in":"Register"} onChange={v=>{setAuthMode(v==="Sign in"?"login":"register");setTotpNeeded(false);setAuthError("");setAuthFieldErrors([]);}}/>}
+    {authMode==="register"
+     ?<h2 data-no-i18n className="mb-5 text-center text-xl font-bold">Create your account</h2>
+     :<p className="mb-5 text-center text-sm" style={{color:"var(--dim)"}}>{authMode==="forgot"
+       ?"Enter your account email and we will send you a password reset link."
+       :authMode==="resetLink"?"Choose a new password for your account."
+       :"Welcome back, reader."}</p>}
+    {(authMode==="login"||authMode==="register")&&<Segmented className="mb-4" ariaLabel="Account mode" options={["Sign in","Register"]} value={authMode==="login"?"Sign in":"Register"} onChange={v=>{setAuthMode(v==="Sign in"?"login":"register");setTotpNeeded(false);setAuthError("");setAuthNotice("");setAuthFieldErrors([]);}}/>}
     {authMode==="register"&&!site.registrationOpen&&<p className="mb-4 rounded-xl border border-amber-500/50 bg-amber-500/10 p-3 text-sm text-amber-200">Sign-ups are closed for now. If you already have an account, you can still sign in.</p>}
-    <label className="mb-1 block text-sm font-medium" htmlFor="auth-user">Username</label>
-    <input id="auth-user" aria-label="Username" aria-invalid={authFieldErrors.includes("username")} className={authFieldClass("username","inp mb-3")} autoComplete="username" {...FIELDS.auth.username} value={authForm.username} onChange={e=>{clearAuthFieldError("username");setAuthForm({...authForm,username:e.target.value});}} required/>
-    {authMode==="register"&&<><label className="mb-1 block text-sm font-medium" htmlFor="auth-profile-name">Profile name <span style={{color:"var(--dim)"}}>(shown to other readers)</span></label>
-    <input id="auth-profile-name" aria-label="Profile name" aria-invalid={authFieldErrors.includes("profileName")} className={authFieldClass("profileName","inp mb-1")} autoComplete="nickname" maxLength={40}
-     placeholder={authForm.username.trim()||"e.g. Sakura Reads"} value={authForm.profileName}
-     onChange={e=>{clearAuthFieldError("profileName");setAuthForm({...authForm,profileName:e.target.value});}}/>
-    <p className="mb-3 text-xs" style={{color:"var(--dim)"}}>Leave blank to use your username. Your @username stays your sign-in handle.</p>
-    <label className="mb-1 block text-sm font-medium" htmlFor="auth-email">Email</label>
-    <input id="auth-email" aria-label="Email" type="email" aria-invalid={authFieldErrors.includes("email")} className={authFieldClass("email","inp mb-3")} autoComplete="email" {...FIELDS.auth.email} value={authForm.email} onChange={e=>{clearAuthFieldError("email");setAuthForm({...authForm,email:e.target.value});}} required/></>}
-    <label className="mb-1 block text-sm font-medium" htmlFor="auth-pass">{authMode==="reset"?"New password":"Password"}</label>
-    <input id="auth-pass" aria-label="Password" type="password" aria-invalid={authFieldErrors.includes("password")} className={authFieldClass("password","inp "+(authMode==="login"?"mb-4":"mb-2"))} autoComplete={authMode==="login"?"current-password":"new-password"} minLength={authMode==="login"?undefined:8} placeholder={authMode==="login"?undefined:"At least 8 characters"} {...FIELDS.auth.password} value={authForm.password} onChange={e=>{clearAuthFieldError("password");setAuthForm({...authForm,password:e.target.value});}} required/>
-    {authMode!=="login"&&<PasswordMeter password={authForm.password}/>}
-    {authMode!=="login"&&<><label className="mb-1 block text-sm font-medium" htmlFor="auth-pass-confirm">Confirm password</label>
-    <input id="auth-pass-confirm" aria-label="Confirm password" type="password" className={authFieldClass("confirmPassword","inp mb-1")} autoComplete="new-password"
-     aria-invalid={authFieldErrors.includes("confirmPassword")||(!!authForm.confirmPassword&&authForm.confirmPassword!==authForm.password)}
-     value={authForm.confirmPassword} onChange={e=>{clearAuthFieldError("confirmPassword");setAuthForm({...authForm,confirmPassword:e.target.value});}} required/>
-    {authForm.confirmPassword&&authForm.confirmPassword!==authForm.password
-     ?<p className="mb-3 text-sm text-red-300" role="alert">Those passwords don't match.</p>
-     :authForm.confirmPassword?<p className="mb-3 text-sm text-emerald-300">Passwords match.</p>:<p className="mb-3"/>}</>}
+    {/* Field tanpa label di atas: placeholder jadi petunjuknya,
+        aria-label tetap ada untuk pembaca layar. */}
+    {(authMode==="login"||authMode==="register")&&
+     <input id="auth-user" aria-label="Username" placeholder="Username" aria-invalid={authFieldErrors.includes("username")} className={authFieldClass("username","inp mb-3")} autoComplete="username" {...FIELDS.auth.username} value={authForm.username} onChange={e=>{clearAuthFieldError("username");setAuthForm({...authForm,username:e.target.value});}} required/>}
+    {authMode==="register"&&<>
+     <input id="auth-profile-name" aria-label="Profile name" aria-invalid={authFieldErrors.includes("profileName")} className={authFieldClass("profileName","inp mb-1")} autoComplete="nickname" maxLength={40}
+      placeholder={authForm.username.trim()||"Profile name"} value={authForm.profileName}
+      onChange={e=>{clearAuthFieldError("profileName");setAuthForm({...authForm,profileName:e.target.value});}}/>
+     <p className="mb-3 text-xs" style={{color:"var(--dim)"}}>Profile name shown to other readers. Leave blank to use your username.</p></>}
+    {(authMode==="register"||authMode==="forgot")&&
+     <input id="auth-email" aria-label="Email" placeholder="Email" type="email" aria-invalid={authFieldErrors.includes("email")} className={authFieldClass("email","inp mb-3")} autoComplete="email" {...FIELDS.auth.email} value={authForm.email} onChange={e=>{clearAuthFieldError("email");setAuthForm({...authForm,email:e.target.value});}} required/>}
+    {authMode!=="forgot"&&<>
+     <input id="auth-pass" aria-label={authMode==="resetLink"?"New password":"Password"} placeholder={authMode==="resetLink"?"New password":"Password"} type="password" aria-invalid={authFieldErrors.includes("password")} className={authFieldClass("password","inp "+(authMode==="login"?"mb-4":"mb-2"))} autoComplete={authMode==="login"?"current-password":"new-password"} minLength={authMode==="login"?undefined:8} {...FIELDS.auth.password} value={authForm.password} onChange={e=>{clearAuthFieldError("password");setAuthForm({...authForm,password:e.target.value});}} required/>
+     {authMode!=="login"&&<PasswordMeter password={authForm.password}/>}
+     {authMode!=="login"&&<>
+      <input id="auth-pass-confirm" aria-label="Confirm password" placeholder="Confirm password" type="password" className={authFieldClass("confirmPassword","inp mb-1")} autoComplete="new-password"
+       aria-invalid={authFieldErrors.includes("confirmPassword")||(!!authForm.confirmPassword&&authForm.confirmPassword!==authForm.password)}
+       value={authForm.confirmPassword} onChange={e=>{clearAuthFieldError("confirmPassword");setAuthForm({...authForm,confirmPassword:e.target.value});}} required/>
+      {authForm.confirmPassword&&authForm.confirmPassword!==authForm.password
+       ?<p className="mb-3 text-sm text-red-300" role="alert">Those passwords don't match.</p>
+       :authForm.confirmPassword?<p className="mb-3 text-sm text-emerald-300">Passwords match.</p>:<p className="mb-3"/>}</>}</>}
     {/* Honeypot: manusia tidak melihat/mengisi ini; bot yang mengisi ditolak server. */}
     <input type="text" name="website" aria-hidden="true" tabIndex={-1} autoComplete="off"
      className="pointer-events-none absolute h-0 w-0 opacity-0" value={authForm.honeypot}
      onChange={e=>setAuthForm({...authForm,honeypot:e.target.value})}/>
-    {authMode!=="reset"&&(captcha.mode==="turnstile"
+    {authMode!=="resetLink"&&(captcha.mode==="turnstile"
      ?<div id="auth-captcha" tabIndex={-1} aria-invalid={authFieldErrors.includes("captcha")} className={authFieldClass("captcha","mb-4 flex min-h-[65px] justify-center rounded-2xl")}><div ref={turnstileBoxRef} aria-label="Captcha"/></div>
      :<div id="auth-captcha" tabIndex={-1} aria-invalid={authFieldErrors.includes("captcha")} className={authFieldClass("captcha","mb-4 rounded-[26px]")}>
        <div className="relative h-12 touch-none select-none overflow-hidden rounded-full border"
@@ -3273,14 +3370,20 @@ export function App(){
         <span className="absolute inset-y-0 left-0" style={{width:holdProgress+"%",background:"color-mix(in srgb,var(--accent) 35%,transparent)"}}/>
         <span className="relative">or press and hold to verify</span></button>}
       </div>)}
-    {(totpNeeded||authMode==="reset")&&<><label className="mb-1 block text-sm font-medium" htmlFor="auth-code">{authMode==="reset"?"Reset code from admin":"Authenticator code"}</label>
-    <input id="auth-code" aria-label={authMode==="reset"?"Reset code":"Authenticator code"} aria-invalid={authFieldErrors.includes("code")} className={authFieldClass("code","inp mb-4 font-mono tracking-[0.35em]")} inputMode="numeric" autoComplete="one-time-code" {...FIELDS.auth.code} placeholder="6-digit code" value={authForm.code} onChange={e=>{clearAuthFieldError("code");setAuthForm({...authForm,code:e.target.value.replace(/\D/g,"")});}} required/></>}
+    {totpNeeded&&authMode==="login"&&
+     <input id="auth-code" aria-label="Authenticator code" aria-invalid={authFieldErrors.includes("code")} className={authFieldClass("code","inp mb-4 font-mono tracking-[0.35em]")} inputMode="numeric" autoComplete="one-time-code" {...FIELDS.auth.code} placeholder="Authenticator code" value={authForm.code} onChange={e=>{clearAuthFieldError("code");setAuthForm({...authForm,code:e.target.value.replace(/\D/g,"")});}} required/>}
+    {authNotice&&<p className="mb-3 rounded-xl border border-emerald-500/50 bg-emerald-500/10 p-3 text-sm text-emerald-200" role="status">{authNotice}</p>}
     {authError&&<p className="mb-3 rounded-xl border border-red-500/50 bg-red-500/10 p-3 text-sm text-red-200" role="alert">{authError}</p>}
     {/* Tombol tidak dikunci validasi: submit yang belum beres memicu
-        error per field (border merah + shake) di onSubmit di atas. */}
-    <button className="btn w-full" disabled={authMut.isPending||(authMode==="register"&&!site.registrationOpen)}>{authMut.isPending?"One moment…":authMode==="register"?"Create account":authMode==="reset"?"Reset password":totpNeeded?"Verify & sign in":"Sign in"}</button>
-    {authMode==="login"&&<button type="button" className="mt-2 w-full py-1.5 text-sm text-sky-300 hover:underline" onClick={()=>{setAuthMode("reset");setTotpNeeded(false);setAuthError("");setAuthFieldErrors([]);}}>Forgot password? Use a reset code</button>}
-    {authMode==="reset"&&<button type="button" className="mt-2 w-full py-1.5 text-sm text-sky-300 hover:underline" onClick={()=>{setAuthMode("login");setAuthError("");setAuthFieldErrors([]);}}>Back to sign in</button>}
+        error per field (border merah + shake) di onSubmit di atas.
+        Loading = spinner, bukan teks. */}
+    <button className="btn flex w-full items-center justify-center gap-2" aria-busy={authMut.isPending}
+     disabled={authMut.isPending||(authMode==="register"&&!site.registrationOpen)}>
+     {authMut.isPending&&<Spinner/>}
+     {authMode==="register"?"Create account":authMode==="forgot"?"Send reset link"
+      :authMode==="resetLink"?"Reset password":totpNeeded?"Verify & sign in":"Sign in"}</button>
+    {authMode==="login"&&<button type="button" className="mt-2 w-full py-1.5 text-sm text-sky-300 hover:underline" onClick={()=>{setAuthMode("forgot");setTotpNeeded(false);setAuthError("");setAuthNotice("");setAuthFieldErrors([]);}}>Forgot password?</button>}
+    {(authMode==="forgot"||authMode==="resetLink")&&<button type="button" className="mt-2 w-full py-1.5 text-sm text-sky-300 hover:underline" onClick={()=>{setAuthMode("login");setAuthError("");setAuthNotice("");setAuthFieldErrors([]);}}>Back to sign in</button>}
     <button type="button" className="mt-1 w-full py-2 text-sm" style={{color:"var(--dim)"}} onClick={()=>setAuthOpen(false)}>Cancel</button>
    </form></div>}
   {listFor!==null&&<div className="modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-3" onClick={()=>setListFor(null)}>
@@ -3369,12 +3472,9 @@ export function App(){
      <span className="text-base font-black tracking-[0.14em] sm:text-lg">{siteName.toUpperCase()}</span>
      <button className="!p-1.5" aria-label="Close menu" onClick={()=>setBurgerOpen(false)}><Icon n="x" size={19}/></button></div>
     <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-6 sm:px-4">
-     <div className="mt-1 flex rounded-[7px] p-1" style={{background:"var(--input)"}} role="tablist" aria-label="Content mode">
-      {[["Safe",true],["18+",false]].map(([label,isSafe]:D)=>(
-       <button key={label} role="tab" aria-selected={safeMode===isSafe} className="flex-1 rounded-[7px] py-1.5 text-[14px] font-semibold trans-soft sm:py-2 sm:text-[15px]"
-        style={safeMode===isSafe?{background:"var(--raised)",color:"var(--on-raised)",boxShadow:"0 2px 10px rgba(0,0,0,.4)"}:{color:"var(--dim)"}}
-        onClick={()=>requestSafe(isSafe)}>{label}</button>))}
-     </div>
+     <Segmented className="mt-1 [&_button]:py-1.5 [&_button]:text-[14px] [&_button]:font-semibold sm:[&_button]:py-2 sm:[&_button]:text-[15px]"
+      ariaLabel="Content mode" options={["Safe","18+"]}
+      value={safeMode?"Safe":"18+"} onChange={v=>requestSafe(v==="Safe")}/>
      {burgerHead("Preferences")}
      {burgerRow("Theme","palette",()=>setThemePickerOpen(true),<span className="text-sm" style={{color:"var(--dim)"}}>{themeName}</span>)}
      <div className="flex min-h-9 w-full items-center gap-2.5 rounded-lg px-2 py-[7px] text-[14px] leading-5 sm:gap-3.5 sm:rounded-xl sm:py-2.5 sm:text-[16px]">
@@ -3420,6 +3520,7 @@ export function App(){
      {burgerHead("Suica")}
      {burgerRow("Rules","shield",()=>go({name:"doc",id:"Rules"}))}
      {burgerRow("Guide","book",()=>go({name:"doc",id:"Guide"}))}
+     {burgerRow("Send feedback","send",()=>go({name:"feedback"}))}
      {burgerRow("Privacy","lock",()=>go({name:"doc",id:"Privacy"}))}
      {burgerRow("Changelog","list",()=>go({name:"doc",id:"Changelog"}))}
      {!IS_SUICA_APP&&burgerRow("Install the app","download",()=>go({name:"doc",id:"Install"}))}
@@ -3617,14 +3718,17 @@ export function App(){
      {THEMES.map(themeCard)}
     </div>
    </div></div>}
-  {confirmBox&&<div className="modal-backdrop fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-3" onClick={()=>setConfirmBox(null)}>
-   <div className="panel modal-panel w-full max-w-sm p-5 shadow-2xl" onClick={e=>e.stopPropagation()} role="alertdialog" aria-label={confirmBox.title}>
-    <h3 className="font-bold">{confirmBox.title}</h3>
-    <p className="mt-1.5 text-sm leading-relaxed" style={{color:"var(--dim)"}}>{confirmBox.body}</p>
-    <div className="mt-4 flex gap-2">
-     <button className="ghost flex-1" onClick={()=>setConfirmBox(null)}>Cancel</button>
-     <button className="flex-1 rounded-[10px] px-4 py-2 font-semibold text-white" style={{background:"#b91c1c"}}
-      onClick={()=>{const run=confirmBox.run;setConfirmBox(null);run();}}>Confirm</button></div>
+  {confirmBox&&<div className="confirm-backdrop fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-3" onClick={()=>setConfirmBox(null)}>
+   <div className="panel confirm-panel w-full max-w-sm p-5 shadow-2xl" onClick={e=>e.stopPropagation()} role="alertdialog" aria-modal="true" aria-label={confirmBox.title}>
+    <h3 className="confirm-stage confirm-stage-1 flex items-center gap-2 font-bold">
+     {/delete|remove|kick|clear/i.test(confirmBox.title)&&<span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-red-300" style={{background:"rgba(248,113,113,.14)"}}><Icon n="trash" size={16}/></span>}
+     {confirmBox.title}</h3>
+    <p className="confirm-stage confirm-stage-2 mt-1.5 text-sm leading-relaxed" style={{color:"var(--dim)"}}>{confirmBox.body}</p>
+    <div className="confirm-stage confirm-stage-3 mt-4 flex gap-2">
+     <button className="ghost flex-1" autoFocus onClick={()=>setConfirmBox(null)}>Cancel</button>
+     <button className="ghost btn-danger confirm-danger flex-1 font-semibold"
+      onClick={()=>{const run=confirmBox.run;setConfirmBox(null);run();}}>
+      {/^delete/i.test(confirmBox.title)?"Delete":/^remove/i.test(confirmBox.title)?"Remove":"Confirm"}</button></div>
    </div></div>}
   {reportFor&&<div className="modal-backdrop fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-3" onClick={()=>setReportFor(null)}>
    <form className="panel modal-panel w-full max-w-sm p-5 shadow-2xl" onClick={e=>e.stopPropagation()} role="dialog" aria-label="Report"
@@ -4110,7 +4214,7 @@ export function App(){
     {userAvatarLink(owner,34)}
     <span className="min-w-0">{userLink(owner,{className:"block truncate font-bold"})}
      <span className="block text-xs" style={{color:"var(--dim)"}}>Level {level(owner?.exp||0)} · {l.isPublic?"Public list":"Private list"}</span></span>
-    {mine&&<button className="ghost ml-auto shrink-0 text-sm text-red-300" onClick={()=>{act("deleteList",{id});go({name:"lists"});}}>Delete list</button>}
+    {mine&&<button className="ghost ml-auto shrink-0 text-sm text-red-300" onClick={()=>askConfirm("Delete list?","\u201c"+l.name+"\u201d will be deleted. The series in it stay in your library.",()=>{act("deleteList",{id});go({name:"lists"});})}>Delete list</button>}
    </div>
    <h1 data-no-i18n className="mt-3 text-3xl font-black leading-tight tracking-tight sm:text-4xl">{l.name}</h1>
    {l.description&&<p className="mt-2 max-w-3xl text-sm leading-relaxed sm:text-base" style={{color:"var(--dim)"}}>{l.description}</p>}
@@ -4150,12 +4254,10 @@ export function App(){
     <button className="ghost inline-flex items-center gap-2 text-sm font-semibold" onClick={shareList}><Icon n="share" size={16}/>Share</button>
     {!mine&&<button className="ghost inline-flex items-center gap-2 text-sm font-semibold" onClick={()=>act("forkList",{id})}><Icon n="fork" size={16}/>Fork</button>}
    </div>
-   <div className="mt-6 inline-flex rounded-xl p-1" style={{background:"var(--surface-alt)"}} role="tablist" aria-label="List content">
-    {[["Series","list"],["Comments","msg"]].map(([t="",icon=""])=>(
-     <button key={t} role="tab" aria-selected={listTab===t} className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition-colors"
-      style={listTab===t?{background:"var(--border-strong)",color:"var(--on-raised)"}:{color:"var(--dim)"}} onClick={()=>setListTab(t||"Series")}>
-      <Icon n={icon||"list"} size={15}/>{t}{t==="Comments"&&listComments.length?" ("+listComments.length+")":""}</button>))}
-   </div>
+   <Segmented className="mt-6 w-fit [&_button]:!px-4 [&_button]:py-2 [&_button]:font-semibold"
+    ariaLabel="List content" value={listTab} onChange={setListTab}
+    options={[{value:"Series",icon:"list"},
+     {value:"Comments",icon:"msg",badge:listComments.length||undefined}]}/>
    {listTab==="Series"?<div key="Series" className="anim-tab">
     <div className="mt-4 flex flex-wrap items-center gap-2">
      {mine&&<button className="btn inline-flex items-center gap-1.5 !py-2 text-sm" onClick={openAddPicker}><Icon n="plus" size={15}/>Add series</button>}
@@ -4724,12 +4826,8 @@ export function App(){
    </div>
    {groupTab==="Forum"&&<section className="anim-tab mt-2" aria-label="Group forum">
     <div className="flex flex-wrap items-center gap-2">
-     <div className="flex rounded-xl p-1" style={{background:"var(--input)"}} role="tablist" aria-label="Sort forum posts">
-      {["Hot","Top","New","Old"].map(o=><button key={o} role="tab" aria-selected={forumSort===o}
-       className="rounded-lg px-2.5 py-1.5 text-sm font-medium transition"
-       style={forumSort===o?{background:"var(--raised)",color:"var(--text)"}:{color:"var(--dim)"}}
-       onClick={()=>setForumSort(o)}>{o}</button>)}
-     </div>
+     <Segmented ariaLabel="Sort forum posts" options={["Hot","Top","New","Old"]}
+      value={forumSort} onChange={setForumSort}/>
      <span className="relative block min-w-[118px] flex-1">
       <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2" style={{color:"var(--dim)"}}><Icon n="search" size={16}/></span>
       <input className="inp !rounded-xl !pl-9" placeholder="Search posts" aria-label="Search posts"
@@ -4799,7 +4897,7 @@ export function App(){
          </div>
         </div>
         {canModerate&&<span className="relative shrink-0" onClick={e=>e.stopPropagation()}>
-         <button className="flex h-10 w-10 items-center justify-center rounded-lg transition hover:bg-white/5"
+         <button className="icon-btn flex h-11 w-11 items-center justify-center rounded-lg transition hover:bg-white/5"
           aria-label={`Post actions for ${x.title}`} aria-haspopup="menu" aria-expanded={forumMenuId===x.id}
           onClick={()=>setForumMenuId(forumMenuId===x.id?null:x.id)}><Icon n="dots" size={19}/></button>
          {forumMenuId===x.id&&<span className="panel dropdown-pop absolute right-0 top-11 z-40 block w-52 max-w-[calc(100vw-2rem)] p-1.5 shadow-2xl" role="menu">
@@ -4868,7 +4966,7 @@ export function App(){
        <span data-no-i18n className="hidden shrink-0 rounded-[7px] px-2 py-0.5 text-[11px] font-bold min-[480px]:inline-block"
         style={{background:"color-mix(in srgb,var(--accent) 20%,transparent)",color:"var(--accent-soft)"}}>{g.name}</span>
        {canManageRelease&&<span className="relative shrink-0">
-        <button className="flex h-10 w-10 items-center justify-center rounded-lg transition hover:bg-white/5"
+        <button className="icon-btn flex h-11 w-11 items-center justify-center rounded-lg transition hover:bg-white/5"
          aria-label={`Chapter actions for ${ser?.title||"series"} chapter ${c.number}`}
          aria-haspopup="menu" aria-expanded={releaseMenuId===c.id}
          onClick={()=>setReleaseMenuId(releaseMenuId===c.id?null:c.id)}><Icon n="dots" size={19}/></button>
@@ -5215,7 +5313,7 @@ export function App(){
      {(data.prefs.savedComments||"").split(",").includes(String(c.id))?"Saved":"Save"}</button>
     <button className="hover:text-sky-300" onClick={()=>{if(!me){setAuthOpen(true);return;}setReplyTo(c.id);}}>Reply</button>
     {me&&c.userId!==me.id&&<button className="hover:text-red-300" onClick={()=>openReport("comment",c.id,"comment by "+dname(u))}>Report</button>}
-    {me&&(c.userId===me.id||me.role==="admin")&&<button className="text-red-300" onClick={()=>act("deleteComment",{id:c.id})}>Delete</button>}
+    {me&&(c.userId===me.id||me.role==="admin")&&<button className="text-red-300" onClick={()=>askConfirm("Delete comment?","This comment will be deleted.",()=>act("deleteComment",{id:c.id}))}>Delete</button>}
    </div>
    {replies.map((r:D)=>{const ru=userById(r.userId);return <div key={r.id} className="ml-8 mt-3 border-l pl-3" style={{borderColor:"var(--border)"}}>
      <div className="flex items-center gap-2">{userAvatarLink(ru,24)}{userLink(ru,{className:"text-sm font-bold"})}<span className="text-xs" style={{color:"var(--dim)"}}>{ago(r.createdAt)}</span></div>
@@ -5398,16 +5496,9 @@ export function App(){
         style={chSearchOpen||chQ?{borderColor:"var(--accent)",color:"var(--accent-soft)"}:undefined}
         onClick={()=>{setChSearchOpen(!chSearchOpen);if(chSearchOpen)setChQ("");}}>
         <Icon n="search" size={17}/></button>
-       <div className="flex min-w-0 flex-1 items-center gap-0.5 rounded-xl p-1 md:flex-none"
-        style={{background:"var(--input)"}} role="tablist" aria-label="Chapter filter">
-        {["Overview","All","Read","Unread"].map(t=>(
-         <button key={t} role="tab" aria-selected={chFilter===t}
-          className="min-w-0 flex-1 whitespace-nowrap rounded-lg px-1.5 py-2 text-[13px] font-medium transition-colors min-[400px]:px-2.5 sm:text-sm md:flex-none md:px-3.5"
-          style={chFilter===t
-           ?{background:"linear-gradient(135deg,var(--accent-deep),var(--accent2))",color:"var(--on-accent)"}
-           :{color:"var(--dim)"}}
-          onClick={()=>setChFilter(t)}>{t}</button>))}
-       </div>
+       <Segmented className="min-w-0 flex-1 md:flex-none [&_button]:!px-1.5 [&_button]:text-[13px] min-[400px]:[&_button]:!px-2.5 sm:[&_button]:text-sm md:[&_button]:!px-3.5"
+        ariaLabel="Chapter filter" options={["Overview","All","Read","Unread"]}
+        value={chFilter} onChange={setChFilter}/>
       </div>
       {chSearchOpen&&<div className="anim-fade relative mt-2">
        <input autoFocus className="inp pr-10" placeholder="Search chapters by number or title…"
@@ -5601,17 +5692,10 @@ export function App(){
   const discussionSection=(<>
       {/* ---- discussion tabs ---- */}
       <div id="series-discussion" className="mt-10 scroll-mt-20">
-       <div className="flex gap-1 overflow-x-auto border-b no-scrollbar"
-        style={{borderColor:"var(--border)"}} role="tablist" aria-label="Series discussion">
-        {discussionTabs.map(([t,icon,n])=>(
-         <button key={t} role="tab" aria-selected={seriesTab===t}
-          className="tab-btn inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap px-3 py-2.5 text-sm font-semibold"
-          style={{color:seriesTab===t?"var(--text)":"var(--dim)"}}
-          onClick={()=>setSeriesTab(t)}>
-          <Icon n={icon} size={15}/>{t}
-          {t!=="Uploaders"&&<span className="text-xs" style={{color:"var(--faint)"}}>{n}</span>}
-         </button>))}
-       </div>
+       <Segmented scrollable ariaLabel="Series discussion" value={seriesTab}
+        onChange={setSeriesTab}
+        options={discussionTabs.map(([t,icon,n])=>({value:t,icon,
+         badge:t!=="Uploaders"?n:undefined}))}/>
        <div key={seriesTab} className="anim-tab mt-4">
         {seriesTab==="Comments"&&<div className="space-y-3">
          {commentForm(id,null)}
@@ -5646,36 +5730,83 @@ export function App(){
              <button className="btn" onClick={()=>setMomentsShown(true)}>Show me</button>
             </div>
            </div>
-          :<>
+          :(()=>{ // Masonry Moments: kartu gambar tinggi variabel 2 kolom
+           // (3 di layar lebar), filter chapter + All/Mine + Top/Newest.
+           const momentChapters:[string,string][]=[...new Map<string,string>(seriesMoments.filter((m:D)=>m.chapterId)
+            .map((m:D)=>{const ch=chs.find((c:D)=>c.id===m.chapterId);
+             return [String(m.chapterId),ch?("Chapter "+ch.number):"Chapter"];})).entries()]
+            .sort((a,b)=>parseFloat(a[1].slice(8))-parseFloat(b[1].slice(8)));
+           const shownMoments=seriesMoments
+            .filter((m:D)=>momentChapter==="All"||String(m.chapterId||"")===momentChapter)
+            .filter((m:D)=>momentScope!=="Mine"||m.userId===me?.id)
+            .sort((a:D,b:D)=>momentSort==="Top"
+             ?(b.likes||0)-(a.likes||0)||new Date(b.createdAt).getTime()-new Date(a.createdAt).getTime()
+             :new Date(b.createdAt).getTime()-new Date(a.createdAt).getTime());
+           const likedMomentIds=(data.prefs.likedMoments||"").split(",").filter(Boolean);
+           return <>
            <div className="flex flex-wrap items-center gap-2">
             <span className="text-sm" style={{color:"var(--dim)"}}>
-             {seriesMoments.length} saved moment{seriesMoments.length===1?"":"s"} from readers</span>
+             {shownMoments.length} saved moment{shownMoments.length===1?"":"s"} from readers</span>
             <span className="flex-1"/>
             <button className="ghost inline-flex items-center gap-1.5 text-sm"
              onClick={()=>openMomentDraft({seriesId:id})}>
              <Icon n="crop" size={15}/>Save a moment</button>
            </div>
-           {seriesMoments.length?seriesMoments.map((m:D)=>{const u=userById(m.userId);
-             const ch=m.chapterId?chs.find((c:D)=>c.id===m.chapterId):undefined;return(
-            <div key={m.id} className="panel p-3.5">
-             <div className="flex items-center gap-2">
-              {userAvatarLink(u,28)}
-              {userLink(u,{className:"text-sm font-bold"})}
-              <span className="text-xs" style={{color:"var(--dim)"}}>{ago(m.createdAt)}</span>
-              <span className="flex-1"/>
-              {ch&&<button className="text-xs font-semibold text-sky-300 hover:underline"
+           <Select className="inp !py-2 text-sm" aria-label="Filter moments by chapter"
+            value={momentChapter} onChange={e=>setMomentChapter(e.target.value)}>
+            <option value="All">All chapters</option>
+            {momentChapters.map(([cid,label])=><option key={cid} value={cid}>{label}</option>)}
+           </Select>
+           <div className="flex gap-2">
+            <Segmented className="flex-1" ariaLabel="Moment scope" options={["All","Mine"]}
+             value={momentScope} onChange={v=>{
+              if(v==="Mine"&&!me){setAuthOpen(true);showToast("Sign in to see your moments.");return;}
+              setMomentScope(v);}}/>
+            <Segmented className="flex-1" ariaLabel="Moment sort" options={["Top","Newest"]}
+             value={momentSort} onChange={setMomentSort}/>
+           </div>
+           {shownMoments.length?<div className="columns-2 gap-3 md:columns-3">
+            {shownMoments.map((m:D)=>{const u=userById(m.userId);
+             const ch=m.chapterId?chs.find((c:D)=>c.id===m.chapterId):undefined;
+             const src=m.imageUrl||coverSrc(s);const liked=likedMomentIds.includes(String(m.id));
+             return(
+            <article key={m.id} className="panel mb-3 break-inside-avoid overflow-hidden !rounded-2xl">
+             <div className="relative">
+              {src?<img src={src} alt="" loading="lazy" decoding="async" className="block h-auto w-full"/>
+               :<div className="flex min-h-28 items-center justify-center p-4 text-center"
+                 style={{background:`linear-gradient(150deg,hsl(${s.hue} 60% 34%),hsl(${(s.hue+70)%360} 65% 16%))`}}>
+                 <span data-no-i18n className="font-serif text-sm leading-relaxed text-white">
+                  {m.quote?"“"+m.quote+"”":m.note}</span></div>}
+              {!!m.spoiler&&<span className="absolute left-2 top-2 rounded-[7px] border border-amber-400/60 bg-amber-500/25 px-2 py-0.5 text-[11px] font-bold text-amber-100">Spoiler</span>}
+              {ch&&<button className="absolute bottom-2 left-2 rounded-[7px] px-2 py-0.5 text-[11px] font-bold text-white"
+               style={{background:"rgba(0,0,0,.62)",backdropFilter:"blur(4px)"}}
+               aria-label={`Open chapter ${ch.number}`}
                onClick={()=>openChapter(id,ch.id)}>Chapter {ch.number}{m.pageIndex!==null&&m.pageIndex!==undefined?" · Page "+(m.pageIndex+1):""}</button>}
-              {momentDeleteBtn(m)}
              </div>
-             {momentMedia(m,m.imageUrl||coverSrc(s),true)}
-             {m.quote&&<blockquote data-no-i18n className="mt-2.5 border-l-2 pl-3 font-serif text-sm leading-relaxed"
-               style={{borderColor:"var(--accent)",color:"var(--text-soft)"}}>“{m.quote}”</blockquote>}
-             {m.note&&<p data-no-i18n className="mt-2 whitespace-pre-wrap text-sm" style={{color:"var(--text-soft)"}}>{m.note}</p>}
-            </div>);})
-            :empty(me?"No moments saved yet. Grab one from the reader and it'll live here."
+             <div className="p-3">
+              {src&&m.quote&&<blockquote data-no-i18n className="border-l-2 pl-2.5 font-serif text-sm leading-relaxed"
+                style={{borderColor:"var(--accent)",color:"var(--text-soft)"}}>“{m.quote}”</blockquote>}
+              {m.note&&<p data-no-i18n className="mt-1 whitespace-pre-wrap break-words text-sm" style={{color:"var(--text-soft)"}}>{m.note}</p>}
+              <div className="mt-2.5 flex items-center gap-1.5">
+               {userAvatarLink(u,24)}
+               <span className="min-w-0 flex-1 truncate text-xs" style={{color:"var(--dim)"}}>
+                {userLink(u,{className:"font-bold"})} · {ago(m.createdAt)}</span>
+               <button className="inline-flex shrink-0 items-center gap-1 rounded-lg px-1.5 py-1 text-xs font-bold"
+                style={{color:liked?"#f472b6":"var(--dim)"}} aria-pressed={liked}
+                aria-label={liked?"Unlike this moment":"Like this moment"}
+                onClick={()=>me?act("likeMoment",{id:m.id}):setAuthOpen(true)}>
+                <Icon n="heart" size={14}/>{m.likes||0}</button>
+               {momentDeleteBtn(m)}
+              </div>
+             </div>
+            </article>);})}
+           </div>
+            :empty(momentScope==="Mine"?"You have not saved a moment from this series yet."
+              :seriesMoments.length?"No moments match this filter yet."
+              :me?"No moments saved yet. Grab one from the reader and it'll live here."
               :"Sign in to save moments from this series.",
               me?undefined:"Sign in",()=>setAuthOpen(true))}
-          </>}
+          </>;})()}
         </div>}
         {seriesTab==="Uploaders"&&<div className="space-y-3">
          <div className="panel flex flex-wrap items-center gap-3 p-4">
@@ -5834,7 +5965,7 @@ export function App(){
         <button className="ghost inline-flex items-center justify-center gap-1.5 text-sm" onClick={()=>pickArt(id,"cover")}><Icon n="image" size={15}/>Cover</button>
         <button className="ghost inline-flex items-center justify-center gap-1.5 text-sm" onClick={()=>pickArt(id,"banner")}><Icon n="image" size={15}/>Banner</button>
         {s.coverUrl&&<button className="ghost text-sm" onClick={()=>act("coverRemove",{seriesId:id})}>Remove cover</button>}
-        {s.bannerUrl&&<button className="ghost text-sm" onClick={()=>act("bannerRemove",{seriesId:id})}>Remove banner</button>}
+        {s.bannerUrl&&<button className="ghost text-sm" onClick={()=>askConfirm("Remove banner?","The series banner image will be deleted from storage.",()=>act("bannerRemove",{seriesId:id}))}>Remove banner</button>}
        </div>}
        {canManage&&<button className="ghost w-full text-sm text-red-300"
         onClick={()=>askConfirm("Delete series?","“"+s.title+"” and all its chapters and comments will be deleted.",
@@ -5926,8 +6057,8 @@ export function App(){
   </main>);
   const overflowSheet=seriesOverflowOpen&&(
    <div className="modal-backdrop fixed inset-0 z-[70] bg-black/70" onClick={()=>setSeriesOverflowOpen(false)}>
-    <div className="sheet-pop absolute inset-x-0 bottom-0 mx-auto max-h-[88dvh] w-full max-w-[640px] overflow-y-auto rounded-t-[26px] border-t px-4 pb-safe pt-2 shadow-2xl"
-     style={{background:"var(--surface)",borderColor:"var(--border-strong)"}}
+    <div className="origin-menu absolute inset-x-0 bottom-0 mx-auto max-h-[88dvh] w-full max-w-[640px] overflow-y-auto rounded-t-[26px] border-t px-4 pb-safe pt-2 shadow-2xl"
+     style={{background:"var(--surface)",borderColor:"var(--border-strong)",["--menu-origin" as string]:"bottom right"}}
      onClick={e=>e.stopPropagation()} role="dialog" aria-modal="true" aria-label="More series actions">
      <div className="mx-auto mb-2 h-1.5 w-11 rounded-full" style={{background:"var(--border-strong)"}} aria-hidden="true"/>
      <div className="flex items-center gap-3 pb-2">
@@ -5990,7 +6121,7 @@ export function App(){
        {s.coverUrl&&<button className="series-overflow-row justify-center"
         onClick={()=>act("coverRemove",{seriesId:id})}>Remove cover</button>}
        {s.bannerUrl&&<button className="series-overflow-row justify-center"
-        onClick={()=>act("bannerRemove",{seriesId:id})}>Remove banner</button>}
+        onClick={()=>askConfirm("Remove banner?","The series banner image will be deleted from storage.",()=>act("bannerRemove",{seriesId:id}))}>Remove banner</button>}
       </div>}
       {(!me||s.uploaderId!==me.id)&&<button className="series-overflow-row"
        onClick={()=>{setSeriesOverflowOpen(false);openReport("series",id,"series “"+s.title+"”");}}>
@@ -6130,14 +6261,10 @@ export function App(){
 
     <nav className="series-mobile-tabs sticky z-30 -mx-4 mt-7 border-y px-4"
      style={{background:"color-mix(in srgb,var(--bg) 97%,transparent)",borderColor:"var(--border)"}} aria-label="Series sections">
-     <div className="flex overflow-x-auto no-scrollbar" role="tablist" aria-label="Series sections">
-      {["Overview","Chapters","Similar","Comments"].map(name=>{
-       const disabled=name==="Similar"&&similar.length===0&&relations.length===0;
-       return <button key={name} role="tab" aria-selected={seriesSection===name} disabled={disabled}
-        className="tab-btn min-h-12 flex-1 whitespace-nowrap px-2 text-sm font-semibold disabled:opacity-40"
-        style={{color:seriesSection===name?"var(--text)":"var(--dim)"}}
-        onClick={()=>scrollToSeriesSection(name)}>{name}</button>;})}
-     </div>
+     <Segmented className="my-2 [&_button]:min-h-10" ariaLabel="Series sections"
+      value={seriesSection} onChange={scrollToSeriesSection}
+      options={["Overview","Chapters","Similar","Comments"].map(name=>({value:name,
+       disabled:name==="Similar"&&similar.length===0&&relations.length===0}))}/>
     </nav>
 
     {chapterSection}
@@ -7160,11 +7287,11 @@ export function App(){
        {x.closed&&chip("🔒 Closed")}{x.hidden&&chip("HIDDEN")}</span>
      </span>
      <span className="relative shrink-0" onClick={e=>e.stopPropagation()}>
-      <button className="flex h-8 w-8 items-center justify-center rounded-lg hover:bg-white/5"
+      <button className="icon-btn flex h-11 w-11 items-center justify-center rounded-lg hover:bg-white/5"
        aria-label={`More actions for ${x.title}`} aria-haspopup="menu" aria-expanded={commMenuId===x.id}
        style={{color:"var(--dim)"}} onClick={()=>setCommMenuId(commMenuId===x.id?null:x.id)}>
        <Icon n="dots" size={18}/></button>
-      {commMenuId===x.id&&<span className="panel dropdown-pop absolute right-0 top-9 z-40 block w-52 max-w-[calc(100vw-2rem)] p-1.5 shadow-2xl" role="menu">
+      {commMenuId===x.id&&<span className="panel dropdown-pop absolute right-0 top-12 z-40 block w-52 max-w-[calc(100vw-2rem)] p-1.5 shadow-2xl" role="menu">
        {postMenuItems(x)}</span>}
      </span></div>
     {preview&&<p className={`mt-2 whitespace-pre-wrap break-words text-sm leading-relaxed ${compact?"line-clamp-2":"line-clamp-3"}`}
@@ -7218,12 +7345,10 @@ export function App(){
     {variant!=="category"&&<Select className="inp !w-auto !rounded-xl !py-1.5 text-sm" aria-label="Post category" value={commForm.category}
      onChange={e=>setCommForm({...commForm,category:e.target.value})}>
      {cats.map(c=><option key={c} value={c}>{c}</option>)}</Select>}
-    <div className="ml-auto flex rounded-xl p-1" style={{background:"var(--input)"}} role="tablist" aria-label="Content rating">
-     {([["Safe",false],["18+",true]] as [string,boolean][]).map(([label,v])=><button key={label} type="button" role="tab"
-      aria-selected={commForm.adult===v} className="rounded-lg px-3 py-1 text-sm font-semibold"
-      style={commForm.adult===v?{background:v?"#dc2626":"var(--accent)",color:"#fff"}:{color:"var(--dim)"}}
-      onClick={()=>setCommForm({...commForm,adult:v})}>{label}</button>)}
-    </div></div>
+    <Segmented className="ml-auto [&_button]:!py-1 [&_button]:font-semibold"
+     ariaLabel="Content rating" options={["Safe","18+"]}
+     value={commForm.adult?"18+":"Safe"}
+     onChange={v=>setCommForm({...commForm,adult:v==="18+"})}/></div>
    {commForm.adult&&me?.role!=="admin"&&data.prefs.adultOptIn!=="1"&&
     <p className="text-sm" style={{color:"var(--dim)"}}>18+ threads need age confirmation first.{" "}
      <button type="button" className="font-semibold text-sky-300 hover:underline"
@@ -7285,12 +7410,10 @@ export function App(){
       ||commImageBusy}>
      <Icon n="send" size={15}/>Post</button>
    </div></form>;
-  const categoryChips=<div className="flex gap-1.5 overflow-x-auto pb-1 no-scrollbar" role="tablist" aria-label="Forum categories">
-   {cats.map(c=><button key={c} role="tab" aria-selected={commCat===c}
-    className="chip inline-flex shrink-0 items-center gap-1.5"
-    style={commCat===c?{background:"var(--accent)",color:"var(--on-accent)",borderColor:"var(--accent)"}:{}}
-    onClick={()=>openCategory(c)}>{c==="Reviews"?"Reviews":"#"+c}{purpleBadge(forumUnread(c))}</button>)}
-  </div>;
+  const categoryChips=<Segmented scrollable ariaLabel="Forum categories"
+   value={commCat} onChange={openCategory}
+   options={cats.map(c=>({value:c,label:c==="Reviews"?"Reviews":"#"+c,
+    badge:forumUnread(c)||undefined}))}/>;
   const forumEmpty=(tab:string)=>tab==="Following"
    ?emptyState(2,"users","Nothing from people you follow yet",
      me?"Follow an author from a post's … menu and their threads will collect here.":"Sign in and follow authors to build your Following feed.",
@@ -7316,11 +7439,8 @@ export function App(){
    {commCat==="All"
     ?<Segmented className="max-w-md" ariaLabel="Forum feed"
       options={["For you","Latest","Following"]} value={commFeedTab} onChange={setCommFeedTab}/>
-    :<div className="flex w-fit rounded-xl p-1" style={{background:"var(--input)"}} role="tablist" aria-label="Sort forum posts">
-     {["Hot","Top","New","Old"].map(s=><button key={s} role="tab" aria-selected={commSort===s}
-      className="rounded-lg px-3 py-1 text-sm font-medium"
-      style={commSort===s?{background:"var(--raised)",color:"var(--on-raised)"}:{color:"var(--dim)"}}
-      onClick={()=>setCommSort(s)}>{s}</button>)}</div>}
+    :<Segmented className="w-fit [&_button]:!py-1" ariaLabel="Sort forum posts"
+      options={["Hot","Top","New","Old"]} value={commSort} onChange={setCommSort}/>}
    {categoryChips}
    {!me&&needLogin("post in the forums — reading is open to everyone")}
    {me&&commFormOpen&&newPostForm("desktop")}
@@ -7470,11 +7590,11 @@ export function App(){
         <span>· {ago(detail.createdAt)}</span></span>
       </span>
       <span className="relative shrink-0">
-       <button className="flex h-8 w-8 items-center justify-center rounded-lg hover:bg-white/5"
+       <button className="icon-btn flex h-11 w-11 items-center justify-center rounded-lg hover:bg-white/5"
         aria-label="More actions for this post" aria-haspopup="menu" aria-expanded={commMenuId===detail.id}
         style={{color:"var(--dim)"}} onClick={()=>setCommMenuId(commMenuId===detail.id?null:detail.id)}>
         <Icon n="dots" size={18}/></button>
-       {commMenuId===detail.id&&<span className="panel dropdown-pop absolute right-0 top-9 z-40 block w-52 max-w-[calc(100vw-2rem)] p-1.5 shadow-2xl" role="menu">
+       {commMenuId===detail.id&&<span className="panel dropdown-pop absolute right-0 top-12 z-40 block w-52 max-w-[calc(100vw-2rem)] p-1.5 shadow-2xl" role="menu">
         {postMenuItems(detail)}</span>}
       </span></div>
      <h1 className="mt-3 break-words text-xl font-black leading-tight sm:text-2xl">{detail.title}</h1>
@@ -7621,17 +7741,11 @@ export function App(){
    ()=>setCommMobileView("list"),
    postBtn(()=>{if(commFormOpen)setCommFormOpen(false);else startNewPost(commCat);}),
    <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-3 pb-safe">
-    <div className="flex rounded-xl p-1" style={{background:"var(--input)"}} role="tablist" aria-label="Sort forum posts">
-     {["Hot","Top","New","Old"].map(s=><button key={s} role="tab" aria-selected={commSort===s}
-      className="flex-1 rounded-lg px-2 py-1.5 text-sm font-semibold"
-      style={commSort===s?{background:"var(--raised)",color:"var(--on-raised)"}:{color:"var(--dim)"}}
-      onClick={()=>setCommSort(s)}>{s}</button>)}</div>
-    <div className="flex gap-1.5 overflow-x-auto pb-1 no-scrollbar" role="tablist" aria-label="Filter by tag">
-     {["All",...catTags].map(t=><button key={t} role="tab" aria-selected={commTagFilter===t}
-      className="chip shrink-0"
-      style={commTagFilter===t?{background:"#7c3aed",color:"#fff",borderColor:"#7c3aed"}:{}}
-      onClick={()=>setCommTagFilter(t)}>{t==="All"?"All":"#"+t}</button>)}
-    </div>
+    <Segmented ariaLabel="Sort forum posts" options={["Hot","Top","New","Old"]}
+     value={commSort} onChange={setCommSort}/>
+    <Segmented scrollable ariaLabel="Filter by tag" value={commTagFilter}
+     onChange={setCommTagFilter}
+     options={["All",...catTags].map(t=>({value:t,label:t==="All"?"All":"#"+t}))}/>
     {!me&&needLogin("post in the forums — reading is open to everyone")}
     {me&&commFormOpen&&newPostForm("category")}
     {catPosts.length?catPosts.map((x:D)=>postCard(x,true))
@@ -7974,9 +8088,12 @@ export function App(){
    <section className="panel mt-4 p-4" aria-label="Your upload queue">
     <div className="flex flex-wrap items-center justify-between gap-2">
      <h2 className="font-bold">Your upload queue</h2>
-     {readyCount>0&&<button className="btn !py-2 text-sm" disabled={chapterBusy}
-      onClick={()=>act("publishReady",{groupId:selectedUploadGroupId(chapterForm.groupId)})}>
-      Publish {readyCount} ready chapter{readyCount>1?"s":""}</button>}
+     {readyCount>0&&<button disabled={chapterBusy||!!queuePub}
+      className={"btn !py-2 text-sm"+(queuePub?.key==="ready"?" progress-btn":"")+(queuePub?.key==="ready"&&queuePub.done?" is-done":"")}
+      style={queuePub?.key==="ready"?{minWidth:210}:undefined}
+      onClick={()=>void publishQueue("ready","publishReady",{groupId:selectedUploadGroupId(chapterForm.groupId)})}>
+      {queuePub?.key==="ready"?progressBtnInner(queuePub.pct,queuePub.done,"Publishing…")
+       :<>Publish {readyCount} ready chapter{readyCount>1?"s":""}</>}</button>}
     </div>
     <p className="mt-1 text-sm" style={{color:"var(--dim)"}}>
      Drafts and ready chapters stay private. {stats.trusted
@@ -8003,9 +8120,12 @@ export function App(){
         onClick={()=>act("updateUploadChapter",{id:c.id,intent:"ready",groupId:selectedUploadGroupId(chapterForm.groupId)})}>Move to Ready</button>}
        {c.status==="ready"&&<button className="ghost !py-1.5 text-sm"
         onClick={()=>act("updateUploadChapter",{id:c.id,intent:"draft",groupId:selectedUploadGroupId(chapterForm.groupId)})}>Back to Draft</button>}
-       <button className="btn !py-1.5 text-sm"
-        onClick={()=>act("updateUploadChapter",{id:c.id,intent:"publish",groupId:selectedUploadGroupId(chapterForm.groupId)})}>
-        {stats.trusted?"Publish now":"Submit for review"}</button>
+       <button disabled={!!queuePub}
+        className={"btn !py-1.5 text-sm"+(queuePub?.key==="ch"+c.id?" progress-btn":"")+(queuePub?.key==="ch"+c.id&&queuePub.done?" is-done":"")}
+        style={queuePub?.key==="ch"+c.id?{minWidth:180}:undefined}
+        onClick={()=>void publishQueue("ch"+c.id,"updateUploadChapter",{id:c.id,intent:"publish",groupId:selectedUploadGroupId(chapterForm.groupId)})}>
+        {queuePub?.key==="ch"+c.id?progressBtnInner(queuePub.pct,queuePub.done,"Posting chapter…")
+         :stats.trusted?"Publish now":"Submit for review"}</button>
        <button className="ghost !py-1.5 text-sm text-red-300"
         onClick={()=>askConfirm("Delete this upload?","This queued chapter and its pages will be deleted.",
          ()=>act("deleteUploadChapter",{id:c.id}))}>Delete</button>
@@ -8352,7 +8472,7 @@ export function App(){
           <button type="button" className="ghost !px-2 !py-1 text-xs" aria-expanded={!!b.expanded}
            onClick={()=>updateBatch(b.id,{expanded:!b.expanded})}>{b.expanded?"Hide pages":"Pages"}</button>
           <button type="button" className="ghost !px-2 !py-1 text-xs text-red-300" disabled={chapterBusy}
-           aria-label={"Remove "+b.name+" from queue"} onClick={()=>removeBatch(b.id)}>Remove</button>
+           aria-label={"Remove "+b.name+" from queue"} onClick={()=>askConfirm("Remove from queue?","\u201c"+b.name+"\u201d and its "+b.pages.length+" pages will be removed from the upload queue.",()=>removeBatch(b.id))}>Remove</button>
          </div>
          <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
           <label className="text-xs">Chapter<input type="number" step="0.5" min={0} className="inp mt-1 !py-1.5"
@@ -8408,15 +8528,19 @@ export function App(){
          background:"linear-gradient(90deg,var(--accent-deep),var(--accent2))"}}/></div>
       </div>}
      <div className="mt-4 flex flex-wrap gap-2">
-      <button className="ghost" disabled={chapterBusy||!!chapterExtracting}
-       onClick={()=>void submitBatches("draft")}>Save draft</button>
-      <button className="ghost" disabled={chapterBusy||!!chapterExtracting}
-       onClick={()=>void submitBatches("ready")}>Add to Ready queue</button>
-      <button className="btn" disabled={chapterBusy||!!chapterExtracting}
-       onClick={()=>void submitBatches("publish")}>
-       {chapterBusy?"Working…":chapterExtracting?"Extracting…"
-        :chapterForm.scheduledAt?"Schedule release"
-        :stats.trusted?"Publish":"Submit for review"}</button>
+      {(["draft","ready","publish"] as const).map(intent=>{
+       const active=chapterIntent===intent&&!!chapterProgress;
+       const done=active&&chapterProgress.percent>=100;
+       const label=intent==="draft"?"Save draft":intent==="ready"?"Add to Ready queue"
+        :chapterForm.scheduledAt?"Schedule release":stats.trusted?"Publish":"Submit for review";
+       return <button key={intent} disabled={chapterBusy||!!chapterExtracting}
+        aria-live={active?"polite":undefined}
+        className={(intent==="publish"?"btn":"ghost")+(active?" progress-btn":"")+(done?" is-done":"")}
+        style={active?{minWidth:190}:undefined}
+        onClick={()=>void submitBatches(intent)}>
+        {active?progressBtnInner(chapterProgress.percent,done,
+          chapterProgress.percent<94?"Posting chapter…":"Finishing up…")
+         :chapterExtracting&&intent==="publish"?"Extracting…":label}</button>;})}
      </div>
      <p className="mt-2 text-xs" style={{color:"var(--dim)"}}>
       Anyone who bookmarked this series gets a New Chapters notification when your chapter goes live.</p>
@@ -8570,6 +8694,70 @@ export function App(){
    </section>}
   </main>;
  };
+
+ // ---------- Halaman Feedback ----------
+ // Guest boleh kirim tanpa akun; nama/email kontak opsional. Member
+ // yang login otomatis terikat akunnya di server. Honeypot tersembunyi.
+ const feedbackPage=()=>{
+  const cats:[string,string][]=[["Bug","Something's broken"],["Idea","I have an idea"],
+   ["Content","About a series or chapter"],["Account","My account"],["Other","Something else"]];
+  const submit=async()=>{
+   if(fbBusy)return;setFbBusy(true);setFbError("");
+   try{
+    const r=await api.act({token,kind:"feedback",payload:JSON.stringify(
+     {...fbForm,page:window.location.pathname})});
+    if(!r.ok)throw new Error(r.message);
+    setFbDone(true);setFbForm({category:"Bug",message:"",name:"",email:"",website:""});
+   }catch(e){setFbError(e instanceof Error?e.message:"Sending failed. Check your connection and try again.");}
+   setFbBusy(false);};
+  return <main className="mx-auto max-w-[680px] px-4 pb-4 pt-6 sm:px-4">
+   <h1 className="text-2xl font-black">Send feedback</h1>
+   <p className="mt-1.5 text-sm leading-relaxed" style={{color:"var(--dim)"}}>
+    Found a bug, or have an idea that would make reading here nicer? Tell us.
+    You don't need an account — leave a contact only if you'd like a reply.</p>
+   {fbDone?<div className="panel mt-5 p-6 text-center" role="status">
+     <span className="check-pop mx-auto flex h-14 w-14 items-center justify-center rounded-full text-emerald-300"
+      style={{background:"rgba(52,211,153,.16)"}}><Icon n="check" size={28}/></span>
+     <h2 className="mt-3 font-black">Thanks, we got it</h2>
+     <p className="mx-auto mt-1 max-w-sm text-sm" style={{color:"var(--dim)"}}>
+      Your feedback is in the admin inbox. If you left a contact and it needs a reply, we'll reach out.</p>
+     <div className="mt-4 flex flex-wrap justify-center gap-2">
+      <button className="ghost text-sm" onClick={()=>setFbDone(false)}>Send another</button>
+      <button className="btn text-sm" onClick={()=>go({name:"home"})}>Back home</button>
+     </div></div>
+   :<form className="panel mt-5 space-y-4 p-4 sm:p-5" onSubmit={e=>{e.preventDefault();void submit();}}>
+     <div>
+      <span className="mb-2 block text-sm font-medium">What's this about?</span>
+      <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Feedback category">
+       {cats.map(([value,label])=>(
+        <button key={value} type="button" role="radio" aria-checked={fbForm.category===value}
+         className={"chip"+(fbForm.category===value?" on":"")}
+         onClick={()=>setFbForm({...fbForm,category:value})}>{label}</button>))}
+      </div></div>
+     <label className="block text-sm font-medium">Your message
+      <textarea className="inp mt-1.5" rows={6} maxLength={2000} required
+       aria-label="Your message" placeholder="What happened? What did you expect instead?"
+       value={fbForm.message} onChange={e=>setFbForm({...fbForm,message:e.target.value})}/>
+      <span className="mt-1 block text-right text-xs tabular-nums" style={{color:"var(--faint)"}}>{fbForm.message.length}/2000</span></label>
+     {!me&&<div className="grid gap-3 sm:grid-cols-2">
+      <label className="block text-sm font-medium">Name (optional)
+       <input className="inp mt-1.5" maxLength={60} aria-label="Name (optional)"
+        placeholder="How should we call you?" value={fbForm.name}
+        onChange={e=>setFbForm({...fbForm,name:e.target.value})}/></label>
+      <label className="block text-sm font-medium">Contact email (optional)
+       <input className="inp mt-1.5" type="email" maxLength={160} aria-label="Contact email (optional)"
+        placeholder="you@example.com" value={fbForm.email}
+        onChange={e=>setFbForm({...fbForm,email:e.target.value})}/></label>
+     </div>}
+     {me&&<p className="text-xs" style={{color:"var(--dim)"}}>
+      Sending as {dname(me)} — we'll know it's you.</p>}
+     <input className="hidden" tabIndex={-1} autoComplete="off" aria-hidden="true"
+      value={fbForm.website} onChange={e=>setFbForm({...fbForm,website:e.target.value})}/>
+     {fbError&&<p role="alert" className="rounded-xl border border-red-500/50 bg-red-500/10 p-3 text-sm text-red-200">{fbError}</p>}
+     <button className="btn w-full sm:w-auto" disabled={fbBusy||fbForm.message.trim().length<10}>
+      <Icon n="send" size={16}/>{fbBusy?"Sending…":"Send feedback"}</button>
+    </form>}
+  </main>;};
 
  const premiumPage=()=>{
   if(!site.premiumPageEnabled)return <main className="mx-auto max-w-[720px] px-4 py-14 text-center">
@@ -8752,7 +8940,7 @@ export function App(){
    <button className="btn mt-6" onClick={()=>go({name:"profile",section:"Settings"})}>Set up 2FA in Settings</button></main>;
   const tabs:[string,string][]=[["Overview","chart"],["Site settings","settings"],["Storage","cloud"],["Series","book"],["Chapters","list"],
    ["Users","users"],["Moderation","shield"],["Uploader groups","upload"],["Groups","users"],["Genres & tags","hash"],["Custom emoji","smile"],["Premium","crown"],["Ads","megaphone"],
-   ["Email & payment","mail"],["Audit log","history"]];
+   ["Email & payment","mail"],["Feedback","send"],["Audit log","history"]];
   const badge=(n:number)=>n>0?<span className="ml-1.5 rounded-[7px] bg-sky-500 px-1.5 py-0.5 text-[10px] font-bold text-white">{n}</span>:null;
   const toggle=(label:string,desc:string,on:boolean,fn:(v:boolean)=>void)=>(
    <div className="flex items-center gap-3 py-3">
@@ -8978,7 +9166,7 @@ export function App(){
      </section>
      <section className="panel p-4"><h3 className="font-bold">Notifications</h3>
       <div className="divide-y" style={{borderColor:"var(--border-soft)"}}>
-       {toggle("Notifications (master)","Turn off to stop all in-app notifications below. Email verification and password-reset codes are always delivered so nobody gets locked out.",f.notificationsEnabled!==false,v=>upd({notificationsEnabled:v}))}
+       {toggle("Notifications (master)","Turn off to stop all in-app notifications below. Email verification codes and password-reset links are always delivered so nobody gets locked out.",f.notificationsEnabled!==false,v=>upd({notificationsEnabled:v}))}
        {toggle("New chapters","Notify bookmarkers when a chapter of a series they follow publishes.",f.notifNewChaptersEnabled!==false,v=>upd({notifNewChaptersEnabled:v}))}
        {toggle("Upload reviews","Upload approvals/rejections, series request updates, trusted-uploader changes, and admin review alerts.",f.notifUploadReviewsEnabled!==false,v=>upd({notifUploadReviewsEnabled:v}))}
        {toggle("Groups","Group invites, joins, pings, role changes, and uploader group applications.",f.notifGroupsEnabled!==false,v=>upd({notifGroupsEnabled:v}))}
@@ -9052,7 +9240,7 @@ export function App(){
         placeholder={"No ads, ever | Just you and the story, from the first panel to the last — no ads in between.\nEarly chapters | New chapters land for you before they open up to everyone else."}
         value={f.premiumPerksText??""} onChange={e=>upd({premiumPerksText:e.target.value})}/>)}</div>
      </section>
-     <button className="btn !px-6" disabled={adminMut.isPending}>Save site settings</button>
+     <button className="btn !px-6" disabled={adminMut.isPending} aria-busy={adminMut.isPending}>{adminMut.isPending&&<Spinner/>} Save site settings</button>
     </form>;
    }
    // Menu Ads sendiri: toggle slot iklan + teks + link tujuan,
@@ -9158,7 +9346,7 @@ export function App(){
       </aside>
       {!f.adsEnabled&&<p className="mt-2 text-xs" style={{color:"var(--faint)"}}>Ads are off, so readers do not see this slot yet.</p>}
      </section>
-     <button className="btn !px-6" disabled={adminMut.isPending||jsNeedsOptIn}>Save ad settings</button>
+     <button className="btn !px-6" disabled={adminMut.isPending||jsNeedsOptIn} aria-busy={adminMut.isPending}>{adminMut.isPending&&<Spinner/>} Save ad settings</button>
     </form>;
    }
    else if(adminTab==="Series"){
@@ -9181,7 +9369,7 @@ export function App(){
         </div>
        </div>
        <div className="relative mt-2.5 flex justify-end">
-        <button className="flex h-10 w-10 items-center justify-center rounded-lg transition hover:bg-white/5" aria-label={`Series actions for ${x.title}`} aria-haspopup="menu" aria-expanded={adminSeriesMenuId===x.id} onClick={()=>setAdminSeriesMenuId(adminSeriesMenuId===x.id?null:x.id)}><Icon n="dots" size={19}/></button>
+        <button className="icon-btn flex h-11 w-11 items-center justify-center rounded-lg transition hover:bg-white/5" aria-label={`Series actions for ${x.title}`} aria-haspopup="menu" aria-expanded={adminSeriesMenuId===x.id} onClick={()=>setAdminSeriesMenuId(adminSeriesMenuId===x.id?null:x.id)}><Icon n="dots" size={19}/></button>
         {adminSeriesMenuId===x.id&&<div className="panel dropdown-pop absolute right-0 top-11 z-40 w-60 max-w-[calc(100vw-2rem)] p-1.5 shadow-2xl" role="menu">
          {!x.approved&&<button className="flex w-full rounded-lg px-2.5 py-2 text-left text-sm hover:bg-white/5" role="menuitem" onClick={()=>{setAdminSeriesMenuId(null);adminAct("seriesUpdate",{id:x.id,fields:{approved:true}});}}>Approve</button>}
          {x.approved===1&&<button className="flex w-full rounded-lg px-2.5 py-2 text-left text-sm hover:bg-white/5" role="menuitem" onClick={()=>{setAdminSeriesMenuId(null);adminAct("seriesUpdate",{id:x.id,fields:{approved:false}});}}>Hide (unapprove)</button>}
@@ -9305,6 +9493,7 @@ export function App(){
           {["Monthly","Yearly","Lifetime"].map(pl=><option key={pl}>{pl}</option>)}</Select></label>
         <button className="ghost btn-grant !py-1.5 text-sm" onClick={()=>adminAct("premiumGrant",{id:u.id,plan:premiumPlan[u.id]||"Monthly"})}>Grant Premium</button>
         {u.premium&&<button className="ghost btn-revoke !py-1.5 text-sm" onClick={()=>adminAct("premiumRevoke",{id:u.id})}>Revoke Premium</button>}
+        <button className="ghost !py-1.5 text-sm" onClick={()=>askConfirm("Email a password reset link to "+(u.profileName||u.username)+"?","A one-time link (valid 60 minutes) will be emailed to "+u.email+". Their current password keeps working until they use it.",()=>adminAct("userResetLink",{id:u.id}))}>Email reset link</button>
         {u.id!==me.id&&<button className="ghost btn-danger !py-1.5 text-sm" onClick={()=>askConfirm("Delete "+(u.profileName||u.username)+" (@" +u.username+")?","Their account, comments, posts, lists, and library are deleted. Their series stay, without an uploader.",()=>adminAct("userDelete",{id:u.id}))}>Delete user</button>}
        </div>}
       </div>);})}
@@ -9596,24 +9785,25 @@ export function App(){
         ?<b className="text-emerald-300">Brevo connected</b>
         :set.emailProvider==="smtp"
          ?<><b className="text-amber-300">SMTP saved, not connected.</b> This hosted runtime cannot open SMTP connections, so codes still land in in-app notifications. Use Brevo for real email.</>
-         :<><b className="text-amber-300">Not connected.</b> Verification and reset codes land in in-app notifications until you add a Brevo API key and sender.</>}
+         :<><b className="text-amber-300">Not connected.</b> Password reset links cannot be emailed until you add a Brevo API key and sender.</>}
       </p>
       <form className="mt-4 grid gap-3 sm:grid-cols-2" onSubmit={e=>{e.preventDefault();
         adminAct("saveSettings",{patch:{emailProvider:f.emailProvider,emailSenderName:f.emailSenderName,
-         emailSenderEmail:f.emailSenderEmail,emailApiKey:f.emailApiKey,smtpHost:f.smtpHost,smtpPort:f.smtpPort,
+         emailSenderEmail:f.emailSenderEmail,emailApiKey:f.emailApiKey,siteUrl:f.siteUrl||"",smtpHost:f.smtpHost,smtpPort:f.smtpPort,
          smtpUser:f.smtpUser,smtpPass:f.smtpPass}});}}>
        {field("Provider",<Select className="inp" aria-label="Email provider" value={f.emailProvider} onChange={e=>upd({emailProvider:e.target.value})}>
-        <option value="none">None (in-app codes only)</option>
+        <option value="none">None (no email sending)</option>
         <option value="brevo">Brevo (real sending)</option>
         <option value="smtp">SMTP (stored only)</option></Select>)}
        {field("Sender name",<input className="inp" aria-label="Sender name" value={f.emailSenderName} onChange={e=>upd({emailSenderName:e.target.value})}/>)}
        {field("Sender email",<input className="inp" type="email" aria-label="Sender email" placeholder="noreply@yourdomain.com" value={f.emailSenderEmail} onChange={e=>upd({emailSenderEmail:e.target.value})}/>)}
        {secretField("Brevo API key","emailApiKey",set.emailApiKey)}
+       {field("Site URL (for reset links)",<input className="inp" type="url" aria-label="Site URL" placeholder="https://suica.web.id" value={f.siteUrl||""} onChange={e=>upd({siteUrl:e.target.value})}/>)}
        {field("SMTP host",<input className="inp" aria-label="SMTP host" placeholder="smtp.example.com" value={f.smtpHost} onChange={e=>upd({smtpHost:e.target.value})}/>)}
        {field("SMTP port",<input type="number" className="inp" aria-label="SMTP port" value={f.smtpPort} onChange={e=>upd({smtpPort:Number(e.target.value)})}/>)}
        {field("SMTP username",<input className="inp" aria-label="SMTP username" value={f.smtpUser} onChange={e=>upd({smtpUser:e.target.value})}/>)}
        {secretField("SMTP password","smtpPass",set.smtpPass)}
-       <div className="sm:col-span-2"><button className="btn !px-6" disabled={adminMut.isPending}>Save email settings</button></div>
+       <div className="sm:col-span-2"><button className="btn !px-6" disabled={adminMut.isPending} aria-busy={adminMut.isPending}>{adminMut.isPending&&<Spinner/>} Save email settings</button></div>
       </form>
       <form className="mt-4 flex flex-col gap-2 border-t pt-4 sm:flex-row" style={{borderColor:"var(--border-soft)"}}
        onSubmit={e=>{e.preventDefault();adminAct("emailTest",{to:emailTestTo.trim()||me.email});}}>
@@ -9634,7 +9824,7 @@ export function App(){
         <option value="manual">Manual transfer</option></Select>)}
        {field("Public / client key",<input className="inp font-mono text-sm" aria-label="Payment public key" value={f.paymentPublicKey} onChange={e=>upd({paymentPublicKey:e.target.value})}/>)}
        {secretField("Secret / server key","paymentSecretKey",set.paymentSecretKey)}
-       <div className="flex items-end"><button className="btn !px-6" disabled={adminMut.isPending}>Save payment settings</button></div>
+       <div className="flex items-end"><button className="btn !px-6" disabled={adminMut.isPending} aria-busy={adminMut.isPending}>{adminMut.isPending&&<Spinner/>} Save payment settings</button></div>
       </form>
      </section>
     </div>;
@@ -9789,7 +9979,7 @@ export function App(){
           adminAct("storageTest",{provider:"bunny",patch:storagePatch()});}}>Test Connection (Bunny)</button>
        </div>
       </section>
-      <button className="btn !px-6" disabled={adminMut.isPending}>Save storage settings</button>
+      <button className="btn !px-6" disabled={adminMut.isPending} aria-busy={adminMut.isPending}>{adminMut.isPending&&<Spinner/>} Save storage settings</button>
       <p className="text-xs leading-relaxed" style={{color:"var(--dim)"}}>
        Secrets are stored on the server only and shown masked (last 4). Test Connection uses the values in this form, including a newly typed secret, and uploads + deletes a small probe file. Save before migrating.</p>
      </form>
@@ -9924,6 +10114,34 @@ export function App(){
      </section>
     </div>;
    }
+   else if(adminTab==="Feedback"){
+    const rows=adminData.feedback||[];
+    content=<div className="space-y-3">
+     <p className="text-sm" style={{color:"var(--dim)"}}>
+      Messages from the Feedback page, newest first. Guests can send these too —
+      a contact only shows when they left one.</p>
+     {rows.length?rows.map((f:D)=>(
+      <article key={f.id} className="panel p-4" style={f.status==="new"?{borderColor:"color-mix(in srgb,var(--accent2) 55%,transparent)"}:undefined}>
+       <div className="flex flex-wrap items-center gap-2">
+        <span className="rounded-[7px] px-2.5 py-1 text-xs font-bold"
+         style={{background:"color-mix(in srgb,var(--accent) 20%,transparent)",color:"var(--accent-soft)"}}>{f.category}</span>
+        {f.status==="new"&&<span className="rounded-[7px] bg-sky-500 px-2 py-0.5 text-[10px] font-bold text-white">NEW</span>}
+        <b className="min-w-0 truncate text-sm" data-no-i18n>{f.username?"@"+f.username:(f.name||"Guest")}</b>
+        {f.email&&<span className="truncate text-xs" data-no-i18n style={{color:"var(--dim)"}}>{f.email}</span>}
+        <span className="ml-auto shrink-0 text-xs" style={{color:"var(--faint)"}}>{ago(f.createdAt)}</span>
+       </div>
+       <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-relaxed" data-no-i18n>{f.message}</p>
+       {f.page&&<p className="mt-1.5 text-xs" data-no-i18n style={{color:"var(--faint)"}}>Sent from {f.page}</p>}
+       <div className="mt-3 flex flex-wrap gap-1.5">
+        {f.status==="new"&&<button className="ghost !py-1.5 text-sm" onClick={()=>adminAct("feedbackRead",{id:f.id})}>Mark as read</button>}
+        <button className="ghost !py-1.5 text-sm text-red-300"
+         onClick={()=>askConfirm("Delete feedback?","This feedback message will be deleted.",()=>adminAct("feedbackDelete",{id:f.id}))}>Delete</button>
+       </div>
+      </article>))
+     :<div className="panel p-6 text-center text-sm" style={{color:"var(--dim)"}}>
+       No feedback yet. When readers send some from the Feedback page, it lands here.</div>}
+    </div>;
+   }
    else if(adminTab==="Audit log"){
     content=<div className="panel divide-y" style={{borderColor:"var(--border-soft)"}}>
      {adminData.audit.length?adminData.audit.map((a:D)=>(
@@ -9954,6 +10172,7 @@ export function App(){
        onClick={()=>{setAdminTab(label);setAdminQ("");}}>
        <Icon n={icon} size={16}/>{label}
        {label==="Moderation"&&adminData?badge(adminData.stats.openReports):null}
+       {label==="Feedback"&&adminData?badge(adminData.stats.newFeedback||0):null}
        {label==="Series"&&adminData?badge(adminData.stats.pendingSeries):null}
        {label==="Uploader groups"&&adminData?badge((adminData.stats.pendingUploaderGroups||0)+(adminData.stats.pendingSeriesRequests||0)+(adminData.stats.pendingChapterReviews||0)):null}
       </button>))}
@@ -10392,10 +10611,9 @@ export function App(){
       <span className="flex gap-1.5"><span className="chip !py-1 text-xs">Past year</span>
        <span className="chip !py-1 text-xs">{new Date().getFullYear()}</span></span></div>
      <div className="mt-1 text-xl font-bold"><PopNumber value={heatActive}/> days</div>
-     <div className="mt-2.5 flex gap-1 overflow-x-auto no-scrollbar" role="tablist" aria-label="Activity kind">
-      {["All","Reading","Comments","Posts","Lists"].map(t=>(
-       <button key={t} role="tab" aria-selected={statHeatTab===t} className="chip shrink-0" style={statHeatTab===t?{background:"var(--input)",borderColor:"var(--muted)",color:"var(--on-raised)"}:{color:"var(--dim)"}}
-        onClick={()=>setStatHeatTab(t)}>{t}</button>))}</div>
+     <Segmented scrollable className="mt-2.5" ariaLabel="Activity kind"
+      options={["All","Reading","Comments","Posts","Lists"]}
+      value={statHeatTab} onChange={setStatHeatTab}/>
      <div className="mt-3 overflow-x-auto pb-1">
       <div className="grid w-max grid-flow-col grid-rows-7 gap-[3px]" role="img" aria-label={`Activity heatmap, ${heatActive} active days in the past year`}>
        {heat.map((n,i)=>(<span key={i} title={`${n} activities`} className="h-[11px] w-[11px] rounded-[3px]"
@@ -10407,11 +10625,9 @@ export function App(){
     <section className="profile-box p-4 sm:p-5" aria-label="Chapters chart">
      <div className="flex flex-wrap items-center justify-between gap-2">
       <h3 className="text-[15px] font-semibold">Chapters</h3>
-      <div className="flex rounded-[10px] p-0.5" style={{background:"var(--input)"}} role="tablist" aria-label="Chapters range">
-       {["7 days","30 days","12 months"].map(r=>(
-        <button key={r} role="tab" aria-selected={statRange===r} className="rounded-lg px-2.5 py-1 text-xs font-medium"
-         style={statRange===r?{background:"var(--raised)",color:"var(--on-raised)"}:{color:"var(--dim)"}} onClick={()=>setStatRange(r)}>{r}</button>))}
-      </div></div>
+      <Segmented className="[&_button]:!px-2.5 [&_button]:!py-1 [&_button]:text-xs"
+       ariaLabel="Chapters range" options={["7 days","30 days","12 months"]}
+       value={statRange} onChange={setStatRange}/></div>
      <div className="mt-1 text-xl font-bold"><PopNumber value={bucketTotal}/></div>
      <div className="mt-3 flex h-36 items-end gap-1.5" role="img" aria-label={`Chapters read, ${statRange}: ${bucketTotal}`}>
       {buckets.map((b,i)=>(
@@ -10458,12 +10674,9 @@ export function App(){
    };
    content=<div className="space-y-5">
     <div className="flex items-center gap-2">
-     <div className="flex flex-1 rounded-[7px] p-1" style={{background:"var(--input)"}} role="tablist" aria-label="Public profile mode">
-      {["Edit","Preview"].map(m=>(
-       <button key={m} role="tab" aria-selected={pubMode===m} className="flex flex-1 items-center justify-center gap-1.5 rounded-[7px] px-3 py-1.5 text-sm font-medium"
-        style={pubMode===m?{background:"var(--raised)",color:"var(--on-raised)"}:{color:"var(--dim)"}} onClick={()=>setPubMode(m)}>
-        <Icon n={m==="Edit"?"pencil":"eye"} size={15}/>{m}</button>))}
-     </div>
+     <Segmented className="flex-1" ariaLabel="Public profile mode" value={pubMode}
+      onChange={setPubMode}
+      options={[{value:"Edit",icon:"pencil"},{value:"Preview",icon:"eye"}]}/>
      <button className="ghost inline-flex shrink-0 items-center gap-1.5 !rounded-[7px] text-sm" onClick={()=>{setPubMode("Preview");showToast("Viewing your profile as a visitor.");}}>
       <Icon n="share" size={15}/>View</button>
     </div>
@@ -10479,7 +10692,7 @@ export function App(){
        onClick={()=>{setBannerError("");bannerFileRef.current?.click();}}>
        <Icon n="cloud" size={14}/>{bannerBusy?"Uploading…":me.bannerUrl?"Change banner":"Upload banner"}</button>
       {me.bannerUrl&&<button type="button" className="ghost inline-flex items-center gap-1.5 !rounded-[7px] text-sm text-red-300" disabled={bannerBusy}
-       onClick={()=>void removeBanner()}><Icon n="trash" size={14}/>Remove banner</button>}
+       onClick={()=>askConfirm("Remove banner?","Your profile banner image will be deleted.",()=>void removeBanner())}><Icon n="trash" size={14}/>Remove banner</button>}
      </div>
      {bannerError&&!bannerCrop&&<p className="mt-2 text-sm text-red-300" role="alert">{bannerError}</p>}
     </div>}
@@ -10564,12 +10777,9 @@ export function App(){
         onChange={e=>setProfileForm({...profileForm,bio:e.target.value})} placeholder="Tell other readers about your taste…"/></label>
       <button className="btn mt-3">Save profile</button></form>}
     </div>
-    <div className="flex overflow-x-auto rounded-[7px] p-1 no-scrollbar" style={{background:"var(--input)"}} role="tablist" aria-label="Public profile tabs">
-     {[["Overview","user"],["Wall","msg"],["Posts","list"],["Badges","trophy"]].map(([t="",icon=""])=>(
-      <button key={t} role="tab" aria-selected={pubTab===t} className="flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-[7px] px-3 py-1.5 text-sm font-medium"
-       style={pubTab===t?{background:"var(--raised)",color:"var(--on-raised)"}:{color:"var(--dim)"}} onClick={()=>setPubTab(t)}>
-       <Icon n={icon} size={15}/>{t}</button>))}
-    </div>
+    <Segmented scrollable ariaLabel="Public profile tabs" value={pubTab} onChange={setPubTab}
+     options={[["Overview","user"],["Wall","msg"],["Posts","list"],["Badges","trophy"]]
+      .map(([t="",icon=""])=>({value:t,icon}))}/>
     {pubTab==="Overview"&&<div className="space-y-5">
      {eyeRow("Statistics","pubShowStats",statKpi())}
      {eyeRow("Series types","pubShowTypes",donut())}
@@ -10623,7 +10833,7 @@ export function App(){
         aria-label="Choose an avatar image"
         onChange={e=>{const f=e.target.files?.[0];e.target.value="";void onAvatarFile(f);}}/>
        {me.avatarUrl&&<button type="button" className="ghost inline-flex items-center gap-2 text-red-300" disabled={avatarBusy}
-        onClick={()=>void removeAvatar()}><Icon n="trash" size={16}/>Remove</button>}
+        onClick={()=>askConfirm("Remove avatar?","Your profile picture will be deleted.",()=>void removeAvatar())}><Icon n="trash" size={16}/>Remove</button>}
       </div>
      </div>
      <p className="mt-3 text-xs leading-relaxed" style={{color:"var(--dim)"}}>JPG, PNG, WebP, or GIF up to 10 MB. You will crop it square before it saves; animated GIFs up to 2 MB keep their animation. Your avatar shows in the header, on your profile, and next to your comments.</p>
@@ -10667,7 +10877,7 @@ export function App(){
       <button type="button" className="ghost inline-flex items-center gap-2" disabled={bannerBusy}
        onClick={()=>{setBannerError("");bannerFileRef.current?.click();}}><Icon n="cloud" size={18}/>{bannerBusy?"Uploading…":"Choose an image"}</button>
       {me.bannerUrl&&<button type="button" className="ghost inline-flex items-center gap-2 text-red-300" disabled={bannerBusy}
-       onClick={()=>void removeBanner()}><Icon n="trash" size={16}/>Remove</button>}
+       onClick={()=>askConfirm("Remove banner?","Your profile banner image will be deleted.",()=>void removeBanner())}><Icon n="trash" size={16}/>Remove</button>}
      </div>
      <p className="mt-3 text-xs leading-relaxed" style={{color:"var(--dim)"}}>JPG, PNG, WebP, or GIF up to 10 MB. You will crop it to a wide banner before it saves; animated GIFs up to 2 MB keep their animation. Your banner shows at the top of your public profile.</p>
      {bannerError&&!bannerCrop&&<p className="mt-2 text-sm text-red-300" role="alert">{bannerError}</p>}
@@ -10862,7 +11072,7 @@ export function App(){
           onClick={()=>{act("integrationsSave",{links:{...myLinks,[key]:(form[key]||"").trim()}});setLinksForm(null);}}>
           <ProviderLogo provider={key} size={17}/>{myLinks[key]?"Update link":"Link "+label}</button>
          {myLinks[key]&&<button type="button" className="ghost text-sm" aria-label={"Unlink "+label}
-          onClick={()=>{const next={...myLinks};delete next[key];act("integrationsSave",{links:next});setLinksForm(null);}}>Unlink</button>}
+          onClick={()=>askConfirm("Remove link?","This linked account will be removed from your profile.",()=>{const next={...myLinks};delete next[key];act("integrationsSave",{links:next});setLinksForm(null);})}>Unlink</button>}
         </div>
        </div>))}
      </div>
@@ -10893,12 +11103,9 @@ export function App(){
      if(r.ok&&r.data){setApiKeyShown(r.data);setApiTest({...apiTest,key:r.data});qc.invalidateQueries({queryKey:["suica"]});}}
     catch(err){showToast(String(err));}};
    content=<div className="space-y-5">
-    <div className="flex w-fit gap-1 rounded-[10px] p-1" style={{background:"var(--input)"}} role="tablist" aria-label="Developer sections">
-     {[["Applications","code"],["Docs","book"]].map(([t2="",icon=""])=>(
-      <button key={t2} role="tab" aria-selected={devTab===t2} className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium"
-       style={devTab===t2?{background:"var(--raised)",color:"var(--on-raised)"}:{color:"var(--dim)"}} onClick={()=>setDevTab(t2)}>
-       <Icon n={icon} size={15}/>{t2}</button>))}
-    </div>
+    <Segmented className="w-fit" ariaLabel="Developer sections" value={devTab}
+     onChange={setDevTab}
+     options={[{value:"Applications",icon:"code"},{value:"Docs",icon:"book"}]}/>
     {devTab==="Applications"&&<div className="space-y-4">
      {!site.publicApiKeysEnabled&&<div className="flex items-center gap-2.5 rounded-xl border border-amber-500/50 bg-amber-500/10 p-3.5 text-sm text-amber-200">
       <Icon n="lock" size={16}/>Public API keys are off for now. Existing keys stop working until they are turned back on; you can still revoke yours below.</div>}
@@ -11089,7 +11296,7 @@ export function App(){
          </span>
          <button className="btn !py-1.5 text-sm" onClick={()=>setOfflineOpen(x)}>Read offline</button>
          <button className="ghost !py-1.5 text-sm text-red-300" aria-label={`Remove ${x.seriesTitle} chapter ${x.number} from offline library`}
-          onClick={async()=>{await deleteOfflineChapter(x.chapterId,x.pageUrls||[]);setOfflineChapters(await loadOfflineChapters());showToast("Removed from offline library.");}}>Remove</button>
+          onClick={()=>askConfirm("Remove offline chapter?","The downloaded pages will be deleted from this device. You can download them again anytime.",async()=>{await deleteOfflineChapter(x.chapterId,x.pageUrls||[]);setOfflineChapters(await loadOfflineChapters());showToast("Removed from offline library.");})}>Remove</button>
         </div>))}</div>
       :<div className="panel mt-4 p-6 text-center">
         <span className="text-sky-300"><Icon n="download" size={36}/></span>
@@ -11147,12 +11354,9 @@ export function App(){
        More reader options (themes, fonts, auto-scroll) live in the reader's own settings.</p>
      </div>
     </section>
-    <div className="flex overflow-x-auto gap-1 rounded-[10px] p-1 no-scrollbar" style={{background:"var(--input)"}} role="tablist" aria-label="Preference kinds">
-     {[["Notifications","bell"],["Comments","msg"],["Bookmarks","bookmark"]].map(([t="",icon=""])=>(
-      <button key={t} role="tab" aria-selected={prefTab===t} className="flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-medium"
-       style={prefTab===t?{background:"var(--raised)",color:"var(--on-raised)"}:{color:"var(--dim)"}} onClick={()=>setPrefTab(t)}>
-       <Icon n={icon} size={15}/>{t}</button>))}
-    </div>
+    <Segmented scrollable ariaLabel="Preference kinds" value={prefTab} onChange={setPrefTab}
+     options={[["Notifications","bell"],["Comments","msg"],["Bookmarks","bookmark"]]
+      .map(([t="",icon=""])=>({value:t,icon}))}/>
     {prefTab==="Notifications"&&<div className="profile-box p-4 sm:p-5">
      <h3 className="flex items-center gap-2 text-[15px] font-bold"><Icon n="bell" size={17}/>Notifications</h3>
      <p className="mt-1 text-sm" style={{color:"var(--dim)"}}>Choose which updates you want to receive.</p>
@@ -11479,7 +11683,7 @@ export function App(){
     setBmMenuPos({top,left,width});
     setBmMenu(key);};
    const bmPanel=(children:D)=>(
-    <div className="bm-panel panel fixed z-[60] overflow-y-auto p-1.5 shadow-2xl"
+    <div className="bm-panel panel origin-menu fixed z-[60] overflow-y-auto p-1.5 shadow-2xl"
      style={{top:bmMenuPos.top,left:bmMenuPos.left,width:bmMenuPos.width,
       maxWidth:"calc(100vw - 24px)",maxHeight:"min(320px,70dvh)",
       background:"var(--surface-alt)"}} role="menu">{children}</div>);
@@ -11647,15 +11851,11 @@ export function App(){
         label utuh (Daftar/Kisi/Statistik), pencarian di bawahnya; mulai
         sm keduanya sejajar seperti semula. */}
     <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-     <div className="flex w-full shrink-0 rounded-[10px] p-1 sm:w-auto" style={{background:"var(--input)"}}
-      role="tablist" aria-label="Bookmarks view">
-      {[["list","rows","List","List view"],["grid","grid","Grid","Grid view"],...(bmNewLayout?[["stats","chart","Stats","Stats view"]]:[])]
-       .map(([v="",icon="",short="",label=""])=>(
-       <button key={v} type="button" role="tab" aria-selected={bmViewEff===v} aria-label={label}
-        className="flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-sm font-medium sm:flex-none"
-        style={bmViewEff===v?{background:"var(--raised)",color:"var(--on-raised)"}:{color:"var(--dim)"}}
-        onClick={()=>{setBmView(v);setBmPreset("Custom");}}><Icon n={icon} size={16}/>{short}</button>))}
-     </div>
+     <Segmented className="w-full shrink-0 sm:w-auto" ariaLabel="Bookmarks view"
+      value={bmViewEff} onChange={v=>{setBmView(v);setBmPreset("Custom");}}
+      options={[["list","rows","List","List view"],["grid","grid","Grid","Grid view"],
+       ...(bmNewLayout?[["stats","chart","Stats","Stats view"]]:[])]
+       .map(([v="",icon="",short="",label=""])=>({value:v,icon,label:short,ariaLabel:label}))}/>
      <label className="relative min-w-0 flex-1">
       <span className="sr-only">Search bookmarks</span>
       <input className="inp !py-2 pr-9" placeholder="Search bookmarks..." value={bmQ}
@@ -11707,7 +11907,7 @@ export function App(){
           ()=>bmApplyState(v.state,v.name),bmPreset===v.name)}</span>
          <button type="button" className="shrink-0 rounded-lg p-2 hover:bg-white/5"
           aria-label={`Delete saved view ${v.name}`} style={{color:"var(--faint)"}}
-          onClick={()=>bmDeleteView(v.name)}><Icon n="trash" size={15}/></button>
+          onClick={()=>{setBmMenu("");askConfirm("Delete saved view?","\u201c"+v.name+"\u201d will be deleted.",()=>bmDeleteView(v.name));}}><Icon n="trash" size={15}/></button>
         </div>))}
        <div className="my-1 border-t" style={{borderColor:"var(--border-soft)"}}/>
        {bmMenuItem("Save view...","plus",()=>{setBmMenu("");setBmSaveOpen(true);})}
@@ -11879,11 +12079,8 @@ export function App(){
      </div>
      <button className="btn">Create list</button></form>}
     <div className="mt-4 flex items-center justify-between gap-2">
-     <div className="flex rounded-[10px] p-1" style={{background:"var(--input)"}} role="tablist" aria-label="List visibility">
-      {["All","Public","Private"].map(t=>(
-       <button key={t} role="tab" aria-selected={myListFilter===t} className="rounded-lg px-3 py-1.5 text-sm font-medium"
-        style={myListFilter===t?{background:"var(--raised)",color:"var(--on-raised)"}:{color:"var(--dim)"}} onClick={()=>setMyListFilter(t)}>{t}</button>))}
-     </div>
+     <Segmented ariaLabel="List visibility" options={["All","Public","Private"]}
+      value={myListFilter} onChange={setMyListFilter}/>
      <label className="sr-only" htmlFor="mylist-sort">Sort lists</label>
      <Select id="mylist-sort" className="inp !w-auto !py-1.5 text-sm" value={myListSort} onChange={e=>setMyListSort(e.target.value)}>
       {["Newest","Oldest","Name"].map(s=><option key={s}>{s}</option>)}</Select>
@@ -11901,7 +12098,7 @@ export function App(){
        {listCard(l,i)}
        <button className="absolute right-3 top-3 flex h-8 w-8 items-center justify-center rounded-full border shadow"
         style={{background:"rgba(20,20,20,.85)",borderColor:"var(--border-strong)",color:"#fca5a5"}}
-        aria-label={`Delete list ${l.name}`} onClick={()=>act("deleteList",{id:l.id})}><Icon n="trash" size={15}/></button>
+        aria-label={`Delete list ${l.name}`} onClick={()=>askConfirm("Delete list?","\u201c"+l.name+"\u201d will be deleted. The series in it stay in your library.",()=>act("deleteList",{id:l.id}))}><Icon n="trash" size={15}/></button>
       </div>))}
     </div>
     {mine.length===0&&<p className="profile-box mt-4 p-4 text-center text-sm" style={{color:"var(--dim)"}}>Favorites and Marinating fill themselves from your bookmarks. Create a list to curate your own.</p>}
@@ -11962,24 +12159,17 @@ export function App(){
     :new Date(b.createdAt).getTime()-new Date(a.createdAt).getTime());
    savedPosts=sortBy(savedPosts); savedComments=sortBy(savedComments);
    content=<div>
-    <div className="flex w-fit max-w-full gap-1 overflow-x-auto rounded-[10px] p-1 no-scrollbar" style={{background:"var(--input)"}} role="tablist" aria-label="Saved kinds">
-     {[["Posts","list"],["Comments","msg"],["Passages","book"]].map(([t="",icon=""])=>(
-      <button key={t} role="tab" aria-selected={savedTab===t} className="flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-medium"
-       style={savedTab===t?{background:"var(--raised)",color:"var(--on-raised)"}:{color:"var(--dim)"}} onClick={()=>setSavedTab(t)}>
-       <Icon n={icon} size={15}/>{t}</button>))}
-    </div>
-    <div className="mt-3 flex rounded-[10px] p-1" style={{background:"var(--input)"}} role="tablist" aria-label="Saved filter">
-     {[["All",""],["Posts","list"],["Reviews","star"]].map(([t="",icon=""])=>(
-      <button key={t} role="tab" aria-selected={savedKind===t} className="flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium"
-       style={savedKind===t?{background:"var(--raised)",color:"var(--on-raised)"}:{color:"var(--dim)"}} onClick={()=>setSavedKind(t)}>
-       {icon&&<Icon n={icon} size={14}/>}{t}</button>))}
-    </div>
-    <div className="mt-2.5 flex gap-1.5 overflow-x-auto no-scrollbar" role="tablist" aria-label="Saved sort">
-     {[["Recent","book"],["Oldest","clock"],["Newest post","clock"],["Top","arrowUp"]].map(([t="",icon=""])=>(
-      <button key={t} role="tab" aria-selected={savedSort===t} className="chip inline-flex shrink-0 items-center gap-1.5"
-       style={savedSort===t?{background:"var(--input)",borderColor:"var(--muted)",color:"var(--on-raised)"}:{color:"var(--dim)"}}
-       onClick={()=>setSavedSort(t)}><Icon n={icon} size={13}/>{t}</button>))}
-    </div>
+    <Segmented scrollable className="w-fit max-w-full" ariaLabel="Saved kinds"
+     value={savedTab} onChange={setSavedTab}
+     options={[["Posts","list"],["Comments","msg"],["Passages","book"]]
+      .map(([t="",icon=""])=>({value:t,icon}))}/>
+    <Segmented className="mt-3" ariaLabel="Saved filter" value={savedKind}
+     onChange={setSavedKind}
+     options={[{value:"All"},{value:"Posts",icon:"list"},{value:"Reviews",icon:"star"}]}/>
+    <Segmented scrollable className="mt-2.5" ariaLabel="Saved sort" value={savedSort}
+     onChange={setSavedSort}
+     options={[["Recent","book"],["Oldest","clock"],["Newest post","clock"],["Top","arrowUp"]]
+      .map(([t="",icon=""])=>({value:t,icon}))}/>
     <div className="mt-4">
      {savedTab==="Posts"&&(savedPosts.length&&savedKind!=="Reviews"?<div className="space-y-3">{savedPosts.map((x:D)=>{const u=userById(x.userId);return(
        <article key={x.id} className="panel p-4"><div className="flex items-center gap-2">{userAvatarLink(u,32)}
@@ -12025,15 +12215,11 @@ export function App(){
     <p className="text-sm" style={{color:"var(--dim)"}}>Panels you captured or starred.</p>
     <div className="mt-3 flex flex-wrap items-center gap-1.5">
      <span className="mr-1 text-sm" style={{color:"var(--dim)"}}>{shown.length} Moments</span>
-     {["All","Mine","Others"].map(t=>(
-      <button key={t} aria-pressed={momentsTab===t} className="chip"
-       style={momentsTab===t?{background:"var(--input)",borderColor:"var(--muted)",color:"var(--on-raised)"}:{color:"var(--dim)"}}
-       onClick={()=>setMomentsTab(t)}>{t}</button>))}
-     <span className="mx-0.5 h-5 w-px" style={{background:"var(--border-strong)"}} aria-hidden="true"/>
-     {["Recent","Top"].map(t=>(
-      <button key={t} aria-pressed={savedSort===t||(t==="Recent"&&savedSort!=="Top")} className="chip"
-       style={(t==="Top"?savedSort==="Top":savedSort!=="Top")?{background:"var(--input)",borderColor:"var(--muted)",color:"var(--on-raised)"}:{color:"var(--dim)"}}
-       onClick={()=>setSavedSort(t)}>{t==="Recent"?"Newest":t}</button>))}
+     <Segmented ariaLabel="Moment scope" options={["All","Mine","Others"]}
+      value={momentsTab} onChange={setMomentsTab}/>
+     <Segmented ariaLabel="Moment sort" value={savedSort==="Top"?"Top":"Newest"}
+      onChange={v=>setSavedSort(v==="Top"?"Top":"Recent")}
+      options={["Top","Newest"]}/>
     </div>
     </div>
     <div className="mt-4">{shown.length?<div className="grid gap-4 sm:grid-cols-2">{shown.map(momentCard)}</div>
@@ -12108,8 +12294,8 @@ export function App(){
     </div>
     {histSelect&&histPicked.length>0&&<button className="mt-2.5 inline-flex items-center gap-1.5 rounded-[10px] border px-4 py-2 text-sm font-semibold"
       style={{background:"rgba(185,28,28,.16)",borderColor:"rgba(248,113,113,.35)",color:"var(--danger-soft)"}}
-      onClick={async()=>{for(const id of histPicked)await api.act({token,kind:"deleteHistory",payload:JSON.stringify({id})}).catch(()=>{});
-       setHistPicked([]);setHistSelect(false);qc.invalidateQueries({queryKey:["suica"]});showToast("Removed from history.");}}>
+      onClick={()=>askConfirm("Delete history?","The "+histPicked.length+" selected series will be removed from your reading history.",async()=>{for(const id of histPicked)await api.act({token,kind:"deleteHistory",payload:JSON.stringify({id})}).catch(()=>{});
+       setHistPicked([]);setHistSelect(false);qc.invalidateQueries({queryKey:["suica"]});showToast("Removed from history.");})}>
       <Icon n="trash" size={15}/>Delete {histPicked.length} selected</button>}
     <div className="mt-2">
      {rows.length?groupsHist.map(([label,items])=>(
@@ -12138,7 +12324,7 @@ export function App(){
           </span>
          </button>
          <button className="!p-1.5 shrink-0" aria-label={`Remove ${h.s.title} from history`} style={{color:"var(--faint)"}}
-          onClick={()=>act("deleteHistory",{id:h.id})}><Icon n="dots" size={17}/></button>
+          onClick={()=>askConfirm("Delete history?","\u201c"+h.s.title+"\u201d will be removed from your reading history.",()=>act("deleteHistory",{id:h.id}))}><Icon n="trash" size={16}/></button>
         </div>;})}
        </div>
       </section>))
@@ -12176,7 +12362,7 @@ export function App(){
       <div key={c.id} className="panel flex items-center gap-3 p-3"><Avatar u={{username:c.name,hue:c.hue}} img={charPortrait(c,seriesById(c.seriesId)?.title)} size={48}/>
        <span className="min-w-0 flex-1"><b className="block truncate">{c.name}</b>
        <button className="text-xs text-sky-300 hover:underline" onClick={()=>openSeries(c.seriesId)}>{seriesById(c.seriesId)?.title}</button></span>
-       <button className="ghost shrink-0 text-sm" onClick={()=>act("favChar",{id:c.id})}>Remove</button></div>))}</div>
+       <button className="ghost shrink-0 text-sm" onClick={()=>askConfirm("Remove favorite?","This character will be removed from your favorites.",()=>act("favChar",{id:c.id}))}>Remove</button></div>))}</div>
      :emptyCard("users","No favorite characters yet","Tap the heart on a character and they'll be kept here.")}</div>
    </div>;
   }
@@ -12225,7 +12411,7 @@ export function App(){
          <button className="!p-1.5" aria-label="Mark notification as read" style={{color:n.isRead?"var(--muted)":"var(--dim)"}}
           onClick={()=>act("notifRead",{id:n.id})}><Icon n="check" size={16}/></button>
          <button className="!p-1.5" aria-label="Dismiss notification" style={{color:"var(--dim)"}}
-          onClick={()=>act("notifDelete",{id:n.id})}><Icon n="x" size={16}/></button>
+          onClick={()=>askConfirm("Delete notification?","This notification will be deleted.",()=>act("notifDelete",{id:n.id}))}><Icon n="x" size={16}/></button>
         </span>
        </div>
       </article>;})
@@ -12266,18 +12452,12 @@ export function App(){
     :new Date(b.createdAt).getTime()-new Date(a.createdAt).getTime();
    posts=[...posts].sort(sorter); revs=[...revs].sort(sorter);
    content=<div>
-    <div className="flex rounded-[10px] p-1" style={{background:"var(--input)"}} role="tablist" aria-label="My posts kind">
-     {[["All",""],["Posts","list"],["Reviews","star"]].map(([t="",icon=""])=>(
-      <button key={t} role="tab" aria-selected={myPostKind===t} className="flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium"
-       style={myPostKind===t?{background:"var(--raised)",color:"var(--on-raised)"}:{color:"var(--dim)"}} onClick={()=>setMyPostKind(t)}>
-       {icon&&<Icon n={icon} size={14}/>}{t}</button>))}
-    </div>
-    <div className="mt-2.5 flex gap-1.5 overflow-x-auto no-scrollbar" role="tablist" aria-label="My posts sort">
-     {[["Newest","clock"],["Oldest","clock"],["Best","arrowUp"],["Worst","arrowUp"]].map(([t="",icon=""])=>(
-      <button key={t} role="tab" aria-selected={myPostSort===t} className="chip inline-flex shrink-0 items-center gap-1.5"
-       style={myPostSort===t?{background:"var(--input)",borderColor:"var(--muted)",color:"var(--on-raised)"}:{color:"var(--dim)"}}
-       onClick={()=>setMyPostSort(t)}><Icon n={icon} size={13}/>{t}</button>))}
-    </div>
+    <Segmented ariaLabel="My posts kind" value={myPostKind} onChange={setMyPostKind}
+     options={[{value:"All"},{value:"Posts",icon:"list"},{value:"Reviews",icon:"star"}]}/>
+    <Segmented scrollable className="mt-2.5" ariaLabel="My posts sort" value={myPostSort}
+     onChange={setMyPostSort}
+     options={[["Newest","clock"],["Oldest","clock"],["Best","arrowUp"],["Worst","arrowUp"]]
+      .map(([t="",icon=""])=>({value:t,icon}))}/>
     <div className="mt-4 space-y-3">
      {posts.map((p:D)=>(
       <article key={"p"+p.id} className="panel p-4"><span className="text-xs" style={{color:"var(--dim)"}}>#{p.channel} · {ago(p.createdAt)} · ♥ {p.likes}</span>
@@ -12308,25 +12488,17 @@ export function App(){
     <button className="btn mt-4" onClick={signOut}>Sign out</button></div>;
   }
   if(content===null)return notFoundPage("profile page");
-  const tabBtn=(label:string,icon:string)=>(
-   <button key={label} data-active={section===label?"true":"false"} aria-current={section===label?"page":undefined}
-    className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 py-2 text-sm font-medium transition-colors"
-    style={section===label
-     ?{background:"var(--surface-alt)",borderColor:"var(--border-strong)",color:"var(--on-raised)"}
-     :{background:"transparent",borderColor:"transparent",color:"var(--dim)"}}
-    onClick={()=>go({name:"profile",section:label})}>
-    <Icon n={icon} size={16}/>{label}
-    {label==="Notifications"&&unread>0&&<span className="rounded-[7px] px-1.5 text-[10px] font-bold text-white" style={{background:"var(--accent)"}}>{unread}</span>}
-   </button>);
   return <main className="mx-auto max-w-[1170px] px-4 pb-6 sm:px-4">
    {/* Tab profil HP: baris geser dengan padding tepi 16px selaras
        konten (tab pertama/terakhir tidak terpotong), latar opak
        supaya teks di bawahnya tidak tembus saat scroll. */}
-   <div ref={profileTabsRef} className="profile-mobile-tabs sticky z-30 -mx-4 overflow-x-auto border-b px-4 py-2 no-scrollbar [scroll-padding-inline:1rem] lg:hidden"
-    style={{background:"var(--bg)",borderColor:"var(--border-soft)"}} role="navigation" aria-label="Profile sections">
-    <div className="flex w-max gap-1 pr-4">
-     {PROFILE_SECTIONS.filter(([label])=>label!=="Sign out").map(([label,icon])=>tabBtn(label,icon))}
-    </div>
+   <div ref={profileTabsRef} className="profile-mobile-tabs sticky z-30 -mx-4 border-b px-4 py-2 lg:hidden"
+    style={{background:"var(--bg)",borderColor:"var(--border-soft)"}}>
+    <Segmented scrollable ariaLabel="Profile sections" value={section}
+     onChange={label=>go({name:"profile",section:label})}
+     options={PROFILE_SECTIONS.filter(([label])=>label!=="Sign out")
+      .map(([label,icon])=>({value:label,icon,
+       badge:label==="Notifications"&&unread>0?unread:undefined}))}/>
    </div>
    <div className="mt-2 grid gap-5 lg:mt-4 lg:grid-cols-[230px_1fr]">
     <aside className="hidden lg:sticky lg:top-20 lg:block lg:self-start">
@@ -12367,7 +12539,7 @@ export function App(){
  if(q.error)return <div className="min-h-screen flex items-center justify-center p-6 text-center" style={{background:"var(--bg)"}}><div><p className="mb-3">Could not load Suica.</p><button className="btn" onClick={()=>q.refetch()}>Retry</button></div></div>;
  // Deep link opaque yang belum ter-resolve: tampilkan loading sebentar
  // (efek router me-resolve-nya), jangan kedip halaman 404.
- if(needsResolve(view))return <div className="min-h-screen flex items-center justify-center p-6 text-center" style={{background:"var(--bg)",color:"var(--dim)"}} aria-busy="true">Loading…</div>;
+ if(needsResolve(view))return <div className="min-h-screen flex items-center justify-center gap-2.5 p-6 text-center" style={{background:"var(--bg)",color:"var(--dim)"}} aria-busy="true"><Spinner size={20}/>Loading…</div>;
  // ---------- Shell ----------
  if(site.maintenance&&me?.role!=="admin")return <div className="flex min-h-screen flex-col items-center justify-center p-6 text-center" style={{background:"var(--bg)",color:"var(--text)"}}>
   <SafeAreaTopScrim backgroundColor="var(--bg)"/>
@@ -12384,6 +12556,14 @@ export function App(){
  return <div className="min-h-screen" style={{background:view.name==="reader"?"#000":"var(--bg)",color:"var(--text)"}}>
   <SafeAreaTopScrim backgroundColor={view.name==="reader"?"#000":"var(--bg)"}/>
   {header}
+  {/* Animasi loading transisi halaman: bar di atas + spinner melayang
+      selama view tujuan belum ditukar (pendingView). */}
+  {pendingView&&<div className="pointer-events-none fixed inset-x-0 top-0 z-[80]" role="status" aria-label="Loading page">
+   <div className="page-load-bar"/>
+   <span className="absolute right-4 top-16 flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-semibold shadow-xl"
+    style={{background:"var(--surface)",borderColor:"var(--border-strong)",color:"var(--dim)"}}>
+    <Spinner size={14}/>Loading…</span>
+  </div>}
   {appReturnUrl&&<div className="border-b px-4 py-3 text-center text-sm" style={{borderColor:"var(--border)",background:"var(--surface-alt)"}}>
    Sudah masuk. <a className="btn ml-2 inline-block !px-4 !py-2" href={appReturnUrl}>Kembali ke aplikasi Suica</a></div>}
   {site.maintenance&&me?.role==="admin"&&view.name!=="reader"&&<div className="border-b border-amber-500/40 bg-amber-500/10 px-4 py-2 text-center text-sm text-amber-200">
@@ -12406,11 +12586,13 @@ export function App(){
   {view.name==="upload"&&uploadPage()}
   {view.name==="seriesRequest"&&seriesRequestPage()}
   {view.name==="premium"&&premiumPage()}
+  {view.name==="feedback"&&feedbackPage()}
   {view.name==="doc"&&docPage(view.id)}
   {view.name==="profile"&&profilePage(view.section||"Overview")}
   {view.name==="userProfile"&&userProfilePage(view.id)}
   {view.name==="admin"&&adminPage()}
-  {!["home","explore","foryou","series","seriesEdit","reader","lists","list","groups","group","groupPost","leaderboard","community","communityPost","upload","seriesRequest","premium","doc","profile","userProfile","admin"].includes(view.name)&&notFoundPage("page")}
+  {view.name==="resetPassword"&&resetPasswordPage()}
+  {!["home","explore","foryou","series","seriesEdit","reader","lists","list","groups","group","groupPost","leaderboard","community","communityPost","upload","seriesRequest","premium","feedback","doc","profile","userProfile","admin","resetPassword"].includes(view.name)&&notFoundPage("page")}
   </div>
   {footer}
   {view.name!=="reader"&&view.name!=="premium"&&<div className="px-4">{adSlot("below content")}</div>}

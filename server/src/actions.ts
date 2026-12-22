@@ -125,7 +125,7 @@ const appAuthHash=async(v:string)=>{const d=await crypto.subtle.digest("SHA-256"
  return [...new Uint8Array(d)].map(x=>x.toString(16).padStart(2,"0")).join("");};
 // Pref keys that must never leave the server in bootstrap prefs.
 const SECRET_PREF_KEYS=new Set(["verifyCode","verifyCodeExp","verifyAttempts",
- "resetCode","resetCodeExp","resetAttempts","apiKey","apiKeyHash",
+ "resetCode","resetCodeExp","resetAttempts","resetTokenHash","resetTokenExp","apiKey","apiKeyHash",
  "totpSecret","twoFactor","passkey"]);
 // JSON preference blobs (content prefs, home layout, continue-reading) run
 // past the 500-char cap for plain prefs; they get a bigger cap plus a parse
@@ -430,6 +430,7 @@ type SiteSettings={
  adminTwoFactorRequired:boolean;emailVerificationRequired:boolean;
  sessionLifetimeDays:number;
  emailProvider:string;emailSenderName:string;emailSenderEmail:string;emailApiKey:string;
+ siteUrl:string;
  smtpHost:string;smtpPort:number;smtpUser:string;smtpPass:string;
  paymentProvider:string;paymentPublicKey:string;paymentSecretKey:string;
  // Cloud storage for uploads (Admin Dashboard > Storage). Secrets are
@@ -472,7 +473,7 @@ const SITE_DEFAULTS:SiteSettings={
  adReaderEveryPages:5,adReaderEveryParagraphs:8,adReaderCloseSeconds:5,
  savedMediaQuota:2000,commentImageAttachmentsEnabled:true,
  adminTwoFactorRequired:false,emailVerificationRequired:false,sessionLifetimeDays:30,
- emailProvider:"none",emailSenderName:"Suica",emailSenderEmail:"",emailApiKey:"",
+ emailProvider:"none",emailSenderName:"Suica",emailSenderEmail:"",emailApiKey:"",siteUrl:"",
  smtpHost:"",smtpPort:587,smtpUser:"",smtpPass:"",
  paymentProvider:"none",paymentPublicKey:"",paymentSecretKey:"",
  storageProvider:"local",
@@ -565,6 +566,10 @@ async function getSite(ctx:Ctx):Promise<SiteSettings>{
   sessionLifetimeDays:num("sessionLifetimeDays",30,0,365),
   emailProvider:str("emailProvider","none"),emailSenderName:str("emailSenderName","Suica"),
   emailSenderEmail:str("emailSenderEmail",""),emailApiKey:str("emailApiKey",""),
+  // Site URL publik (basis link reset password): https, atau http
+  // khusus localhost untuk dev; selain itu dianggap kosong.
+  siteUrl:(()=>{const v=str("siteUrl","").trim().replace(/\/+$/,"");
+   return /^https:\/\/[^\s/]+$/.test(v)||/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(v)?v:"";})(),
   smtpHost:str("smtpHost",""),smtpPort:Number(raw.smtpPort)||587,
   smtpUser:str("smtpUser",""),smtpPass:str("smtpPass",""),
   paymentProvider:str("paymentProvider","none"),
@@ -715,6 +720,46 @@ async function sendEmail(site:SiteSettings,to:string,subject:string,text:string)
   return{ok:false,message:"Brevo rejected the email ("+res.status+"). "+body.slice(0,180)};
  }catch{return{ok:false,message:"Could not reach Brevo. Check the API key and try again."};}
 }
+// ---------- Reset password via link email ----------
+// Token acak 32 byte; yang disimpan hanya hash SHA-256-nya di prefs
+// (resetTokenHash + resetTokenExp), sekali pakai, kedaluwarsa 60 menit.
+// Link membuka /reset-password?token=... yang menampilkan form password
+// baru. Basis URL: Site URL admin bila diisi, selain itu origin request.
+const RESET_TOKEN_TTL_MS=60*60000;
+const resetTokenHash=appAuthHash;
+// Bandingkan dua hash hex dengan waktu konstan (anti timing attack).
+function hashEquals(a:string,b:string):boolean{
+ if(a.length!==b.length)return false;let diff=0;
+ for(let i=0;i<a.length;i++)diff|=a.charCodeAt(i)^b.charCodeAt(i);
+ return diff===0;}
+// Basis URL publik untuk link email; kosong bila tidak ada yang valid.
+function resetBaseUrl(site:SiteSettings,ctx:Ctx):string{
+ if(site.siteUrl)return site.siteUrl;
+ const o=String(ctx.origin||"").replace(/\/+$/,"");
+ return /^https:\/\/[^\s/]+$/.test(o)||/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(o)?o:"";}
+// Buat token baru (menggantikan yang lama) dan kirim linknya ke email
+// user. Token mentah tidak pernah disimpan/ditampilkan di mana pun.
+async function sendPasswordResetLink(ctx:Ctx,site:SiteSettings,
+ user:{id:number;email:string;username:string;profileName?:string|null}):
+ Promise<{ok:boolean;message:string}>{
+ if(!emailConfigured(site))
+  return{ok:false,message:"Email is not connected yet, so a reset link cannot be sent. An admin can connect Brevo in Admin → Email & payment."};
+ const base=resetBaseUrl(site,ctx);
+ if(!base)return{ok:false,message:"The site address for reset links is not set yet. An admin can fill Site URL in Admin → Email & payment."};
+ const token=appAuthRandom();
+ await setPref(ctx,user.id,"resetTokenHash",await resetTokenHash(token));
+ await setPref(ctx,user.id,"resetTokenExp",String(Date.now()+RESET_TOKEN_TTL_MS));
+ // Kode reset lama (alur admin) dimatikan begitu link diterbitkan.
+ await setPref(ctx,user.id,"resetCode","");await setPref(ctx,user.id,"resetCodeExp","");
+ await setPref(ctx,user.id,"resetAttempts","");
+ const link=base+"/reset-password?token="+encodeURIComponent(token);
+ const sent=await sendEmail(site,user.email,site.siteName+" password reset link",
+  "Hi "+displayName(user)+",\n\nSomeone asked to reset the password for your "+site.siteName+
+  " account (@"+user.username+"). Open this link within 60 minutes to choose a new password:\n\n"+
+  link+"\n\nThe link works once. If you did not ask for this, ignore this email — your password stays the same.");
+ if(!sent.ok){await setPref(ctx,user.id,"resetTokenHash","");
+  await setPref(ctx,user.id,"resetTokenExp","");}
+ return sent;}
 // ---------- TOTP two-factor (RFC 6238, SHA-1, 30s, 6 digits) ----------
 const B32="ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 function base32Encode(bytes:Uint8Array):string{
@@ -1703,37 +1748,63 @@ export const Actions={
   const c=newCaptchaChallenge();
   return{ok:true,message:"",data:JSON.stringify({mode:"slider",id:c.id})};
  }}),
- auth:defineAction({description:"Registers or signs in a Suica account; the first account becomes admin.",request:z.object({mode:z.enum(["register","login","reset"]),username:z.string().trim().min(1).max(30),profileName:z.string().trim().max(60).default(""),email:z.string().trim().max(120).default(""),password:z.string().min(1).max(200),confirmPassword:z.string().max(200).default(""),code:z.string().trim().max(10).default(""),captchaId:z.string().max(80).default(""),captchaHoneypot:z.string().max(200).default(""),captchaHoldMs:z.number().min(0).max(120000).default(0),turnstileToken:z.string().max(4000).default("")}),response:ok,async handler(ctx,args){
+ auth:defineAction({description:"Registers or signs in a Suica account; the first account becomes admin. Forgot/resetLink handle password reset via an emailed link.",request:z.object({mode:z.enum(["register","login","reset","forgot","resetLink"]),username:z.string().trim().max(30).default(""),profileName:z.string().trim().max(60).default(""),email:z.string().trim().max(120).default(""),password:z.string().max(200).default(""),confirmPassword:z.string().max(200).default(""),code:z.string().trim().max(10).default(""),token:z.string().trim().max(200).default(""),captchaId:z.string().max(80).default(""),captchaHoneypot:z.string().max(200).default(""),captchaHoldMs:z.number().min(0).max(120000).default(0),turnstileToken:z.string().max(4000).default("")}),response:ok,async handler(ctx,args){
   const db=ctx.db<typeof s>();const site=await getSite(ctx);
   const acctKey=args.mode+":"+ipOf(ctx)+":"+args.username.toLowerCase();
   const ipKey=args.mode+":"+ipOf(ctx);
-  if(args.mode==="reset"){
+  // Lupa password: minta link reset ke email. Anti-enumerasi: jawaban
+  // selalu sama ada/tidak ada akun dengan email itu (kecuali email
+  // situs memang belum terhubung, itu fakta situs, bukan akun).
+  if(args.mode==="forgot"){
+   const email=args.email.trim().toLowerCase();
+   if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
+    return{ok:false,message:"Enter a valid email address."};
+   const captchaProblem=await verifyCaptcha(ctx,site,args);
+   if(captchaProblem)return{ok:false,message:captchaProblem};
+   if(!emailConfigured(site))
+    return{ok:false,message:"Email is not connected yet, so a reset link cannot be sent. An admin can connect Brevo in Admin → Email & payment."};
+   const mailKey="forgot:"+ipOf(ctx)+":"+email;
+   const forgotIpKey="forgot:"+ipOf(ctx);
+   if(rateExceeded(mailKey,3,60*60000)||rateExceeded(forgotIpKey,10,60*60000))
+    return{ok:false,message:"Too many reset requests. Wait a while and try again."};
+   rateRecord(mailKey,60*60000);rateRecord(forgotIpKey,60*60000);
+   const all=await db.select().from(s.users);
+   const u=all.find(x=>x.email.toLowerCase()===email&&!x.banned
+    &&x.passHash!=="seeded-no-login");
+   if(u)await sendPasswordResetLink(ctx,site,u);
+   return{ok:true,message:"If an account uses that email, a password reset link is on its way. It works once and expires in 60 minutes — check your inbox and spam folder."};
+  }
+  // Tukar token link reset jadi password baru: hash dicocokkan, token
+  // langsung dibakar (sekali pakai), semua sesi lama ditutup.
+  if(args.mode==="resetLink"||args.mode==="reset"){
    const pwProblem=passwordProblem(args.password);
    if(pwProblem)return{ok:false,message:pwProblem};
    if(args.confirmPassword!==args.password)
     return{ok:false,message:"Those passwords don't match."};
-   if(rateExceeded(acctKey,5,15*60000)||rateExceeded(ipKey,20,15*60000))
+   if(rateExceeded(ipKey,20,15*60000))
     return{ok:false,message:"Too many reset attempts. Wait 15 minutes and try again."};
-   const [u]=await db.select().from(s.users).where(eq(s.users.username,args.username));
-   if(!u){rateRecord(acctKey,15*60000);rateRecord(ipKey,15*60000);
-    return{ok:false,message:"That reset code does not match. Ask an admin for a new one."};}
-   const code=await getPref(ctx,u.id,"resetCode");const exp=Number(await getPref(ctx,u.id,"resetCodeExp"))||0;
-   const attempts=Number(await getPref(ctx,u.id,"resetAttempts"))||0;
-   if(!code||Date.now()>exp||attempts>=CODE_MAX_ATTEMPTS){
-    if(code){await setPref(ctx,u.id,"resetCode","");await setPref(ctx,u.id,"resetCodeExp","");}
-    return{ok:false,message:"That reset code expired or was used too many times. Ask an admin for a new one."};}
-   if(code!==args.code.trim()){
-    await setPref(ctx,u.id,"resetAttempts",String(attempts+1));
-    rateRecord(acctKey,15*60000);rateRecord(ipKey,15*60000);
-    return{ok:false,message:"That reset code does not match. Ask an admin for a new one."};}
+   const invalid={ok:false,message:"That reset link is invalid or has expired. Request a new one from Sign in → Forgot password."};
+   if(!/^[A-Za-z0-9_-]{32,128}$/.test(args.token)){rateRecord(ipKey,15*60000);return invalid;}
+   const hash=await resetTokenHash(args.token);
+   const [row]=await db.select().from(s.prefs)
+    .where(and(eq(s.prefs.key,"resetTokenHash"),eq(s.prefs.value,hash)));
+   if(!row||!hashEquals(row.value,hash)){rateRecord(ipKey,15*60000);return invalid;}
+   const exp=Number(await getPref(ctx,row.userId,"resetTokenExp"))||0;
+   // Bakar token sebelum apa pun: sekali pakai walau langkah berikut gagal.
+   await setPref(ctx,row.userId,"resetTokenHash","");
+   await setPref(ctx,row.userId,"resetTokenExp","");
+   if(Date.now()>exp){rateRecord(ipKey,15*60000);return invalid;}
+   const [u]=await db.select().from(s.users).where(eq(s.users.id,row.userId));
+   if(!u||u.banned)return invalid;
    await db.update(s.users).set({passHash:await hashPassword(args.password)}).where(eq(s.users.id,u.id));
    await setPref(ctx,u.id,"resetCode","");await setPref(ctx,u.id,"resetCodeExp","");
-   await setPref(ctx,u.id,"resetAttempts","");rateClear(acctKey);
+   await setPref(ctx,u.id,"resetAttempts","");rateClear(ipKey);
    await db.delete(s.sessions).where(eq(s.sessions.userId,u.id));
-   const token=crypto.randomUUID();await db.insert(s.sessions).values({token,userId:u.id});
+   const token=appAuthRandom();await db.insert(s.sessions).values({token,userId:u.id});
    ctx.invalidateQueries();return{ok:true,message:"Password reset. Welcome back, "+displayName(u)+"!",token};
   }
   if(args.mode==="register"){
+   if(!args.username||!args.password)return{ok:false,message:"Enter your username and password."};
    if(rateExceeded(ipKey,10,60*60000))
     return{ok:false,message:"Too many accounts created from here. Wait an hour and try again."};
    if(!USERNAME_RE.test(args.username))
@@ -1767,6 +1838,7 @@ export const Actions={
     verifyNote=" We emailed a verification code to "+u.email+" — verify it in Profile, Developers to unlock posting and uploads.";}
    ctx.invalidateQueries();return{ok:true,message:(real.length===0?"Account created. You are the admin.":"Account created. Welcome to Suica!")+verifyNote,token};
   }
+  if(!args.username||!args.password)return{ok:false,message:"Enter your username and password."};
   if(rateExceeded(acctKey,10,15*60000)||rateExceeded(ipKey,30,15*60000))
    return{ok:false,message:"Too many sign-in attempts. Wait 15 minutes and try again."};
   const captchaProblem=await verifyCaptcha(ctx,site,args);
@@ -1855,6 +1927,30 @@ export const Actions={
      await db.update(s.series).set({views:sql`${s.series.views}+1`})
       .where(eq(s.series.id,ch.seriesId));}
    return{ok:true,message:"View counted."};}
+  // Feedback: guest boleh kirim tanpa akun (nama/email kontak opsional,
+  // member yang login otomatis terikat akunnya). Anti-spam: honeypot
+  // (field tersembunyi "website" harus kosong) + rate limit per IP/akun.
+  // Isinya hanya bisa dibaca admin lewat adminData.
+  if(args.kind==="feedback"){
+   if(user?.banned)return{ok:false,message:"This account has been banned by an admin."};
+   let p:any={};try{p=JSON.parse(args.payload||"{}");}catch{return{ok:false,message:"Bad request."};}
+   if(String(p.website||"").trim())return{ok:true,message:"Thanks! Your feedback is on its way."};
+   const fbKey="feedback:"+(user?"u:"+user.id:"ip:"+ipOf(ctx));
+   if(rateExceeded(fbKey,5,60*60000))
+    return{ok:false,message:"You've sent a few messages already. Give us a bit to read them, then try again in an hour."};
+   const category=["Bug","Idea","Content","Account","Other"].includes(String(p.category))?String(p.category):"Other";
+   const message=String(p.message||"").trim().slice(0,2000);
+   if(message.length<10)return{ok:false,message:"Tell us a little more (at least 10 characters) so we can actually help."};
+   const name=String(p.name||"").trim().slice(0,60);
+   const email=String(p.email||"").trim().slice(0,160);
+   if(email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
+    return{ok:false,message:"That contact email doesn't look right. Fix it or leave it empty."};
+   const page=String(p.page||"").trim().slice(0,200);
+   const db=ctx.db<typeof s>();
+   await db.insert(s.feedback).values({userId:user?.id??null,
+    name:user?displayName(user):name,email:user?user.email:email,category,message,page});
+   rateRecord(fbKey,60*60000);ctx.invalidateQueries();
+   return{ok:true,message:"Thanks! Your feedback is on its way."};}
   if(!user)return{ok:false,message:"Sign in first."};
   if(user.banned)return{ok:false,message:"This account has been banned by an admin."};
   const db=ctx.db<typeof s>();const p=JSON.parse(args.payload||"{}");const uid=user.id;let message="Done.";
@@ -3064,7 +3160,7 @@ export const Actions={
    case "dmAttest":{if(p.confirm!==true)return{ok:false,message:"Confirm the direct-message safety notice first."};
      await setPref(ctx,uid,"dmAttested","1");message="Direct messages unlocked.";break;}
    case "pref":{const key=String(p.key||"").slice(0,60);
-     if(["apiKey","apiKeyHash","apiKeyPrefix","apiKeyCreated","apiKeyLastUsed","twoFactor","passkey","premium","emailVerified","verifyCode","verifyCodeExp","verifyAttempts","resetCode","resetCodeExp","resetAttempts","adultOptIn","dmAttested","integrations"].includes(key))return{ok:false,message:"That setting is managed by its own secure flow."};
+     if(["apiKey","apiKeyHash","apiKeyPrefix","apiKeyCreated","apiKeyLastUsed","twoFactor","passkey","premium","emailVerified","verifyCode","verifyCodeExp","verifyAttempts","resetCode","resetCodeExp","resetAttempts","resetTokenHash","resetTokenExp","adultOptIn","dmAttested","integrations"].includes(key))return{ok:false,message:"That setting is managed by its own secure flow."};
      let value=String(p.value??"");
      if(JSON_PREF_KEYS.has(key)){
       if(value.length>6000)return{ok:false,message:"That preference is too large to save."};
@@ -3123,6 +3219,17 @@ export const Actions={
      if(m.imageBlobKey)await ctx.blobs.delete(m.imageBlobKey).catch(()=>undefined);
      await db.delete(s.moments).where(eq(s.moments.id,m.id));
      message="Saved moment deleted.";break;}
+   // Like moment (sortir Top): toggle per akun lewat pref likedMoments,
+   // pola yang sama dengan likeComment.
+   case "likeMoment":{const [m]=await db.select().from(s.moments).where(eq(s.moments.id,Number(p.id)));
+     if(!m)return{ok:false,message:"That saved moment no longer exists."};
+     const [ser]=await db.select().from(s.series).where(eq(s.series.id,m.seriesId));
+     if(!ser||!await canViewSeries(ctx,user,ser))
+      return{ok:false,message:"That saved moment no longer exists."};
+     const on=await toggleIdPref(ctx,uid,"likedMoments",m.id);
+     await db.update(s.moments).set({likes:Math.max(0,(m.likes||0)+(on?1:-1))})
+      .where(eq(s.moments.id,m.id));
+     message=on?"Moment liked.":"Moment unliked.";break;}
    case "block":{const [ex]=await db.select().from(s.blocked).where(and(eq(s.blocked.userId,uid),eq(s.blocked.name,String(p.name))));if(ex){await db.delete(s.blocked).where(eq(s.blocked.id,ex.id));message="Unblocked "+p.name+".";}else{await db.insert(s.blocked).values({userId:uid,name:String(p.name).slice(0,60)});message="Blocked "+p.name+".";}break;}
    case "profile":{
      const patch:{bio:string;hue:number;profileName?:string}={bio:String(p.bio??user.bio).slice(0,500),hue:Number(p.hue??user.hue)};
@@ -3472,7 +3579,7 @@ export const Actions={
   const db=ctx.db<typeof s>();const site=await getSite(ctx);
   if(site.adminTwoFactorRequired&&!user.totpEnabled)
    return{ok:false,message:"Two-factor authentication is required for admins. Turn it on in Profile → Settings, then reopen the dashboard.",data:""};
-  const [allUsers,allSeries,allChapters,allComments,allPosts,allLists,allGroups,allReports,allAudit,premiumPrefs,allGroupApps,allSeriesReqs]=await Promise.all([
+  const [allUsers,allSeries,allChapters,allComments,allPosts,allLists,allGroups,allReports,allAudit,premiumPrefs,allGroupApps,allSeriesReqs,allFeedback]=await Promise.all([
    db.select().from(s.users),db.select().from(s.series),db.select().from(s.chapters),
    db.select().from(s.comments).orderBy(desc(s.comments.createdAt)).limit(150),
    db.select().from(s.posts).orderBy(desc(s.posts.createdAt)).limit(150),
@@ -3481,7 +3588,8 @@ export const Actions={
    db.select().from(s.auditLog).orderBy(desc(s.auditLog.createdAt)).limit(200),
    db.select().from(s.prefs).where(eq(s.prefs.key,"premium")),
    db.select().from(s.uploaderGroupApplications).orderBy(desc(s.uploaderGroupApplications.createdAt)),
-   db.select().from(s.seriesRequests).orderBy(desc(s.seriesRequests.createdAt))]);
+   db.select().from(s.seriesRequests).orderBy(desc(s.seriesRequests.createdAt)),
+   db.select().from(s.feedback).orderBy(desc(s.feedback.createdAt)).limit(200)]);
   const premiumOf=new Map(premiumPrefs.map(p=>[p.userId,p.value]));
   const [hiddenCommentRows,hiddenPostRows,allCommunityPosts]=await Promise.all([
    db.select().from(s.comments).where(eq(s.comments.hidden,1)),
@@ -3503,6 +3611,7 @@ export const Actions={
    pendingUploaderGroups:allGroupApps.filter(a=>a.status==="pending").length,
    pendingSeriesRequests:allSeriesReqs.filter(r=>["Open","Looking into it"].includes(r.status)).length,
    pendingChapterReviews:allChapters.filter(c=>c.status==="review").length,
+   newFeedback:allFeedback.filter(f=>f.status==="new").length,
    totalViews:allSeries.reduce((n,x)=>n+(x.views||0),0),
    newUsers7d:allUsers.filter(u=>u.createdAt.getTime()>weekAgo).length,
    newChapters7d:allChapters.filter(c=>c.createdAt.getTime()>weekAgo).length,
@@ -3512,7 +3621,7 @@ export const Actions={
   const mask=(v:string)=>({has:!!v,last4:v?v.slice(-4):""});
   const settings={...publicSite(site),adCode:site.adCode,adJsCode:site.adJsCode,
    emailProvider:site.emailProvider,emailSenderName:site.emailSenderName,emailSenderEmail:site.emailSenderEmail,
-   emailApiKey:mask(site.emailApiKey),smtpHost:site.smtpHost,smtpPort:site.smtpPort,smtpUser:site.smtpUser,smtpPass:mask(site.smtpPass),
+   emailApiKey:mask(site.emailApiKey),siteUrl:site.siteUrl,smtpHost:site.smtpHost,smtpPort:site.smtpPort,smtpUser:site.smtpUser,smtpPass:mask(site.smtpPass),
    paymentProvider:site.paymentProvider,paymentPublicKey:site.paymentPublicKey,paymentSecretKey:mask(site.paymentSecretKey),
    storageProvider:site.storageProvider,
    storageS3Endpoint:site.storageS3Endpoint,storageS3Region:site.storageS3Region,
@@ -3587,6 +3696,8 @@ export const Actions={
     uploader:nameOf(c.uploaderId),uploaderProfileName:displayOf(c.uploaderId),group:allGroups.find(g=>g.id===c.groupId)?.name||"",
     scheduledAt:c.scheduledAt?c.scheduledAt.toISOString():"",
     createdAt:c.createdAt.toISOString()})),
+   feedback:allFeedback.map(f=>({id:f.id,userId:f.userId,username:f.userId?nameOf(f.userId):"",name:f.name,email:f.email,
+    category:f.category,message:f.message,page:f.page,status:f.status,createdAt:f.createdAt.toISOString()})),
    genres:taxonomy("genres"),tags:taxonomy("tags"),
    audit:allAudit.map(a=>({id:a.id,admin:nameOf(a.adminId),adminProfileName:displayOf(a.adminId),action:a.action,detail:a.detail,createdAt:a.createdAt.toISOString()}))})};
  }}),
@@ -3605,7 +3716,7 @@ export const Actions={
    case "saveSettings":{
     const patch=p.patch||{};
     const strKeys:Record<string,number>={siteName:60,tagline:300,announcement:500,maintenanceMessage:500,
-     defaultContent:10,emailProvider:20,emailSenderName:80,emailSenderEmail:160,smtpHost:160,smtpUser:160,
+     defaultContent:10,emailProvider:20,emailSenderName:80,emailSenderEmail:160,siteUrl:300,smtpHost:160,smtpUser:160,
      paymentProvider:20,paymentPublicKey:200,seoDescription:300,seoKeywords:300,
      storageProvider:10,storageS3Endpoint:300,storageS3Region:60,storageS3Bucket:120,
      storageS3PublicBaseUrl:500,storageS3PathPrefix:120,storageBunnyZoneName:120,
@@ -3660,6 +3771,9 @@ export const Actions={
       const [label,url]=line.split("|").map(x=>x?.trim());
       if(!label||!url||!/^https:\/\/[^\s]+\.[^\s]+$/.test(url))
        return{ok:false,message:"Each footer link must look like: Label | https://example.com"};}}
+    if(patch.siteUrl!==undefined){const v=String(patch.siteUrl).trim().replace(/\/+$/,"");
+     if(v&&!/^https:\/\/[^\s/]+$/.test(v)&&!/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(v))
+      return{ok:false,message:"Site URL must be a full https:// address (e.g. https://suica.web.id), or empty."};}
     if(patch.turnstileSiteKey!==undefined){const v=String(patch.turnstileSiteKey).trim();
      if(v&&!/^[A-Za-z0-9_-]+$/.test(v))
       return{ok:false,message:"Turnstile site key may only contain letters, numbers, - and _."};}
@@ -3871,19 +3985,16 @@ export const Actions={
     await db.update(s.users).set({banned:p.banned?1:0}).where(eq(s.users.id,p.id));
     if(p.banned)await db.delete(s.sessions).where(eq(s.sessions.userId,p.id));
     return done(p.banned?"user.ban":"user.unban",target.username,displayName(target)+(p.banned?" banned. Their content is hidden and sessions ended.":" unbanned."));}
-   case "userResetCode":{
+   case "userResetLink":
+   case "userResetCode":{ // nama lama diterima, isinya sekarang link email
     const [target]=await db.select().from(s.users).where(eq(s.users.id,p.id));
     if(!target)return{ok:false,message:"User not found."};
-    const code=cryptoCode();
-    await setPref(ctx,target.id,"resetCode",code);
-    await setPref(ctx,target.id,"resetCodeExp",String(Date.now()+CODE_TTL_MS));
-    await setPref(ctx,target.id,"resetAttempts","0");
     const site=await getSite(ctx);
-    const sent=await sendEmail(site,target.email,site.siteName+" password reset code",
-     "Your "+site.siteName+" password reset code is "+code+". It expires in 10 minutes. Use Sign in → Forgot password to set a new password.");
-    await notify(ctx,target.id,"An admin generated a password reset code for your account. It expires in 10 minutes.","Account");
-    return done("user.resetCode",target.username+(sent.ok?" (emailed)":" (not emailed)"),
-     "Reset code for "+displayName(target)+" (@"+target.username+"): "+code+" (valid 10 minutes). "+(sent.ok?"It was also emailed to them.":"Email is not connected, so give this code to them yourself."),code);}
+    const sent=await sendPasswordResetLink(ctx,site,target);
+    if(sent.ok)await notify(ctx,target.id,"An admin sent a password reset link to your email. It works once and expires in 60 minutes.","Account");
+    return done("user.resetLink",target.username+(sent.ok?" (emailed)":" (not emailed)"),
+     sent.ok?"Password reset link emailed to "+displayName(target)+" (@"+target.username+"). It works once and expires in 60 minutes."
+      :"Could not email a reset link to "+displayName(target)+": "+sent.message);}
    case "userDelete":{
     const [target]=await db.select().from(s.users).where(eq(s.users.id,p.id));
     if(!target)return{ok:false,message:"User not found."};
@@ -4102,6 +4213,13 @@ export const Actions={
     await setPref(ctx,target.id,"premium","");
     await notify(ctx,target.id,"Your Suica Premium was removed by an admin.","Account");
     return done("premium.revoke",target.username,"Premium revoked for "+displayName(target)+".");}
+   // Feedback masuk: admin tandai terbaca / hapus (popup di client).
+   case "feedbackRead":{
+    await db.update(s.feedback).set({status:"read"}).where(eq(s.feedback.id,p.id));
+    return done("feedback.read","#"+p.id,"Feedback marked as read.");}
+   case "feedbackDelete":{
+    await db.delete(s.feedback).where(eq(s.feedback.id,p.id));
+    return done("feedback.delete","#"+p.id,"Feedback deleted.");}
    default:return{ok:false,message:"Unknown admin action."};
   }}catch(e){return{ok:false,message:e instanceof Error?e.message:"Something went wrong."};}
  }}),

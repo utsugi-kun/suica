@@ -119,6 +119,71 @@ check("profile name defaults/backfills to username",
     !(await call("appAuthExchange", { code: issued2.data, state })).ok);
 }
 
+// --- reset password via link email: hash tersimpan, sekali pakai,
+// kedaluwarsa, anti-enumerasi, email belum terhubung jujur ---
+{
+  const resetTok0 = await register("resetme");
+  const forgot = async (email: string) => call("auth",
+    { mode: "forgot", username: "", email, password: "", confirmPassword: "",
+      code: "", token: "", ...(await solveCaptcha()) });
+  // Email belum terhubung: pesan jujur, bukan pura-pura terkirim.
+  const unconfigured = await forgot("resetme@example.com");
+  check("forgot without email config fails honestly",
+    !unconfigured.ok && /not connected/i.test(unconfigured.message));
+  // Hubungkan Brevo palsu: tangkap request-nya, jangan keluar jaringan.
+  const setSetting = (k: string, v: string) => sqlite.query(
+    "INSERT INTO site_settings (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(k, v);
+  setSetting("emailProvider", "brevo"); setSetting("emailApiKey", "test-key");
+  setSetting("emailSenderEmail", "noreply@example.com");
+  setSetting("siteUrl", "https://suica.example.com");
+  const sentMail: any[] = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (url: any, init: any) => {
+    sentMail.push({ url: String(url), body: JSON.parse(init.body) });
+    return new Response("{}", { status: 201 });
+  }) as any;
+  try {
+    const known = await forgot("resetme@example.com");
+    const unknown = await forgot("nobody@example.com");
+    check("forgot is anti-enumeration (same answer, mail only for real account)",
+      known.ok && unknown.ok && known.message === unknown.message
+      && sentMail.length === 1
+      && sentMail[0].body.to[0].email === "resetme@example.com");
+    const link = /https:\/\/suica\.example\.com\/reset-password\?token=([A-Za-z0-9_-]+)/
+      .exec(sentMail[0].body.textContent)?.[1] || "";
+    const stored = (sqlite.query(
+      "SELECT value FROM prefs WHERE user_id=? AND key='resetTokenHash'")
+      .get(userId("resetme")) as any)?.value || "";
+    check("reset link carries a token; only its hash is stored",
+      link.length >= 32 && stored.length === 64 && stored !== link
+      && !(await boot(resetTok0)).prefs.resetTokenHash);
+    const tryReset = (token: string, password = "Newpass-456") => call("auth",
+      { mode: "resetLink", username: "", email: "", password,
+        confirmPassword: password, code: "", token });
+    check("reset link rejects a wrong token",
+      !(await tryReset("A".repeat(43))).ok);
+    const done = await tryReset(link);
+    check("reset link sets the new password and signs in",
+      done.ok && !!done.token && (await boot(done.token)).me.username === "resetme"
+      && !(await boot(resetTok0)).me);
+    check("reset link is single-use", !(await tryReset(link, "Other-789x")).ok);
+    check("old password no longer works, new one does",
+      !(await login("resetme")).ok && (await login("resetme", "Newpass-456")).ok);
+    // Kedaluwarsa: minta link baru lalu mundurkan expiry-nya.
+    await forgot("resetme@example.com");
+    const link2 = /token=([A-Za-z0-9_-]+)/
+      .exec(sentMail[sentMail.length - 1].body.textContent)?.[1] || "";
+    sqlite.query("UPDATE prefs SET value=? WHERE user_id=? AND key='resetTokenExp'")
+      .run(String(Date.now() - 1000), userId("resetme"));
+    check("expired reset link is rejected", link2.length >= 32
+      && !(await tryReset(link2, "Other-789x")).ok);
+  } finally {
+    globalThis.fetch = realFetch;
+    for (const k of ["emailProvider", "emailApiKey", "emailSenderEmail", "siteUrl"])
+      sqlite.query("DELETE FROM site_settings WHERE key=?").run(k);
+  }
+}
+
 // --- adult gate ---
 sqlite.exec(`INSERT INTO series (id,title,type,status,genres,tags,synopsis,author,artist,year,hue,adult,approved,created_at,updated_at)
   VALUES (1,'Adult Tale','Manga','Ongoing','Romance','18+','secret','A','B',2024,1,1,1,${Date.now()},${Date.now()}),
@@ -192,6 +257,12 @@ check("moment capture saves page + note + spoiler, image resolves to page",
     && (await act(aliceTok, "moment", { seriesId: 1, note: "adult capture" })).ok
     && !(await boot()).allMoments.some((x: any) => x.note === "adult capture")
     && (await boot(aliceTok)).allMoments.some((x: any) => x.note === "adult capture"));
+  check("moment like toggles once per account (Top sort data)",
+    (await act(carolTok, "likeMoment", { id: m.id })).ok
+    && (sqlite.query("SELECT likes FROM moments WHERE id=?").get(m.id) as any).likes === 1
+    && (await act(carolTok, "likeMoment", { id: m.id })).ok
+    && (sqlite.query("SELECT likes FROM moments WHERE id=?").get(m.id) as any).likes === 0
+    && !(await act("", "likeMoment", { id: m.id })).ok);
   check("only owner (or admin) deletes a moment",
     !(await act(carolTok, "momentDelete", { id: m.id })).ok
     && (await act(bobTok, "momentDelete", { id: m.id })).ok
@@ -837,18 +908,29 @@ check("changePassword strong + confirm works",
     { oldPassword: STRONG, newPassword: "Newpass-456", confirmPassword: "Newpass-456" })).ok
   && (await login("dave", "Newpass-456")).ok);
 
-// reset: weak + mismatch rejected, strong + confirm works
-sqlite.query("INSERT INTO prefs (user_id,key,value) VALUES (?,'resetCode','654321'),(?,'resetCodeExp',?),(?,'resetAttempts','0')")
-  .run(daveId, daveId, String(Date.now() + 600000), daveId);
-check("reset weak password rejected", !(await call("auth",
-  { mode: "reset", username: "dave", email: "", password: "password-789",
-    confirmPassword: "password-789", code: "654321" })).ok);
-check("reset confirm mismatch rejected", !(await call("auth",
-  { mode: "reset", username: "dave", email: "", password: "Resetpass-789",
-    confirmPassword: "Resetpass-790", code: "654321" })).ok);
-check("reset strong + confirm works", (await call("auth",
-  { mode: "reset", username: "dave", email: "", password: "Resetpass-789",
-    confirmPassword: "Resetpass-789", code: "654321" })).ok);
+// reset via link: weak + mismatch rejected, strong + confirm works;
+// kode reset lama dari admin tidak lagi diterima.
+{
+  const linkToken = "dave-reset-link-token-0123456789abcdef";
+  const digest = await crypto.subtle.digest("SHA-256",
+    new TextEncoder().encode(linkToken));
+  const hash = [...new Uint8Array(digest)]
+    .map((x) => x.toString(16).padStart(2, "0")).join("");
+  sqlite.query("INSERT INTO prefs (user_id,key,value) VALUES (?,'resetTokenHash',?),(?,'resetTokenExp',?)")
+    .run(daveId, hash, daveId, String(Date.now() + 3600000));
+  check("reset weak password rejected", !(await call("auth",
+    { mode: "resetLink", username: "", email: "", password: "password-789",
+      confirmPassword: "password-789", code: "", token: linkToken })).ok);
+  check("reset confirm mismatch rejected", !(await call("auth",
+    { mode: "resetLink", username: "", email: "", password: "Resetpass-789",
+      confirmPassword: "Resetpass-790", code: "", token: linkToken })).ok);
+  check("old admin reset code no longer works", !(await call("auth",
+    { mode: "reset", username: "dave", email: "", password: "Resetpass-789",
+      confirmPassword: "Resetpass-789", code: "654321" })).ok);
+  check("reset strong + confirm works", (await call("auth",
+    { mode: "resetLink", username: "", email: "", password: "Resetpass-789",
+      confirmPassword: "Resetpass-789", code: "", token: linkToken })).ok);
+}
 
 // Turnstile: admin keys -> mode turnstile, secret masked/never public,
 // siteverify mocked (real Cloudflare untested without keys)
@@ -867,6 +949,41 @@ check("adminData Turnstile secret masked (has + last4 only)",
   && adminTs.settings.turnstileSecretKey.has === true
   && adminTs.settings.turnstileSecretKey.last4 === "9999"
   && !JSON.stringify(adminTs).includes("test-secret"));
+// --- feedback: guest boleh kirim, honeypot/validasi, admin saja yang baca ---
+{
+  const guestFb = await act("", "feedback",
+    { category: "Bug", message: "Reader page jumps when images load on my phone.", name: "Guest Reader", email: "guest@example.com", page: "/feedback" });
+  check("guest can send feedback without an account", guestFb.ok);
+  const memberFb = await act(aliceTok, "feedback",
+    { category: "Idea", message: "A reading streak widget would be lovely.", page: "/feedback" });
+  check("member feedback tied to account", memberFb.ok);
+  check("too-short feedback rejected",
+    !(await act("", "feedback", { category: "Bug", message: "bad" })).ok);
+  check("bad contact email rejected",
+    !(await act("", "feedback", { category: "Bug", message: "Something broke on the series page.", email: "nope" })).ok);
+  const honey = await act("", "feedback",
+    { category: "Other", message: "Buy cheap followers now please visit spam.", website: "http://spam.example" });
+  const fbRows = sqlite.query("SELECT category,message,user_id FROM feedback ORDER BY id").all() as any[];
+  check("honeypot feedback silently dropped", honey.ok && fbRows.length === 2);
+  check("feedback rows stored with guest/member split",
+    fbRows[0].user_id === null && fbRows[1].user_id === aliceId);
+  const adminFb = JSON.parse((await call("adminData", { token: adminTok })).data);
+  check("admin reads feedback list + new count",
+    adminFb.feedback.length === 2 && adminFb.stats.newFeedback === 2
+    && adminFb.feedback.some((f: any) => f.username === "alice"));
+  check("non-admin cannot read feedback via adminData",
+    !(await call("adminData", { token: aliceTok })).ok);
+  check("feedback never leaks into public bootstrap",
+    !JSON.stringify(await boot()).includes("Reader page jumps"));
+  const fbId = adminFb.feedback[0].id;
+  check("admin marks feedback read",
+    (await call("admin", { token: adminTok, kind: "feedbackRead", payload: JSON.stringify({ id: fbId }) })).ok);
+  check("non-admin cannot delete feedback",
+    !(await call("admin", { token: aliceTok, kind: "feedbackDelete", payload: JSON.stringify({ id: fbId }) })).ok);
+  check("admin deletes feedback",
+    (await call("admin", { token: adminTok, kind: "feedbackDelete", payload: JSON.stringify({ id: fbId }) })).ok
+    && (sqlite.query("SELECT COUNT(*) AS n FROM feedback").get() as any).n === 1);
+}
 check("captchaChallenge reports turnstile mode",
   JSON.parse((await call("captchaChallenge", {})).data).mode === "turnstile");
 const realFetch = globalThis.fetch;

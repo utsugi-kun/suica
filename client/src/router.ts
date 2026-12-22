@@ -174,12 +174,16 @@ export function pathForView(view: RouteView, lookup?: RouteLookup): string {
       return "/leaderboard";
     case "premium":
       return "/premium";
+    case "feedback":
+      return "/feedback";
     case "upload":
       return "/upload";
     case "seriesRequest":
       return "/request-series";
     case "admin":
       return "/admin";
+    case "resetPassword":
+      return "/reset-password";
     case "profile": {
       // Overview adalah section bawaan: /profile saja, tanpa slug.
       const section = view.section || "Overview";
@@ -236,10 +240,13 @@ export function parsePath(pathname: string): RouteView | null {
       case "community": return { name: "community" };
       case "leaderboard": return { name: "leaderboard" };
       case "premium": return { name: "premium" };
+      case "feedback": return { name: "feedback" };
       case "upload": return { name: "upload" };
       case "request-series":
       case "series-request": return { name: "seriesRequest" };
       case "admin": return { name: "admin" };
+      // Link reset password dari email: /reset-password?token=...
+      case "reset-password": return { name: "resetPassword" };
       case "profile": return { name: "profile", section: "Overview" };
       default: return null;
     }

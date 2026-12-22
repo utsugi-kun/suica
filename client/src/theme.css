@@ -88,6 +88,9 @@ html.is-scrolling .cover{transition:none;box-shadow:none!important;filter:none!i
 .mega-pop{animation:slideDown .32s var(--ease-out) backwards}
 .drawer-pop{animation:slideInRight .42s var(--ease-sheet) backwards}
 .toast-pop{animation:toastIn .38s var(--ease-spring) backwards}
+/* Bar loading transisi halaman (indeterminate) di tepi atas layar. */
+@keyframes pageLoadBar{0%{transform:translateX(-110%)}55%{transform:translateX(60%)}100%{transform:translateX(320%)}}
+.page-load-bar{height:3px;width:34%;border-radius:0 3px 3px 0;background:linear-gradient(90deg,var(--accent-deep),var(--accent2));animation:pageLoadBar .9s var(--ease) infinite}
 .spinner{width:22px;height:22px;border-radius:50%;border:3px solid color-mix(in srgb,var(--accent2) 25%,transparent);border-top-color:var(--accent2);animation:spin .7s linear infinite}
 .skeleton{border-radius:12px;background:var(--skeleton-a)}
 /* cover hover: lift + brightness + art zoom */
@@ -398,3 +401,54 @@ input[type="number"]::-webkit-outer-spin-button,input[type="number"]::-webkit-in
 /* ---- composer markdown: spoiler blur + bar hasil polling ---- */
 .md-spoiler-hidden{filter:blur(5px);user-select:none}
 .poll-bar{transition:width .45s var(--ease-out)}
+
+/* ---- Fitts's law: target lebih besar + feedback tekan ---- */
+/* Tombol utama/ghost minimal 44px tinggi (target sentuh nyaman);
+   hover sedikit membesar ke arah pointer, tekan menyusut cepat. */
+.btn,.ghost{min-height:44px}
+.btn:hover:not(:disabled),.ghost:hover:not(:disabled){transform:scale(1.02)}
+.btn:active:not(:disabled),.ghost:active:not(:disabled){transform:scale(.96);transition-duration:.07s}
+.chip{min-height:40px}
+@media (max-width:767px){.chip{min-height:44px}}
+/* Tombol ikon titik tiga dsb: area sentuh 44px tanpa mengubah ikon. */
+.icon-btn{min-width:44px;min-height:44px;display:inline-flex;align-items:center;justify-content:center;border-radius:10px;transition:background .18s var(--ease),transform .12s var(--ease)}
+.icon-btn:hover{background:color-mix(in srgb,var(--text) 7%,transparent)}
+.icon-btn:active{transform:scale(.9)}
+
+/* ---- Menu titik tiga origin-aware ---- */
+/* Menu tumbuh dari sudut tombol pemicunya (default kanan-atas, karena
+   panel menempel kanan di bawah tombol ⋯); --menu-origin bisa dioverride
+   inline untuk panel kiri (navbar) / bookmark. */
+@keyframes originMenu{from{opacity:0;transform:scale(.9) translateY(-4px)}to{opacity:1;transform:none}}
+.dropdown-pop,.origin-menu{animation:originMenu .2s var(--ease-out) backwards;transform-origin:var(--menu-origin,top right)}
+/* Item menu ikut staging ringan dari asal menu. */
+.origin-menu>[role="menuitem"],.dropdown-pop [role="menuitem"]{animation:fadeIn .18s var(--ease-fade) backwards}
+
+/* ---- Popup hapus: staging ---- */
+/* Tahap 1 backdrop fade, tahap 2 dialog naik+scale, tahap 3 isi,
+   tahap 4 tombol (hapus diberi penekanan ring sekali). */
+.confirm-backdrop{animation:fadeIn .2s var(--ease-fade) backwards}
+@keyframes confirmIn{from{opacity:0;transform:translateY(16px) scale(.94)}to{opacity:1;transform:none}}
+.confirm-panel{animation:confirmIn .3s var(--ease-spring) .05s backwards}
+.confirm-stage{animation:fadeIn .25s var(--ease-fade) backwards,riseInSm .3s var(--ease-out) backwards}
+.confirm-stage-1{animation-delay:.12s}.confirm-stage-2{animation-delay:.18s}.confirm-stage-3{animation-delay:.24s}
+@keyframes dangerPulse{0%{box-shadow:0 0 0 0 rgba(248,113,113,.45)}100%{box-shadow:0 0 0 10px rgba(248,113,113,0)}}
+.confirm-danger{animation:dangerPulse .55s var(--ease-out) .3s 1 backwards}
+
+/* ---- Tombol post chapter -> progress (peak-end) ---- */
+/* Tombol berubah jadi bar progress: isian --p% menyapu, label tahap +
+   persen di atasnya; selesai = centang pop + hijau sebentar (peak-end:
+   akhir yang jelas bikin keseluruhan terasa mulus). */
+.progress-btn{position:relative;overflow:hidden;isolation:isolate;transition:transform .15s var(--ease),background .3s var(--ease)}
+.progress-btn .progress-btn-fill{position:absolute;inset:0;z-index:-1;transform-origin:left center;
+ transform:scaleX(var(--p,0));transition:transform .45s var(--ease-out);
+ background:linear-gradient(90deg,var(--accent-deep),var(--accent2))}
+.progress-btn.is-done{background:linear-gradient(135deg,#059669,#34d399)!important;color:#fff!important}
+.progress-btn.is-done .progress-btn-fill{background:transparent}
+@keyframes checkPop{0%{transform:scale(.3);opacity:0}60%{transform:scale(1.25);opacity:1}100%{transform:scale(1);opacity:1}}
+.check-pop{display:inline-flex;animation:checkPop .4s var(--ease-spring) backwards}
+@media (prefers-reduced-motion:reduce){
+ .btn:hover:not(:disabled),.ghost:hover:not(:disabled){transform:none}
+ .confirm-panel,.confirm-stage,.dropdown-pop,.origin-menu,.check-pop{animation:none}
+ .progress-btn .progress-btn-fill{transition:none}
+}

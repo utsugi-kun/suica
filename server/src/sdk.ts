@@ -18,6 +18,9 @@ export interface BlobPutResult {
 export interface Ctx {
   // Client IP for auth rate limiting (server requestIP; absent in tests).
   ip?: string;
+  // Origin publik request (untuk link reset password di email bila
+  // admin belum mengisi Site URL). Diisi server dari Host request.
+  origin?: string;
   db<T extends Record<string, unknown> = Record<string, unknown>>(): BunSQLiteDatabase<T>;
   blobs: {
     put(key: string, bytes: Uint8Array, opts?: { contentType?: string }): Promise<BlobPutResult>;
