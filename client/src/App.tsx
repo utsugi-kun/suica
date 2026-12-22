@@ -11,7 +11,7 @@ import { SynopsisText } from "./synopsis";
 import { isHttpsImageSrc, normalizeNovelContent, novelBlocks, novelContentToText, sanitizeNovelHtml } from "../../server/src/novel-html";
 import { AdBody, ReaderAdSlot } from "./ad-slot";
 import { BufferedPageImage } from "./reader-preload";
-import { AGE_ACK_KEY, ageGateDecision, normalizeCharacterRole } from "../../server/src/shared-rules";
+import { AGE_ACK_KEY, ageGateDecision, normalizeCharacterRole, badgeCatalog, parseEquippedBadges, badgeSlotLimit } from "../../server/src/shared-rules";
 /* Dummy catalog covers: original anime-style illustrations generated for
    Suica's seeded series (no copyrighted manga art). Stored as owned build
    assets; a real uploaded cover (coverUrl) always takes precedence. */
@@ -430,7 +430,7 @@ const EDITIONS=["Standard","Color","Volume","Uncensored"];
 const REQUEST_STATUSES=["Open","Looking into it","Queued","Added","Can't add","Duplicate"];
 const UPLOAD_STATUS_LABEL:Record<string,string>={draft:"Draft",ready:"Ready to publish",review:"In admin review",
  scheduled:"Scheduled",published:"Published",rejected:"Not approved"};
-const PATHS:Record<string,string>={menu:"M4 6h16M4 12h16M4 18h16",search:"M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14Zm10 17-4.3-4.3",bell:"M18 9a6 6 0 1 0-12 0c0 6-2 7-2 7h16s-2-1-2-7ZM10 20a2 2 0 0 0 4 0",bookmark:"M6 3h12v18l-6-4-6 4z",compass:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm3.5-12.5-2 5-5 2 2-5z",x:"M6 6l12 12M18 6L6 18",chev:"m9 6 6 6-6 6",star:"m12 3 2.7 5.6 6.1.8-4.5 4.2 1.1 6L12 16.7 6.6 19.6l1.1-6L3.2 9.4l6.1-.8z",heart:"M12 20.5S4 15.5 4 9.8A4.6 4.6 0 0 1 12 7a4.6 4.6 0 0 1 8 2.8c0 5.7-8 10.7-8 10.7Z",eye:"M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Zm10 3a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z",list:"M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01",users:"M16 19a4 4 0 0 0-8 0M12 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z",trophy:"M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0zM7 6H4a3 3 0 0 0 3 4M17 6h3a3 3 0 0 1-3 4",upload:"M12 16V4m0 0 4 4m-4-4L8 8M4 20h16",settings:"M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm7-3a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.3 1a7 7 0 0 0-2-1.2L14.2 3h-4l-.4 2.7a7 7 0 0 0-2 1.2l-2.3-1-2 3.4 2 1.5A7 7 0 0 0 5.4 12c0 .4 0 .8.1 1.2l-2 1.5 2 3.4 2.3-1a7 7 0 0 0 2 1.2l.4 2.7h4l.4-2.7a7 7 0 0 0 2-1.2l2.3 1 2-3.4-2-1.5c.1-.4.1-.8.1-1.2Z",msg:"M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5Z",home:"m3 11 9-8 9 8M5 10v10h14V10",clock:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-13v5l3 2",flame:"M12 22c4 0 7-2.7 7-6.5 0-3-2-5.5-3.5-7C14 6.7 13 5 13 2c-3 2-5 4.5-5 7-1-.5-1.7-1.3-2.2-2.5C5.3 8 5 10 5 12.5 5 18 8 22 12 22Z",crown:"m3 8 4 4 5-6 5 6 4-4v9H3z",book:"M4 19V5a2 2 0 0 1 2-2h14v16H6a2 2 0 0 0-2 2Zm0 0a2 2 0 0 0 2 2h14",play:"M6 4l14 8-14 8z",check:"m4 12 5 5L20 6",plus:"M12 5v14M5 12h14",filter:"M4 5h16l-6 7v5l-4 2v-7z",shield:"M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z",gift:"M4 11h16v9H4zM12 11v9M4 7h16v4H4zM12 7a3 3 0 1 1 3-3c0 2-3 3-3 3Zm0 0a3 3 0 1 0-3-3c0 2 3 3 3 3Z",code:"m8 8-4 4 4 4M16 8l4 4-4 4M13 4l-2 16",link:"M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1.5 1.5M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1.5-1.5",mail:"M3 6h18v12H3zM3 7l9 6 9-6",download:"M12 4v11m0 0 4-4m-4 4-4-4M4 20h16",headphones:"M4 15v-2a8 8 0 0 1 16 0v2M4 15h3v5H5a1 1 0 0 1-1-1zM20 15h-3v5h2a1 1 0 0 0 1-1z",pause:"M8 5v14M16 5v14",ban:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm-6.5-6.5 13-13",image:"M4 5h16v14H4zM4 16l5-5 3 3 3-3 5 5M9 9h.01",quote:"M7 7h4v4c0 3-2 5-4 6M15 7h4v4c0 3-2 5-4 6",sparkle:"M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 15l.9 2.6L22.5 18.5l-2.6.9L19 22l-.9-2.6-2.6-.9 2.6-.9z",zap:"M13 2 4 14h6l-1 8 9-12h-6z",moon:"M20 14A8 8 0 1 1 10 4a6.5 6.5 0 0 0 10 10Z",lock:"M6 11h12v10H6zM9 11V8a3 3 0 0 1 6 0v3",check2:"m4 12 5 5L20 6",thumb:"M7 11v9H4v-9h3Zm0 0 4.2-7.2c1.6 0 2.8 1.2 2.8 2.8L13.4 11H20a2 2 0 0 1 2 2.4l-1.2 5A2 2 0 0 1 18.8 20H7",thumbDown:"M7 13V4H4v9h3Zm0 0 4.2 7.2c1.6 0 2.8-1.2 2.8-2.8L13.4 13H20a2 2 0 0 0 2-2.4l-1.2-5A2 2 0 0 0 18.8 4H7",share:"M13 5.5 20 12l-7 6.5V15c-5 0-8 1.5-10 4.5C3.5 13 6.5 9 13 8.5z",fork:"M6 3v6a3 3 0 0 0 3 3h6a3 3 0 0 1 3 3v6M6 3a2 2 0 1 0 0 .01M18 3v6M18 3a2 2 0 1 0 0 .01M18 21a2 2 0 1 0 0 .01",sliders:"M5 7h9M18 7h1M5 17h3M12 17h7M16 4v6M10 14v6",crop:"M6 2v14a2 2 0 0 0 2 2h14M2 6h14a2 2 0 0 1 2 2v14",reload:"M20 12a8 8 0 1 1-2.3-5.6M20 3v4h-4",maximize:"M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5",battery:"M2 8h16v8H2zM20 11v2M5 11v2M9 11v2",gauge:"M5 19a9 9 0 1 1 14 0M12 14l4-4",contrast:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-18v18a9 9 0 0 0 0-18Z",hash:"M9 3 7 21M17 3l-2 18M4 8h17M3 16h17",tap:"M9 11V5a2 2 0 1 1 4 0v6l4 1c1 .3 1.6 1.2 1.4 2.3l-.7 4A3 3 0 0 1 14.7 21H11a5 5 0 0 1-4-2.2L4.6 15c-.5-.8-.2-1.8.6-2.2.7-.4 1.6-.1 2 .6L9 15",vibrate:"M8 4h8v16H8zM4 8v8M20 8v8",scrollbar:"M17 3v18M17 7h.01M17 17h.01M7 5h6M7 10h6M7 15h6",copy:"M9 9h11v11H9zM5 15H4V4h11v1",squareCheck:"M5 4h14v16H5zM9 12l2 2 4-4",palette:"M12 21a9 9 0 1 1 9-9c0 2-1.6 3-3.5 3H15a2.5 2.5 0 0 0-1.8 4c.4.5.3 2-1.2 2ZM7.5 10h.01M12 7h.01M16.5 10h.01",idcard:"M3 5h18v14H3zM8 10a2 2 0 1 0 0 .01M5.5 16c.7-1.4 4.3-1.4 5 0M14 9h4M14 13h4",history:"M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 8v4l3 2",user:"M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 10a7 7 0 0 1 14 0",android:"M7 10h10v7a2 2 0 0 1-2 2h-6a2 2 0 0 1-2-2zM7 10l-1.5-3M17 10l1.5-3M9.5 13h.01M14.5 13h.01M5 12v4M19 12v4",pencil:"M17 3a2.8 2.8 0 1 1 4 4L8 20l-5 1 1-5z",note:"M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6",trash:"M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6",calendar:"M5 5h14v16H5zM5 10h14M8 3v4M16 3v4",chart:"M4 20V10M10 20V4M16 20v-8M22 20H2",globe:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3Z",phone:"M7 2h10v20H7zM11 18h2",key:"M14 10a4 4 0 1 0 4 4c.7 0 1.3-.2 1.9-.5L22 15v-3h-3v-3h-3l-1.4 1.4c-.3-.1-.6-.1-1-.1A4 4 0 0 0 14 10Zm-4 0h.01",grip:"M9 5h.01M9 12h.01M9 19h.01M15 5h.01M15 12h.01M15 19h.01",pin:"M12 21s-6-5.3-6-10a6 6 0 0 1 12 0c0 4.7-6 10-6 10Zm0-8a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z",logout:"M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9",dots:"M12 5h.01M12 12h.01M12 19h.01",grid:"M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",rows:"M4 6h16M4 12h16M4 18h16",arrowUp:"M12 19V5m0 0-6 6m6-6 6 6",info:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM12 11v6M12 7h.01",camera:"M4 8h3l2-3h6l2 3h3v11H4zM12 16a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z",cloud:"M7 18.5a4.5 4.5 0 1 1 .6-8.96A6 6 0 0 1 19.3 11 3.6 3.6 0 0 1 18 18.5H7Zm5-7.5v6m0-6-2.2 2.2M12 11l2.2 2.2",tag:"M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9zM7.5 7.5h.01",send:"M22 2 11 13M22 2l-7 20-4-9-9-4z",thumbtack:"M9 4h6l-1 7 3 3H7l3-3zM12 14v7",arrowDown:"M12 5v14m0 0 6-6m-6 6-6-6",smile:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM8.5 14.5c1 1.2 2.2 1.8 3.5 1.8s2.5-.6 3.5-1.8M9 9.5h.01M15 9.5h.01",paperclip:"m21 12.5-8.5 8.5a5.5 5.5 0 0 1-7.8-7.8L13 5a3.7 3.7 0 0 1 5.2 5.2l-8.2 8.2a1.85 1.85 0 0 1-2.6-2.6L14 9.2",megaphone:"m3 11 14-5v12L3 13zM7 13v5a2 2 0 0 0 4 0v-3.5",discord:"M5 6c4-1.5 10-1.5 14 0l1.5 10c-2 1.5-4 2.3-6 2.7l-1-2c1.5-.4 2.6-1 3.5-1.7-3 1.4-7 1.4-10 0 .9.7 2 1.3 3.5 1.7l-1 2c-2-.4-4-1.2-6-2.7zM8.5 14h.01M15.5 14h.01",trending:"M3 17l6-6 4 4 8-8M15 7h6v6",rocket:"M12 15c5-3 7-8 7-12-4 0-9 2-12 7l-3 7 7-3zM9 12l-4-1 2.5-2.5M12 15l1 4 2.5-2.5M14.5 9.5h.01",coffee:"M4 10h12v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5zM16 11h1.5a3 3 0 0 1 0 6H16M7.5 3v3M11.5 3v3",gem:"M7 3h10l4 6-9 12L3 9zM3 9h18M12 21 8.5 9 12 3l3.5 6z",timer:"M10 2h4M12 6v3l2.5 2.5M12 21a8 8 0 1 0 0-16 8 8 0 0 0 0 16Z",sofa:"M5 11V8a3 3 0 0 1 3-3h8a3 3 0 0 1 3 3v3M3 13a2 2 0 0 1 4 0v1h10v-1a2 2 0 0 1 4 0v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM5 18v2M19 18v2",shuffle:"M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5",help:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm-1.5-12.5a1.8 1.8 0 1 1 2.6 1.6c-.7.3-1.1.8-1.1 1.9M12 17h.01"};
+const PATHS:Record<string,string>={menu:"M4 6h16M4 12h16M4 18h16",search:"M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14Zm10 17-4.3-4.3",bell:"M18 9a6 6 0 1 0-12 0c0 6-2 7-2 7h16s-2-1-2-7ZM10 20a2 2 0 0 0 4 0",bookmark:"M6 3h12v18l-6-4-6 4z",compass:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm3.5-12.5-2 5-5 2 2-5z",x:"M6 6l12 12M18 6L6 18",chev:"m9 6 6 6-6 6",star:"m12 3 2.7 5.6 6.1.8-4.5 4.2 1.1 6L12 16.7 6.6 19.6l1.1-6L3.2 9.4l6.1-.8z",heart:"M12 20.5S4 15.5 4 9.8A4.6 4.6 0 0 1 12 7a4.6 4.6 0 0 1 8 2.8c0 5.7-8 10.7-8 10.7Z",eye:"M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Zm10 3a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z",list:"M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01",users:"M16 19a4 4 0 0 0-8 0M12 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z",trophy:"M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0zM7 6H4a3 3 0 0 0 3 4M17 6h3a3 3 0 0 1-3 4",upload:"M12 16V4m0 0 4 4m-4-4L8 8M4 20h16",settings:"M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm7-3a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.3 1a7 7 0 0 0-2-1.2L14.2 3h-4l-.4 2.7a7 7 0 0 0-2 1.2l-2.3-1-2 3.4 2 1.5A7 7 0 0 0 5.4 12c0 .4 0 .8.1 1.2l-2 1.5 2 3.4 2.3-1a7 7 0 0 0 2 1.2l.4 2.7h4l.4-2.7a7 7 0 0 0 2-1.2l2.3 1 2-3.4-2-1.5c.1-.4.1-.8.1-1.2Z",msg:"M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5Z",home:"m3 11 9-8 9 8M5 10v10h14V10",clock:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-13v5l3 2",flame:"M12 22c4 0 7-2.7 7-6.5 0-3-2-5.5-3.5-7C14 6.7 13 5 13 2c-3 2-5 4.5-5 7-1-.5-1.7-1.3-2.2-2.5C5.3 8 5 10 5 12.5 5 18 8 22 12 22Z",crown:"m3 8 4 4 5-6 5 6 4-4v9H3z",book:"M4 19V5a2 2 0 0 1 2-2h14v16H6a2 2 0 0 0-2 2Zm0 0a2 2 0 0 0 2 2h14",play:"M6 4l14 8-14 8z",check:"m4 12 5 5L20 6",plus:"M12 5v14M5 12h14",filter:"M4 5h16l-6 7v5l-4 2v-7z",shield:"M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z",gift:"M4 11h16v9H4zM12 11v9M4 7h16v4H4zM12 7a3 3 0 1 1 3-3c0 2-3 3-3 3Zm0 0a3 3 0 1 0-3-3c0 2 3 3 3 3Z",code:"m8 8-4 4 4 4M16 8l4 4-4 4M13 4l-2 16",link:"M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1.5 1.5M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1.5-1.5",mail:"M3 6h18v12H3zM3 7l9 6 9-6",download:"M12 4v11m0 0 4-4m-4 4-4-4M4 20h16",headphones:"M4 15v-2a8 8 0 0 1 16 0v2M4 15h3v5H5a1 1 0 0 1-1-1zM20 15h-3v5h2a1 1 0 0 0 1-1z",pause:"M8 5v14M16 5v14",ban:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm-6.5-6.5 13-13",image:"M4 5h16v14H4zM4 16l5-5 3 3 3-3 5 5M9 9h.01",quote:"M7 7h4v4c0 3-2 5-4 6M15 7h4v4c0 3-2 5-4 6",sparkle:"M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 15l.9 2.6L22.5 18.5l-2.6.9L19 22l-.9-2.6-2.6-.9 2.6-.9z",zap:"M13 2 4 14h6l-1 8 9-12h-6z",moon:"M20 14A8 8 0 1 1 10 4a6.5 6.5 0 0 0 10 10Z",lock:"M6 11h12v10H6zM9 11V8a3 3 0 0 1 6 0v3",check2:"m4 12 5 5L20 6",thumb:"M7 11v9H4v-9h3Zm0 0 4.2-7.2c1.6 0 2.8 1.2 2.8 2.8L13.4 11H20a2 2 0 0 1 2 2.4l-1.2 5A2 2 0 0 1 18.8 20H7",thumbDown:"M7 13V4H4v9h3Zm0 0 4.2 7.2c1.6 0 2.8-1.2 2.8-2.8L13.4 13H20a2 2 0 0 0 2-2.4l-1.2-5A2 2 0 0 0 18.8 4H7",share:"M13 5.5 20 12l-7 6.5V15c-5 0-8 1.5-10 4.5C3.5 13 6.5 9 13 8.5z",fork:"M6 3v6a3 3 0 0 0 3 3h6a3 3 0 0 1 3 3v6M6 3a2 2 0 1 0 0 .01M18 3v6M18 3a2 2 0 1 0 0 .01M18 21a2 2 0 1 0 0 .01",sliders:"M5 7h9M18 7h1M5 17h3M12 17h7M16 4v6M10 14v6",crop:"M6 2v14a2 2 0 0 0 2 2h14M2 6h14a2 2 0 0 1 2 2v14",reload:"M20 12a8 8 0 1 1-2.3-5.6M20 3v4h-4",maximize:"M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5",battery:"M2 8h16v8H2zM20 11v2M5 11v2M9 11v2",gauge:"M5 19a9 9 0 1 1 14 0M12 14l4-4",contrast:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-18v18a9 9 0 0 0 0-18Z",hash:"M9 3 7 21M17 3l-2 18M4 8h17M3 16h17",tap:"M9 11V5a2 2 0 1 1 4 0v6l4 1c1 .3 1.6 1.2 1.4 2.3l-.7 4A3 3 0 0 1 14.7 21H11a5 5 0 0 1-4-2.2L4.6 15c-.5-.8-.2-1.8.6-2.2.7-.4 1.6-.1 2 .6L9 15",vibrate:"M8 4h8v16H8zM4 8v8M20 8v8",scrollbar:"M17 3v18M17 7h.01M17 17h.01M7 5h6M7 10h6M7 15h6",copy:"M9 9h11v11H9zM5 15H4V4h11v1",squareCheck:"M5 4h14v16H5zM9 12l2 2 4-4",palette:"M12 21a9 9 0 1 1 9-9c0 2-1.6 3-3.5 3H15a2.5 2.5 0 0 0-1.8 4c.4.5.3 2-1.2 2ZM7.5 10h.01M12 7h.01M16.5 10h.01",idcard:"M3 5h18v14H3zM8 10a2 2 0 1 0 0 .01M5.5 16c.7-1.4 4.3-1.4 5 0M14 9h4M14 13h4",history:"M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 8v4l3 2",user:"M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 10a7 7 0 0 1 14 0",android:"M7 10h10v7a2 2 0 0 1-2 2h-6a2 2 0 0 1-2-2zM7 10l-1.5-3M17 10l1.5-3M9.5 13h.01M14.5 13h.01M5 12v4M19 12v4",pencil:"M17 3a2.8 2.8 0 1 1 4 4L8 20l-5 1 1-5z",note:"M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6",trash:"M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6",calendar:"M5 5h14v16H5zM5 10h14M8 3v4M16 3v4",chart:"M4 20V10M10 20V4M16 20v-8M22 20H2",globe:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3Z",phone:"M7 2h10v20H7zM11 18h2",key:"M14 10a4 4 0 1 0 4 4c.7 0 1.3-.2 1.9-.5L22 15v-3h-3v-3h-3l-1.4 1.4c-.3-.1-.6-.1-1-.1A4 4 0 0 0 14 10Zm-4 0h.01",grip:"M9 5h.01M9 12h.01M9 19h.01M15 5h.01M15 12h.01M15 19h.01",pin:"M12 21s-6-5.3-6-10a6 6 0 0 1 12 0c0 4.7-6 10-6 10Zm0-8a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z",logout:"M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9",dots:"M12 5h.01M12 12h.01M12 19h.01",grid:"M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",rows:"M4 6h16M4 12h16M4 18h16",arrowUp:"M12 19V5m0 0-6 6m6-6 6 6",info:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM12 11v6M12 7h.01",camera:"M4 8h3l2-3h6l2 3h3v11H4zM12 16a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z",cloud:"M7 18.5a4.5 4.5 0 1 1 .6-8.96A6 6 0 0 1 19.3 11 3.6 3.6 0 0 1 18 18.5H7Zm5-7.5v6m0-6-2.2 2.2M12 11l2.2 2.2",tag:"M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9zM7.5 7.5h.01",send:"M22 2 11 13M22 2l-7 20-4-9-9-4z",thumbtack:"M9 4h6l-1 7 3 3H7l3-3zM12 14v7",arrowDown:"M12 5v14m0 0 6-6m-6 6-6-6",smile:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM8.5 14.5c1 1.2 2.2 1.8 3.5 1.8s2.5-.6 3.5-1.8M9 9.5h.01M15 9.5h.01",paperclip:"m21 12.5-8.5 8.5a5.5 5.5 0 0 1-7.8-7.8L13 5a3.7 3.7 0 0 1 5.2 5.2l-8.2 8.2a1.85 1.85 0 0 1-2.6-2.6L14 9.2",megaphone:"m3 11 14-5v12L3 13zM7 13v5a2 2 0 0 0 4 0v-3.5",discord:"M5 6c4-1.5 10-1.5 14 0l1.5 10c-2 1.5-4 2.3-6 2.7l-1-2c1.5-.4 2.6-1 3.5-1.7-3 1.4-7 1.4-10 0 .9.7 2 1.3 3.5 1.7l-1 2c-2-.4-4-1.2-6-2.7zM8.5 14h.01M15.5 14h.01",trending:"M3 17l6-6 4 4 8-8M15 7h6v6",rocket:"M12 15c5-3 7-8 7-12-4 0-9 2-12 7l-3 7 7-3zM9 12l-4-1 2.5-2.5M12 15l1 4 2.5-2.5M14.5 9.5h.01",coffee:"M4 10h12v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5zM16 11h1.5a3 3 0 0 1 0 6H16M7.5 3v3M11.5 3v3",gem:"M7 3h10l4 6-9 12L3 9zM3 9h18M12 21 8.5 9 12 3l3.5 6z",timer:"M10 2h4M12 6v3l2.5 2.5M12 21a8 8 0 1 0 0-16 8 8 0 0 0 0 16Z",sofa:"M5 11V8a3 3 0 0 1 3-3h8a3 3 0 0 1 3 3v3M3 13a2 2 0 0 1 4 0v1h10v-1a2 2 0 0 1 4 0v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM5 18v2M19 18v2",shuffle:"M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5",help:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm-1.5-12.5a1.8 1.8 0 1 1 2.6 1.6c-.7.3-1.1.8-1.1 1.9M12 17h.01",keyboard:"M3 6h18v12H3zM7 10h.01M11 10h.01M15 10h.01M17 10h.01M7 14h10"};
 function Icon({n,size=20}:{n:string;size?:number}){return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={PATHS[n]||PATHS.book}/></svg>;}
 /* Official provider logos, redrawn as inline SVG in each service's own
    shape and brand colors (Discord Clyde on blurple, AniList blue A on
@@ -1480,13 +1480,6 @@ export function App(){
     votes:votes.filter((v:D)=>v.sourceKey===src.key).length,
     totalVotes:votes.length,voted:!!myVote&&myVote.sourceKey===src.key};})
    .sort((a:D,b:D)=>b.votes-a.votes||b.chapters.length-a.chapters.length);};
- // Tiered uploader badge from finished-read points.
- const uploaderTier=(points:number)=>{
-  const tiers:[number,string,string][]=[[2500,"Diamond Uploader","#7dd3fc"],[1000,"Platinum Uploader","#e2e8f0"],
-   [500,"Gold Uploader","#fbbf24"],[200,"Silver Uploader","#cbd5e1"],[50,"Bronze Uploader","#d97706"],
-   [1,"Uploader","var(--accent2)"]];
-  for(const [min,label,color] of tiers)if(points>=min)return{label,color,points};
-  return null;};
  const isGroupLeader=(uid:number)=>(data.groups||[]).some((g:D)=>["Uploader","Scanlator"].includes(g.type)&&g.ownerId===uid);
  // Group chips labeled with the member's role (profile).
  const userGroupChips=(uid:number)=>{
@@ -2532,9 +2525,6 @@ export function App(){
 
  const me=data.me;
  const isPremium=!!data.prefs?.premium||me?.role==="admin";
- const premiumBadge=(u:D)=>u?.premium
-  ?<span className="ml-1 inline-flex items-center gap-0.5 rounded border border-sky-400/50 bg-sky-500/15 px-1 py-px align-middle text-[10px] font-bold text-sky-200" title="Premium member"><Icon n="crown" size={10}/>PREMIUM</span>
-  :null;
  const showAds=!!siteAdsEnabled(data)&&!isPremium;
  function siteAdsEnabled(d:D){return d.site?.adsEnabled;}
  // Isi slot iklan menurut mode admin (lihat ad-slot.tsx): teks+link,
@@ -3066,7 +3056,7 @@ export function App(){
        <button aria-label="Account menu" onClick={()=>{setAvatarMenu(!avatarMenu);setBellMenu(false);}}><Avatar u={me} size={36}/></button>
        {avatarMenu&&<div className="panel dropdown-pop absolute right-0 top-12 z-50 w-56 p-2 shadow-2xl">
         <div className="px-2 py-2"><div className="font-bold">{dname(me)} <span className="font-normal" style={{color:"var(--dim)"}}>@{me.username}</span> {me.role==="admin"&&<span className="ml-1 rounded bg-red-500/20 px-1.5 py-0.5 text-[10px] font-bold text-red-300">ADMIN</span>}</div>
-        <div className="text-xs" style={{color:"var(--dim)"}}>Level {level(me.exp)} · {fmt(me.exp)} EXP{data.prefs.premium?" · Premium":""}</div></div>
+        <div className="text-xs" style={{color:"var(--dim)"}}>{fmt(me.exp)} EXP</div></div>
         {[["Overview","home"],["Bookmarks","bookmark"],["My lists","list"],["History","clock"],["Notifications","bell"],["Settings","settings"],["Upload","upload"]].map(([label,icon])=>(
          <button key={label} className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm hover:bg-white/5" onClick={()=>label==="Upload"?go({name:"upload"}):go({name:"profile",section:label})}><Icon n={icon||"home"} size={16}/>{label}</button>))}
         {me.role==="admin"&&<button className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm font-semibold text-sky-300 hover:bg-sky-500/10" onClick={()=>go({name:"admin"})}><Icon n="shield" size={16}/>Admin Dashboard</button>}
@@ -3486,7 +3476,7 @@ export function App(){
      {me?<>
        <button className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left text-[14.5px] hover:bg-white/5 sm:gap-3.5 sm:rounded-xl sm:py-2.5 sm:text-[16px]" onClick={()=>go({name:"profile",section:"Overview"})}>
         <Avatar u={me} size={30}/><span data-no-i18n className="min-w-0 flex-1 truncate font-medium">{dname(me)}</span>
-        <span className="text-xs" style={{color:"var(--dim)"}}>Lv. {level(me.exp)}</span></button>
+        <span className="text-xs" style={{color:"var(--dim)"}}>{fmt(me.exp)} EXP</span></button>
        {burgerRow("Bookmarks","bookmark",()=>go({name:"profile",section:"Bookmarks"}))}
        {burgerRow("Saved lists","heart",()=>go({name:"profile",section:"Saved lists"}))}
        {burgerRow("My lists","list",()=>go({name:"profile",section:"My lists"}))}
@@ -4213,7 +4203,7 @@ export function App(){
    <div className="mt-3 flex items-center gap-2.5">
     {userAvatarLink(owner,34)}
     <span className="min-w-0">{userLink(owner,{className:"block truncate font-bold"})}
-     <span className="block text-xs" style={{color:"var(--dim)"}}>Level {level(owner?.exp||0)} · {l.isPublic?"Public list":"Private list"}</span></span>
+     <span className="flex flex-wrap items-center gap-1.5 text-xs" style={{color:"var(--dim)"}}>{repPill(owner)}{userBadges(owner)}<span>{l.isPublic?"Public list":"Private list"}</span></span></span>
     {mine&&<button className="ghost ml-auto shrink-0 text-sm text-red-300" onClick={()=>askConfirm("Delete list?","\u201c"+l.name+"\u201d will be deleted. The series in it stay in your library.",()=>{act("deleteList",{id});go({name:"lists"});})}>Delete list</button>}
    </div>
    <h1 data-no-i18n className="mt-3 text-3xl font-black leading-tight tracking-tight sm:text-4xl">{l.name}</h1>
@@ -4444,20 +4434,31 @@ export function App(){
  };
  // ---------- Group detail (info header + Forum / Wall / Chat / Members) ----------
  const FORUM_CATS:[string,string][]=[["All",""],["Announcement","megaphone"],["Media","image"],["Question","info"],["Recommendations","star"],["Discussion","msg"],["Memes","sparkle"]];
- const userBadges=(u:D)=>{if(!u)return null;const b:[string,string,string][]=[];
-  if(u.role==="admin")b.push(["shield","#f87171","Admin"]);
-  if(isGroupLeader(u.id))b.push(["crown","var(--accent2)","Scanlator group leader"]);
-  const tier=uploaderTier(u.uploaderPoints||0);
-  if(tier)b.push(["upload",tier.color,tier.label+" · "+fmt(tier.points)+" finished reads"]);
-  if(u.exp>=25000)b.push(["trophy","#fbbf24","Top reader"]);
-  else if(u.exp>=15000)b.push(["flame","#fb923c","On fire"]);
-  else if(u.exp>=8000)b.push(["star","var(--accent2)","Star reader"]);
-  if(level(u.exp)>=12)b.push(["zap","#facc15","Level "+level(u.exp)]);
-  return b.slice(0,4).map(([icon,color,label])=><span key={label} title={label} className="inline-flex shrink-0" style={{color}}><Icon n={icon} size={13}/></span>);};
- const repPill=(u:D)=>u?<span className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-bold" title="Reputation"
-   style={{background:"color-mix(in srgb,var(--accent) 20%,transparent)",color:"var(--accent-soft)"}}><Icon n="zap" size={11}/>{fmt(u.exp||0)}</span>:null;
+ // Badge: katalog bersama client-server (shared-rules). Di samping
+ // username hanya badge yang diaktifkan pemiliknya di setting Badges
+ // dan sudah earned, tampil ikon saja sesudah EXP:
+ // @username EXP [ikon badge...]. Level tidak tampil di sini lagi.
+ const badgeStatsOf=(u:D)=>({...((u?.badgeStats)||{}),
+   exp:u?.exp||0,premium:!!u?.premium,admin:u?.role==="admin",
+   accountDays:u?.badgeStats?.accountDays??(u?.createdAt
+     ?Math.max(0,Math.floor((Date.now()-new Date(u.createdAt).getTime())/86400000)):0),
+   groupLeader:u?.badgeStats?.groupLeader??(u&&isGroupLeader(u.id)?1:0)});
+ const badgeDefsOf=(u:D)=>badgeCatalog(badgeStatsOf(u));
+ const equippedBadgeDefs=(u:D)=>{
+   if(!u)return[];
+   const names=parseEquippedBadges(me&&u.id===me.id
+     ?(data.prefs.equippedBadges??u.equippedBadges):u.equippedBadges);
+   const defs=new Map(badgeDefsOf(u).map(d=>[d.name,d]));
+   return names.map(name=>defs.get(name)).filter((d):d is NonNullable<typeof d>=>!!d&&d.earned);};
+ const userBadges=(u:D)=>{
+   if(!u||data.prefs.commentBadges==="0")return null;
+   return equippedBadgeDefs(u).map(d=><span key={d.name} title={d.name}
+     aria-label={d.name} className="inline-flex shrink-0" style={{color:d.chip}}>
+     <Icon n={d.icon} size={14}/></span>);};
+ const repPill=(u:D)=>u?<span className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-bold" title="EXP"
+   style={{background:"color-mix(in srgb,var(--accent) 20%,transparent)",color:"var(--accent-soft)"}}><Icon n="zap" size={11}/>{fmt(u.exp||0)} EXP</span>:null;
  const authorName=(u:D,colored=false)=>(<span className="inline-flex min-w-0 flex-wrap items-center gap-1.5">
-   {userLink(u,{className:"truncate text-sm font-bold",style:colored&&u?{color:`hsl(${u.hue??212} 85% 74%)`}:{}})}{userBadges(u)}{repPill(u)}</span>);
+   {userLink(u,{className:"truncate text-sm font-bold",style:colored&&u?{color:`hsl(${u.hue??212} 85% 74%)`}:{}})}{repPill(u)}{userBadges(u)}</span>);
  // Emoji situs (admin) + emoji grup konteks untuk render :name: dan picker.
  const siteEmojis:D[]=data.siteEmojis||[];
  const groupEmojiSections=(groupId?:number):{label:string;rows:D[]}[]=>{
@@ -5049,7 +5050,7 @@ export function App(){
         {userAvatarLink(u,38)}
         <div className="min-w-0 flex-1">
          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-          {userLink(u,{className:"truncate text-sm font-bold",style:{color:`hsl(${u?.hue??212} 85% 74%)`}})}
+          {authorName(u,true)}
           <span className="rounded-[7px] px-2 py-0.5 text-[11px] font-semibold"
            style={role==="Leader"?{background:"color-mix(in srgb,var(--accent) 24%,transparent)",color:"var(--accent-soft)"}
             :role==="Administrator"||role==="Uploader"?{background:"color-mix(in srgb,var(--accent) 14%,transparent)",color:"var(--accent-soft)"}
@@ -5135,7 +5136,7 @@ export function App(){
        <span className="min-w-0 flex-1">
         <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
          {userLink(m.user,{className:"truncate font-bold",style:{color:`hsl(${m.user.hue??212} 85% 74%)`},suffix:me&&m.user.id===me.id?" (you)":""})}
-         {userBadges(m.user)}{repPill(m.user)}
+         {repPill(m.user)}{userBadges(m.user)}
         </span>
         <span className="mt-0.5 block text-[13px]" style={{color:"var(--dim)"}}>{normGroupRole(m.role)}
          {isUploadGroup&&normGroupRole(m.role)!=="Member"?" · can publish under this group":""}
@@ -5280,8 +5281,7 @@ export function App(){
   const row=(u:D,i:number,sticky=false)=>(
    <div key={u.id} className="flex items-center gap-3 rounded-xl px-3 py-2.5" style={{background:me&&u.id===me.id?"color-mix(in srgb,var(--accent) 18%,transparent)":"transparent",border:sticky?"1px solid var(--accent)":"1px solid transparent"}}>
     <span className="w-8 text-center font-black" style={{color:i===0?"#fbbf24":i===1?"var(--text-soft)":i===2?"#d97706":"var(--dim)"}}>{i+1}</span>
-    {userAvatarLink(u,36)}<span className="min-w-0 flex-1">{userLink(u,{className:"block truncate font-bold",suffix:me&&u.id===me.id?" (you)":""})}
-    <span className="flex items-center gap-1 text-xs" style={{color:"var(--dim)"}}>Level {level(u.exp)}{u.role==="admin"?" · Admin":""}{premiumBadge(u)}</span></span>
+    {userAvatarLink(u,36)}<span className="min-w-0 flex-1"><span className="flex flex-wrap items-center gap-1.5">{userLink(u,{className:"truncate font-bold",suffix:me&&u.id===me.id?" (you)":""})}{repPill(u)}{userBadges(u)}</span></span>
     <b className="shrink-0 font-mono">{fmt(u.score)} <span className="text-xs font-normal" style={{color:"var(--dim)"}}>{lbTab==="Uploaders"?"pts":"EXP"}</span></b></div>);
   return <main className="mx-auto max-w-[1170px] px-4 pb-4 sm:px-4">
    <h1 className="mt-6 flex items-center gap-2 text-2xl font-black"><span className="text-sky-400"><Icon n="trophy"/></span>Leaderboard</h1>
@@ -5299,7 +5299,7 @@ export function App(){
  const commentBlock=(c:D,showSeries=false)=>{const u=userById(c.userId);const replies=data.comments.filter((x:D)=>x.parentId===c.id);return(
   <div key={c.id} className="panel p-3">
    <div className="flex items-center gap-2">{userAvatarLink(u,32)}
-    <span className="min-w-0 flex-1">{userLink(u,{className:"text-sm font-bold"})}{premiumBadge(u)}{u?.role==="admin"&&<span className="ml-1 rounded bg-red-500/20 px-1 text-[10px] font-bold text-red-300">ADMIN</span>}
+    <span className="min-w-0 flex-1">{authorName(u)}
     <span className="block text-xs" style={{color:"var(--dim)"}}>{ago(c.createdAt)}{showSeries&&c.seriesId?" · "+(seriesById(c.seriesId)?.title||""):""}{showSeries&&c.chapterId?" · Chapter "+(data.chapters.find((x:D)=>x.id===c.chapterId)?.number??""):""}{c.kind==="review"?" · Review":""}</span></span></div>
    {c.body&&<p className="mt-2 whitespace-pre-wrap text-sm">{/^¶\d+ /.test(c.body)?<><span className="mr-1.5 rounded bg-sky-500/20 px-1.5 py-0.5 text-[11px] font-bold text-sky-200">{c.body.split(" ")[0]}</span>{richText(c.body.replace(/^¶\d+ /,""),c.groupId||undefined)}</>:richText(c.body,c.groupId||undefined)}</p>}
    {pollView("comment",c.id)}
@@ -5316,7 +5316,7 @@ export function App(){
     {me&&(c.userId===me.id||me.role==="admin")&&<button className="text-red-300" onClick={()=>askConfirm("Delete comment?","This comment will be deleted.",()=>act("deleteComment",{id:c.id}))}>Delete</button>}
    </div>
    {replies.map((r:D)=>{const ru=userById(r.userId);return <div key={r.id} className="ml-8 mt-3 border-l pl-3" style={{borderColor:"var(--border)"}}>
-     <div className="flex items-center gap-2">{userAvatarLink(ru,24)}{userLink(ru,{className:"text-sm font-bold"})}<span className="text-xs" style={{color:"var(--dim)"}}>{ago(r.createdAt)}</span></div>
+     <div className="flex flex-wrap items-center gap-2">{userAvatarLink(ru,24)}{authorName(ru)}<span className="text-xs" style={{color:"var(--dim)"}}>{ago(r.createdAt)}</span></div>
      {r.body&&<p data-no-i18n className="mt-1 whitespace-pre-wrap break-words text-sm">{richText(r.body,r.groupId||c.groupId||undefined)}</p>}
      {pollView("comment",r.id)}
      {r.imageUrl&&<img src={r.imageUrl} alt={`Image attached to ${dname(ru)}'s reply`} loading="lazy"
@@ -5599,7 +5599,7 @@ export function App(){
           {r.imageUrl&&<img src={r.imageUrl} alt="" loading="lazy"
            className="mt-2 block max-h-36 w-auto max-w-full rounded-lg object-contain"/>}
           <span className="mt-3 flex items-center gap-2 text-xs" style={{color:"var(--dim)"}}>
-           {userAvatarLink(u,22)}{userLink(u,{className:"font-bold",style:{color:"var(--text-soft)"}})}
+           {userAvatarLink(u,22)}{authorName(u)}
            <span>{ago(r.createdAt)}</span></span>
          </article>);})}
        </div>
@@ -5790,7 +5790,7 @@ export function App(){
               <div className="mt-2.5 flex items-center gap-1.5">
                {userAvatarLink(u,24)}
                <span className="min-w-0 flex-1 truncate text-xs" style={{color:"var(--dim)"}}>
-                {userLink(u,{className:"font-bold"})} · {ago(m.createdAt)}</span>
+                {authorName(u)} · {ago(m.createdAt)}</span>
                <button className="inline-flex shrink-0 items-center gap-1 rounded-lg px-1.5 py-1 text-xs font-bold"
                 style={{color:liked?"#f472b6":"var(--dim)"}} aria-pressed={liked}
                 aria-label={liked?"Unlike this moment":"Like this moment"}
@@ -5883,7 +5883,7 @@ export function App(){
            {topPosters.map(({u,n}:D)=>(
             <div key={u.id} className="flex items-center gap-2.5">
              {userAvatarLink(u,32)}
-             {userLink(u,{className:"min-w-0 flex-1 truncate text-sm font-bold"})}
+             <span className="min-w-0 flex-1">{authorName(u)}</span>
              <span className="text-xs" style={{color:"var(--dim)"}}>
               {n} post{n===1?"":"s"} on this series</span>
             </div>))}
@@ -6138,7 +6138,7 @@ export function App(){
        {topPosters.map(({u,n}:D)=>(
         <div key={u.id} className="flex min-h-[44px] items-center gap-2.5">
          {userAvatarLink(u,34)}
-         {userLink(u,{className:"min-w-0 flex-1 truncate text-sm font-bold"})}
+         <span className="min-w-0 flex-1">{authorName(u)}</span>
          <span className="text-xs" style={{color:"var(--dim)"}}>{n} post{n===1?"":"s"}</span>
         </div>))}
       </div>
@@ -7507,7 +7507,7 @@ export function App(){
       onClick={()=>openDm(u.username)}>
       <Avatar u={u} size={32}/>
       <span className="min-w-0 flex-1"><span data-no-i18n className="block truncate font-semibold">{dname(u)}</span>
-       <span className="block truncate text-xs" style={{color:"var(--dim)"}}>@{u.username} · Level {level(u.exp)}</span></span>
+       <span className="block truncate text-xs" style={{color:"var(--dim)"}}>@{u.username} · {fmt(u.exp||0)} EXP</span></span>
       {dmRequests.includes(u.username)&&purpleBadge(1)}</button>))}
    </div></div>;
   const dmBody2=!me?needLogin("use direct messages")
@@ -8915,9 +8915,11 @@ export function App(){
  // Eksperimen Profil: toggle-nya benar-benar men-gate fitur terkait.
  // Fitur yang sudah jadi bawaan default-nya menyala.
  const expOn=(key:string)=>prefBool(key,true);
- const switchBtn=(on:boolean,label:string,onClick:()=>void)=>(
+ const switchBtn=(on:boolean,label:string,onClick:()=>void,disabled=false)=>(
   <button role="switch" aria-checked={on} aria-label={label} onClick={onClick}
-   className="suica-switch">
+   disabled={disabled} aria-disabled={disabled||undefined}
+   title={disabled?"Locked — earn this badge first":undefined}
+   className="suica-switch" style={disabled?{opacity:.45,cursor:"not-allowed"}:undefined}>
    <span className="toggle-knob"/></button>);
  const prefToggle=(key:string,label:string,desc:string,def=false)=>{
   const on=prefBool(key,def);
@@ -9471,7 +9473,7 @@ export function App(){
           {u.banned===1&&<span className="ml-1.5 rounded bg-red-600 px-1.5 py-0.5 text-[10px] font-bold text-white">BANNED</span>}
           {u.premium&&<span className="ml-1.5 rounded bg-sky-500/25 px-1.5 py-0.5 text-[10px] font-bold text-sky-200">PREMIUM</span>}
           {u.seeded&&<span className="ml-1.5 rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-bold" style={{color:"var(--dim)"}}>SEEDED</span>}</span>
-         <span className="block truncate text-xs" style={{color:"var(--dim)"}}>{u.email} · Lv. {level(u.exp)} · {u.seriesCount} series · {u.commentCount} comments
+         <span className="block truncate text-xs" style={{color:"var(--dim)"}}>{u.email} · {fmt(u.exp||0)} EXP · {u.seriesCount} series · {u.commentCount} comments
           {u.totpEnabled?" · 2FA on":""}{u.premium?" · "+u.premium:""} · joined {new Date(u.createdAt).toLocaleDateString()}</span>
         </span>
         <button type="button" className="shrink-0 rounded-lg p-1" aria-expanded={open}
@@ -10218,12 +10220,11 @@ export function App(){
      style={{boxShadow:"0 0 0 4px var(--bg)"}}><Avatar u={u} size={84}/></span>
     <div className="min-w-0 flex-1">
      <h1 className="flex flex-wrap items-center gap-2 break-words text-2xl font-black leading-tight">
-      <span data-no-i18n className="min-w-0 break-words">{dname(u)}</span>{userBadges(u)}{repPill(u)}
-      {u.role==="admin"&&<span className="rounded bg-red-500/20 px-1.5 py-0.5 text-[10px] font-bold text-red-300">ADMIN</span>}
+      <span data-no-i18n className="min-w-0 break-words">{dname(u)}</span>{repPill(u)}{userBadges(u)}
      </h1>
      <p className="mt-0.5 text-sm" style={{color:"var(--dim)"}}>@{u.username}</p>
      <p className="mt-1 text-sm" style={{color:"var(--dim)"}}>
-      Level {level(u.exp)} · {fmt(u.exp||0)} EXP
+      {fmt(u.exp||0)} EXP
       {(u.uploaderPoints||0)>0?` · ${fmt(u.uploaderPoints)} uploader pts`:""}
       {memberSince?` · Member since ${memberSince}`:""}</p>
     </div>
@@ -10313,7 +10314,6 @@ export function App(){
   const daysActive=new Set(activityDates.map((d:D)=>new Date(d).toDateString())).size;
   const memberSince=new Date(me.createdAt).toLocaleDateString(document.documentElement.lang==="id"?"id-ID":"en-US");
   const typeCounts=[...TYPES,"Other"].map(t=>({t,n:myBookmarks.filter((b:D)=>(TYPES.includes(b.s.type)?b.s.type:"Other")===t).length})).filter(x=>x.n>0);
-  const topType=[...typeCounts].sort((a,b)=>b.n-a.n)[0]?.t;
   const genreMap=new Map<string,number>(); const tagMap=new Map<string,number>();
   for(const b of myBookmarks){
    for(const g of String(b.s.genres).split(",").map((x:string)=>x.trim()).filter(Boolean))genreMap.set(g,(genreMap.get(g)||0)+1);
@@ -10378,22 +10378,15 @@ export function App(){
    <button className="group mb-2.5 inline-flex items-center gap-1 text-left" onClick={()=>go({name:"profile",section:target})} aria-label={`${title} — see all`}>
     <span className="text-[15px] font-semibold">{title}</span>
     <span className="transition-transform group-hover:translate-x-0.5" style={{color:"var(--dim)"}}><Icon n="chev" size={15}/></span></button>);
-  // Badge profil berbentuk pill: border berwarna + tint lembut,
-  // bukan blok warna solid (Specialist biru, Lv hijau, Admin merah).
-  const badgeChips=()=>(
+  // Badge profil berbentuk pill border + tint lembut, hanya yang
+  // diaktifkan di setting Badges dan sudah earned. Tanpa Lv: di
+  // samping username urutannya @username EXP ikon badge.
+  const badgeChips=(u:D=me)=>(
    <span className="flex flex-wrap items-center gap-1.5">
-    {topType&&<span className="inline-flex items-center gap-1 rounded-[7px] border px-2.5 py-1 text-xs font-semibold" style={{background:"rgba(56,189,248,.13)",borderColor:"rgba(56,189,248,.55)",color:"#7dd3fc"}}><Icon n="book" size={13}/>{topType} Specialist</span>}
-    <span className="inline-flex items-center gap-1 rounded-[7px] border px-2.5 py-1 text-xs font-semibold" style={{background:"rgba(52,211,153,.13)",borderColor:"rgba(52,211,153,.55)",color:"#6ee7b7"}}><Icon n="android" size={13}/>Lv. {level(me.exp)}</span>
-    {premium&&<span className="inline-flex items-center gap-1 rounded-[7px] border px-2.5 py-1 text-xs font-semibold" style={{background:"rgba(245,184,61,.13)",borderColor:"rgba(245,184,61,.55)",color:"#fcd34d"}}><Icon n="crown" size={13}/>Premium</span>}
-    {me.role==="admin"&&<span className="inline-flex items-center gap-1 rounded-[7px] border px-2.5 py-1 text-xs font-bold" style={{background:"rgba(248,113,113,.13)",borderColor:"rgba(248,113,113,.55)",color:"var(--danger-soft)"}}><Icon n="shield" size={13}/>Admin</span>}
-    {isGroupLeader(me.id)&&<span className="inline-flex items-center gap-1 rounded-[7px] border px-2.5 py-1 text-xs font-semibold"
-     style={{background:"color-mix(in srgb,var(--accent) 14%,transparent)",borderColor:"color-mix(in srgb,var(--accent) 55%,transparent)",color:"var(--accent-soft)"}}
-     title="Leader of a verified scanlator/uploader group"><Icon n="crown" size={13}/>Group Leader</span>}
-    {(()=>{const tier=uploaderTier(me.uploaderPoints||userById(me.id)?.uploaderPoints||0);
-     return tier?<span className="inline-flex items-center gap-1 rounded-[7px] border px-2.5 py-1 text-xs font-semibold"
-      style={{background:"color-mix(in srgb,var(--accent) 12%,transparent)",borderColor:"color-mix(in srgb,var(--accent) 50%,transparent)",color:tier.color}}
-      title={fmt(tier.points)+" chapters finished by readers"}>
-      <Icon n="upload" size={13}/>{tier.label} · {fmt(tier.points)} pts</span>:null;})()}
+    {equippedBadgeDefs(u).map(d=><span key={d.name} title={d.desc}
+      className="inline-flex items-center gap-1 rounded-[7px] border px-2.5 py-1 text-xs font-semibold"
+      style={{background:d.chip+"21",borderColor:d.chip+"8c",color:d.chip}}>
+      <Icon n={d.icon} size={13}/>{d.name}</span>)}
    </span>);
   let content:D=null;
   let hideMobileTitle=false;
@@ -10431,9 +10424,9 @@ export function App(){
      <div className="min-w-0 flex-1">
       <h2 className="truncate text-[26px] font-semibold leading-tight">{dname(me)}</h2>
       {/* @username + tanggal bergabung, lalu badge pill di bawahnya. */}
-      <p className="mt-1 text-[15px] leading-snug" style={{color:"var(--dim)"}}>
-       <span data-no-i18n className="break-all">@{me.username}</span>{` · Member since ${memberSince}`}</p>
-      <div className="mt-2.5">{badgeChips()}</div>
+      <p className="mt-1 flex flex-wrap items-center gap-1.5 text-[15px] leading-snug" style={{color:"var(--dim)"}}>
+       <span data-no-i18n className="break-all">@{me.username}</span>{repPill(me)}{userBadges(me)}
+       <span>{`· Member since ${memberSince}`}</span></p>
      </div>
     </div>
     {!(userById(me.id)?.links?.discord)&&data.prefs.discordCardDismissed!=="1"&&<div className="panel relative rounded-2xl p-5">
@@ -10645,22 +10638,17 @@ export function App(){
    const editing=pubMode==="Edit";
    let social:D={}; try{social=JSON.parse(data.prefs.socialLinks||"{}");}catch{social={};}
    const wallPosts=data.posts.filter((p:D)=>p.channel==="wall:"+me.username);
-   const earnedBadges:[string,string][]=[];
-   if(topType)earnedBadges.push([topType+" Specialist","Your most-bookmarked type"]);
-   if(myBookmarks.length>=5)earnedBadges.push(["Bookworm","Bookmark 5 series"]);
-   if(data.ratings.length>=5)earnedBadges.push(["Critic","Rate 5 series"]);
-   if(premium)earnedBadges.push(["Premium","Premium member"]);
-   if(level(me.exp)>=5)earnedBadges.push(["Level "+level(me.exp),"Reader level"]);
-   if(isGroupLeader(me.id))earnedBadges.push(["Group Leader","Lead a verified scanlator/uploader group"]);
-   const myTier=uploaderTier(me.uploaderPoints||userById(me.id)?.uploaderPoints||0);
-   if(myTier)earnedBadges.push([myTier.label,fmt(myTier.points)+" chapters finished by readers"]);
-   // Badge pilihan untuk ditampilkan di profil publik (pref yang sama
-   // dengan halaman Badges; gratis 2 slot, Premium lebih banyak).
-   const equippedBadges=(data.prefs.equippedBadges||"").split(",").filter(Boolean);
+   // Badge dari katalog bersama; hanya yang earned yang bisa
+   // diaktifkan (terkunci tidak bisa, dicek juga di server).
+   const earnedBadges=badgeDefsOf(me).filter(d=>d.earned);
+   const equippedBadges=equippedBadgeDefs(me).map(d=>d.name);
    const toggleShowcase=(name:string)=>{
+    const def=badgeDefsOf(me).find(d=>d.name===name);
+    if(!def?.earned){showToast(name+" is still locked and cannot be shown yet.");return;}
     const has=equippedBadges.includes(name);
-    if(!has&&!premium&&equippedBadges.length>=2){
-     showToast("Free accounts can show 2 badges. Premium adds 5 more slots.");return;}
+    if(!has&&equippedBadges.length>=badgeSlotLimit(premium)){
+     showToast(premium?"You can show up to 7 badges."
+      :"Free accounts can show 2 badges. Premium adds 5 more slots.");return;}
     act("pref",{key:"equippedBadges",
      value:(has?equippedBadges.filter((x:string)=>x!==name):[...equippedBadges,name]).join(",")});};
    const eyeRow=(label:string,key:string,body:D)=>{
@@ -10704,29 +10692,27 @@ export function App(){
      <div className="min-w-0">
       <div className="flex items-center gap-2"><h2 className="truncate text-xl font-bold">{dname(me)}</h2>
        <span style={{color:"var(--dim)"}}><Icon n="eye" size={16}/></span></div>
-      <p className="text-[13px]" style={{color:"var(--dim)"}}>@{me.username}</p>
-      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">{badgeChips()}
+      <p className="flex flex-wrap items-center gap-1.5 text-[13px]" style={{color:"var(--dim)"}}>
+       <span>@{me.username}</span>{repPill(me)}{userBadges(me)}
        {editing&&<button className="inline-flex items-center gap-1 rounded-[7px] border px-2 py-0.5 text-[11px] font-medium"
-        style={{borderColor:"var(--border-strong)",color:"var(--text-soft)"}} onClick={()=>go({name:"profile",section:"Badges"})}><Icon n="trophy" size={11}/>All badges</button>}</div>
+        style={{borderColor:"var(--border-strong)",color:"var(--text-soft)"}} onClick={()=>go({name:"profile",section:"Badges"})}><Icon n="trophy" size={11}/>All badges</button>}</p>
      </div></div>
     <p className="mt-3 text-sm" style={{color:"var(--dim)"}}><b className="text-white">0</b> followers&nbsp;&nbsp;<b className="text-white">0</b> following</p>
-    {!editing&&equippedBadges.length>0&&<div className="mt-2.5 flex flex-wrap gap-1.5" aria-label="Showcased badges">
-     {equippedBadges.map((name:string)=>(
-      <span key={name} className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold"
-       style={{background:"color-mix(in srgb,var(--accent) 18%,transparent)",color:"var(--accent-soft)"}}>
-       <Icon n="trophy" size={11}/>{name}</span>))}
-    </div>}
+    {!editing&&equippedBadges.length>0&&<div className="mt-2.5" aria-label="Showcased badges">{badgeChips()}</div>}
     </div>
     {editing&&<section className="panel p-4" aria-label="Showcased badges">
      <h3 className="text-[15px] font-bold">Showcased badges</h3>
      <p className="mt-0.5 text-sm" style={{color:"var(--dim)"}}>
       Pick the badges visitors see first. {premium?"Premium slots included.":"Free accounts can show 2."}</p>
      {earnedBadges.length?<div className="mt-2 divide-y" style={{borderColor:"var(--border-soft)"}}>
-      {earnedBadges.map(([name,desc])=>(
-       <div key={name} className="flex items-center justify-between gap-3 py-2.5">
-        <span className="min-w-0"><b className="block truncate text-sm">{name}</b>
-         <span className="block truncate text-xs" style={{color:"var(--dim)"}}>{desc}</span></span>
-        {switchBtn(equippedBadges.includes(name),`Show ${name} on profile`,()=>toggleShowcase(name))}
+      {earnedBadges.map(d=>(
+       <div key={d.name} className="flex items-center justify-between gap-3 py-2.5">
+        <span className="flex min-w-0 items-center gap-2.5">
+         <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full"
+          style={{background:d.chip+"21",color:d.chip}}><Icon n={d.icon} size={17}/></span>
+         <span className="min-w-0"><b className="block truncate text-sm">{d.name}</b>
+         <span className="block truncate text-xs" style={{color:"var(--dim)"}}>{d.desc}</span></span></span>
+        {switchBtn(equippedBadges.includes(d.name),`Show ${d.name} on profile`,()=>toggleShowcase(d.name))}
        </div>))}
      </div>
      :<p className="mt-2 text-sm" style={{color:"var(--dim)"}}>No badges yet — read, bookmark, and join in first.</p>}
@@ -10797,7 +10783,7 @@ export function App(){
         setCommentBody("");setPollFor("profile-wall",null);}}})}
      {wallPosts.length?wallPosts.map((p:D)=>{const u=userById(p.userId);return(
       <article key={p.id} className="panel p-4"><div className="flex items-center gap-2">{userAvatarLink(u,32)}
-       <span>{userLink(u,{className:"text-sm font-bold"})}
+       <span>{authorName(u)}
        <span className="block text-xs" style={{color:"var(--dim)"}}>{ago(p.createdAt)} · ♥ {p.likes}</span></span></div>
        {p.body&&<p data-no-i18n className="mt-2 whitespace-pre-wrap break-words text-sm">{richText(p.body)}</p>}
        {pollView("post",p.id)}</article>);})
@@ -10808,10 +10794,11 @@ export function App(){
        {p.body&&<p data-no-i18n className="mt-1 whitespace-pre-wrap break-words text-sm">{richText(p.body)}</p>}
        {pollView("post",p.id)}</article>))}</div>
      :emptyCard("msg","No posts yet","Posts and reviews you write in the forums will collect here."))}
-    {pubTab==="Badges"&&(earnedBadges.length?<div className="grid gap-3 sm:grid-cols-2">{earnedBadges.map(([name,desc])=>(
-      <div key={name} className="panel flex items-center gap-3 p-4">
-       <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white" style={{background:"linear-gradient(135deg,var(--accent),var(--accent2))"}}><Icon n="trophy" size={20}/></span>
-       <span><b className="text-sm">{name}</b><span className="block text-xs" style={{color:"var(--dim)"}}>{desc}</span></span></div>))}</div>
+    {pubTab==="Badges"&&(earnedBadges.length?<div className="grid gap-3 sm:grid-cols-2">{earnedBadges.map(d=>(
+      <div key={d.name} className="panel flex items-center gap-3 p-4">
+       <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full"
+        style={{background:d.chip+"21",color:d.chip}}><Icon n={d.icon} size={20}/></span>
+       <span><b className="text-sm">{d.name}</b><span className="block text-xs" style={{color:"var(--dim)"}}>{d.desc}</span></span></div>))}</div>
      :emptyCard("trophy","No badges yet","Read, bookmark, and join in — your first badge won't take long.","See all badges",()=>go({name:"profile",section:"Badges"})))}
    </div>;
   }
@@ -11439,35 +11426,21 @@ export function App(){
    </div>;
   }
   else if(section==="Badges"){
-   const likesReceived=myComments.reduce((a:number,c:D)=>a+(c.likes||0),0);
-   const equipped=(data.prefs.equippedBadges||"").split(",").filter(Boolean);
-   type BadgeDef={name:string;desc:string;value:number;steps:[number,string][];chip:string};
-   const defs:[string,BadgeDef[]][]=[
-    ["REPUTATION",[{name:"Reputation",desc:"Earned, never given.",value:likesReceived,chip:"var(--accent2)",
-      steps:[[0,"Awakened"],[50,"Ascended"],[200,"Transcended"],[500,"Mythic"]]}]],
-    ["ACTIVITY",[
-     {name:"Keyboard Warrior",desc:"Always has something to say.",value:myComments.length,chip:"#f59e0b",
-      steps:[[1,"First Words"],[10,"Chatterbox"],[50,"Debater"],[200,"Keyboard Warrior"]]},
-     {name:"Power Reader",desc:"The shelves never stay full for long.",value:myBookmarks.length,chip:"#8b7cf6",
-      steps:[[5,"Avid Reader"],[25,"Bookworm"],[100,"Power Reader"],[200,"Bibliophile"]]},
-     {name:"Read Time",desc:"Hours disappear here.",value:chaptersRead,chip:"#14b8a6",
-      steps:[[10,"Committed"],[50,"Master Reader"],[100,"Immortal"],[500,"Legend"]]},
-     {name:"List Curator",desc:"Taste, written down.",value:data.lists.filter((l:D)=>l.userId===me.id).length,chip:"#e93d82",
-      steps:[[1,"First List"],[3,"Curator"],[10,"Tastemaker"],[25,"List Curator"]]},
-     {name:"Superstar",desc:"A name people know.",value:me.exp,chip:"#facc15",
-      steps:[[500,"Popular"],[2000,"Famous"],[10000,"Celebrity"],[50000,"Superstar"]]}]],
-    ["READING",[
-     ...(topType?[{name:topType+" Specialist",desc:topType==="Manga"?"Right to left, every time.":"Full color, top to bottom.",
-       value:typeCounts.find(x=>x.t===topType)?.n||0,chip:"var(--accent)",
-       steps:[[1,"Reader"],[10,"Fan"],[30,"Specialist"],[100,"Devotee"]] as [number,string][]}]:[]),
-     {name:"Series Finisher",desc:"Endings matter.",value:myBookmarks.filter((b:D)=>b.status==="Completed").length,chip:"#34d399",
-      steps:[[1,"Finished One"],[5,"Completionist"],[20,"Marathoner"],[50,"Series Finisher"]]},
-     {name:"Critic",desc:"Stars with opinions.",value:data.ratings.length,chip:"#fb7185",
-      steps:[[1,"First Rating"],[10,"Reviewer"],[50,"Critic"],[200,"Tastemaker"]]}]]];
-   const allDefs=defs.flatMap(([,list])=>list);
+   const likesReceived=badgeStatsOf(me).reputation||0;
+   const allDefs=badgeDefsOf(me);
+   const equipped=equippedBadgeDefs(me).map(d=>d.name);
+   const defs:[string,typeof allDefs][]=[];
+   for(const d of allDefs){
+    const row=defs.find(([cat])=>cat===d.category);
+    if(row)row[1].push(d);else defs.push([d.category,[d]]);}
    const toggleEquip=(name:string)=>{
+    const def=allDefs.find(d=>d.name===name);
+    // Terkunci = tidak bisa diaktifkan (switch juga disabled).
+    if(!def?.earned){showToast(name+" is still locked and cannot be shown yet.");return;}
     const has=equipped.includes(name);
-    if(!has&&!premium&&equipped.length>=2){showToast("Free accounts can show 2 badges. Premium adds 5 more slots.");return;}
+    if(!has&&equipped.length>=badgeSlotLimit(premium)){
+     showToast(premium?"You can show up to 7 badges."
+      :"Free accounts can show 2 badges. Premium adds 5 more slots.");return;}
     act("pref",{key:"equippedBadges",value:(has?equipped.filter((x:string)=>x!==name):[...equipped,name]).join(",")});};
    const rank=data.users.findIndex((u:D)=>u.id===me.id);
    const topPct=data.users.length?Math.max(0.1,(rank+1)/data.users.length*100):100;
@@ -11481,16 +11454,16 @@ export function App(){
         <div className="text-xs" style={{color:"var(--dim)"}}>{l}</div></div>)}
      </div>
      <p className="mt-3 text-center text-xs" style={{color:"var(--faint)"}}>
-      Earned badges can be shown on your profile; locked ones show exactly how to earn them.</p>
+      Switch a badge on and its icon shows next to your username, after your EXP. Locked badges cannot be switched on.</p>
     </section>
     <div className="panel p-3">
-     <div className="flex items-center gap-2.5 px-1 py-1"><Avatar u={me} size={26}/>
-      <b className="text-sm">{dname(me)}</b>{badgeChips()}</div>
+     <div className="flex flex-wrap items-center gap-1.5 px-1 py-1"><Avatar u={me} size={26}/>
+      <b className="text-sm">@{me.username}</b>{repPill(me)}{userBadges(me)}</div>
      {equipped.length?equipped.map((name:string)=>{const d=allDefs.find(x=>x.name===name);return(
       <div key={name} className="mt-2 flex items-center gap-2.5 rounded-[10px] px-2.5 py-2" style={{background:"var(--surface-alt)"}}>
        <span style={{color:"var(--faint)"}}><Icon n="grip" size={15}/></span>
        <span className="inline-flex items-center gap-1.5 rounded px-2 py-0.5 text-xs font-semibold"
-        style={{background:(d?.chip||"#2b7de9")+"2e",color:d?.chip||"#7dd3fc"}}><Icon n="book" size={12}/>{name}</span>
+        style={{background:(d?.chip||"#2b7de9")+"2e",color:d?.chip||"#7dd3fc"}}><Icon n={d?.icon||"trophy"} size={12}/>{name}</span>
        <button className="ml-auto !p-1" aria-label={`Unequip ${name}`} style={{color:"var(--dim)"}} onClick={()=>toggleEquip(name)}><Icon n="x" size={15}/></button>
       </div>);})
       :<p className="px-1 py-2 text-sm" style={{color:"var(--dim)"}}>No badges on show yet. Switch one on below and it'll appear on your profile.</p>}
@@ -11510,10 +11483,10 @@ export function App(){
         <div className="flex items-start justify-between gap-3">
          <span>
           <span className="inline-flex items-center gap-1.5 rounded px-2 py-0.5 text-xs font-semibold"
-           style={{background:d.chip+"2e",color:d.chip}}>{d.name}{!earned&&<Icon n="lock" size={11}/>}</span>
+           style={{background:d.chip+"2e",color:d.chip}}><Icon n={d.icon} size={13}/>{d.name}{!earned&&<Icon n="lock" size={11}/>}</span>
           <span className="mt-1.5 block text-sm" style={{color:"var(--dim)"}}>{d.desc}</span>
          </span>
-         {switchBtn(on,`Show ${d.name} on profile`,()=>toggleEquip(d.name))}
+         {switchBtn(on,earned?`Show ${d.name} next to username`:`${d.name} is locked`,()=>toggleEquip(d.name),!earned)}
         </div>
         <div className="relative mx-1 mt-5" aria-hidden="true">
          <span className="absolute inset-x-0 top-1/2 h-px -translate-y-1/2" style={{background:"var(--border-strong)"}}/>
@@ -12173,7 +12146,7 @@ export function App(){
     <div className="mt-4">
      {savedTab==="Posts"&&(savedPosts.length&&savedKind!=="Reviews"?<div className="space-y-3">{savedPosts.map((x:D)=>{const u=userById(x.userId);return(
        <article key={x.id} className="panel p-4"><div className="flex items-center gap-2">{userAvatarLink(u,32)}
-        <span className="min-w-0 flex-1">{userLink(u,{className:"text-sm font-bold"})}
+        <span className="min-w-0 flex-1">{authorName(u)}
         <span className="block text-xs" style={{color:"var(--dim)"}}>#{x.channel} · {ago(x.createdAt)} · ♥ {x.likes}</span></span>
         <button className="ghost text-xs" onClick={()=>act("pref",{key:"savedPosts",value:savedPostIds.filter((id:string)=>id!==String(x.id)).join(",")})}>Unsave</button></div>
         {x.body&&<p data-no-i18n className="mt-2 whitespace-pre-wrap break-words text-sm leading-relaxed">{richText(x.body)}</p>}
@@ -12504,7 +12477,7 @@ export function App(){
     <aside className="hidden lg:sticky lg:top-20 lg:block lg:self-start">
      <div className="panel mb-3 flex items-center gap-3 p-3"><Avatar u={me} size={44}/>
       <span className="min-w-0"><b className="block truncate">{dname(me)}</b>
-      <span className="text-xs" style={{color:"var(--dim)"}}>Level {level(me.exp)} · {fmt(me.exp)} EXP</span></span></div>
+      <span className="text-xs" style={{color:"var(--dim)"}}>{fmt(me.exp)} EXP</span></span></div>
      <nav className="panel flex max-h-[70vh] flex-col gap-0.5 overflow-y-auto p-2" aria-label="Profile sections">
       {PROFILE_SECTIONS.map(([label,icon])=>(
        <button key={label} aria-current={section===label?"page":undefined}

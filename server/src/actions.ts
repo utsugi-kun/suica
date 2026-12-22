@@ -7,7 +7,7 @@ import {
   novelContentToText, sanitizeNovelHtml,
 } from "./novel-html";
 import { cleanAdJsCode, isAdMode, safeAdHttpsUrl, sanitizeAdHtml } from "./ad-html";
-import { normalizeCharacterRole } from "./shared-rules";
+import { normalizeCharacterRole, emptyBadgeStats, parseEquippedBadges, validateEquippedBadges, badgeSlotLimit, type BadgeStats } from "./shared-rules";
 
 // Legacy unsalted djb2 hash: verify-only, so existing accounts can still
 // sign in once and get rehashed to argon2id (see login). Never store new
@@ -1208,6 +1208,93 @@ const UPLOAD_GROUP_TYPES=["Uploader","Scanlator"];
 const GROUP_ROLES=["Leader","Administrator","Uploader","Member"];
 const normRole=(r:string)=>r==="Moderator"?"Administrator":GROUP_ROLES.includes(r)?r:"Member";
 const roleRank=(r:string)=>({Leader:4,Administrator:3,Moderator:3,Uploader:2,Member:1} as Record<string,number>)[r]||0;
+
+// Statistik badge per user (agregat saja, bukan data mentah bookmark/
+// history orang lain) + badge yang diaktifkan di setting Badges.
+// Dipakai bootstrap (tampil di samping username) dan validasi equip:
+// badge terkunci tidak bisa diaktifkan, dicek ulang di server.
+async function loadBadgeData(ctx:Ctx,users:(typeof s.users.$inferSelect)[],
+ premiumIds:Set<number>):Promise<Map<number,{stats:BadgeStats;equippedBadges:string[]}>>{
+ const db=ctx.db<typeof s>();
+ const [bookmarks,ratings,history,comments,lists,moments,groupPosts,
+  communityPosts,members,groups,chapters,series,equippedRows]=await Promise.all([
+  db.select({userId:s.bookmarks.userId,seriesId:s.bookmarks.seriesId,status:s.bookmarks.status}).from(s.bookmarks),
+  db.select({userId:s.ratings.userId}).from(s.ratings),
+  db.select({userId:s.history.userId,chapterId:s.history.chapterId,updatedAt:s.history.updatedAt}).from(s.history),
+  db.select({userId:s.comments.userId,likes:s.comments.likes,hidden:s.comments.hidden}).from(s.comments),
+  db.select({userId:s.lists.userId}).from(s.lists),
+  db.select({userId:s.moments.userId}).from(s.moments),
+  db.select({userId:s.groupPosts.userId}).from(s.groupPosts),
+  db.select({userId:s.communityPosts.userId,hidden:s.communityPosts.hidden}).from(s.communityPosts),
+  db.select({userId:s.groupMembers.userId,groupId:s.groupMembers.groupId}).from(s.groupMembers),
+  db.select({id:s.groups.id,type:s.groups.type,ownerId:s.groups.ownerId}).from(s.groups),
+  db.select({uploaderId:s.chapters.uploaderId,status:s.chapters.status}).from(s.chapters),
+  db.select({id:s.series.id,type:s.series.type,genres:s.series.genres}).from(s.series),
+  db.select().from(s.prefs).where(eq(s.prefs.key,"equippedBadges"))]);
+ const seriesById=new Map(series.map(x=>[x.id,x]));
+ const out=new Map<number,{stats:BadgeStats;equippedBadges:string[]}>();
+ const groupIdsOf=new Map<number,Set<number>>();
+ const typeCountsOf=new Map<number,Map<string,number>>();
+ const genresOf=new Map<number,Set<string>>();
+ const readChaptersOf=new Map<number,Set<number>>();
+ const readDaysOf=new Map<number,Set<number>>();
+ for(const u of users){
+  const stats=emptyBadgeStats();
+  stats.exp=u.exp||0;stats.premium=premiumIds.has(u.id);stats.admin=u.role==="admin";
+  stats.accountDays=Math.max(0,Math.floor((Date.now()-u.createdAt.getTime())/DAY));
+  out.set(u.id,{stats,equippedBadges:[]});
+  groupIdsOf.set(u.id,new Set());typeCountsOf.set(u.id,new Map());
+  genresOf.set(u.id,new Set());readChaptersOf.set(u.id,new Set());
+  readDaysOf.set(u.id,new Set());}
+ const bump=(uid:number|null|undefined,fn:(st:BadgeStats)=>void)=>{
+  if(uid==null)return;const row=out.get(uid);if(row)fn(row.stats);};
+ for(const b of bookmarks)bump(b.userId,st=>{
+  st.bookmarks++;if(b.status==="Completed")st.completed++;
+  const ser=seriesById.get(b.seriesId);if(!ser)return;
+  if(["Manga","Manhwa","Manhua","Novel"].includes(ser.type)){
+   const counts=typeCountsOf.get(b.userId)!;
+   counts.set(ser.type,(counts.get(ser.type)||0)+1);}
+  for(const g of String(ser.genres||"").split(",").map(x=>x.trim()).filter(Boolean))
+   genresOf.get(b.userId)!.add(g.toLowerCase());});
+ for(const r of ratings)bump(r.userId,st=>{st.ratings++;});
+ for(const h of history)bump(h.userId,()=>{
+  readChaptersOf.get(h.userId)!.add(h.chapterId);
+  readDaysOf.get(h.userId)!.add(Math.floor(h.updatedAt.getTime()/DAY));});
+ for(const c of comments)if(!c.hidden)bump(c.userId,st=>{
+  st.comments++;st.reputation+=c.likes||0;});
+ for(const l of lists)bump(l.userId,st=>{st.lists++;});
+ for(const m of moments)bump(m.userId,st=>{st.moments++;});
+ for(const x of groupPosts)bump(x.userId,st=>{st.forumPosts++;});
+ for(const x of communityPosts)if(!x.hidden)bump(x.userId,st=>{st.forumPosts++;});
+ for(const m of members)groupIdsOf.get(m.userId)?.add(m.groupId);
+ for(const g of groups){
+  if(g.ownerId!=null)groupIdsOf.get(g.ownerId)?.add(g.id);
+  if(g.ownerId!=null&&UPLOAD_GROUP_TYPES.includes(g.type))
+   bump(g.ownerId,st=>{st.groupLeader++;});}
+ for(const c of chapters)if(c.status==="published")
+  bump(c.uploaderId,st=>{st.uploads++;});
+ for(const u of users){
+  const row=out.get(u.id)!;const st=row.stats;
+  st.groups=groupIdsOf.get(u.id)!.size;
+  st.genres=genresOf.get(u.id)!.size;
+  st.chaptersRead=readChaptersOf.get(u.id)!.size;
+  const top=[...typeCountsOf.get(u.id)!.entries()].sort((a,b)=>b[1]-a[1])[0];
+  if(top){st.specialistType=top[0];st.specialistCount=top[1];}
+  const days=[...readDaysOf.get(u.id)!].sort((a,b)=>a-b);
+  let run=0,best=0,prev=-10;
+  for(const d of days){run=d===prev+1?run+1:1;prev=d;best=Math.max(best,run);}
+  st.streak=best;}
+ const equippedOf=new Map(equippedRows.map(r=>[r.userId,r.value]));
+ for(const u of users){
+  const row=out.get(u.id)!;
+  const premium=row.stats.premium||row.stats.admin;
+  const checked=validateEquippedBadges(equippedOf.get(u.id)||"",row.stats,premium);
+  // Pref lama yang sekarang terkunci/kelebihan slot tidak ditampilkan.
+  row.equippedBadges=checked.ok?checked.badges
+   :parseEquippedBadges(equippedOf.get(u.id)||"")
+     .filter(name=>validateEquippedBadges([name],row.stats,true).ok)
+     .slice(0,badgeSlotLimit(premium));}
+ return out;}
 const UPLOAD_DENIED="Only uploaders can publish series and chapters: you need the Uploader role (or higher) in a scanlator/uploader group. Start your own group from Upload, or ask a group leader to invite you as an Uploader.";
 async function groupRoleOf(ctx:Ctx,group:typeof s.groups.$inferSelect,user:typeof s.users.$inferSelect):Promise<string>{
  if(user.role==="admin")return "Leader";
@@ -1622,10 +1709,13 @@ export const Actions={
   const linksOf=new Map(linkRows.map(r=>{try{return[r.userId,JSON.parse(r.value)];}catch{return[r.userId,{}];}}));
   const visibleLists=allLists.filter(l=>l.isPublic===1||(user&&l.userId===user.id));
   const visibleListIds=new Set(visibleLists.map(l=>l.id));
+  const badgeData=await loadBadgeData(ctx,allUsers,premiumIds);
   const pubUsers=await Promise.all(allUsers.filter(u=>!u.banned).map(async u=>({...(await pub(ctx,u)),
    premium:premiumIds.has(u.id),
+   badgeStats:badgeData.get(u.id)?.stats,equippedBadges:badgeData.get(u.id)?.equippedBadges||[],
    links:linksOf.get(u.id)||{},uploaderPoints:userPoints.get(u.id)||0})));
   const pubMeUser=user?{...(await pubMe(ctx,user)),premium:premiumIds.has(user.id),
+   badgeStats:badgeData.get(user.id)?.stats,equippedBadges:badgeData.get(user.id)?.equippedBadges||[],
    savedMediaQuota:savedMediaQuotaFor(site.savedMediaQuota,viewerPremium),
    totpEnabled:user.totpEnabled,trustedUploader:!!user.trustedUploader,
    apiKeyPrefix:await getPref(ctx,user.id,"apiKeyPrefix"),
@@ -3168,6 +3258,14 @@ export const Actions={
      else value=value.slice(0,500);
      // Bahasa UI hanya "id" atau "en" (default klien: Indonesia).
      if(key==="language"&&!["id","en"].includes(value))return{ok:false,message:"Language must be id or en."};
+     // Badge terkunci tidak bisa diaktifkan: nama harus dikenal,
+     // sudah earned dari statistik asli, dan dalam slot (2/Premium 7).
+     if(key==="equippedBadges"){
+      const premiumIds=await premiumUserIds(ctx);
+      const stats=(await loadBadgeData(ctx,[user],premiumIds)).get(uid)?.stats;
+      const checked=validateEquippedBadges(value,stats,await hasPremium(ctx,user));
+      if(!checked.ok)return{ok:false,message:checked.message};
+      value=checked.badges.join(",");}
      if(key==="reader"&&value){
       let r:any;try{r=JSON.parse(value);}catch{return{ok:false,message:"That preference could not be saved."};}
       if((PREMIUM_NOVEL_THEMES.includes(r?.novelTheme)||PREMIUM_NOVEL_FONTS.includes(r?.novelFont))

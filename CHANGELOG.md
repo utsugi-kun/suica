@@ -25,6 +25,7 @@
 - Tombol mengikuti Fitts's law: target sentuh minimal 44px untuk tombol utama/ghost/chip HP/tombol titik tiga, hover sedikit membesar, tekan menyusut cepat.
 - Semua menu titik tiga origin-aware: menu tumbuh (scale/fade) dari sudut tombol pemicunya, termasuk panel bookmark dan sheet aksi seri.
 - Halaman **Feedback** baru di `/feedback` (menu, drawer, footer): kategori, pesan, nama/email kontak opsional; tamu boleh kirim tanpa akun (honeypot + rate limit anti-spam), member terikat akunnya. Admin membacanya di tab Admin → Feedback (badge jumlah baru, tandai terbaca, hapus dengan popup); isi feedback tidak pernah tampil ke publik.
+- Badge di samping username sekarang hanya muncul bila diaktifkan di pengaturan Badge, dan tampil **ikon saja** sesudah EXP dengan urutan `@username EXP [ikon badge]`; level di samping username dihilangkan. Setiap badge punya ikonnya sendiri. Tipe badge baru: Reading Streak, Genre Explorer, Forum Voice, Moment Hunter, Group Regular, Chapter Uploader, Group Leader, Veteran Reader, Premium Member, dan Admin. Badge yang masih terkunci tidak bisa diaktifkan, baik dari UI maupun server; slot tetap 2 untuk akun gratis dan 7 untuk Premium.
 
 ### Updates
 - The 18+ confirmation popup now appears only once: the confirmation is remembered on the device and in the account opt-in, so reloads, navigation, and mode switches never show it again. The 18+ content gate itself stays server-enforced (account opt-in, off by default).
@@ -68,6 +69,7 @@
 - Buttons follow Fitts's law: 44px minimum touch targets for primary/ghost buttons, phone chips, and three-dot triggers, a slight hover grow, and a quick press shrink.
 - All three-dot menus are origin-aware: menus grow (scale/fade) from their trigger's corner, including the bookmark panel and the series actions sheet.
 - New **Feedback** page at `/feedback` (menu, drawer, footer): category, message, optional name/contact email; guests can send without an account (honeypot + rate-limit anti-spam), members are tied to their account. Admins read it under Admin → Feedback (new-count badge, mark as read, delete with popup); feedback content never shows publicly.
+- Badges next to a username now show only when switched on in Badge settings, as **icons only** after EXP in the order `@username EXP [badge icons]`; the level next to usernames is gone. Every badge has its own icon. New badge types: Reading Streak, Genre Explorer, Forum Voice, Moment Hunter, Group Regular, Chapter Uploader, Group Leader, Veteran Reader, Premium Member, and Admin. Locked badges cannot be switched on, in the UI or on the server; slots stay 2 for free accounts and 7 for Premium.
 
 
 ## v1.3.1 — 2026-12-20
