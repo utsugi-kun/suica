@@ -10,6 +10,7 @@ import { SynopsisText } from "./synopsis";
 import { isHttpsImageSrc, normalizeNovelContent, novelBlocks, novelContentToText, sanitizeNovelHtml } from "../../server/src/novel-html";
 import { AdBody, ReaderAdSlot } from "./ad-slot";
 import { BufferedPageImage } from "./reader-preload";
+import { AGE_ACK_KEY, ageGateDecision, normalizeCharacterRole } from "../../server/src/shared-rules";
 /* Dummy catalog covers: original anime-style illustrations generated for
    Suica's seeded series (no copyrighted manga art). Stored as owned build
    assets; a real uploaded cover (coverUrl) always takes precedence. */
@@ -183,7 +184,18 @@ import chDungeon1 from "./assets/characters/dungeon-real-estate-1.jpg";
 import chDungeon2 from "./assets/characters/dungeon-real-estate-2.jpg";
 import chDungeon3 from "./assets/characters/dungeon-real-estate-3.jpg";
 const DUMMY_CHARACTERS:Record<string,string>={"Moonlit Blade Academy|Protagonist":chMoonlit1,"Moonlit Blade Academy|Deuteragonist":chMoonlit2,"Moonlit Blade Academy|Supporting":chMoonlit3,"The Last Cartographer|Protagonist":chCartographer1,"The Last Cartographer|Deuteragonist":chCartographer2,"The Last Cartographer|Supporting":chCartographer3,"Crimson Harbor Nights|Protagonist":chCrimson1,"Crimson Harbor Nights|Deuteragonist":chCrimson2,"Crimson Harbor Nights|Supporting":chCrimson3,"Reborn as the Villain's Butler|Protagonist":chButler1,"Reborn as the Villain's Butler|Deuteragonist":chButler2,"Reborn as the Villain's Butler|Supporting":chButler3,"Starfall Delivery Service|Protagonist":chStarfall1,"Starfall Delivery Service|Deuteragonist":chStarfall2,"Starfall Delivery Service|Supporting":chStarfall3,"The Silent Alchemist|Protagonist":chAlchemist1,"The Silent Alchemist|Deuteragonist":chAlchemist2,"The Silent Alchemist|Supporting":chAlchemist3,"Dragon Chef of Ember Street|Protagonist":chDragonChef1,"Dragon Chef of Ember Street|Deuteragonist":chDragonChef2,"Dragon Chef of Ember Street|Supporting":chDragonChef3,"Level Zero Hero|Protagonist":chLevelZero1,"Level Zero Hero|Deuteragonist":chLevelZero2,"Level Zero Hero|Supporting":chLevelZero3,"Paper Cranes Over Kyoto|Protagonist":chCranes1,"Paper Cranes Over Kyoto|Deuteragonist":chCranes2,"Paper Cranes Over Kyoto|Supporting":chCranes3,"Iron Bloom Rebellion|Protagonist":chIronBloom1,"Iron Bloom Rebellion|Deuteragonist":chIronBloom2,"Iron Bloom Rebellion|Supporting":chIronBloom3,"My Roommate Is a Ghost|Protagonist":chGhost1,"My Roommate Is a Ghost|Deuteragonist":chGhost2,"My Roommate Is a Ghost|Supporting":chGhost3,"Chronicles of the Ninth Sea|Protagonist":chNinthSea1,"Chronicles of the Ninth Sea|Deuteragonist":chNinthSea2,"Chronicles of the Ninth Sea|Supporting":chNinthSea3,"The Duke's Secret Garden|Protagonist":chDuke1,"The Duke's Secret Garden|Deuteragonist":chDuke2,"The Duke's Secret Garden|Supporting":chDuke3,"Neon Ronin 2099|Protagonist":chRonin1,"Neon Ronin 2099|Deuteragonist":chRonin2,"Neon Ronin 2099|Supporting":chRonin3,"Little Witch's Bakery|Protagonist":chWitch1,"Little Witch's Bakery|Deuteragonist":chWitch2,"Little Witch's Bakery|Supporting":chWitch3,"Throne of Ash and Thorns|Protagonist":chThrone1,"Throne of Ash and Thorns|Deuteragonist":chThrone2,"Throne of Ash and Thorns|Supporting":chThrone3,"Gatekeeper of the Hollow|Protagonist":chGatekeeper1,"Gatekeeper of the Hollow|Deuteragonist":chGatekeeper2,"Gatekeeper of the Hollow|Supporting":chGatekeeper3,"The Pianist Who Forgot|Protagonist":chPianist1,"The Pianist Who Forgot|Deuteragonist":chPianist2,"The Pianist Who Forgot|Supporting":chPianist3,"Cultivation Is Hard, Okay?|Protagonist":chCultivation1,"Cultivation Is Hard, Okay?|Deuteragonist":chCultivation2,"Cultivation Is Hard, Okay?|Supporting":chCultivation3,"Sword Saint's Second Life|Protagonist":chSwordSaint1,"Sword Saint's Second Life|Deuteragonist":chSwordSaint2,"Sword Saint's Second Life|Supporting":chSwordSaint3,"Aurora Library|Protagonist":chAurora1,"Aurora Library|Deuteragonist":chAurora2,"Aurora Library|Supporting":chAurora3,"Mecha Heart Academy|Protagonist":chMecha1,"Mecha Heart Academy|Deuteragonist":chMecha2,"Mecha Heart Academy|Supporting":chMecha3,"The Fox Bride's Promise|Protagonist":chFoxBride1,"The Fox Bride's Promise|Deuteragonist":chFoxBride2,"The Fox Bride's Promise|Supporting":chFoxBride3,"Dungeon Real Estate Agent|Protagonist":chDungeon1,"Dungeon Real Estate Agent|Deuteragonist":chDungeon2,"Dungeon Real Estate Agent|Supporting":chDungeon3};
-const charPortrait=(c:any,seriesTitle?:string)=>c?.imageUrl||(seriesTitle?DUMMY_CHARACTERS[seriesTitle+"|"+c?.role]:undefined);
+// Potret dummy lama terkunci per role lama; setelah role jadi
+// Main/Supporting, Main memakai potret Protagonist dan Supporting
+// potret Supporting (gambar upload selalu menang).
+const charPortrait=(c:any,seriesTitle?:string,idx=0)=>{const candidates=
+  normalizeCharacterRole(c?.role)==="Main"
+   ?["Protagonist","Deuteragonist","Supporting"]
+   :["Supporting","Deuteragonist","Protagonist"];
+ const src=c?.imageUrl||(seriesTitle
+  ?DUMMY_CHARACTERS[seriesTitle+"|"+candidates[Math.min(Math.max(idx,0),2)]]
+   ||DUMMY_CHARACTERS[seriesTitle+"|"+c?.role]
+  :undefined);
+ return src?.startsWith("./")?src.slice(1):src;};
 const FIELDS: any = new Proxy({}, { get: () => new Proxy({}, { get: () => ({}) }) });
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -284,6 +296,23 @@ function PasswordMeter({password}:{password:string}){
     <span aria-hidden="true">{c.ok?"✓":"○"}</span>{c.label}</li>)}
   </ul>
  </div>;}
+// Angka statistik: pop-in (CSS) + hitung naik dari 0 saat pertama tampil.
+// prefers-reduced-motion: langsung angka akhir, tanpa animasi.
+function PopNumber({value,index=0,suffix=""}:{value:number;index?:number;suffix?:string}){
+ const [shown,setShown]=useState(0);
+ useEffect(()=>{
+  if(window.matchMedia("(prefers-reduced-motion: reduce)").matches||value<=0){
+   setShown(value);return;}
+  let raf=0;const delay=index*70,dur=650;let start=0;
+  const tick=(t:number)=>{
+   if(!start)start=t;
+   const p=Math.min(1,Math.max(0,(t-start-delay)/dur));
+   setShown(Math.round(value*(1-Math.pow(1-p,3))));
+   if(p<1)raf=requestAnimationFrame(tick);};
+  raf=requestAnimationFrame(tick);
+  return()=>cancelAnimationFrame(raf);
+ },[value,index]);
+ return <span className="stat-pop" style={{"--stat-i":index} as CSSProperties}>{shown}{suffix}</span>;}
 // Site themes: palettes live in theme.css as html[data-theme="..."] variable
 // sets; these preview colors mirror them for the picker cards. Classic is
 // the default Suica blue on dark gray.
@@ -999,7 +1028,7 @@ export function App(){
  const navTimerRef=useRef<number|null>(null); const navApplyRef=useRef<(()=>void)|null>(null);
  const [toast,setToast]=useState("");
  const [avatarMenu,setAvatarMenu]=useState(false); const [bellMenu,setBellMenu]=useState(false);
- const [searchOpen,setSearchOpen]=useState(false); const [searchQ,setSearchQ]=useState(""); const [searchTab,setSearchTab]=useState("Series");
+ const [searchOpen,setSearchOpen]=useState(false); const [searchQ,setSearchQ]=useState(""); const [searchTab,setSearchTab]=useState("Series"); const [searchActive,setSearchActive]=useState(0);
  const [authOpen,setAuthOpen]=useState(false); const [authMode,setAuthMode]=useState<"login"|"register"|"reset">("login");
  // Login dari app Android: app membuka /?appLogin=<state acak>, user
  // masuk di web (Turnstile jalan di sini), lalu web minta kode sekali
@@ -1013,6 +1042,41 @@ export function App(){
  const appReturnTriedRef=useRef(false);
  const [authForm,setAuthForm]=useState({username:"",profileName:"",email:"",password:"",confirmPassword:"",code:"",honeypot:""}); const [totpNeeded,setTotpNeeded]=useState(false);
  const [authError,setAuthError]=useState("");
+ // Field auth yang error (border merah + shake) saat login/register gagal.
+ const [authFieldErrors,setAuthFieldErrors]=useState<string[]>([]);
+ // Petakan pesan error server ke field yang salah supaya shake-nya tepat.
+ const authFieldsForMessage=(msg:string):string[]=>{
+  const m=msg.toLowerCase();
+  if(m.includes("wrong username or password"))return["username","password"];
+  if(m.includes("profile name"))return["profileName"];
+  if(m.includes("username"))return["username"];
+  if(m.includes("email"))return["email"];
+  if(m.includes("passwords don't match"))return["confirmPassword"];
+  if(m.includes("password"))return["password"];
+  if(m.includes("authenticator code")||m.includes("reset code"))return["code"];
+  if(m.includes("captcha")||m.includes("verification")||m.includes("slide"))return["captcha"];
+  return[];};
+ // Tampilkan error auth + tandai field-nya. Class error dilepas satu
+ // frame lalu dipasang lagi, jadi shake jalan lagi di submit berikutnya
+ // walau field-nya sama, tanpa remount input (fokus tidak hilang).
+ const failAuth=(msg:string,fields?:string[])=>{
+  setAuthError(msg);
+  const next=fields??authFieldsForMessage(msg);
+  setAuthFieldErrors([]);
+  requestAnimationFrame(()=>{
+   setAuthFieldErrors(next);
+   // Fokus ke field pertama yang salah biar langsung bisa diperbaiki.
+   const ids:Record<string,string>={username:"auth-user",profileName:"auth-profile-name",
+    email:"auth-email",password:"auth-pass",confirmPassword:"auth-pass-confirm",
+    code:"auth-code",captcha:"auth-captcha"};
+   const target=next[0]?document.getElementById(ids[next[0]]||""):null;
+   target?.focus({preventScroll:true});});};
+ // Kelas error+shake untuk satu field auth.
+ const authFieldClass=(field:string,base:string)=>
+  base+(authFieldErrors.includes(field)?" field-error field-shake":"");
+ // User memperbaiki field itu: tanda errornya hilang.
+ const clearAuthFieldError=(field:string)=>
+  setAuthFieldErrors(prev=>prev.filter(f=>f!==field));
  // Captcha login/register: Turnstile bila admin mengisi keys, selain itu
  // slider/press-and-hold dengan challenge token dari server.
  const [captcha,setCaptcha]=useState<D>({mode:"",id:"",siteKey:"",token:"",done:false,holdMs:0,nonce:0});
@@ -1214,6 +1278,10 @@ export function App(){
  const [storageTestResult,setStorageTestResult]=useState<D>(null);
  const [storageMigrate,setStorageMigrate]=useState<D>(null);
  const [momentForm,setMomentForm]=useState({seriesId:0,note:""});
+ // Draft moment dari reader/series: pratinjau halaman atau kutipan,
+ // catatan, dan toggle spoiler sebelum disimpan ke server.
+ const [momentDraft,setMomentDraft]=useState<D>(null);
+ const [revealedMoments,setRevealedMoments]=useState<number[]>([]);
  const [premiumPlan,setPremiumPlan]=useState<Record<number,string>>({});
  const [adminUserOpen,setAdminUserOpen]=useState<Record<number,boolean>>({});
  const [groupEdit,setGroupEdit]=useState<D>(null);
@@ -1267,7 +1335,7 @@ export function App(){
   return()=>{cancelled=true;};
  },[authOpen,captcha.mode,captcha.siteKey,captcha.nonce]);
  const captchaComplete=(holdMs:number)=>{
-  setAuthError("");
+  setAuthError("");clearAuthFieldError("captcha");
   setSliderValue(100);setHoldProgress(100);
   setCaptcha((c:D)=>({...c,done:true,holdMs:Math.round(holdMs)}));};
  const sliderPointer=(e:D,phase:string)=>{
@@ -1281,7 +1349,7 @@ export function App(){
    if(pct>=98){const dur=performance.now()-captchaDragRef.current.startT;
     captchaDragRef.current=null;
     if(dur>=350)captchaComplete(dur);
-    else{setSliderValue(0);setAuthError("A bit slower — that slide was too fast to verify.");}}}
+    else{setSliderValue(0);failAuth("A bit slower — that slide was too fast to verify.",["captcha"]);}}}
   else if(phase==="up"){captchaDragRef.current=null;if(!captcha.done)setSliderValue(0);}};
  const startHold=()=>{
   if(captcha.done||captchaHoldRef.current)return;
@@ -1376,7 +1444,7 @@ export function App(){
    .sort((a:D,b:D)=>(GROUP_ROLE_RANK[b.m.role]||0)-(GROUP_ROLE_RANK[a.m.role]||0));
   if(!rows.length)return null;
   return <span className="flex flex-wrap items-center gap-1.5">{rows.map(({m,g}:D)=>(
-   <button key={m.id} className="inline-flex items-center gap-1.5 rounded-full py-1 pl-1 pr-2.5 text-[12px] font-medium transition hover:border-sky-400"
+   <button key={m.id} className="inline-flex items-center gap-1.5 rounded-[7px] py-1 pl-1 pr-2.5 text-[12px] font-medium transition hover:border-sky-400"
     style={{background:"var(--surface-alt)",border:"1px solid var(--border)",color:"var(--text-soft)"}}
     aria-label={`Open group ${g.name}, your role ${normGroupRole(m.role)}`}
     onClick={()=>openGroup(g.id)}>
@@ -2073,11 +2141,13 @@ export function App(){
    captchaId:captcha.id||"",captchaHoneypot:authForm.honeypot,
    captchaHoldMs:captcha.holdMs||0,turnstileToken:captcha.token||""}),
   onSuccess:(r)=>{showToast(r.message);
-   if(!r.ok){setAuthError(r.message);if(authMode!=="reset")void refreshCaptcha();}
+   if(!r.ok){failAuth(r.message,r.data==="totp-required"?(authForm.code.trim()?["code"]:[]):undefined);
+    if(authMode!=="reset")void refreshCaptcha();}
    if(!r.ok&&r.data==="totp-required")setTotpNeeded(true);
-   if(r.ok&&r.token){localStorage.setItem("suica-token",r.token);setToken(r.token);setAuthOpen(false);setTotpNeeded(false);setAuthError("");
+   if(r.ok&&r.token){localStorage.setItem("suica-token",r.token);setToken(r.token);setAuthOpen(false);setTotpNeeded(false);setAuthError("");setAuthFieldErrors([]);
     setAuthForm({username:"",profileName:"",email:"",password:"",confirmPassword:"",code:"",honeypot:""});}},
-  onError:(e)=>{showToast(String(e));if(authMode!=="reset")void refreshCaptcha();}});
+  onError:(e)=>{showToast(String(e));failAuth("Could not reach the server. Check your connection and try again.",[]);
+   if(authMode!=="reset")void refreshCaptcha();}});
  const stopTts=()=>{try{window.speechSynthesis?.cancel();}catch{/* noop */}setTtsOn(false);};
  const speak=async(text:string,chapterId?:number)=>{
   if(ttsOn){stopTts();return;}
@@ -2422,6 +2492,8 @@ export function App(){
    storageS3AccessKey:"",storageS3SecretKey:"",storageBunnyZonePassword:""});},[adminData]); // eslint-disable-line
  useEffect(()=>{if(data.site&&localStorage.getItem("suica-safe")===null&&!safeTouchedRef.current)
    setSafeMode(site.defaultContent!=="adult");},[data.site]); // eslint-disable-line
+ useEffect(()=>{if(me&&data.prefs.adultOptIn==="1")
+   localStorage.setItem(AGE_ACK_KEY,"1");},[data.prefs.adultOptIn,me?.id]); // eslint-disable-line
  // The inline script in index.html already applied the device theme before
  // first paint; this keeps the DOM in sync if it ever drifts.
  useEffect(()=>{applyThemeDom(themeName);},[]); // eslint-disable-line
@@ -2571,10 +2643,48 @@ export function App(){
  const allTags:string[]=[...new Set([...data.series.filter((s:D)=>isAdultSeries(s)!==safeMode).flatMap((s:D)=>String(s.tags).split(",").map((t:string)=>t.trim()).filter(Boolean)),...(site.customTags||[])])] as string[];
  const toggleIn=(arr:string[],v:string,set:(x:string[])=>void)=>set(arr.includes(v)?arr.filter(x=>x!==v):[...arr,v]);
  const setSafe=(v:boolean)=>{safeTouchedRef.current=true;setSafeMode(v);localStorage.setItem("suica-safe",v?"1":"0");if(token)actMut.mutate({kind:"pref",payload:{key:"safeMode",value:v?"1":"0"}});};
- const requestSafe=(v:boolean)=>{if(v===safeMode)return;if(!v){setAgeConfirmOpen(true);return;}setSafe(true);};
+ // Konfirmasi umur 18+ hanya satu kali: tanda di perangkat
+ // (localStorage) atau opt-in akun membuat popup tidak pernah muncul
+ // lagi saat reload/navigasi/ganti mode. Gerbang kontennya tetap
+ // server (adultOptIn akun), ack lokal tidak membuka apa pun sendiri.
+ const requestSafe=(v:boolean)=>{if(v===safeMode)return;if(v){setSafe(true);return;}
+  const decision=ageGateDecision({localAck:localStorage.getItem(AGE_ACK_KEY)==="1",
+   accountAck:data.prefs.adultOptIn==="1",signedIn:!!me});
+  if(decision==="popup"){setAgeConfirmOpen(true);return;}
+  if(decision==="login"){setAuthOpen(true);
+   showToast("Sign in first — 18+ mode is saved to your account.");return;}
+  if(data.prefs.adultOptIn!=="1")act("adultOptIn",{confirm:true});
+  setSafe(false);};
  const confirmAdultMode=()=>{setAgeConfirmOpen(false);
+  localStorage.setItem(AGE_ACK_KEY,"1");
   if(!me){setAuthOpen(true);showToast("Sign in first — 18+ mode is saved to your account.");return;}
   act("adultOptIn",{confirm:true});setSafe(false);};
+ // Buka lembar simpan moment (reader/series): tamu diajak masuk dulu,
+ // pembaca login dapat pratinjau + catatan + toggle spoiler.
+ const openMomentDraft=(draft:D)=>{if(!me){setAuthOpen(true);
+   showToast("Sign in to save moments.");return;}
+  setMomentDraft({note:"",spoiler:true,quote:"",pageIndex:null,chapterId:null,
+   chapterNumber:null,pageUrl:"",...draft});};
+ // Gambar moment dengan perlindungan spoiler: moment spoiler milik
+ // orang lain diburamkan sampai diketuk; milik sendiri dan tab Moments
+ // series (yang sudah lewat gerbang spoiler) tampil apa adanya.
+ const momentMedia=(m:D,src:string|undefined,forceReveal=false)=>{if(!src)return null;
+  const hidden=!!m.spoiler&&!forceReveal&&m.userId!==me?.id&&!revealedMoments.includes(m.id);
+  return <div className="relative mt-2.5 overflow-hidden rounded-xl border" style={{borderColor:"var(--border)"}}>
+   <img src={src} alt="" loading="lazy" decoding="async"
+    className="max-h-[52dvh] w-full object-contain" style={{background:"#000",
+     filter:hidden?"blur(18px) brightness(.65)":"none",transform:hidden?"scale(1.06)":"none"}}/>
+   {!!m.spoiler&&<span className="absolute left-2 top-2 rounded-[7px] border border-amber-400/60 bg-amber-500/20 px-2 py-0.5 text-[11px] font-bold text-amber-200">Spoiler</span>}
+   {hidden&&<button className="absolute inset-0 flex items-center justify-center gap-1.5 text-sm font-bold text-white"
+     aria-label="Reveal spoiler moment"
+     onClick={()=>setRevealedMoments(prev=>[...prev,m.id])}>
+     <Icon n="eye" size={16}/>Tap to reveal</button>}
+  </div>;};
+ // Tombol hapus moment sendiri (server tetap mengecek pemilik/admin).
+ const momentDeleteBtn=(m:D)=>me&&(m.userId===me.id||me.role==="admin")
+  ?<button className="ghost shrink-0 !px-2.5 !py-1.5 text-xs text-red-300" aria-label="Delete this moment"
+    onClick={()=>askConfirm("Delete moment?","This saved moment will be deleted.",
+     ()=>act("momentDelete",{id:m.id}))}><Icon n="trash" size={13}/></button>:null;
  const preset=(p:D)=>{setExBrowse("");setExSort(p.sort||"Most Popular");setExTypes(p.type?[p.type]:[]);setExStatus(p.status?[p.status]:[]);setExGenres(p.genre?[p.genre]:[]);setExCount(18);go({name:"explore"});};
  // Klik item Browse: buka halaman explore terfilter/terurut sesuai koleksi
  // (logika sortirnya di exploreResults), kecuali Advanced search (panel
@@ -2651,11 +2761,11 @@ export function App(){
   showToast(next==="id"?"Bahasa diubah ke Bahasa Indonesia.":"Language changed to English.");};
  // Toggle ID/EN ringkas; data-no-i18n agar labelnya tidak ikut diterjemahkan.
  const langToggle=(compact=false)=>(
-  <div data-no-i18n className="flex shrink-0 rounded-full p-0.5" style={{background:"var(--input)"}}
+  <div data-no-i18n className="flex shrink-0 rounded-[7px] p-0.5" style={{background:"var(--input)"}}
    role="group" aria-label="Language / Bahasa">
    {([["id","ID"],["en","EN"]] as [Lang,string][]).map(([value,label])=>(
     <button key={value} aria-pressed={lang===value} aria-label={value==="id"?"Bahasa Indonesia":"English"}
-     className={`rounded-full font-semibold trans-soft ${compact?"px-2 py-1 text-[11px]":"px-3 py-1.5 text-[13px]"}`}
+     className={`rounded-[7px] font-semibold trans-soft ${compact?"px-2 py-1 text-[11px]":"px-3 py-1.5 text-[13px]"}`}
      style={lang===value?{background:"var(--raised)",color:"var(--on-raised)",boxShadow:"0 2px 10px rgba(0,0,0,.4)"}:{color:"var(--dim)"}}
      onClick={()=>pickLang(value)}>{label}</button>))}
   </div>);
@@ -2788,7 +2898,7 @@ export function App(){
    <div className="grid grid-cols-2 gap-x-3">
     {navAccountRow("Bookmarks","bookmark","Bookmarks")}
     {navAccountRow("Notifications","bell","Notifications",
-      me&&unread>0?<span className="rounded-full px-2 py-0.5 text-[11px] font-bold"
+      me&&unread>0?<span className="rounded-[7px] px-2 py-0.5 text-[11px] font-bold"
        style={{background:"color-mix(in srgb,var(--accent) 20%,transparent)",color:"var(--accent-soft)"}}>{unread>99?"99+":unread}</span>:undefined)}
     {navAccountRow("Saved lists","heart","Saved lists")}
     {navAccountRow("My lists","list","My lists")}
@@ -2807,11 +2917,11 @@ export function App(){
      onClick={()=>{setNavMenuOpen(false);setThemePickerOpen(true);}}>
      <span style={{color:"var(--text-soft)"}}><Icon n="palette" size={17}/></span>
      <span className="text-xs" style={{color:"var(--dim)"}}>{themeName}</span></button>
-    <div className="flex w-[168px] rounded-full p-1" style={{background:"var(--input)"}}
+    <div className="flex w-[168px] rounded-[7px] p-1" style={{background:"var(--input)"}}
      role="tablist" aria-label="Content mode">
      {([["Safe",true],["18+",false]] as [string,boolean][]).map(([label,isSafe])=>(
       <button key={label} role="tab" aria-selected={safeMode===isSafe}
-       className="flex-1 rounded-full py-1 text-[13px] font-semibold trans-soft"
+       className="flex-1 rounded-[7px] py-1 text-[13px] font-semibold trans-soft"
        style={safeMode===isSafe?{background:"var(--raised)",color:"var(--on-raised)",boxShadow:"0 2px 10px rgba(0,0,0,.4)"}:{color:"var(--dim)"}}
        onClick={()=>requestSafe(isSafe)}>{label}</button>))}
     </div>
@@ -2847,7 +2957,7 @@ export function App(){
      <div className="relative">
       <button className="relative !p-2" aria-label={unread?`Notifications, ${unread} unread`:"Notifications"} onClick={()=>{if(!me){setAuthOpen(true);return;}
        if(window.innerWidth<768){setNotifTab("All");setNotifShown(8);setNotifOpen(true);}else{setBellMenu(!bellMenu);setAvatarMenu(false);}}}><Icon n="bell"/>
-       {unread>0&&<span className="absolute -right-0.5 -top-0.5 rounded-full px-1 text-[10px] font-bold leading-4 text-white" style={{background:"var(--accent)"}}>{unread>99?"99+":unread}</span>}</button>
+       {unread>0&&<span className="absolute -right-0.5 -top-0.5 rounded-[7px] px-1 text-[10px] font-bold leading-4 text-white" style={{background:"var(--accent)"}}>{unread>99?"99+":unread}</span>}</button>
       {bellMenu&&<div className="panel dropdown-pop absolute right-0 top-12 z-50 hidden w-[320px] max-w-[86vw] p-2 shadow-2xl md:block">
        <div className="flex items-center justify-between px-2 py-1"><b>Notifications</b><button className="text-xs text-sky-300" onClick={()=>act("notifRead",{})}>Mark all read</button></div>
        <div className="max-h-80 overflow-y-auto">{data.notifications.length===0?<p className="p-3 text-sm" style={{color:"var(--dim)"}}>Nothing new right now — you're all caught up.</p>:data.notifications.slice(0,20).map((n:D)=>(
@@ -2963,67 +3073,158 @@ export function App(){
    </div></div>);
 
  const popular=[...allSeries].sort((a:D,b:D)=>b.views-a.views);
+ // Dropdown pencarian: semua tab dirender sebagai baris seragam
+ // (thumbnail tetap, judul/meta satu baris terpotong rapi) supaya tidak
+ // berantakan di HP maupun desktop, dan bisa dijelajahi keyboard.
+ const searchCounts:Record<string,number>={Series:searchResults.series.length,
+  Users:searchResults.users.length,Groups:searchResults.groups.length,
+  Lists:searchResults.lists.length,Characters:searchResults.characters.length};
+ const searchItems:D[]=
+  searchTab==="Series"?searchResults.series.map((s:D)=>({key:"s"+s.id,title:s.title,
+   meta:`${s.type} · ${s.status} · ★ ${Number(s.rating||0).toFixed(1)} · ${chaptersOf(s.id).length} chapters`,
+   thumb:<span className="w-10 shrink-0"><Cover s={s} small/></span>,
+   open:()=>{rememberSearch(searchQ||s.title);setSearchOpen(false);openSeries(s.id);}}))
+  :searchTab==="Users"?searchResults.users.map((u:D)=>({key:"u"+u.id,title:dname(u),
+   meta:`@${u.username} · Level ${level(u.exp)} · ${fmt(u.exp)} EXP`,
+   thumb:<Avatar u={u} size={40}/>,
+   open:()=>{rememberSearch(searchQ||u.username);setSearchOpen(false);openUserProfile(u);}}))
+  :searchTab==="Groups"?searchResults.groups.map((g:D)=>({key:"g"+g.id,title:g.name,
+   meta:`${fmt(g.members)} members${g.type?" · "+g.type:""}`,
+   thumb:<GroupIcon g={g} size={40}/>,
+   open:()=>{rememberSearch(searchQ||g.name);setSearchOpen(false);openGroup(g.id);}}))
+  :searchTab==="Lists"?searchResults.lists.map((l:D)=>({key:"l"+l.id,title:l.name,
+   meta:`by ${dname(userById(l.userId))} · ${data.listItems.filter((i:D)=>i.listId===l.id).length} series`,
+   thumb:<span className="flex h-10 w-10 items-center justify-center rounded-[10px] border border-sky-400/50 bg-sky-500/15 text-sky-300"><Icon n="list" size={18}/></span>,
+   open:()=>{rememberSearch(searchQ||l.name);setSearchOpen(false);openListPage(l.id);}}))
+  :searchResults.characters.map((c:D)=>({key:"c"+c.id,title:c.name,
+   meta:`${normalizeCharacterRole(c.role)} · ${seriesById(c.seriesId)?.title||""}`,
+   thumb:<Avatar u={{username:c.name,hue:c.hue}} size={40} img={charPortrait(c,seriesById(c.seriesId)?.title)}/>,
+   open:()=>{rememberSearch(searchQ||c.name);setSearchOpen(false);openSeries(c.seriesId);}}));
+ const searchEmptyText=searchQ.trim()
+  ?`No ${searchTab.toLowerCase()} match “${searchQ.trim()}”${searchTab==="Series"?" in "+(safeMode?"Safe":"18+")+" mode":""}.`
+  :searchTab==="Series"?`No ${safeMode?"non-18+":"18+"} series to show in ${safeMode?"Safe":"18+"} mode.`
+  :`No ${searchTab.toLowerCase()} to show yet.`;
  const modals=<>
   {searchOpen&&<div className="modal-backdrop fixed inset-0 z-50 flex items-start justify-center bg-black/70 p-0 sm:p-3 sm:pt-[8vh]" onClick={()=>setSearchOpen(false)}>
-   <div className="panel modal-panel flex max-h-[100dvh] w-full max-w-2xl flex-col overflow-hidden !rounded-none pt-safe shadow-2xl sm:!rounded-[14px] sm:pt-0" onClick={e=>e.stopPropagation()} role="dialog" aria-label="Search Suica">
-    <div className="flex items-center gap-2 border-b p-3" style={{borderColor:"var(--border)"}}>
-     <Icon n="search"/><input autoFocus className="flex-1 bg-transparent text-base outline-none" placeholder="Search Suica…" aria-label="Search query" value={searchQ} onChange={e=>setSearchQ(e.target.value)} onKeyDown={e=>{if(e.key==="Enter")rememberSearch(searchQ);}}/>
+   <div className="panel modal-panel flex max-h-[100dvh] w-full min-w-0 max-w-2xl flex-col overflow-hidden !rounded-none pt-safe shadow-2xl sm:max-h-[86dvh] sm:!rounded-[14px] sm:pt-0" onClick={e=>e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Search Suica">
+    <div className="flex shrink-0 items-center gap-2 border-b px-3 py-2.5" style={{borderColor:"var(--border)"}}>
+     <span className="shrink-0" style={{color:"var(--dim)"}}><Icon n="search"/></span>
+     <input autoFocus className="search-input min-w-0 flex-1 bg-transparent text-base outline-none" placeholder="Search Suica…" aria-label="Search query"
+      role="combobox" aria-expanded="true" aria-controls="search-results"
+      aria-activedescendant={searchItems.length?"search-item-"+Math.min(searchActive,searchItems.length-1):undefined}
+      value={searchQ}
+      onChange={e=>{setSearchQ(e.target.value);setSearchActive(0);}}
+      onKeyDown={e=>{
+       if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();
+        if(!searchItems.length)return;
+        const next=e.key==="ArrowDown"
+         ?Math.min(searchItems.length-1,searchActive+1)
+         :Math.max(0,searchActive-1);
+        setSearchActive(next);
+        document.getElementById("search-item-"+next)?.scrollIntoView({block:"nearest"});}
+       else if(e.key==="Enter"){e.preventDefault();
+        const item=searchItems[Math.min(searchActive,searchItems.length-1)];
+        if(item)item.open();else rememberSearch(searchQ);}}}/>
+     {searchQ&&<button className="ghost shrink-0 !p-1.5" aria-label="Clear search"
+       onClick={()=>{setSearchQ("");setSearchActive(0);}}><Icon n="x" size={15}/></button>}
      <button className="shrink-0 px-2 py-1.5 text-sm font-semibold text-sky-300" onClick={()=>setSearchOpen(false)}>Cancel</button></div>
-    <div className="flex gap-1 overflow-x-auto border-b p-2 no-scrollbar" style={{borderColor:"var(--border)"}}>
-     {["Series","Users","Groups","Lists","Characters"].map(t=><button key={t} className={`chip ${searchTab===t?"on":""}`} onClick={()=>setSearchTab(t)}>{t}</button>)}</div>
-    <div className="min-h-0 flex-1 overflow-y-auto p-2 sm:max-h-[55vh]">
-     {!searchQ.trim()&&<div className="px-2 pb-2 pt-1">
+    <div className="flex shrink-0 gap-1.5 overflow-x-auto border-b px-3 py-2 no-scrollbar" style={{borderColor:"var(--border)"}} role="tablist" aria-label="Search categories">
+     {["Series","Users","Groups","Lists","Characters"].map(tab=>(
+      <button key={tab} role="tab" aria-selected={searchTab===tab}
+       className={`chip inline-flex shrink-0 items-center gap-1.5 ${searchTab===tab?"on":""}`}
+       onClick={()=>{setSearchTab(tab);setSearchActive(0);}}>{tab}
+       <span className="rounded-[6px] px-1 text-[11px] font-bold leading-4"
+        style={{background:searchTab===tab?"rgba(255,255,255,.22)":"var(--surface-alt)",
+         color:searchTab===tab?"#fff":"var(--dim)"}}>{searchCounts[tab]}</span></button>))}
+    </div>
+    <div id="search-results" role="listbox" aria-label={`${searchTab} results`}
+     className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-2 sm:max-h-[56vh]">
+     {!searchQ.trim()&&<div className="px-1.5 pb-1 pt-0.5">
       {recentSearches.length>0&&<>
-       <div className="mb-2 flex items-center justify-between"><h4 className="text-sm font-bold">Recent searches</h4>
-        <button className="text-sm font-semibold text-sky-300" onClick={()=>{setRecentSearches([]);localStorage.removeItem("suica-recent-searches");}}>Clear</button></div>
+       <div className="mb-2 flex items-center justify-between gap-2"><h4 className="text-sm font-bold">Recent searches</h4>
+        <button className="shrink-0 text-sm font-semibold text-sky-300" onClick={()=>{setRecentSearches([]);localStorage.removeItem("suica-recent-searches");}}>Clear</button></div>
        <div className="mb-4 flex flex-wrap gap-1.5">{recentSearches.map(r=>(
-        <button key={r} className="chip inline-flex items-center gap-1.5" onClick={()=>setSearchQ(r)}><Icon n="clock" size={13}/>{r}</button>))}</div></>}
+        <button key={r} className="chip inline-flex max-w-full items-center gap-1.5" onClick={()=>{setSearchQ(r);setSearchActive(0);}}>
+         <Icon n="clock" size={13}/><span className="max-w-[220px] truncate">{r}</span></button>))}</div></>}
       <h4 className="mb-2 text-sm font-bold">Popular searches</h4>
       <div className="flex flex-wrap gap-1.5">
        {[...popular.slice(0,6).map((x:D)=>x.title),"Action","Romance","Fantasy","Completed"].filter((v,i,a)=>a.indexOf(v)===i).map(r=>(
-        <button key={r} className="chip inline-flex items-center gap-1.5" onClick={()=>{setSearchQ(r);rememberSearch(r);}}><Icon n="flame" size={13}/>{r}</button>))}
+        <button key={r} className="chip inline-flex max-w-full items-center gap-1.5" onClick={()=>{setSearchQ(r);setSearchActive(0);rememberSearch(r);}}>
+         <Icon n="flame" size={13}/><span className="max-w-[220px] truncate">{r}</span></button>))}
       </div>
-      <h4 className="mb-1 mt-5 text-sm font-bold">{searchTab==="Series"?"Trending series":searchTab}</h4>
      </div>}
-     {searchTab==="Series"&&(searchResults.series.length?searchResults.series.map((s:D)=>(
-       <button key={s.id} className="flex w-full items-center gap-3 rounded-xl p-2 text-left hover:bg-white/5" onClick={()=>{rememberSearch(searchQ||s.title);setSearchOpen(false);openSeries(s.id);}}>
-        <span className="w-10 shrink-0"><Cover s={s} small/></span><span className="min-w-0"><b data-no-i18n className="block truncate">{s.title}</b>
-        <span className="text-xs" style={{color:"var(--dim)"}}>{s.type} · {s.status} · ★ {Number(s.rating||0).toFixed(1)} · {chaptersOf(s.id).length} chapters</span></span></button>))
-      :<p className="p-4 text-sm" style={{color:"var(--dim)"}}>{searchQ.trim()?`No series match “${searchQ}” in ${safeMode?"Safe":"18+"} mode.`:`No ${safeMode?"non-18+":"18+"} series to show in ${safeMode?"Safe":"18+"} mode.`}</p>)}
-     {searchTab==="Users"&&searchResults.users.map((u:D)=>(<button key={u.id} className="flex w-full items-center gap-3 rounded-xl p-2 text-left hover:bg-white/5" onClick={()=>{rememberSearch(searchQ||u.username);setSearchOpen(false);openUserProfile(u);}}><Avatar u={u}/><span><b>{dname(u)}</b> <span className="text-xs" style={{color:"var(--dim)"}}>@{u.username}</span><span className="block text-xs" style={{color:"var(--dim)"}}>Level {level(u.exp)} · {fmt(u.exp)} EXP</span></span></button>))}
-     {searchTab==="Groups"&&searchResults.groups.map((g:D)=>(<button key={g.id} className="flex w-full items-center gap-3 rounded-xl p-2 text-left hover:bg-white/5" onClick={()=>{rememberSearch(searchQ||g.name);setSearchOpen(false);openGroup(g.id);}}><GroupIcon g={g} size={36}/><span><b data-no-i18n>{g.name}</b><span className="block text-xs" style={{color:"var(--dim)"}}>{fmt(g.members)} members</span></span></button>))}
-     {searchTab==="Lists"&&searchResults.lists.map((l:D)=>(<button key={l.id} className="block w-full rounded-xl p-3 text-left hover:bg-white/5" onClick={()=>{rememberSearch(searchQ||l.name);setSearchOpen(false);openListPage(l.id);}}><b data-no-i18n>{l.name}</b><span className="block text-xs" style={{color:"var(--dim)"}}>by {dname(userById(l.userId))} · {data.listItems.filter((i:D)=>i.listId===l.id).length} series</span></button>))}
-     {searchTab==="Characters"&&searchResults.characters.map((c:D)=>(<button key={c.id} className="flex w-full items-center gap-3 rounded-xl p-2 text-left hover:bg-white/5" onClick={()=>{rememberSearch(searchQ||c.name);setSearchOpen(false);openSeries(c.seriesId);}}><Avatar u={{username:c.name,hue:c.hue}} img={charPortrait(c,seriesById(c.seriesId)?.title)}/><span><b>{c.name}</b><span className="block text-xs" style={{color:"var(--dim)"}}>{c.role} · {seriesById(c.seriesId)?.title}</span></span></button>))}
+     <h4 className="px-1.5 pb-1 pt-3 text-[11px] font-bold uppercase tracking-[0.14em]" style={{color:"var(--dim)"}}>
+      {searchQ.trim()?searchTab+" results":searchTab==="Series"?"Trending series":searchTab}
+      {searchItems.length>0&&<span className="ml-1.5 normal-case tracking-normal">· {searchItems.length}</span>}</h4>
+     {q.isLoading
+      ?<div className="space-y-1 px-1.5 py-1" aria-busy="true" aria-label="Loading search results">
+        {[0,1,2,3].map(i=><div key={i} className="flex items-center gap-3 px-1.5 py-2">
+         <div className="skeleton h-14 w-10 shrink-0"/><div className="min-w-0 flex-1">
+          <div className="skeleton h-4 w-2/3"/><div className="skeleton mt-2 h-3 w-1/3"/></div></div>)}
+       </div>
+      :searchItems.length?searchItems.map((item:D,i:number)=>(
+       <button key={item.key} id={"search-item-"+i} role="option" aria-selected={i===searchActive}
+        className="flex w-full min-w-0 items-center gap-3 rounded-[10px] px-2 py-2 text-left transition-colors"
+        style={{background:i===searchActive?"color-mix(in srgb,var(--accent) 16%,transparent)":"transparent"}}
+        onMouseEnter={()=>setSearchActive(i)} onClick={item.open}>
+        <span className="flex h-14 w-11 shrink-0 items-center justify-center overflow-hidden">{item.thumb}</span>
+        <span className="min-w-0 flex-1">
+         <b data-no-i18n className="block truncate text-[15px] leading-snug">{item.title}</b>
+         <span className="mt-0.5 block truncate text-xs" style={{color:"var(--dim)"}}>{item.meta}</span>
+        </span>
+        <span className="shrink-0" style={{color:"var(--faint)"}}><Icon n="chev" size={15}/></span>
+       </button>))
+      :<div className="px-3 py-8 text-center">
+        <span className="mx-auto flex h-11 w-11 items-center justify-center rounded-[10px] border" style={{borderColor:"var(--border)",color:"var(--dim)"}}><Icon n="search" size={19}/></span>
+        <p className="mx-auto mt-3 max-w-xs text-sm leading-relaxed" style={{color:"var(--dim)"}}>{searchEmptyText}</p>
+       </div>}
     </div>
-    <div className="hidden border-t px-3 py-2 text-xs sm:block" style={{borderColor:"var(--border)",color:"var(--faint)"}}>Press Esc to close · Ctrl+K anywhere to search</div>
+    <div className="hidden shrink-0 border-t px-3 py-2 text-xs sm:block" style={{borderColor:"var(--border)",color:"var(--faint)"}}>↑↓ to move · Enter to open · Esc to close · Ctrl+K anywhere to search</div>
    </div></div>}
   {authOpen&&<div className="modal-backdrop fixed inset-0 z-50 flex items-end justify-center bg-black/70 sm:items-center sm:p-3" onClick={()=>setAuthOpen(false)}>
-   <form className="panel modal-panel max-h-[94dvh] w-full max-w-sm overflow-y-auto !rounded-b-none !rounded-t-[26px] p-5 pb-safe shadow-2xl sm:!rounded-[14px] sm:p-6" onClick={e=>e.stopPropagation()}
-    onSubmit={e=>{e.preventDefault();setAuthError("");
-     if(authMode!=="login"&&!passwordStrong(authForm.password)){setAuthError("Your password doesn't tick every box below yet.");return;}
-     if(authMode!=="login"&&authForm.confirmPassword!==authForm.password){setAuthError("Those passwords don't match.");return;}
-     if(authMode!=="reset"&&!captcha.done){setAuthError("Complete the verification first.");return;}
+   <form noValidate className="panel modal-panel max-h-[94dvh] w-full max-w-sm overflow-x-clip overflow-y-auto !rounded-b-none !rounded-t-[26px] p-5 pb-safe shadow-2xl sm:!rounded-[14px] sm:p-6" onClick={e=>e.stopPropagation()}
+    onSubmit={e=>{e.preventDefault();setAuthError("");setAuthFieldErrors([]);
+     // Validasi klien per field: yang salah kena border merah + shake.
+     if(!authForm.username.trim()){failAuth("Enter your username.",["username"]);return;}
+     if(authMode==="register"&&!/^[A-Za-z0-9_.-]{3,30}$/.test(authForm.username.trim())){
+      failAuth("Username must be 3-30 characters: letters, numbers, dot, dash, or underscore.",["username"]);return;}
+     if(authMode==="register"&&authForm.profileName.trim()
+      &&!/^[\p{L}\p{N}][\p{L}\p{N} ._'’-]{0,39}$/u.test(authForm.profileName.trim())){
+      failAuth("Profile name must be 1-40 characters: letters, numbers, spaces, dot, dash, underscore, or apostrophe.",["profileName"]);return;}
+     if(authMode==="register"&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(authForm.email.trim())){
+      failAuth("Enter a valid email address.",["email"]);return;}
+     if(!authForm.password){failAuth("Enter your password.",["password"]);return;}
+     if(authMode!=="login"&&!passwordStrong(authForm.password)){
+      failAuth("Your password doesn't tick every box below yet.",["password"]);return;}
+     if(authMode!=="login"&&authForm.confirmPassword!==authForm.password){
+      failAuth("Those passwords don't match.",["confirmPassword"]);return;}
+     if(authMode==="reset"&&!authForm.code.trim()){
+      failAuth("Enter the reset code from an admin.",["code"]);return;}
+     if(authMode==="login"&&totpNeeded&&authForm.code.trim().length<6){
+      failAuth("Enter the 6-digit code from your authenticator app.",["code"]);return;}
+     if(authMode!=="reset"&&!captcha.done){
+      failAuth("Complete the verification first.",["captcha"]);return;}
      authMut.mutate();}} role="dialog" aria-label="Account">
     <div className="mb-1 text-center text-2xl font-black tracking-[0.18em]">{siteName.toUpperCase()}</div>
     <p className="mb-5 text-center text-sm" style={{color:"var(--dim)"}}>{authMode==="register"?"Create your account — the very first one becomes the admin.":authMode==="reset"?"Type in the reset code from an admin, then pick a new password.":"Welcome back, reader."}</p>
-    {authMode!=="reset"&&<Segmented className="mb-4" ariaLabel="Account mode" options={["Sign in","Register"]} value={authMode==="login"?"Sign in":"Register"} onChange={v=>{setAuthMode(v==="Sign in"?"login":"register");setTotpNeeded(false);setAuthError("");}}/>}
+    {authMode!=="reset"&&<Segmented className="mb-4" ariaLabel="Account mode" options={["Sign in","Register"]} value={authMode==="login"?"Sign in":"Register"} onChange={v=>{setAuthMode(v==="Sign in"?"login":"register");setTotpNeeded(false);setAuthError("");setAuthFieldErrors([]);}}/>}
     {authMode==="register"&&!site.registrationOpen&&<p className="mb-4 rounded-xl border border-amber-500/50 bg-amber-500/10 p-3 text-sm text-amber-200">Sign-ups are closed for now. If you already have an account, you can still sign in.</p>}
     <label className="mb-1 block text-sm font-medium" htmlFor="auth-user">Username</label>
-    <input id="auth-user" aria-label="Username" className="inp mb-3" autoComplete="username" {...FIELDS.auth.username} value={authForm.username} onChange={e=>setAuthForm({...authForm,username:e.target.value})} required/>
+    <input id="auth-user" aria-label="Username" aria-invalid={authFieldErrors.includes("username")} className={authFieldClass("username","inp mb-3")} autoComplete="username" {...FIELDS.auth.username} value={authForm.username} onChange={e=>{clearAuthFieldError("username");setAuthForm({...authForm,username:e.target.value});}} required/>
     {authMode==="register"&&<><label className="mb-1 block text-sm font-medium" htmlFor="auth-profile-name">Profile name <span style={{color:"var(--dim)"}}>(shown to other readers)</span></label>
-    <input id="auth-profile-name" aria-label="Profile name" className="inp mb-1" autoComplete="nickname" maxLength={40}
+    <input id="auth-profile-name" aria-label="Profile name" aria-invalid={authFieldErrors.includes("profileName")} className={authFieldClass("profileName","inp mb-1")} autoComplete="nickname" maxLength={40}
      placeholder={authForm.username.trim()||"e.g. Sakura Reads"} value={authForm.profileName}
-     onChange={e=>setAuthForm({...authForm,profileName:e.target.value})}/>
+     onChange={e=>{clearAuthFieldError("profileName");setAuthForm({...authForm,profileName:e.target.value});}}/>
     <p className="mb-3 text-xs" style={{color:"var(--dim)"}}>Leave blank to use your username. Your @username stays your sign-in handle.</p>
     <label className="mb-1 block text-sm font-medium" htmlFor="auth-email">Email</label>
-    <input id="auth-email" aria-label="Email" type="email" className="inp mb-3" autoComplete="email" {...FIELDS.auth.email} value={authForm.email} onChange={e=>setAuthForm({...authForm,email:e.target.value})} required/></>}
+    <input id="auth-email" aria-label="Email" type="email" aria-invalid={authFieldErrors.includes("email")} className={authFieldClass("email","inp mb-3")} autoComplete="email" {...FIELDS.auth.email} value={authForm.email} onChange={e=>{clearAuthFieldError("email");setAuthForm({...authForm,email:e.target.value});}} required/></>}
     <label className="mb-1 block text-sm font-medium" htmlFor="auth-pass">{authMode==="reset"?"New password":"Password"}</label>
-    <input id="auth-pass" aria-label="Password" type="password" className={"inp "+(authMode==="login"?"mb-4":"mb-2")} autoComplete={authMode==="login"?"current-password":"new-password"} minLength={authMode==="login"?undefined:8} placeholder={authMode==="login"?undefined:"At least 8 characters"} {...FIELDS.auth.password} value={authForm.password} onChange={e=>setAuthForm({...authForm,password:e.target.value})} required/>
+    <input id="auth-pass" aria-label="Password" type="password" aria-invalid={authFieldErrors.includes("password")} className={authFieldClass("password","inp "+(authMode==="login"?"mb-4":"mb-2"))} autoComplete={authMode==="login"?"current-password":"new-password"} minLength={authMode==="login"?undefined:8} placeholder={authMode==="login"?undefined:"At least 8 characters"} {...FIELDS.auth.password} value={authForm.password} onChange={e=>{clearAuthFieldError("password");setAuthForm({...authForm,password:e.target.value});}} required/>
     {authMode!=="login"&&<PasswordMeter password={authForm.password}/>}
     {authMode!=="login"&&<><label className="mb-1 block text-sm font-medium" htmlFor="auth-pass-confirm">Confirm password</label>
-    <input id="auth-pass-confirm" aria-label="Confirm password" type="password" className="inp mb-1" autoComplete="new-password"
-     aria-invalid={!!authForm.confirmPassword&&authForm.confirmPassword!==authForm.password}
-     value={authForm.confirmPassword} onChange={e=>setAuthForm({...authForm,confirmPassword:e.target.value})} required/>
+    <input id="auth-pass-confirm" aria-label="Confirm password" type="password" className={authFieldClass("confirmPassword","inp mb-1")} autoComplete="new-password"
+     aria-invalid={authFieldErrors.includes("confirmPassword")||(!!authForm.confirmPassword&&authForm.confirmPassword!==authForm.password)}
+     value={authForm.confirmPassword} onChange={e=>{clearAuthFieldError("confirmPassword");setAuthForm({...authForm,confirmPassword:e.target.value});}} required/>
     {authForm.confirmPassword&&authForm.confirmPassword!==authForm.password
      ?<p className="mb-3 text-sm text-red-300" role="alert">Those passwords don't match.</p>
      :authForm.confirmPassword?<p className="mb-3 text-sm text-emerald-300">Passwords match.</p>:<p className="mb-3"/>}</>}
@@ -3032,8 +3233,8 @@ export function App(){
      className="pointer-events-none absolute h-0 w-0 opacity-0" value={authForm.honeypot}
      onChange={e=>setAuthForm({...authForm,honeypot:e.target.value})}/>
     {authMode!=="reset"&&(captcha.mode==="turnstile"
-     ?<div className="mb-4 flex min-h-[65px] justify-center"><div ref={turnstileBoxRef} aria-label="Captcha"/></div>
-     :<div className="mb-4">
+     ?<div id="auth-captcha" tabIndex={-1} aria-invalid={authFieldErrors.includes("captcha")} className={authFieldClass("captcha","mb-4 flex min-h-[65px] justify-center rounded-2xl")}><div ref={turnstileBoxRef} aria-label="Captcha"/></div>
+     :<div id="auth-captcha" tabIndex={-1} aria-invalid={authFieldErrors.includes("captcha")} className={authFieldClass("captcha","mb-4 rounded-[26px]")}>
        <div className="relative h-12 touch-none select-none overflow-hidden rounded-full border"
         style={{borderColor:captcha.done?"#34d399":"var(--border-strong)",background:"var(--input)"}}
         role="slider" aria-label="Slide to verify" aria-valuemin={0} aria-valuemax={100}
@@ -3048,7 +3249,7 @@ export function App(){
           if(next>=100){const dur=performance.now()-captchaDragRef.current.startT;
            captchaDragRef.current=null;
            if(dur>=350)captchaComplete(dur);
-           else{setSliderValue(0);setAuthError("A bit slower — that slide was too fast to verify.");}}}
+           else{setSliderValue(0);failAuth("A bit slower — that slide was too fast to verify.",["captcha"]);}}}
          if(e.key==="ArrowLeft"||e.key==="ArrowDown"){e.preventDefault();setSliderValue(Math.max(0,sliderValue-10));}}}>
         <div className="absolute inset-y-0 left-0 transition-[width] duration-75"
          style={{width:sliderValue+"%",background:captcha.done?"rgba(52,211,153,.35)":"color-mix(in srgb,var(--accent) 35%,transparent)"}}/>
@@ -3069,13 +3270,13 @@ export function App(){
         <span className="relative">or press and hold to verify</span></button>}
       </div>)}
     {(totpNeeded||authMode==="reset")&&<><label className="mb-1 block text-sm font-medium" htmlFor="auth-code">{authMode==="reset"?"Reset code from admin":"Authenticator code"}</label>
-    <input id="auth-code" aria-label={authMode==="reset"?"Reset code":"Authenticator code"} className="inp mb-4 font-mono tracking-[0.35em]" inputMode="numeric" autoComplete="one-time-code" {...FIELDS.auth.code} placeholder="6-digit code" value={authForm.code} onChange={e=>setAuthForm({...authForm,code:e.target.value.replace(/\D/g,"")})} required/></>}
+    <input id="auth-code" aria-label={authMode==="reset"?"Reset code":"Authenticator code"} aria-invalid={authFieldErrors.includes("code")} className={authFieldClass("code","inp mb-4 font-mono tracking-[0.35em]")} inputMode="numeric" autoComplete="one-time-code" {...FIELDS.auth.code} placeholder="6-digit code" value={authForm.code} onChange={e=>{clearAuthFieldError("code");setAuthForm({...authForm,code:e.target.value.replace(/\D/g,"")});}} required/></>}
     {authError&&<p className="mb-3 rounded-xl border border-red-500/50 bg-red-500/10 p-3 text-sm text-red-200" role="alert">{authError}</p>}
-    <button className="btn w-full" disabled={authMut.isPending||(authMode==="register"&&!site.registrationOpen)
-     ||(authMode!=="reset"&&!captcha.done)
-     ||(authMode!=="login"&&(!passwordStrong(authForm.password)||authForm.confirmPassword!==authForm.password))}>{authMut.isPending?"One moment…":authMode==="register"?"Create account":authMode==="reset"?"Reset password":totpNeeded?"Verify & sign in":"Sign in"}</button>
-    {authMode==="login"&&<button type="button" className="mt-2 w-full py-1.5 text-sm text-sky-300 hover:underline" onClick={()=>{setAuthMode("reset");setTotpNeeded(false);setAuthError("");}}>Forgot password? Use a reset code</button>}
-    {authMode==="reset"&&<button type="button" className="mt-2 w-full py-1.5 text-sm text-sky-300 hover:underline" onClick={()=>setAuthMode("login")}>Back to sign in</button>}
+    {/* Tombol tidak dikunci validasi: submit yang belum beres memicu
+        error per field (border merah + shake) di onSubmit di atas. */}
+    <button className="btn w-full" disabled={authMut.isPending||(authMode==="register"&&!site.registrationOpen)}>{authMut.isPending?"One moment…":authMode==="register"?"Create account":authMode==="reset"?"Reset password":totpNeeded?"Verify & sign in":"Sign in"}</button>
+    {authMode==="login"&&<button type="button" className="mt-2 w-full py-1.5 text-sm text-sky-300 hover:underline" onClick={()=>{setAuthMode("reset");setTotpNeeded(false);setAuthError("");setAuthFieldErrors([]);}}>Forgot password? Use a reset code</button>}
+    {authMode==="reset"&&<button type="button" className="mt-2 w-full py-1.5 text-sm text-sky-300 hover:underline" onClick={()=>{setAuthMode("login");setAuthError("");setAuthFieldErrors([]);}}>Back to sign in</button>}
     <button type="button" className="mt-1 w-full py-2 text-sm" style={{color:"var(--dim)"}} onClick={()=>setAuthOpen(false)}>Cancel</button>
    </form></div>}
   {listFor!==null&&<div className="modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-3" onClick={()=>setListFor(null)}>
@@ -3090,6 +3291,53 @@ export function App(){
      <button className="btn shrink-0">Create</button></form>
     <button className="mt-3 w-full py-1 text-sm" style={{color:"var(--dim)"}} onClick={()=>setListFor(null)}>Close</button>
    </div></div>}
+  {momentDraft&&(()=>{const ms=seriesById(momentDraft.seriesId);
+   const preview=momentDraft.pageUrl||(ms?coverSrc(ms):undefined);
+   const meta=[ms?.title,momentDraft.chapterNumber!==null&&momentDraft.chapterNumber!==undefined
+     ?"Chapter "+momentDraft.chapterNumber:"",momentDraft.pageIndex!==null&&momentDraft.pageIndex!==undefined
+     ?"Page "+(momentDraft.pageIndex+1):""].filter(Boolean).join(" · ");
+   return <div className="modal-backdrop fixed inset-0 z-[70] flex items-end justify-center bg-black/70 p-0 sm:items-center sm:p-3" onClick={()=>setMomentDraft(null)}>
+   <form className="panel modal-panel max-h-[94dvh] w-full max-w-md overflow-y-auto !rounded-b-none !rounded-t-[22px] p-5 pb-safe shadow-2xl sm:!rounded-[14px]"
+    onClick={e=>e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Save moment"
+    onSubmit={e=>{e.preventDefault();
+     act("moment",{seriesId:momentDraft.seriesId,chapterId:momentDraft.chapterId||undefined,
+      pageIndex:momentDraft.pageIndex??undefined,quote:momentDraft.quote||"",
+      spoiler:!!momentDraft.spoiler,
+      note:momentDraft.note.trim()||(momentDraft.chapterNumber!==null&&momentDraft.chapterNumber!==undefined
+        ?"Captured Ch. "+momentDraft.chapterNumber+(momentDraft.pageIndex!==null&&momentDraft.pageIndex!==undefined
+          ?" page "+(momentDraft.pageIndex+1):""):"Saved moment")});
+     setMomentDraft(null);}}>
+    <div className="flex items-start gap-3">
+     <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px] border border-sky-400/50 bg-sky-500/15 text-sky-300"><Icon n="crop" size={19}/></span>
+     <span className="min-w-0 flex-1"><h3 className="text-lg font-bold leading-tight">Save moment</h3>
+      <span data-no-i18n className="block break-words text-sm leading-snug" style={{color:"var(--dim)"}}>{meta}</span></span>
+     <button type="button" className="ghost shrink-0 !p-2" aria-label="Close save moment" onClick={()=>setMomentDraft(null)}><Icon n="x" size={16}/></button>
+    </div>
+    {preview&&<div className="relative mt-4 overflow-hidden rounded-xl border" style={{borderColor:"var(--border)"}}>
+     <img src={preview} alt="" className="max-h-[42dvh] w-full object-contain" style={{background:"#000"}}/>
+     {momentDraft.spoiler&&<span className="absolute left-2 top-2 rounded-[7px] border border-amber-400/60 bg-amber-500/20 px-2 py-0.5 text-[11px] font-bold text-amber-200">Spoiler</span>}
+    </div>}
+    {momentDraft.quote&&<blockquote data-no-i18n className="mt-4 max-h-32 overflow-y-auto border-l-2 pl-3 font-serif text-sm leading-relaxed"
+     style={{borderColor:"var(--accent)",color:"var(--text-soft)"}}>“{momentDraft.quote}”</blockquote>}
+    <label className="mt-4 block text-sm font-medium">Note (optional)
+     <textarea className="inp mt-1.5" rows={3} maxLength={300} autoFocus
+      placeholder="What makes this moment worth keeping?" aria-label="Moment note"
+      value={momentDraft.note} onChange={e=>setMomentDraft({...momentDraft,note:e.target.value})}/></label>
+    <div className="mt-3 flex items-center gap-3 rounded-xl border p-3" style={{borderColor:"var(--border-soft)"}}>
+     <span className="min-w-0 flex-1"><b className="block text-sm">Spoiler</b>
+      <span className="block text-xs" style={{color:"var(--dim)"}}>Blur this moment for other readers until they tap to reveal it.</span></span>
+     <button type="button" role="switch" aria-checked={!!momentDraft.spoiler} aria-label="Mark moment as spoiler"
+      className="relative h-7 w-12 shrink-0 rounded-full transition-colors"
+      style={{background:momentDraft.spoiler?"var(--accent)":"var(--border-strong)"}}
+      onClick={()=>setMomentDraft({...momentDraft,spoiler:!momentDraft.spoiler})}>
+      <span className="toggle-knob absolute left-1 top-1 h-5 w-5 rounded-full bg-white shadow"
+       style={{transform:momentDraft.spoiler?"translateX(20px)":"translateX(0)"}}/></button>
+    </div>
+    <div className="mt-5 flex gap-2">
+     <button type="button" className="ghost flex-1" onClick={()=>setMomentDraft(null)}>Cancel</button>
+     <button className="btn flex-1">Save moment</button>
+    </div>
+   </form></div>;})()}
   {ageConfirmOpen&&<div className="modal-backdrop fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-3" onClick={()=>setAgeConfirmOpen(false)}>
    <div className="panel modal-panel w-full max-w-sm p-6 shadow-2xl" onClick={e=>e.stopPropagation()} role="alertdialog" aria-modal="true" aria-labelledby="age-confirm-title" aria-describedby="age-confirm-desc">
     <span className="inline-flex rounded-lg bg-red-600 px-2 py-1 text-sm font-black text-white">18+</span>
@@ -3119,9 +3367,9 @@ export function App(){
      <span className="text-base font-black tracking-[0.14em] sm:text-lg">{siteName.toUpperCase()}</span>
      <button className="!p-1.5" aria-label="Close menu" onClick={()=>setBurgerOpen(false)}><Icon n="x" size={19}/></button></div>
     <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-6 sm:px-4">
-     <div className="mt-1 flex rounded-full p-1" style={{background:"var(--input)"}} role="tablist" aria-label="Content mode">
+     <div className="mt-1 flex rounded-[7px] p-1" style={{background:"var(--input)"}} role="tablist" aria-label="Content mode">
       {[["Safe",true],["18+",false]].map(([label,isSafe]:D)=>(
-       <button key={label} role="tab" aria-selected={safeMode===isSafe} className="flex-1 rounded-full py-1.5 text-[14px] font-semibold trans-soft sm:py-2 sm:text-[15px]"
+       <button key={label} role="tab" aria-selected={safeMode===isSafe} className="flex-1 rounded-[7px] py-1.5 text-[14px] font-semibold trans-soft sm:py-2 sm:text-[15px]"
         style={safeMode===isSafe?{background:"var(--raised)",color:"var(--on-raised)",boxShadow:"0 2px 10px rgba(0,0,0,.4)"}:{color:"var(--dim)"}}
         onClick={()=>requestSafe(isSafe)}>{label}</button>))}
      </div>
@@ -3146,7 +3394,7 @@ export function App(){
        {burgerRow("Preferences","sliders",()=>go({name:"profile",section:"Preferences"}))}
        {burgerRow("History","clock",()=>go({name:"profile",section:"History"}))}
        {burgerRow("Notifications","bell",()=>{setBurgerOpen(false);setNotifTab("All");setNotifShown(8);setNotifOpen(true);},
-         unread>0?<span className="rounded-full px-2 py-0.5 text-[11px] font-bold text-white" style={{background:"var(--accent)"}}>{unread>99?"99+":unread}</span>:undefined)}
+         unread>0?<span className="rounded-[7px] px-2 py-0.5 text-[11px] font-bold text-white" style={{background:"var(--accent)"}}>{unread>99?"99+":unread}</span>:undefined)}
        {burgerRow("My Comments","msg",()=>go({name:"profile",section:"My comments"}))}
        {burgerRow("My posts","msg",()=>go({name:"profile",section:"My posts"}))}
        {burgerRow("Upload","upload",()=>go({name:"upload"}))}
@@ -3211,7 +3459,7 @@ export function App(){
      <span className="shrink-0" style={{color:"var(--dim)"}}><Icon n="chev" size={17}/></span></button>);
    const selectedChips=excluded.length?<div className="flex flex-wrap gap-1.5 pb-1">
      {excluded.map(name=>(
-      <span key={name} className="inline-flex max-w-full items-center gap-1 rounded-full border py-1 pl-2.5 pr-1 text-sm"
+      <span key={name} className="inline-flex max-w-full items-center gap-1 rounded-[7px] border py-1 pl-2.5 pr-1 text-sm"
        style={{borderColor:"var(--border-strong)",background:"var(--input)"}}>
        <span className="truncate">{name}</span>
        <button className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-red-400 hover:bg-red-500/15"
@@ -3436,7 +3684,7 @@ export function App(){
      </div>
     </div>
    </div>);})()}
-  {toast&&<div className="toast-pop fixed bottom-6 left-0 right-0 z-[60] mx-auto w-fit max-w-[92vw] rounded-full px-4 py-2 text-center text-sm font-medium text-white shadow-2xl pb-safe" style={{background:"var(--border)",border:"1px solid var(--accent)"}} role="status">{toast}</div>}
+  {toast&&<div className="toast-pop fixed bottom-6 left-0 right-0 z-[60] mx-auto w-fit max-w-[92vw] rounded-[7px] px-4 py-2 text-center text-sm font-medium text-white shadow-2xl pb-safe" style={{background:"var(--border)",border:"1px solid var(--accent)"}} role="status">{toast}</div>}
  </>;
 
  // ---------- Home / Explore / For You ----------
@@ -3714,7 +3962,7 @@ export function App(){
       <button className="ghost inline-flex shrink-0 items-center gap-2 md:hidden" aria-expanded={exFiltersOpen}
        onClick={()=>setExFiltersOpen(!exFiltersOpen)}><Icon n="filter" size={16}/>Filters
        {(exGenres.length+exTypes.length+exStatus.length+exTags.length)>0&&
-        <span className="rounded-full px-1.5 text-[11px] font-bold leading-5 text-white" style={{background:"var(--accent)"}}>{exGenres.length+exTypes.length+exStatus.length+exTags.length}</span>}
+        <span className="rounded-[7px] px-1.5 text-[11px] font-bold leading-5 text-white" style={{background:"var(--accent)"}}>{exGenres.length+exTypes.length+exStatus.length+exTags.length}</span>}
       </button>
       <button className="ghost hidden shrink-0 items-center gap-2 md:inline-flex" aria-expanded={exAdv} onClick={()=>setExAdv(!exAdv)}><Icon n="filter" size={16}/>Advanced</button>
      </div>
@@ -3790,7 +4038,7 @@ export function App(){
     <span className="relative block overflow-hidden rounded-xl" style={{aspectRatio:"2.25/1",background:"var(--input)"}}>
      {coverStrips(items)}
      <span className="absolute inset-0" style={{background:"linear-gradient(transparent 34%,rgba(0,0,0,.55) 62%,rgba(0,0,0,.88))"}} aria-hidden="true"/>
-     {!l.isPublic&&<span className="absolute right-2.5 top-2.5 rounded-full px-2 py-0.5 text-[11px] font-bold text-white" style={{background:"rgba(0,0,0,.65)"}}>Private</span>}
+     {!l.isPublic&&<span className="absolute right-2.5 top-2.5 rounded-[7px] px-2 py-0.5 text-[11px] font-bold text-white" style={{background:"rgba(0,0,0,.65)"}}>Private</span>}
      <span className="absolute inset-x-0 bottom-0 block p-3.5 sm:p-4">
       <span data-no-i18n className="block text-[19px] font-extrabold leading-[1.18] tracking-tight text-white line-clamp-2 sm:text-[22px]" style={{textShadow:"0 2px 14px rgba(0,0,0,.7)"}}>{l.name}</span>
      </span>
@@ -3799,7 +4047,7 @@ export function App(){
      <span className="inline-flex items-center gap-1.5" title="Views"><Icon n="eye" size={16}/>{(l.views||0).toLocaleString("en-US")}</span>
      <span className="inline-flex items-center gap-1.5" title="Likes"><Icon n="thumb" size={15}/>{(l.likes||0).toLocaleString("en-US")}</span>
      <span className="inline-flex items-center gap-1.5" title="Series in this list"><Icon n="book" size={15}/>{items.length}</span>
-     <span className="ml-auto inline-flex min-w-0 items-center gap-1.5 rounded-full py-0.5 pl-0.5 pr-2.5" style={{background:"var(--input)"}}>
+     <span className="ml-auto inline-flex min-w-0 items-center gap-1.5 rounded-[7px] py-0.5 pl-0.5 pr-2.5" style={{background:"var(--input)"}}>
       {userAvatarLink(owner,20)}{userLink(owner,{className:"max-w-[130px] truncate font-medium text-white"})}
      </span>
     </span>
@@ -3994,8 +4242,8 @@ export function App(){
       <span className="inline-flex items-center gap-1" title="Members"><Icon n="users" size={14}/>{fmt(g.members)}</span></span></div>
     <h3 data-no-i18n className="mt-2 flex items-center gap-1.5 truncate text-[17px] font-bold">{g.name}
      {!!g.verified&&<span className="shrink-0 text-sky-400" title="Verified scanlator/uploader group"><Icon n="check2" size={15}/></span>}</h3>
-    <span className="mt-1.5 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium" style={{background:"var(--surface-alt)",color:"var(--dim)"}}><Icon n="tag" size={11}/>{g.tag||g.type||"Friends"}</span>
-    {["Uploader","Scanlator"].includes(g.type)&&<span className="ml-1.5 mt-1.5 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium" style={{background:"color-mix(in srgb,var(--accent) 16%,transparent)",color:"var(--accent-soft)"}}>
+    <span className="mt-1.5 inline-flex items-center gap-1 rounded-[7px] px-2 py-0.5 text-xs font-medium" style={{background:"var(--surface-alt)",color:"var(--dim)"}}><Icon n="tag" size={11}/>{g.tag||g.type||"Friends"}</span>
+    {["Uploader","Scanlator"].includes(g.type)&&<span className="ml-1.5 mt-1.5 inline-flex items-center gap-1 rounded-[7px] px-2 py-0.5 text-xs font-medium" style={{background:"color-mix(in srgb,var(--accent) 16%,transparent)",color:"var(--accent-soft)"}}>
      <Icon n="upload" size={11}/>{fmt(g.releases||0)} releases · {fmt(g.points||0)} pts</span>}
    </div></button>
    <div className="mx-4 mb-4 mt-2.5 flex items-center gap-2 text-sm">
@@ -4319,11 +4567,11 @@ export function App(){
      <h1 data-no-i18n className="flex items-center gap-2 text-[26px] font-extrabold leading-tight">{g.name}
       {!!g.verified&&<span className="shrink-0 text-sky-400" title="Verified scanlator/uploader group"><Icon n="check2" size={20}/></span>}</h1>
      <div className="mt-2 flex flex-wrap gap-1.5">
-      {g.tag&&<span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[13px] font-medium"
+      {g.tag&&<span className="inline-flex items-center gap-1.5 rounded-[7px] px-2.5 py-1 text-[13px] font-medium"
        style={{background:"var(--surface-alt)",color:"var(--text-soft)"}}><Icon n="tag" size={12}/>{g.tag}</span>}
-      <span className="inline-flex items-center rounded-full px-2.5 py-1 text-[13px] font-medium"
+      <span className="inline-flex items-center rounded-[7px] px-2.5 py-1 text-[13px] font-medium"
        style={{background:"var(--surface-alt)",color:"var(--text-soft)"}}>{g.type||"Friends"}{g.verified?" · Verified":""}</span>
-      {joined&&myRole&&<span className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[13px] font-bold"
+      {joined&&myRole&&<span className="inline-flex items-center gap-1 rounded-[7px] px-2.5 py-1 text-[13px] font-bold"
        style={{background:"color-mix(in srgb,var(--accent) 20%,transparent)",color:"var(--accent-soft)"}}>
        <Icon n={myRole==="Leader"?"crown":myRole==="Uploader"?"upload":"users"} size={12}/>You: {myRole}</span>}
      </div>
@@ -4363,10 +4611,10 @@ export function App(){
    {isUploadGroup&&g.translates&&<p className="mt-2 text-sm leading-relaxed" style={{color:"var(--text-soft)"}}>
     <b>Translates:</b> {g.translates}</p>}
    {(g.link||leader?.links?.discord)&&<div className="mt-3 flex flex-wrap gap-1.5">
-    {g.link&&<a className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] font-medium transition hover:border-sky-400"
+    {g.link&&<a className="inline-flex items-center gap-1.5 rounded-[7px] px-3 py-1.5 text-[13px] font-medium transition hover:border-sky-400"
      style={{background:"var(--surface-alt)",color:"var(--text-soft)",border:"1px solid var(--border)"}}
      href={g.link} target="_blank" rel="noreferrer"><Icon n={linkLabel==="Discord"?"discord":"globe"} size={14}/>{linkLabel}</a>}
-    {!g.link&&leader?.links?.discord&&<button className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] font-medium"
+    {!g.link&&leader?.links?.discord&&<button className="inline-flex items-center gap-1.5 rounded-[7px] px-3 py-1.5 text-[13px] font-medium"
      style={{background:"var(--surface-alt)",color:"var(--text-soft)",border:"1px solid var(--border)"}}
      onClick={()=>{navigator.clipboard?.writeText(String(leader.links.discord)).catch(()=>undefined);
       showToast("Leader's Discord handle copied: "+leader.links.discord);}}><Icon n="discord" size={14}/>Discord</button>}
@@ -4431,7 +4679,7 @@ export function App(){
       {stagedHere.map((e:D)=><div key={e.id} className="relative rounded-xl border p-2"
         style={{borderColor:e.error?"rgba(248,113,113,.55)":"var(--border)",background:"var(--input)"}}>
        <img src={e.url} alt={`Preview of :${e.name}:`} className="mx-auto h-14 w-14 rounded-lg object-contain"/>
-       {e.animated&&<span className="absolute left-1.5 top-1.5 rounded-full px-1.5 py-0.5 text-[10px] font-bold text-white"
+       {e.animated&&<span className="absolute left-1.5 top-1.5 rounded-[7px] px-1.5 py-0.5 text-[10px] font-bold text-white"
         style={{background:"var(--accent)"}}>GIF</span>}
        <button type="button" className="absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-full text-white"
         style={{background:"rgba(0,0,0,.65)"}} aria-label={`Remove ${e.fileName} from preview`}
@@ -4467,7 +4715,7 @@ export function App(){
       {customEmojis.map((e:D)=><div key={e.id} className="relative rounded-xl border p-2 text-center"
         style={{borderColor:"var(--border)",background:"var(--input)"}}>
        <img src={e.url} alt={`:${e.name}:`} loading="lazy" className="mx-auto h-12 w-12 rounded-lg object-contain"/>
-       {!!e.animated&&<span className="absolute left-1.5 top-1.5 rounded-full px-1.5 py-0.5 text-[10px] font-bold text-white"
+       {!!e.animated&&<span className="absolute left-1.5 top-1.5 rounded-[7px] px-1.5 py-0.5 text-[10px] font-bold text-white"
         style={{background:"var(--accent)"}}>GIF</span>}
        <span className="mt-1 block truncate text-xs font-medium" title={`:${e.name}:`}>:{e.name}:</span>
        <button className="mt-1 inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-red-300 transition hover:bg-white/5"
@@ -4526,7 +4774,7 @@ export function App(){
       <button type="button" className="ghost" onClick={()=>setForumOpen(false)}>Cancel</button></div></form>}
     <div className="mt-3 flex flex-wrap gap-1.5" role="group" aria-label="Forum categories">
      {FORUM_CATS.map(([c,icon])=><button key={c} aria-pressed={forumCat===c}
-      className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] font-medium transition"
+      className="inline-flex items-center gap-1.5 rounded-[7px] px-3 py-1.5 text-[13px] font-medium transition"
       style={forumCat===c?{background:"var(--accent)",color:"var(--on-accent)"}
        :{background:"var(--surface-alt)",color:"var(--text-soft)",border:"1px solid var(--border)"}}
       onClick={()=>setForumCat(c)}>{icon&&<Icon n={icon} size={13}/>}{c}</button>)}
@@ -4542,12 +4790,12 @@ export function App(){
          <h3 data-no-i18n className="text-[16px] font-bold leading-snug">{x.title}</h3>
          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px]" style={{color:"var(--dim)"}}>
           {authorName(u)}
-          {x.pinned===1&&<span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold"
+          {x.pinned===1&&<span className="inline-flex items-center gap-1 rounded-[7px] px-2 py-0.5 text-[11px] font-bold"
            style={{background:"color-mix(in srgb,var(--accent) 20%,transparent)",color:"var(--accent-soft)"}}><Icon n="thumbtack" size={11}/>Pinned</span>}
-          <span className="rounded-full px-2 py-0.5 text-[11px] font-medium" style={{background:"var(--surface-alt)"}}>{x.category}</span>
-          {x.tag&&<span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold"
+          <span className="rounded-[7px] px-2 py-0.5 text-[11px] font-medium" style={{background:"var(--surface-alt)"}}>{x.category}</span>
+          {x.tag&&<span className="inline-flex items-center gap-1 rounded-[7px] px-2 py-0.5 text-[11px] font-bold"
            style={{background:"color-mix(in srgb,var(--accent) 18%,transparent)",color:"var(--accent-soft)"}}><Icon n="tag" size={10}/>{x.tag}</span>}
-          {!!x.closed&&<span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold"
+          {!!x.closed&&<span className="inline-flex items-center gap-1 rounded-[7px] px-2 py-0.5 text-[11px] font-bold"
            style={{background:"rgba(248,113,113,.14)",color:"var(--danger-soft)"}}><Icon n="lock" size={10}/>Closed</span>}
          </div>
          <div className="mt-1.5 flex items-center gap-3 text-[13px]" style={{color:"var(--dim)"}}>
@@ -4623,7 +4871,7 @@ export function App(){
          {ago(c.createdAt)} · {c.pages} {ser?.type==="Novel"?"paragraphs":"pages"} · {fmt(c.views)} views
          {up?<>{' · uploaded by '}{userLink(up)}</>:null}</span>
        </div>
-       <span data-no-i18n className="hidden shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold min-[480px]:inline-block"
+       <span data-no-i18n className="hidden shrink-0 rounded-[7px] px-2 py-0.5 text-[11px] font-bold min-[480px]:inline-block"
         style={{background:"color-mix(in srgb,var(--accent) 20%,transparent)",color:"var(--accent-soft)"}}>{g.name}</span>
        {canManageRelease&&<span className="relative shrink-0">
         <button className="flex h-10 w-10 items-center justify-center rounded-lg transition hover:bg-white/5"
@@ -4710,7 +4958,7 @@ export function App(){
         <div className="min-w-0 flex-1">
          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
           {userLink(u,{className:"truncate text-sm font-bold",style:{color:`hsl(${u?.hue??212} 85% 74%)`}})}
-          <span className="rounded-full px-2 py-0.5 text-[11px] font-semibold"
+          <span className="rounded-[7px] px-2 py-0.5 text-[11px] font-semibold"
            style={role==="Leader"?{background:"color-mix(in srgb,var(--accent) 24%,transparent)",color:"var(--accent-soft)"}
             :role==="Administrator"||role==="Uploader"?{background:"color-mix(in srgb,var(--accent) 14%,transparent)",color:"var(--accent-soft)"}
             :{background:"var(--surface-alt)",color:"var(--dim)"}}>{role}</span>
@@ -4723,7 +4971,7 @@ export function App(){
       :<p className="py-8 text-center text-sm" style={{color:"var(--dim)"}}>
         {q?"No messages match that search.":"No messages yet. Say hello to the group and get things started."}</p>}
      </div>
-     {!chatAtBottom&&<button className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full px-4 py-2 text-sm font-semibold text-white shadow-xl"
+     {!chatAtBottom&&<button className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-[7px] px-4 py-2 text-sm font-semibold text-white shadow-xl"
       style={{background:"var(--accent)"}}
       onClick={()=>{const el=chatScrollRef.current;if(el){el.scrollTo({top:el.scrollHeight,behavior:"smooth"});setChatAtBottom(true);}}}>
       Jump to present</button>}
@@ -4846,16 +5094,16 @@ export function App(){
      {userAvatarLink(u,42)}
      <div className="min-w-0 flex-1">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">{authorName(u)}</div>
-      {g&&<button className="mt-1 inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] font-medium"
+      {g&&<button className="mt-1 inline-flex items-center gap-1.5 rounded-[7px] px-2.5 py-1 text-[12px] font-medium"
        style={{background:"var(--surface-alt)",color:"var(--text-soft)"}} onClick={()=>openGroup(g.id)}>
        <Icon n="users" size={12}/>{g.name}</button>}
      </div>
      <span className="flex shrink-0 flex-wrap justify-end gap-1.5">
-      <span className="rounded-full px-2.5 py-1 text-[12px] font-bold"
+      <span className="rounded-[7px] px-2.5 py-1 text-[12px] font-bold"
        style={{background:"color-mix(in srgb,var(--accent) 20%,transparent)",color:"var(--accent-soft)"}}>{x.category}</span>
-      {x.tag&&<span className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[12px] font-bold"
+      {x.tag&&<span className="inline-flex items-center gap-1 rounded-[7px] px-2.5 py-1 text-[12px] font-bold"
        style={{background:"color-mix(in srgb,var(--accent) 18%,transparent)",color:"var(--accent-soft)"}}><Icon n="tag" size={11}/>{x.tag}</span>}
-      {!!x.closed&&<span className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[12px] font-bold"
+      {!!x.closed&&<span className="inline-flex items-center gap-1 rounded-[7px] px-2.5 py-1 text-[12px] font-bold"
        style={{background:"rgba(248,113,113,.14)",color:"var(--danger-soft)"}}><Icon n="lock" size={11}/>Closed</span>}
      </span>
     </div>
@@ -5122,7 +5370,7 @@ export function App(){
   const mobileCover=(
    <div className="relative w-[112px] shrink-0 min-[400px]:w-[120px]" aria-label={`Cover of ${s.title}`}>
     <Cover s={s} small/>
-    <span className="absolute right-1.5 top-1.5 rounded-full px-1.5 py-0.5 text-xs font-semibold text-white"
+    <span className="absolute right-1.5 top-1.5 rounded-[7px] px-1.5 py-0.5 text-xs font-semibold text-white"
      style={{background:"rgba(0,0,0,.62)",backdropFilter:"blur(4px)"}}>1/1</span>
     {s.approved===0&&<span className="absolute bottom-1.5 left-1.5 rounded bg-amber-500 px-1.5 py-0.5 text-xs font-bold text-black">Pending</span>}
    </div>);
@@ -5330,11 +5578,21 @@ export function App(){
   </>);
   // Karakter seri: nama + gambar upload (atau potret dummy/inisial).
   // Tanpa karakter section ini tidak dirender sama sekali.
+  // Role karakter hanya Main dan Supporting: daftar dikelompokkan
+  // Main dulu, lalu Supporting (label lama dipetakan server/client).
   const charactersSection=chars.length>0&&(<section aria-label="Characters">
-      <h2 className="mb-3 mt-8 text-[22px] font-bold tracking-tight">Characters</h2>
-      <div className="grid grid-cols-3 gap-3 sm:grid-cols-4">
-       {chars.map((c:D)=>{const fav=data.favCharIds.includes(c.id);
-        const art=charPortrait(c,s.title);return(
+      <h2 className="mb-1 mt-8 text-[22px] font-bold tracking-tight">Characters</h2>
+      {(["Main","Supporting"] as const).map(role=>{
+       const group=chars.filter((c:D)=>normalizeCharacterRole(c.role)===role);
+       if(!group.length)return null;
+       return <div key={role} className="mt-4">
+        <h3 data-no-i18n className="mb-2.5 flex items-center gap-2 text-sm font-bold uppercase tracking-[0.12em]"
+         style={{color:"var(--dim)"}}>{role}
+         <span className="rounded-[7px] px-1.5 py-px text-[11px] font-bold normal-case tracking-normal"
+          style={{background:"var(--input)",color:"var(--dim)"}}>{group.length}</span></h3>
+        <div className="grid grid-cols-3 gap-3 sm:grid-cols-4">
+       {group.map((c:D,gi:number)=>{const fav=data.favCharIds.includes(c.id);
+        const art=charPortrait(c,s.title,gi);return(
         <div key={c.id} className="min-w-0">
          <div className="relative flex w-full items-center justify-center overflow-hidden rounded-xl"
           style={{aspectRatio:"3/4",
@@ -5355,9 +5613,14 @@ export function App(){
            onClick={()=>act("favChar",{id:c.id})}><Icon n="heart" size={15}/></button>
          </div>
          <b className="mt-1.5 block truncate text-sm">{c.name}</b>
-         <span className="text-xs" style={{color:"var(--dim)"}}>{c.role}</span>
+         <span data-no-i18n className="inline-flex rounded-[7px] border px-1.5 py-px text-[11px] font-bold"
+          style={normalizeCharacterRole(c.role)==="Main"
+           ?{borderColor:"rgba(96,165,250,.55)",background:"rgba(59,130,246,.14)",color:"#93c5fd"}
+           :{borderColor:"var(--border-strong)",background:"var(--input)",color:"var(--dim)"}}>
+          {normalizeCharacterRole(c.role)}</span>
         </div>);})}
-      </div>
+        </div>
+       </div>;})}
      </section>);
   const discussionSection=(<>
       {/* ---- discussion tabs ---- */}
@@ -5413,7 +5676,7 @@ export function App(){
              {seriesMoments.length} saved moment{seriesMoments.length===1?"":"s"} from readers</span>
             <span className="flex-1"/>
             <button className="ghost inline-flex items-center gap-1.5 text-sm"
-             onClick={()=>act("moment",{seriesId:id,note:"Saved from series page"})}>
+             onClick={()=>openMomentDraft({seriesId:id})}>
              <Icon n="crop" size={15}/>Save a moment</button>
            </div>
            {seriesMoments.length?seriesMoments.map((m:D)=>{const u=userById(m.userId);
@@ -5423,14 +5686,15 @@ export function App(){
               {userAvatarLink(u,28)}
               {userLink(u,{className:"text-sm font-bold"})}
               <span className="text-xs" style={{color:"var(--dim)"}}>{ago(m.createdAt)}</span>
-              {ch&&<button className="ml-auto text-xs font-semibold text-sky-300 hover:underline"
-               onClick={()=>openChapter(id,ch.id)}>Chapter {ch.number}</button>}
+              <span className="flex-1"/>
+              {ch&&<button className="text-xs font-semibold text-sky-300 hover:underline"
+               onClick={()=>openChapter(id,ch.id)}>Chapter {ch.number}{m.pageIndex!==null&&m.pageIndex!==undefined?" · Page "+(m.pageIndex+1):""}</button>}
+              {momentDeleteBtn(m)}
              </div>
-             {coverSrc(s)&&<div className="relative mt-2.5 overflow-hidden rounded-lg" style={{aspectRatio:"16/9"}} aria-hidden="true">
-              <img src={coverSrc(s)} alt="" loading="lazy" decoding="async" className="absolute inset-0 h-full w-full object-cover"
-               style={{objectPosition:["50% 18%","30% 42%","70% 55%","50% 72%"][m.id%4]}}/>
-             </div>}
-             <p className="mt-2 text-sm" style={{color:"var(--text-soft)"}}>{m.note}</p>
+             {momentMedia(m,m.imageUrl||coverSrc(s),true)}
+             {m.quote&&<blockquote data-no-i18n className="mt-2.5 border-l-2 pl-3 font-serif text-sm leading-relaxed"
+               style={{borderColor:"var(--accent)",color:"var(--text-soft)"}}>“{m.quote}”</blockquote>}
+             {m.note&&<p data-no-i18n className="mt-2 whitespace-pre-wrap text-sm" style={{color:"var(--text-soft)"}}>{m.note}</p>}
             </div>);})
             :empty(me?"No moments saved yet. Grab one from the reader and it'll live here."
               :"Sign in to save moments from this series.",
@@ -5549,7 +5813,7 @@ export function App(){
        <div className="flex gap-2">
         <div className="min-w-0 flex-1">{statusSelect("read-status","Add to library")}</div>
         <button className="ghost shrink-0 !px-3" aria-label="Save a moment from this series"
-         onClick={()=>act("moment",{seriesId:id,note:"Saved from series page"})}>
+         onClick={()=>openMomentDraft({seriesId:id})}>
          <Icon n="pencil" size={16}/></button>
        </div>
        <div className="flex gap-2">
@@ -5575,7 +5839,7 @@ export function App(){
         chs.length?<span className="shrink-0 text-xs" style={{color:"var(--dim)"}}>{readCount}/{chs.length}</span>:undefined,allRead)}
        {sideBtn("Top posters","users",()=>scrollToDiscussion("Uploaders"),posterAvatars)}
        {sideBtn("Moments","crop",()=>scrollToDiscussion("Moments"),
-        seriesMoments.length?<span className="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold"
+        seriesMoments.length?<span className="shrink-0 rounded-[7px] px-2 py-0.5 text-[11px] font-bold"
          style={{background:"color-mix(in srgb,var(--accent) 24%,transparent)",color:"var(--accent-soft)"}}>
          {seriesMoments.length}</span>:undefined)}
        <div className="grid grid-cols-4 gap-2" aria-label="Integrations">
@@ -5731,10 +5995,10 @@ export function App(){
        <Icon n="users" size={19}/><span className="min-w-0 flex-1">Top posters</span>{posterAvatars}</button>
       <button className="series-overflow-row" onClick={()=>{setSeriesOverflowOpen(false);scrollToDiscussion("Moments");}}>
        <Icon n="crop" size={19}/><span className="min-w-0 flex-1">Moments</span>
-       <span className="rounded-full px-2 py-0.5 text-xs font-bold"
+       <span className="rounded-[7px] px-2 py-0.5 text-xs font-bold"
         style={{background:"color-mix(in srgb,var(--accent) 24%,transparent)",color:"var(--accent-soft)"}}>
         {seriesMoments.length}</span></button>
-      <button className="series-overflow-row" onClick={()=>act("moment",{seriesId:id,note:"Saved from series page"})}>
+      <button className="series-overflow-row" onClick={()=>openMomentDraft({seriesId:id})}>
        <Icon n="pencil" size={19}/><span className="min-w-0 flex-1">Save a moment</span></button>
       <button className="series-overflow-row" onClick={()=>{setSeriesOverflowOpen(false);goUploadChapter();}}>
        <Icon n="upload" size={19}/><span className="min-w-0 flex-1">Upload chapters</span><Icon n="chev" size={16}/></button>
@@ -6040,7 +6304,7 @@ export function App(){
     g.moved=true;window.clearTimeout(longPressRef.current);}
    else{g.startX=e.clientX;g.startY=e.clientY;g.lastX=e.clientX;g.lastT=performance.now();g.vel=0;g.moved=false;g.pinch=null;
     if(rp.ui.longPress)longPressRef.current=window.setTimeout(()=>{if(gestureRef.current&&!gestureRef.current.moved){
-     haptic();act("moment",{seriesId,chapterId,note:`Captured Ch. ${c.number} page ${curPage+1}`});}},650);}
+     haptic();openMomentDraft({seriesId,chapterId,chapterNumber:c.number,pageIndex:curPage,pageUrl:(c.pageUrls||[])[curPage]||""});}},650);}
    gestureRef.current=g;
    window.cancelAnimationFrame(momentumRef.current||0);};
   const onPointerMove=(e:D)=>{
@@ -6118,7 +6382,14 @@ export function App(){
    try{if(document.fullscreenElement)await document.exitFullscreen();
     else await document.documentElement.requestFullscreen();}
    catch{showToast("Fullscreen is not available here.");}};
-  const capturePage=()=>{haptic();act("moment",{seriesId,chapterId,note:`Captured Ch. ${c.number} page ${curPage+1}`});};
+  // Tombol capture reader: komik menyimpan halaman yang sedang tampil,
+  // novel menyimpan teks terpilih (atau paragraf aktif) sebagai kutipan.
+  const capturePage=()=>{haptic();
+   if(isNovel){const selected=String(window.getSelection?.()||"").trim();
+    openMomentDraft({seriesId,chapterId,chapterNumber:c.number,
+     quote:(selected||lines[paraIdx]||lines[0]||"").slice(0,1000)});return;}
+   openMomentDraft({seriesId,chapterId,chapterNumber:c.number,pageIndex:curPage,
+    pageUrl:(c.pageUrls||[])[curPage]||""});};
   const chrome=(
    <>
     {rp.ui.progressBar&&<div className="fixed inset-x-0 top-0 z-[60] h-[3px]" style={{background:"rgba(255,255,255,.10)"}} aria-hidden="true">
@@ -6129,9 +6400,9 @@ export function App(){
        {squareBtn("chev","Back to series",()=>openSeries(seriesId),undefined,true)}
        {rp.ui.home&&squareBtn("home","Home",()=>go({name:"home"}))}
        {rp.ui.notification&&squareBtn("bell","Notifications",()=>me?go({name:"profile",section:"Notifications"}):setAuthOpen(true),
-        unread>0?<span className="absolute -right-1.5 -top-1.5 rounded-full bg-sky-500 px-1.5 py-px text-[10px] font-bold text-white">{unread>99?"99+":unread}</span>:undefined)}
+        unread>0?<span className="absolute -right-1.5 -top-1.5 rounded-[7px] bg-sky-500 px-1.5 py-px text-[10px] font-bold text-white">{unread>99?"99+":unread}</span>:undefined)}
        {rp.ui.commentsBtn&&squareBtn("msg",`Chapter comments (${chapterCommentTotal})`,()=>setReaderDrawer("comments"),
-        chapterCommentTotal>0?<span className="absolute -right-1.5 -top-1.5 rounded-full bg-sky-500 px-1.5 py-px text-[10px] font-bold text-white" aria-hidden="true">{chapterCommentTotal>99?"99+":chapterCommentTotal}</span>:undefined)}
+        chapterCommentTotal>0?<span className="absolute -right-1.5 -top-1.5 rounded-[7px] bg-sky-500 px-1.5 py-px text-[10px] font-bold text-white" aria-hidden="true">{chapterCommentTotal>99?"99+":chapterCommentTotal}</span>:undefined)}
        {squareBtn("users",`Translation source: ${curSource.label}. Switch source`,()=>setReaderDrawer("source"))}
        {rp.ui.reload&&squareBtn("reload","Reload chapter",()=>{q.refetch();showToast("Chapter reloaded.");})}
        {rp.ui.fullscreen&&squareBtn("maximize","Toggle fullscreen",toggleFullscreen)}
@@ -6398,14 +6669,20 @@ export function App(){
       {findQ.trim()&&<button className="ghost w-full" onClick={()=>setFindQ("")}>Clear search</button>}
       <p className="text-xs leading-relaxed" style={{color:"var(--faint)"}}>Matches light up blue in the chapter. Works best in the novel reader; panel dialogue is searched too.</p>
      </div></div>;
-    case "passages":return <div>{sheetTitle("Saved passages",true)}
+    case "passages":return <div>{sheetTitle("Saved moments",true)}
      <div className="space-y-3">
+      <button className="btn flex w-full items-center justify-center gap-1.5" onClick={capturePage}>
+       <Icon n="crop" size={15}/>Save moment</button>
       {data.moments.filter((m:D)=>m.seriesId===seriesId).length
        ?data.moments.filter((m:D)=>m.seriesId===seriesId).map((m:D)=>(
         <figure key={m.id} className="panel p-3">
-         <blockquote className="border-l-2 pl-3 font-serif text-sm leading-relaxed" style={{borderColor:"var(--accent)"}}>“{m.note}”</blockquote>
-         <figcaption className="mt-1.5 text-xs" style={{color:"var(--dim)"}}>{ago(m.createdAt)}</figcaption></figure>))
-       :emptyState(3,"quote","No passages saved","Long-press a page, or hover a paragraph in the novel reader, to keep a passage here.")}
+         {momentMedia(m,m.imageUrl)}
+         {(m.quote||!m.imageUrl)&&<blockquote data-no-i18n className="mt-2 border-l-2 pl-3 font-serif text-sm leading-relaxed" style={{borderColor:"var(--accent)"}}>“{m.quote||m.note}”</blockquote>}
+         {m.quote&&m.note&&<p data-no-i18n className="mt-1.5 whitespace-pre-wrap text-sm" style={{color:"var(--text-soft)"}}>{m.note}</p>}
+         <figcaption className="mt-2 flex items-center gap-2 text-xs" style={{color:"var(--dim)"}}>
+          <span className="min-w-0 flex-1 truncate">{ago(m.createdAt)}{m.pageIndex!==null&&m.pageIndex!==undefined?" · Page "+(m.pageIndex+1):""}</span>
+          {momentDeleteBtn(m)}</figcaption></figure>))
+       :emptyState(3,"quote","No moments saved","Long-press a page, tap Capture, or save a paragraph in the novel reader to keep a moment here.")}
      </div></div>;
     case "paragraph":return <div>{sheetTitle(`Paragraph ${paraIdx+1}`,false)}
      <div className="space-y-3">
@@ -6464,9 +6741,9 @@ export function App(){
       </div>
       <div className={`para-actions absolute -right-1 top-0 flex gap-1 sm:-right-3 ${paraIdx===i?"show":""}`}>
        <button className="ghost !p-1.5" data-tip="Listen" aria-label={`Listen to paragraph ${i+1}`} disabled={!l} onClick={()=>void speak(l,chapterId)}><Icon n="headphones" size={15}/></button>
-       <button className="ghost !p-1.5" data-tip="Save passage" aria-label={`Save paragraph ${i+1} as a passage`} disabled={!l} onClick={()=>act("moment",{seriesId,chapterId,note:l.slice(0,280)})}><Icon n="bookmark" size={15}/></button>
+       <button className="ghost !p-1.5" data-tip="Save passage" aria-label={`Save paragraph ${i+1} as a passage`} disabled={!l} onClick={()=>{const selected=String(window.getSelection?.()||"").trim();openMomentDraft({seriesId,chapterId,chapterNumber:c.number,quote:(selected||l).slice(0,1000)});}}><Icon n="bookmark" size={15}/></button>
        <button className="ghost relative !p-1.5" data-tip="Paragraph comments" aria-label={`Comments on paragraph ${i+1}`} onClick={()=>{setParaIdx(i);setReaderDrawer("paragraph");}}>
-        <Icon n="msg" size={15}/>{pc.length>0&&<span className="absolute -right-1.5 -top-1.5 rounded-full bg-sky-500 px-1 text-[9px] font-bold text-white">{pc.length}</span>}</button>
+        <Icon n="msg" size={15}/>{pc.length>0&&<span className="absolute -right-1.5 -top-1.5 rounded-[7px] bg-sky-500 px-1 text-[9px] font-bold text-white">{pc.length}</span>}</button>
       </div></div>
      {/* Iklan sela paragraf: tiap N paragraf, tidak setelah paragraf terakhir.
          Indeks paragraf (komentar ¶) tidak berubah. */}
@@ -6622,7 +6899,7 @@ export function App(){
    return !!last&&last.userId!==me?.id&&new Date(last.createdAt).getTime()>(commSeen["room:"+id]||0);};
   const forumUnread=(cat?:string)=>allForum.filter((x:D)=>(!cat||x.category===cat)
    &&x.userId!==me?.id&&new Date(x.createdAt).getTime()>(commSeen[cat?"forum:"+cat:"forum:Home"]||0)).length;
-  const purpleBadge=(n:number)=>n>0?<span className="shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-black leading-none text-white"
+  const purpleBadge=(n:number)=>n>0?<span className="shrink-0 rounded-[7px] px-1.5 py-0.5 text-[10px] font-black leading-none text-white"
    style={{background:"#7c3aed"}} aria-label={n+" unread"}>{n>99?"99+":n}</span>:null;
   const unreadDot=<span className="h-2 w-2 shrink-0 rounded-full" style={{background:"#7c3aed"}} aria-label="Unread messages"/>;
   const pickImage=async(file:File|undefined,set:(v:D)=>void,setBusy:(v:boolean)=>void,setErr:(v:string)=>void)=>{
@@ -6776,7 +7053,7 @@ export function App(){
      return <div key={p.id}>
       {newDay&&<div className="flex items-center gap-3 py-3" aria-hidden="true">
        <span className="h-px flex-1" style={{background:"var(--border)"}}/>
-       <span className="rounded-full px-2.5 py-0.5 text-[11px] font-bold" style={{background:"var(--input)",color:"var(--dim)"}}>{dayLabel(p.createdAt)}</span>
+       <span className="rounded-[7px] px-2.5 py-0.5 text-[11px] font-bold" style={{background:"var(--input)",color:"var(--dim)"}}>{dayLabel(p.createdAt)}</span>
        <span className="h-px flex-1" style={{background:"var(--border)"}}/></div>}
       <article className={`group rounded-xl px-1 py-1 hover:bg-white/[.03] ${grouped?"":"mt-2.5"}`}>
        {!grouped&&<div className="flex items-center gap-2.5">{userAvatarLink(u,34)}
@@ -6793,7 +7070,7 @@ export function App(){
          className="mt-1.5 max-h-72 w-auto max-w-full rounded-xl border object-contain" style={{borderColor:"var(--border)"}}/>}
         <div className="mt-1 flex flex-wrap items-center gap-1.5">
          {reacts.map(([emoji,ids]:D)=><button key={emoji}
-          className="flex h-6 items-center rounded-full border px-2 text-xs transition hover:bg-white/5"
+          className="flex h-6 items-center rounded-[7px] border px-2 text-xs transition hover:bg-white/5"
           style={me&&ids.includes(me.id)?{borderColor:"var(--accent)",background:"color-mix(in srgb,var(--accent) 18%,transparent)"}:{borderColor:"var(--border)"}}
           aria-pressed={!!me&&ids.includes(me.id)} aria-label={`React ${emoji}, ${ids.length}`}
           onClick={()=>me?act("postReact",{id:p.id,emoji}):setAuthOpen(true)}>{emoji} {ids.length}</button>)}
@@ -6816,7 +7093,7 @@ export function App(){
      :<div className="py-14 text-center"><p className="font-bold">{commChatQ?"No messages match that search":"No messages yet"}</p>
        <p className="mt-1 text-sm" style={{color:"var(--dim)"}}>{commChatQ?"Try a different word.":"Start the conversation in #"+room[1]+"."}</p></div>}
    </div>
-   {!commChatAtBottom&&<button className="absolute bottom-24 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full px-4 py-2 text-sm font-bold text-white shadow-xl"
+   {!commChatAtBottom&&<button className="absolute bottom-24 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-[7px] px-4 py-2 text-sm font-bold text-white shadow-xl"
      style={{background:"#7c3aed"}} onClick={jumpToPresent}>
      Jump to present <Icon n="arrowDown" size={15}/></button>}
    <div className="border-t p-3 pb-safe" style={{borderColor:"var(--border)"}}>
@@ -6918,7 +7195,7 @@ export function App(){
     {preview&&<p className={`mt-2 whitespace-pre-wrap break-words text-sm leading-relaxed ${compact?"line-clamp-2":"line-clamp-3"}`}
      style={{color:"var(--dim)"}}>{preview}</p>}
     {tagsOf(x).length>0&&<div className="mt-2 flex flex-wrap gap-1.5">
-     {tagsOf(x).map(t=><button key={t} className="rounded-full border px-2 py-0.5 text-xs font-semibold hover:bg-white/5" style={{borderColor:"var(--border)",color:"var(--dim)",minHeight:0}}
+     {tagsOf(x).map(t=><button key={t} className="rounded-[7px] border px-2 py-0.5 text-xs font-semibold hover:bg-white/5" style={{borderColor:"var(--border)",color:"var(--dim)",minHeight:0}}
        onClick={e=>{e.stopPropagation();setCommCat(x.category);setCommTagFilter(t);
         if(isMobile)setCommMobileView("forumCategory");}}>#{t}</button>)}</div>}
     {x.imageUrl&&<img src={x.imageUrl} alt="" loading="lazy"
@@ -6926,11 +7203,11 @@ export function App(){
     <div className="mt-3 flex flex-wrap items-center gap-1.5 text-sm" style={{color:"var(--dim)"}}
      onClick={e=>e.stopPropagation()}>
      {votePill(x)}
-     <button className="inline-flex h-8 items-center gap-1.5 rounded-full border px-3 hover:bg-white/5"
+     <button className="inline-flex h-8 items-center gap-1.5 rounded-[7px] border px-3 hover:bg-white/5"
       style={{borderColor:"var(--border)"}} aria-label={fmt(x.commentCount||0)+" comments"}
       onClick={()=>go({name:"communityPost",id:x.id})}>
       <Icon n="msg" size={15}/>{fmt(x.commentCount||0)}</button>
-     <button className="inline-flex h-8 items-center gap-1.5 rounded-full border px-3 hover:bg-white/5"
+     <button className="inline-flex h-8 items-center gap-1.5 rounded-[7px] border px-3 hover:bg-white/5"
       style={{borderColor:"var(--border)",...(saved?{color:"var(--accent-soft)"}:{})}}
       aria-pressed={saved}
       onClick={()=>me?act("communityPostSave",{id:x.id}):setAuthOpen(true)}>
@@ -6978,20 +7255,20 @@ export function App(){
    <div>
     <div className="flex flex-wrap items-center gap-1.5">
      <span className="text-xs font-bold" style={{color:"var(--dim)"}}>Tags {commForm.tags.length}/3</span>
-     {commForm.tags.map(t=><span key={t} className="inline-flex items-center gap-1 rounded-full py-0.5 pl-2.5 pr-1 text-xs font-bold text-white"
+     {commForm.tags.map(t=><span key={t} className="inline-flex items-center gap-1 rounded-[7px] py-0.5 pl-2.5 pr-1 text-xs font-bold text-white"
        style={{background:"#7c3aed"}}>#{t}
        <button type="button" className="flex h-4 w-4 items-center justify-center rounded-full hover:bg-white/25"
         aria-label={"Remove tag "+t}
         onClick={()=>setCommForm(f=>({...f,tags:f.tags.filter(x=>x!==t)}))}>
         <Icon n="x" size={10}/></button></span>)}
-     {commForm.tags.length<3&&<input className="inp !w-36 !rounded-full !px-3 !py-1 text-sm"
+     {commForm.tags.length<3&&<input className="inp !w-36 !rounded-[7px] !px-3 !py-1 text-sm"
        placeholder="Add a tag…" aria-label="Add a tag" maxLength={24}
        value={commTagInput} onChange={e=>setCommTagInput(e.target.value)}
        onKeyDown={e=>{if(e.key==="Enter"||e.key===","){e.preventDefault();addTag(commTagInput);}}}/>}
     </div>
     {tagSuggestions.length>0&&commForm.tags.length<3&&<div className="mt-1.5 flex flex-wrap gap-1.5">
      {tagSuggestions.map(t=><button key={t} type="button"
-       className="rounded-full border px-2 py-0.5 text-xs hover:bg-white/5"
+       className="rounded-[7px] border px-2 py-0.5 text-xs hover:bg-white/5"
        style={{borderColor:"var(--border)",color:"var(--dim)"}}
        onClick={()=>addTag(t)}>#{t}</button>)}</div>}
    </div>
@@ -7204,7 +7481,7 @@ export function App(){
       </span></div>
      <h1 className="mt-3 break-words text-xl font-black leading-tight sm:text-2xl">{detail.title}</h1>
      {tagsOf(detail).length>0&&<div className="mt-2 flex flex-wrap gap-1.5">
-      {tagsOf(detail).map(t=><button key={t} className="rounded-full border px-2 py-0.5 text-xs font-semibold hover:bg-white/5" style={{borderColor:"var(--border)",color:"var(--dim)",minHeight:0}}
+      {tagsOf(detail).map(t=><button key={t} className="rounded-[7px] border px-2 py-0.5 text-xs font-semibold hover:bg-white/5" style={{borderColor:"var(--border)",color:"var(--dim)",minHeight:0}}
         onClick={()=>{setCommCat(detail.category);setCommTagFilter(t);
          if(isMobile)setCommMobileView("forumCategory");go({name:"community"});}}>#{t}</button>)}</div>}
      {detail.body&&<div data-no-i18n className="novel-rich mt-3 break-words text-[15px] leading-relaxed"
@@ -7212,13 +7489,13 @@ export function App(){
      {detail.imageUrl&&<img src={detail.imageUrl} alt="" className="mt-3 max-h-[480px] w-full rounded-xl border object-contain" style={{borderColor:"var(--border)"}}/>}
      <div className="mt-4 flex flex-wrap items-center gap-1.5 border-t pt-3 text-sm" style={{borderColor:"var(--border)",color:"var(--dim)"}}>
       {votePill(detail)}
-      <span className="inline-flex h-8 items-center gap-1.5 rounded-full border px-3" style={{borderColor:"var(--border)"}}>
+      <span className="inline-flex h-8 items-center gap-1.5 rounded-[7px] border px-3" style={{borderColor:"var(--border)"}}>
        <Icon n="msg" size={15}/>{fmt(detail.commentCount||0)}</span>
-      <button className="inline-flex h-8 items-center gap-1.5 rounded-full border px-3 hover:bg-white/5"
+      <button className="inline-flex h-8 items-center gap-1.5 rounded-[7px] border px-3 hover:bg-white/5"
        style={{borderColor:"var(--border)",...(saved?{color:"var(--accent-soft)"}:{})}} aria-pressed={saved}
        onClick={()=>me?act("communityPostSave",{id:detail.id}):setAuthOpen(true)}>
        <Icon n="bookmark" size={15}/>{saved?"Saved":"Save"}</button>
-      <button className="inline-flex h-8 items-center gap-1.5 rounded-full border px-3 hover:bg-white/5"
+      <button className="inline-flex h-8 items-center gap-1.5 rounded-[7px] border px-3 hover:bg-white/5"
        style={{borderColor:"var(--border)"}} onClick={()=>void copyPostLink(detail)}>
        <Icon n="share" size={15}/>Share</button>
      </div></article>
@@ -7323,7 +7600,7 @@ export function App(){
     {body}
    </div>);
   const postBtn=(onClick:()=>void)=>(
-   <button className="btn inline-flex shrink-0 items-center gap-1 !rounded-full !px-3.5 !py-1.5 text-sm"
+   <button className="btn inline-flex shrink-0 items-center gap-1 !rounded-[7px] !px-3.5 !py-1.5 text-sm"
     onClick={onClick}><Icon n="plus" size={15}/>Post</button>);
   const homePosts=feedPosts({tab:commFeedTab});
   const mobileForumHome=overlay("Home",()=>setCommMobileView("list"),
@@ -7549,13 +7826,13 @@ export function App(){
        {charThumb(c)}
        <span className="min-w-0 flex-1">
         <b className="block text-sm leading-snug line-clamp-2 [overflow-wrap:anywhere]">{c.name}</b>
-        <span className="block text-xs" style={{color:"var(--dim)"}}>{c.role}</span>
+        <span data-no-i18n className="block text-xs" style={{color:"var(--dim)"}}>{normalizeCharacterRole(c.role)}</span>
        </span>
        <button type="button" className="ghost shrink-0 !px-3 !py-1.5 text-sm" disabled={charBusy}
         aria-label={`Edit character ${c.name}`}
         onClick={()=>{setCharError("");
          setCharForm((f:D)=>{if(f.image?.url)URL.revokeObjectURL(f.image.url);
-          return{id:c.id,name:c.name,role:c.role,image:null,removeImage:false};});}}>Edit</button>
+          return{id:c.id,name:c.name,role:normalizeCharacterRole(c.role),image:null,removeImage:false};});}}>Edit</button>
        <button type="button" className="ghost shrink-0 !px-3 !py-1.5 text-sm text-red-300" disabled={charBusy}
         aria-label={`Remove character ${c.name}`}
         onClick={()=>askConfirm("Remove character?",
@@ -7576,7 +7853,7 @@ export function App(){
        onChange={e=>setCharForm({...charForm,name:e.target.value})} required/>)}
      {field("Role",<Select className="inp" aria-label="Character role" value={charForm.role}
        onChange={e=>setCharForm({...charForm,role:e.target.value})}>
-       {["Protagonist","Deuteragonist","Supporting"].map(r=><option key={r}>{r}</option>)}</Select>)}
+       {["Main","Supporting"].map(r=><option key={r}>{r}</option>)}</Select>)}
      <div className="flex flex-wrap items-center gap-3 sm:col-span-2">
       <span className="relative flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl"
        style={{background:"var(--surface-alt)"}} role="img"
@@ -7656,7 +7933,7 @@ export function App(){
      <div className="mx-auto mb-3 h-1.5 w-12 rounded-full sm:hidden" style={{background:"var(--border-strong)"}} aria-hidden="true"/>
      <div className="mb-4 flex items-center justify-between gap-3">
       <h2 className="text-lg font-bold">Start an uploader group</h2>
-      <button type="button" className="ghost !rounded-full !p-1.5" aria-label="Close"
+      <button type="button" className="ghost !rounded-[7px] !p-1.5" aria-label="Close"
        disabled={startGroupBusy} onClick={()=>setStartGroupOpen(false)}><Icon n="x" size={16}/></button>
      </div>
      <div className="grid gap-2.5">
@@ -7685,7 +7962,7 @@ export function App(){
    <button className="mb-4 inline-flex items-center gap-1 text-sm font-medium text-sky-300" onClick={onClick}>
     <span className="inline-flex" style={{transform:"rotate(180deg)"}}><Icon n="chev" size={16}/></span>{label}</button>);
   const statusPill=(status:string)=>(
-   <span className="shrink-0 rounded-full px-2.5 py-1 text-xs font-bold"
+   <span className="shrink-0 rounded-[7px] px-2.5 py-1 text-xs font-bold"
     style={status==="published"||status==="Added"
      ?{background:"rgba(52,211,153,.16)",color:"#6ee7b7"}
      :status==="rejected"||status==="Can't add"||status==="Duplicate"
@@ -7833,7 +8110,7 @@ export function App(){
          <span className="block truncate text-xs" style={{color:"var(--dim)"}}>
           {c.type} · {c.year}{c.author?" · "+c.author:""} · via {c.source}</span>
         </span>
-        <span className="hidden shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold sm:block"
+        <span className="hidden shrink-0 rounded-[7px] px-2 py-0.5 text-[11px] font-bold sm:block"
          style={{background:"color-mix(in srgb,var(--accent) 20%,transparent)",color:"var(--accent-soft)"}}>New on Suica</span>
         <button className="btn shrink-0 !py-1.5 text-sm" disabled={!!candidateBusy}
         onClick={()=>void useCandidate(c)}>{candidateBusy===c.source+"-"+c.externalId?"Creating…":"Use this"}</button>
@@ -8194,7 +8471,7 @@ export function App(){
    ||String(s.altTitles||"").split(",").some((a:string)=>a.trim().toLowerCase()===q));
   const myRequests=data.seriesRequests||[];
   const reqPill=(status:string)=>(
-   <span className="shrink-0 rounded-full px-2.5 py-1 text-xs font-bold"
+   <span className="shrink-0 rounded-[7px] px-2.5 py-1 text-xs font-bold"
     style={status==="Added"?{background:"rgba(52,211,153,.16)",color:"#6ee7b7"}
      :status==="Can't add"||status==="Duplicate"?{background:"rgba(248,113,113,.14)",color:"#fca5a5"}
      :{background:"color-mix(in srgb,var(--accent) 20%,transparent)",color:"var(--accent-soft)"}}>{status}</span>);
@@ -8311,8 +8588,8 @@ export function App(){
      <span className="chip on font-bold">{siteName.toUpperCase()} PREMIUM</span>
      <h1 className="mx-auto mt-5 max-w-2xl text-4xl font-black leading-[1.08] sm:text-6xl">Read without limits.<br/><span style={{background:"linear-gradient(90deg,var(--accent2),var(--accent))",WebkitBackgroundClip:"text",color:"transparent"}}>Support the stories you love.</span></h1>
      <p className="mx-auto mt-4 max-w-xl" style={{color:"var(--dim)"}}>No ads, chapters a little early, downloads for offline reading, and listen mode — with your library following you from device to device.</p>
-     {site.premiumPriceText?.trim()&&<p className="mx-auto mt-4 w-fit max-w-full whitespace-pre-wrap rounded-full border border-sky-400/60 bg-sky-500/10 px-4 py-1.5 text-sm font-semibold text-sky-200">{site.premiumPriceText}</p>}
-     {data.prefs.premium&&<p className="mt-5 inline-block rounded-full border border-sky-400 px-4 py-1.5 text-sm text-sky-200">Premium ({data.prefs.premium}) is active on your account</p>}
+     {site.premiumPriceText?.trim()&&<p className="mx-auto mt-4 w-fit max-w-full whitespace-pre-wrap rounded-[7px] border border-sky-400/60 bg-sky-500/10 px-4 py-1.5 text-sm font-semibold text-sky-200">{site.premiumPriceText}</p>}
+     {data.prefs.premium&&<p className="mt-5 inline-block rounded-[7px] border border-sky-400 px-4 py-1.5 text-sm text-sky-200">Premium ({data.prefs.premium}) is active on your account</p>}
     <p className="mx-auto mt-4 max-w-md rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-sm text-amber-200">
      Checkout isn't available yet — no payment gateway is connected, so plans can't be bought or gifted here. An admin can grant Premium from the dashboard in the meantime.</p>
     </div>
@@ -8475,7 +8752,7 @@ export function App(){
   const tabs:[string,string][]=[["Overview","chart"],["Site settings","settings"],["Storage","cloud"],["Series","book"],["Chapters","list"],
    ["Users","users"],["Moderation","shield"],["Uploader groups","upload"],["Groups","users"],["Genres & tags","hash"],["Premium","crown"],["Ads","megaphone"],
    ["Email & payment","mail"],["Audit log","history"]];
-  const badge=(n:number)=>n>0?<span className="ml-1.5 rounded-full bg-sky-500 px-1.5 py-0.5 text-[10px] font-bold text-white">{n}</span>:null;
+  const badge=(n:number)=>n>0?<span className="ml-1.5 rounded-[7px] bg-sky-500 px-1.5 py-0.5 text-[10px] font-bold text-white">{n}</span>:null;
   const toggle=(label:string,desc:string,on:boolean,fn:(v:boolean)=>void)=>(
    <div className="flex items-center gap-3 py-3">
     <span className="min-w-0 flex-1"><b className="block text-sm">{label}</b>
@@ -9083,7 +9360,7 @@ export function App(){
     const closedApps=apps.filter((a:D)=>a.status!=="pending");
     const openReqs=reqs.filter((r:D)=>["Open","Looking into it","Queued"].includes(r.status));
     const closedReqs=reqs.filter((r:D)=>!["Open","Looking into it","Queued"].includes(r.status));
-    const statusPill=(status:string)=>(<span className="shrink-0 rounded-full px-2.5 py-1 text-xs font-bold"
+    const statusPill=(status:string)=>(<span className="shrink-0 rounded-[7px] px-2.5 py-1 text-xs font-bold"
      style={status==="approved"||status==="Added"
       ?{background:"rgba(52,211,153,.16)",color:"#6ee7b7"}
       :status==="rejected"||status==="Can't add"||status==="Duplicate"
@@ -9543,8 +9820,8 @@ export function App(){
   return <main className="mx-auto max-w-[1170px] px-4 pb-28 sm:px-4 lg:pb-6">
    <div className="mt-6 flex flex-wrap items-center gap-3">
     <h1 className="flex items-center gap-2 text-2xl font-black"><span className="text-sky-400"><Icon n="shield"/></span>Admin Dashboard</h1>
-    <span className="rounded-full bg-sky-500/15 px-2.5 py-1 text-xs font-bold text-sky-200">{siteName} · {dname(me)}</span>
-    {site.maintenance&&<span className="rounded-full bg-amber-500/20 px-2.5 py-1 text-xs font-bold text-amber-200">Maintenance ON</span>}
+    <span className="rounded-[7px] bg-sky-500/15 px-2.5 py-1 text-xs font-bold text-sky-200">{siteName} · {dname(me)}</span>
+    {site.maintenance&&<span className="rounded-[7px] bg-amber-500/20 px-2.5 py-1 text-xs font-bold text-amber-200">Maintenance ON</span>}
     <button className="ghost ml-auto inline-flex items-center gap-1.5 text-sm" onClick={()=>{adminQy.refetch();q.refetch();}}>
      <Icon n="reload" size={15}/>Refresh</button>
    </div>
@@ -9613,22 +9890,23 @@ export function App(){
       {memberSince?` · Member since ${memberSince}`:""}</p>
     </div>
     <div className="flex w-full shrink-0 sm:w-auto flex-wrap gap-1.5">
-     <button className="ghost inline-flex items-center gap-1.5 !rounded-full text-sm"
+     <button className="ghost inline-flex items-center gap-1.5 !rounded-[7px] text-sm"
       onClick={()=>void shareLink({name:"userProfile",id},dname(u))}>
       <Icon n="share" size={14}/>Share</button>
      {isSelf
-      ?<button className="ghost inline-flex items-center gap-1.5 !rounded-full text-sm"
+      ?<button className="ghost inline-flex items-center gap-1.5 !rounded-[7px] text-sm"
         onClick={()=>{setPubMode("Edit");go({name:"profile",section:"Public profile"});}}>
         <Icon n="pencil" size={14}/>Edit profile</button>
       :me?<>
-        {(site.dmEnabled||me.role==="admin")&&<button className="btn inline-flex items-center gap-1.5 !rounded-full text-sm"
+        {(site.dmEnabled||me.role==="admin")&&<button className="btn inline-flex items-center gap-1.5 !rounded-[7px] text-sm"
          onClick={()=>startDm(u.username)}><Icon n="msg" size={15}/>Message</button>}
-        <button className="ghost !rounded-full text-sm text-red-300"
+        <button className="ghost !rounded-[7px] text-sm text-red-300"
          onClick={()=>act("block",{name:u.username})}>{blocked?"Unblock":"Block"}</button></>
-      :<button className="btn !rounded-full text-sm" onClick={()=>setAuthOpen(true)}>Sign in to message</button>}
+      :<button className="btn !rounded-[7px] text-sm" onClick={()=>setAuthOpen(true)}>Sign in to message</button>}
     </div>
    </div>
-   <p className="mt-3 whitespace-pre-wrap break-words text-sm leading-relaxed"
+   <div className="profile-box mt-4 p-4 sm:p-5">
+   <p className="whitespace-pre-wrap break-words text-sm leading-relaxed"
     style={{color:u.bio?"var(--text-soft)":"var(--dim)"}}>
     {u.bio||"This reader hasn't written a bio yet."}</p>
    {linkEntries.length>0&&<div className="mt-3 flex flex-wrap gap-1.5">
@@ -9639,15 +9917,16 @@ export function App(){
      :<span key={key} className="chip inline-flex max-w-full items-center gap-1.5">
        <ProviderLogo provider={key} size={16}/><span className="truncate">{label}: {links[key]}</span></span>;})}
    </div>}
-   <div className="panel mt-5 grid grid-cols-2 gap-2 p-4 text-center sm:grid-cols-4">
-    {[[fmt(uploadedSeries.length),"Series uploaded"],[fmt(uploadedChapters.length),"Chapters uploaded"],
-      [fmt(userComments.length),"Comments"],[fmt(publicLists.length),"Public lists"]]
-     .map(([v,label])=><div key={label} className="min-w-0 px-1 py-1">
-      <div className="text-xl font-black leading-tight">{v}</div>
+   </div>
+   <div className="profile-box mt-5 grid grid-cols-2 gap-2 p-4 text-center sm:grid-cols-4">
+    {[[uploadedSeries.length,"Series uploaded"],[uploadedChapters.length,"Chapters uploaded"],
+      [userComments.length,"Comments"],[publicLists.length,"Public lists"]]
+     .map(([v,label],i)=><div key={label} className="min-w-0 px-1 py-1">
+      <div className="text-xl font-black leading-tight"><PopNumber value={Number(v)} index={i}/></div>
       <div className="mt-0.5 text-xs" style={{color:"var(--dim)"}}>{label}</div></div>)}
    </div>
-   <section className="mt-6" aria-label="Groups">
-    <h2 className="mb-2 text-lg font-bold">Groups</h2>
+   <section className="profile-box mt-5 p-4 sm:p-5" aria-label="Groups">
+    <h2 className="mb-2.5 text-lg font-bold">Groups</h2>
     {userGroupChips(id)||<p className="text-sm" style={{color:"var(--dim)"}}>
      {dname(u)} hasn't joined any groups yet.</p>}
    </section>
@@ -9702,12 +9981,13 @@ export function App(){
    for(const g of String(b.s.tags).split(",").map((x:string)=>x.trim()).filter(Boolean))tagMap.set(g,(tagMap.get(g)||0)+1);}
   const genreList=[...genreMap.entries()].sort((a,b)=>b[1]-a[1]);
   const genreTotal=Math.max(1,genreList.reduce((a,[,n])=>a+n,0));
-  const kpi=(items:[string,string][])=>(
-   <div className="grid grid-cols-3 gap-x-2 gap-y-5 py-1">{items.map(([v,l])=>(
-    <div key={l} className="text-center"><div className="text-[28px] font-bold leading-tight">{v}</div>
+  // Grid statistik 3x2; angkanya pop-in + hitung naik (PopNumber).
+  const kpi=(items:[number,string][])=>(
+   <div className="grid grid-cols-3 gap-x-2 gap-y-5 py-1">{items.map(([v,l],i)=>(
+    <div key={l} className="text-center"><div className="text-[28px] font-bold leading-tight"><PopNumber value={v} index={i}/></div>
      <div className="mt-0.5 text-[13px]" style={{color:"var(--dim)"}}>{l}</div></div>))}</div>);
-  const statKpi=()=>kpi([[String(seriesRead),"Series read"],[String(chaptersRead),"Chapters"],[String(myBookmarks.length),"Bookmarks"],
-   [String(myComments.length),"Comments"],[String(myPosts.length),"Posts"],[String(daysActive),"Days active"]]);
+  const statKpi=()=>kpi([[seriesRead,"Series read"],[chaptersRead,"Chapters"],[myBookmarks.length,"Bookmarks"],
+   [myComments.length,"Comments"],[myPosts.length,"Posts"],[daysActive,"Days active"]]);
   const donut=()=>{
    const total=Math.max(1,typeCounts.reduce((a,b)=>a+b.n,0)); let acc=0;
    return <div className="flex items-center gap-5">
@@ -9716,9 +9996,9 @@ export function App(){
      {typeCounts.map(({t,n})=>{const frac=n/total;const el=<circle key={t} cx="21" cy="21" r="15.9" fill="none" stroke={t==="Manga"?"#8b7cf6":typeColor(t)} strokeWidth="6.5"
        strokeDasharray={`${Math.max(0,frac*100-0.7)} ${100-Math.max(0,frac*100-0.7)}`} strokeDashoffset={25-acc*100}/>;acc+=frac;return el;})}
     </svg>
-    <ul className="min-w-0 flex-1 space-y-2 text-sm">{typeCounts.length?typeCounts.map(({t,n})=>(
+    <ul className="min-w-0 flex-1 space-y-2 text-sm">{typeCounts.length?typeCounts.map(({t,n},i)=>(
      <li key={t} className="flex items-center gap-2"><span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{background:t==="Manga"?"#8b7cf6":typeColor(t)}}/>
-      <span className="flex-1 truncate">{t}</span><b className="font-mono text-[13px]">{Math.round(n/total*100)}%</b></li>))
+      <span className="flex-1 truncate">{t}</span><b className="font-mono text-[13px]"><PopNumber value={Math.round(n/total*100)} index={i} suffix="%"/></b></li>))
      :<li style={{color:"var(--dim)"}}>Bookmark series to fill this chart.</li>}</ul></div>;
   };
   const genreBar=(showEye=false)=>{
@@ -9734,13 +10014,21 @@ export function App(){
      <ul className="mt-2.5 space-y-1.5 text-sm">{shown.map(([g,n],i)=>(
       <li key={g} className="flex items-center gap-2"><span className="h-2 w-2 shrink-0 rounded-full" style={{background:GENRE_COLORS[i%GENRE_COLORS.length]}}/>
        <span className="flex-1 truncate">{g} <span style={{color:"var(--dim)"}}>{n}</span></span>
-       <span className="font-mono text-[13px]" style={{color:"var(--dim)"}}>{Math.round(n/genreTotal*100)}%</span></li>))}</ul>
+       <span className="font-mono text-[13px]" style={{color:"var(--dim)"}}><PopNumber value={Math.round(n/genreTotal*100)} index={i} suffix="%"/></span></li>))}</ul>
      {genreList.length>4&&<button className="mt-2 inline-flex items-center gap-1 text-[11px] font-bold tracking-wider" style={{color:"var(--dim)"}}
        aria-expanded={genreMore} onClick={()=>setGenreMore(!genreMore)}>{genreMore?"SHOW LESS":"SHOW MORE"}
        <span className="inline-block transition-transform" style={{transform:genreMore?"rotate(-90deg)":"rotate(90deg)"}}><Icon n="chev" size={12}/></span></button>}
     </>:<p className="text-sm" style={{color:"var(--dim)"}}>Bookmark a few series and your favorite genres will start showing up here.</p>}
    </div>;
   };
+  // Statistik dalam satu box besar: grid 3x2, divider, donut tipe,
+  // divider, lalu genre favorit (bar bertumpuk + baris % + SHOW MORE).
+  const statsBox=()=>(
+   <div className="profile-box px-4 py-5 sm:px-5">
+    {statKpi()}
+    <div className="mt-5 border-t pt-5" style={{borderColor:"var(--border-soft)"}}>{donut()}</div>
+    <div className="mt-5 border-t pt-5" style={{borderColor:"var(--border-soft)"}}>{genreBar()}</div>
+   </div>);
   const emptyCard=(icon:string,title:string,msg:string,btn?:string,onBtn?:()=>void)=>(
    <div className="panel px-5 py-10 text-center">
     <span className="mx-auto flex h-11 w-11 items-center justify-center" style={{color:"var(--dim)"}}><Icon n={icon} size={26}/></span>
@@ -9755,15 +10043,15 @@ export function App(){
   // bukan blok warna solid (Specialist biru, Lv hijau, Admin merah).
   const badgeChips=()=>(
    <span className="flex flex-wrap items-center gap-1.5">
-    {topType&&<span className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold" style={{background:"rgba(56,189,248,.13)",borderColor:"rgba(56,189,248,.55)",color:"#7dd3fc"}}><Icon n="book" size={13}/>{topType} Specialist</span>}
-    <span className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold" style={{background:"rgba(52,211,153,.13)",borderColor:"rgba(52,211,153,.55)",color:"#6ee7b7"}}><Icon n="android" size={13}/>Lv. {level(me.exp)}</span>
-    {premium&&<span className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold" style={{background:"rgba(245,184,61,.13)",borderColor:"rgba(245,184,61,.55)",color:"#fcd34d"}}><Icon n="crown" size={13}/>Premium</span>}
-    {me.role==="admin"&&<span className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-bold" style={{background:"rgba(248,113,113,.13)",borderColor:"rgba(248,113,113,.55)",color:"var(--danger-soft)"}}><Icon n="shield" size={13}/>Admin</span>}
-    {isGroupLeader(me.id)&&<span className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold"
+    {topType&&<span className="inline-flex items-center gap-1 rounded-[7px] border px-2.5 py-1 text-xs font-semibold" style={{background:"rgba(56,189,248,.13)",borderColor:"rgba(56,189,248,.55)",color:"#7dd3fc"}}><Icon n="book" size={13}/>{topType} Specialist</span>}
+    <span className="inline-flex items-center gap-1 rounded-[7px] border px-2.5 py-1 text-xs font-semibold" style={{background:"rgba(52,211,153,.13)",borderColor:"rgba(52,211,153,.55)",color:"#6ee7b7"}}><Icon n="android" size={13}/>Lv. {level(me.exp)}</span>
+    {premium&&<span className="inline-flex items-center gap-1 rounded-[7px] border px-2.5 py-1 text-xs font-semibold" style={{background:"rgba(245,184,61,.13)",borderColor:"rgba(245,184,61,.55)",color:"#fcd34d"}}><Icon n="crown" size={13}/>Premium</span>}
+    {me.role==="admin"&&<span className="inline-flex items-center gap-1 rounded-[7px] border px-2.5 py-1 text-xs font-bold" style={{background:"rgba(248,113,113,.13)",borderColor:"rgba(248,113,113,.55)",color:"var(--danger-soft)"}}><Icon n="shield" size={13}/>Admin</span>}
+    {isGroupLeader(me.id)&&<span className="inline-flex items-center gap-1 rounded-[7px] border px-2.5 py-1 text-xs font-semibold"
      style={{background:"color-mix(in srgb,var(--accent) 14%,transparent)",borderColor:"color-mix(in srgb,var(--accent) 55%,transparent)",color:"var(--accent-soft)"}}
      title="Leader of a verified scanlator/uploader group"><Icon n="crown" size={13}/>Group Leader</span>}
     {(()=>{const tier=uploaderTier(me.uploaderPoints||userById(me.id)?.uploaderPoints||0);
-     return tier?<span className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold"
+     return tier?<span className="inline-flex items-center gap-1 rounded-[7px] border px-2.5 py-1 text-xs font-semibold"
       style={{background:"color-mix(in srgb,var(--accent) 12%,transparent)",borderColor:"color-mix(in srgb,var(--accent) 50%,transparent)",color:tier.color}}
       title={fmt(tier.points)+" chapters finished by readers"}>
       <Icon n="upload" size={13}/>{tier.label} · {fmt(tier.points)} pts</span>:null;})()}
@@ -9799,7 +10087,7 @@ export function App(){
       <button className="btn" onClick={()=>act("verifySend",{})}>Send verification email</button>
       <button className="text-sm font-medium text-sky-300 hover:underline" onClick={()=>go({name:"profile",section:"Developers"})}>Enter code</button>
      </div></div>}
-    <div className="flex items-center gap-4 pt-1">
+    <div className="profile-box flex items-center gap-4 p-4 sm:p-5">
      <span className="shrink-0"><Avatar u={me} size={88}/></span>
      <div className="min-w-0 flex-1">
       <h2 className="truncate text-[26px] font-semibold leading-tight">{dname(me)}</h2>
@@ -9823,11 +10111,7 @@ export function App(){
     <section aria-label="Statistics summary">
      <div className="mb-3 flex items-center justify-between"><h3 className="text-[22px] font-semibold">Statistics</h3>
       <button className="inline-flex items-center gap-0.5 text-sm" style={{color:"var(--dim)"}} onClick={()=>go({name:"profile",section:"Statistics"})}>See more <Icon n="chev" size={14}/></button></div>
-     <div className="panel rounded-2xl px-4 py-5">
-      {statKpi()}
-      <div className="mt-5 border-t pt-5" style={{borderColor:"var(--border-soft)"}}>{donut()}</div>
-     </div>
-     <div className="mt-5">{genreBar()}</div>
+     {statsBox()}
     </section>
     <div className="panel p-4" aria-label="Level and EXP">
      {me.bio&&<p className="mb-2 text-sm leading-relaxed" style={{color:"var(--text-soft)"}}>{me.bio}</p>}
@@ -9841,15 +10125,15 @@ export function App(){
       <div className="progress-fill h-full rounded-full" style={{transform:`scaleX(${Math.min(100,Math.max(0,expPct))/100})`,background:"linear-gradient(90deg,var(--accent-deep),var(--accent2))"}}/>
      </div>
     </div>
-    <section>{railHead("Your bookmarks","Bookmarks")}
+    <section className="profile-box p-4">{railHead("Your bookmarks","Bookmarks")}
      {myBookmarks.length?rail(myBookmarks.map((b:D)=>b.s))
       :<p className="text-sm" style={{color:"var(--dim)"}}>No bookmarks yet. <button className="text-sky-300 hover:underline" onClick={()=>go({name:"explore"})}>Explore series</button></p>}</section>
-    <section aria-label="Recent activity">
+    <section className="profile-box p-4" aria-label="Recent activity">
      <h3 className="mb-2.5 text-[15px] font-semibold">Recent activity</h3>
-     {recentActivity.length?<div className="panel divide-y" style={{borderColor:"var(--border-soft)"}}>
+     {recentActivity.length?<div className="divide-y" style={{borderColor:"var(--border-soft)"}}>
       {recentActivity.map((a:D,i:number)=>(
        <button key={i} type="button" onClick={a.open}
-        className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-white/5">
+        className="flex w-full items-center gap-3 rounded-lg px-1.5 py-3 text-left hover:bg-white/5">
         <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full"
          style={{background:"color-mix(in srgb,var(--accent) 16%,transparent)",color:"var(--accent-soft)"}}>
          <Icon n={a.icon} size={16}/></span>
@@ -9864,7 +10148,7 @@ export function App(){
      </div>
      :<p className="text-sm" style={{color:"var(--dim)"}}>Nothing yet — read a chapter, bookmark a series, or leave a comment and it'll show up here.</p>}
     </section>
-    <section>{railHead("Continue reading","History")}
+    <section className="profile-box p-4">{railHead("Continue reading","History")}
      {contSeries.length?rail(contSeries)
       :<p className="text-sm" style={{color:"var(--dim)"}}>Start a chapter and it will show up here.</p>}</section>
     <div className="pt-1 text-center">
@@ -9910,11 +10194,10 @@ export function App(){
       return{label:d.toLocaleDateString(undefined,{month:"short"}),n:data.history.filter((h:D)=>{const x=new Date(h.updatedAt);return x.getMonth()===d.getMonth()&&x.getFullYear()===d.getFullYear();}).length};});
    const bucketTotal=buckets.reduce((a,b)=>a+b.n,0);
    const bucketMax=Math.max(1,...buckets.map(b=>b.n));
-   content=<div className="space-y-7">
-    <section>{statKpi()}
-     <h3 className="mb-2.5 mt-6 text-[15px] font-semibold">Type distribution</h3>
-     {donut()}
-     <h3 className="mb-2.5 mt-6 text-[15px] font-semibold">Genre distribution</h3>
+   content=<div className="space-y-5">
+    <section aria-label="Statistics">{statsBox()}</section>
+    <section className="profile-box p-4 sm:p-5" aria-label="Genre distribution">
+     <h3 className="mb-2.5 text-[15px] font-semibold">Genre distribution</h3>
      {(()=>{const top=genreList.slice(0,7);
        const rest=genreList.slice(7).reduce((n:number,[,c]:D)=>n+c,0);
        const slices=[...top,...(rest?[["Other",rest] as [string,number]]:[])];
@@ -9932,35 +10215,35 @@ export function App(){
          <li key={g} className="flex items-center gap-2">
           <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{background:GENRE_COLORS[i%GENRE_COLORS.length]}}/>
           <span className="flex-1 truncate">{g}</span>
-          <b className="font-mono text-[13px]">{Math.round(n/total*100)}%</b></li>))}
+          <b className="font-mono text-[13px]"><PopNumber value={Math.round(n/total*100)} index={i} suffix="%"/></b></li>))}
         </ul></div>
        :<p className="text-sm" style={{color:"var(--dim)"}}>Bookmark series to fill this chart.</p>;})()}
-     <div className="mt-5">{genreBar()}</div></section>
-    <section aria-label="Bookmark status">
+    </section>
+    <section className="profile-box p-4 sm:p-5" aria-label="Bookmark status">
      <h3 className="mb-2.5 text-[15px] font-semibold">Bookmark status</h3>
      {statusCounts.length?<>
       <div className="flex h-2.5 overflow-hidden rounded-full">{statusCounts.map(({st,n})=>(
        <span key={st} style={{width:(n/statusTotal*100)+"%",background:statusColors[st]||"var(--accent)"}}/>))}</div>
-      <ul className="mt-2.5 space-y-1.5 text-sm">{(genreMore?statusCounts:statusCounts.slice(0,4)).map(({st,n})=>(
+      <ul className="mt-2.5 space-y-1.5 text-sm">{(genreMore?statusCounts:statusCounts.slice(0,4)).map(({st,n},i)=>(
        <li key={st} className="flex items-center gap-2"><span className="h-2 w-2 rounded-full" style={{background:statusColors[st]||"var(--accent)"}}/>
-        <span className="flex-1">{st}</span><span className="font-mono text-[13px]" style={{color:"var(--dim)"}}>{Math.round(n/statusTotal*100)}%</span></li>))}</ul>
+        <span className="flex-1">{st}</span><span className="font-mono text-[13px]" style={{color:"var(--dim)"}}><PopNumber value={Math.round(n/statusTotal*100)} index={i} suffix="%"/></span></li>))}</ul>
       {statusCounts.length>4&&<button className="mt-2 text-[11px] font-bold tracking-wider" style={{color:"var(--dim)"}} aria-expanded={genreMore}
         onClick={()=>setGenreMore(!genreMore)}>{genreMore?"SHOW LESS":"SHOW MORE"}</button>}
      </>:<p className="text-sm" style={{color:"var(--dim)"}}>No bookmarks yet.</p>}
     </section>
-    <section aria-label="Reading totals" className="panel p-4">
+    <section aria-label="Reading totals" className="profile-box p-4 sm:p-5">
      <h3 className="mb-2 text-[15px] font-semibold">Reading</h3>
      <dl className="text-sm">{[["Comics read",comics],["Chapters read",chaptersRead],["Novels read",novels],
       ["Novel chapters",data.history.filter((h:D)=>seriesById(h.seriesId)?.type==="Novel").length],
       ["Series finished",finished],["Bookmarks",myBookmarks.length],["Read time",readTime],
       ["Comments",myComments.length],["Ratings given",data.ratings.length],
-      ["Average rating given",data.ratings.length?(data.ratings.reduce((a:number,r:D)=>a+r.score,0)/data.ratings.length).toFixed(1)+" / 10":"—"]].map(([l,v])=>(
+      ["Average rating given",data.ratings.length?(data.ratings.reduce((a:number,r:D)=>a+r.score,0)/data.ratings.length).toFixed(1)+" / 10":"—"]].map(([l,v],i)=>(
       <div key={String(l)} className="flex items-center justify-between border-b py-2 last:border-0" style={{borderColor:"var(--border-soft)"}}>
-       <dt style={{color:"var(--dim)"}}>{l}</dt><dd className="font-mono font-semibold">{v}</dd></div>))}</dl>
+       <dt style={{color:"var(--dim)"}}>{l}</dt><dd className="font-mono font-semibold">{typeof v==="number"?<PopNumber value={v} index={i}/>:v}</dd></div>))}</dl>
     </section>
-    <section aria-label="Standout tags">
+    <section className="profile-box p-4 sm:p-5" aria-label="Standout tags">
      <h3 className="mb-2 text-[15px] font-semibold">Standout tags</h3>
-     {standout.length?<div className="panel overflow-x-auto p-4">
+     {standout.length?<div className="overflow-x-auto">
       <table className="w-full min-w-[320px] text-sm"><thead><tr style={{color:"var(--dim)"}}>
        <th className="pb-2 text-left font-medium">Tag</th><th className="pb-2 text-right font-medium">You</th>
        <th className="pb-2 text-right font-medium">Everyone</th><th className="pb-2 text-right font-medium"/></tr></thead>
@@ -9971,7 +10254,7 @@ export function App(){
         <td className="py-2 text-right font-mono text-sky-300">{r.mult?r.mult.toFixed(1)+"×":"—"}</td></tr>))}</tbody></table></div>
      :<p className="text-sm" style={{color:"var(--dim)"}}>Bookmark tagged series to see what stands out in your taste.</p>}
     </section>
-    <section aria-label="Reading patterns" className="panel p-4">
+    <section aria-label="Reading patterns" className="profile-box p-4 sm:p-5">
      <h3 className="mb-2 text-[15px] font-semibold">Reading patterns</h3>
      <dl className="text-sm">
       {[["Most active day",activityDates.length?["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"][peakDow]:"—"],
@@ -9983,12 +10266,12 @@ export function App(){
        <div key={String(l)} className="flex items-center justify-between border-b py-2 last:border-0" style={{borderColor:"var(--border-soft)"}}>
         <dt style={{color:"var(--dim)"}}>{l}</dt><dd className="font-semibold">{v}</dd></div>))}</dl>
     </section>
-    <section aria-label="Activity">
+    <section className="profile-box p-4 sm:p-5" aria-label="Activity">
      <div className="flex flex-wrap items-center justify-between gap-2">
       <h3 className="text-[15px] font-semibold">Activity</h3>
       <span className="flex gap-1.5"><span className="chip !py-1 text-xs">Past year</span>
        <span className="chip !py-1 text-xs">{new Date().getFullYear()}</span></span></div>
-     <div className="mt-1 text-xl font-bold">{heatActive} days</div>
+     <div className="mt-1 text-xl font-bold"><PopNumber value={heatActive}/> days</div>
      <div className="mt-2.5 flex gap-1 overflow-x-auto no-scrollbar" role="tablist" aria-label="Activity kind">
       {["All","Reading","Comments","Posts","Lists"].map(t=>(
        <button key={t} role="tab" aria-selected={statHeatTab===t} className="chip shrink-0" style={statHeatTab===t?{background:"var(--input)",borderColor:"var(--muted)",color:"var(--on-raised)"}:{color:"var(--dim)"}}
@@ -10001,7 +10284,7 @@ export function App(){
      <div className="mt-1 flex items-center gap-1.5 text-[11px]" style={{color:"var(--faint)"}}>Less
       {["var(--input)","color-mix(in srgb,var(--accent) 45%,var(--surface))","var(--accent)","var(--accent2)"].map(c=><span key={c} className="h-[11px] w-[11px] rounded-[3px]" style={{background:c}}/>)}More</div>
     </section>
-    <section aria-label="Chapters chart">
+    <section className="profile-box p-4 sm:p-5" aria-label="Chapters chart">
      <div className="flex flex-wrap items-center justify-between gap-2">
       <h3 className="text-[15px] font-semibold">Chapters</h3>
       <div className="flex rounded-[10px] p-0.5" style={{background:"var(--input)"}} role="tablist" aria-label="Chapters range">
@@ -10009,7 +10292,7 @@ export function App(){
         <button key={r} role="tab" aria-selected={statRange===r} className="rounded-lg px-2.5 py-1 text-xs font-medium"
          style={statRange===r?{background:"var(--raised)",color:"var(--on-raised)"}:{color:"var(--dim)"}} onClick={()=>setStatRange(r)}>{r}</button>))}
       </div></div>
-     <div className="mt-1 text-xl font-bold">{bucketTotal}</div>
+     <div className="mt-1 text-xl font-bold"><PopNumber value={bucketTotal}/></div>
      <div className="mt-3 flex h-36 items-end gap-1.5" role="img" aria-label={`Chapters read, ${statRange}: ${bucketTotal}`}>
       {buckets.map((b,i)=>(
        <div key={i} className="flex min-w-0 flex-1 flex-col items-center justify-end gap-1">
@@ -10047,21 +10330,21 @@ export function App(){
    const eyeRow=(label:string,key:string,body:D)=>{
     const on=prefBool(key,true);
     if(!editing&&!on)return null;
-    return <section key={key} aria-label={label} style={{opacity:editing&&!on?.45:1}}>
-     <div className="mb-2 flex items-center justify-between"><h3 className="text-[15px] font-semibold">{label}</h3>
+    return <section key={key} className="profile-box p-4 sm:p-5" aria-label={label} style={{opacity:editing&&!on?.45:1}}>
+     <div className="mb-3 flex items-center justify-between"><h3 className="text-[15px] font-semibold">{label}</h3>
       {editing&&<button className="!p-1" aria-label={`Toggle ${label} visibility`} aria-pressed={on}
        style={{color:on?"var(--text-soft)":"var(--muted)"}} onClick={()=>act("pref",{key,value:on?"0":"1"})}><Icon n="eye" size={18}/></button>}</div>
      {body}</section>;
    };
    content=<div className="space-y-5">
     <div className="flex items-center gap-2">
-     <div className="flex flex-1 rounded-full p-1" style={{background:"var(--input)"}} role="tablist" aria-label="Public profile mode">
+     <div className="flex flex-1 rounded-[7px] p-1" style={{background:"var(--input)"}} role="tablist" aria-label="Public profile mode">
       {["Edit","Preview"].map(m=>(
-       <button key={m} role="tab" aria-selected={pubMode===m} className="flex flex-1 items-center justify-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium"
+       <button key={m} role="tab" aria-selected={pubMode===m} className="flex flex-1 items-center justify-center gap-1.5 rounded-[7px] px-3 py-1.5 text-sm font-medium"
         style={pubMode===m?{background:"var(--raised)",color:"var(--on-raised)"}:{color:"var(--dim)"}} onClick={()=>setPubMode(m)}>
         <Icon n={m==="Edit"?"pencil":"eye"} size={15}/>{m}</button>))}
      </div>
-     <button className="ghost inline-flex shrink-0 items-center gap-1.5 !rounded-full text-sm" onClick={()=>{setPubMode("Preview");showToast("Viewing your profile as a visitor.");}}>
+     <button className="ghost inline-flex shrink-0 items-center gap-1.5 !rounded-[7px] text-sm" onClick={()=>{setPubMode("Preview");showToast("Viewing your profile as a visitor.");}}>
       <Icon n="share" size={15}/>View</button>
     </div>
     <div className="relative overflow-hidden rounded-2xl border" style={{borderColor:"var(--border)",height:92,
@@ -10072,14 +10355,15 @@ export function App(){
     </div>
     {editing&&<div>
      <div className="flex flex-wrap items-center gap-2">
-      <button type="button" className="ghost inline-flex items-center gap-1.5 !rounded-full text-sm" disabled={bannerBusy}
+      <button type="button" className="ghost inline-flex items-center gap-1.5 !rounded-[7px] text-sm" disabled={bannerBusy}
        onClick={()=>{setBannerError("");bannerFileRef.current?.click();}}>
        <Icon n="cloud" size={14}/>{bannerBusy?"Uploading…":me.bannerUrl?"Change banner":"Upload banner"}</button>
-      {me.bannerUrl&&<button type="button" className="ghost inline-flex items-center gap-1.5 !rounded-full text-sm text-red-300" disabled={bannerBusy}
+      {me.bannerUrl&&<button type="button" className="ghost inline-flex items-center gap-1.5 !rounded-[7px] text-sm text-red-300" disabled={bannerBusy}
        onClick={()=>void removeBanner()}><Icon n="trash" size={14}/>Remove banner</button>}
      </div>
      {bannerError&&!bannerCrop&&<p className="mt-2 text-sm text-red-300" role="alert">{bannerError}</p>}
     </div>}
+    <div className="profile-box p-4 sm:p-5">
     <div className="flex items-center gap-3.5">
      <span className="relative shrink-0"><Avatar u={me} size={60}/>
       {editing&&<button className="absolute -bottom-1 -right-1 flex h-6 w-6 items-center justify-center rounded-full border" aria-label="Edit avatar"
@@ -10089,16 +10373,17 @@ export function App(){
        <span style={{color:"var(--dim)"}}><Icon n="eye" size={16}/></span></div>
       <p className="text-[13px]" style={{color:"var(--dim)"}}>@{me.username}</p>
       <div className="mt-1.5 flex flex-wrap items-center gap-1.5">{badgeChips()}
-       {editing&&<button className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium"
+       {editing&&<button className="inline-flex items-center gap-1 rounded-[7px] border px-2 py-0.5 text-[11px] font-medium"
         style={{borderColor:"var(--border-strong)",color:"var(--text-soft)"}} onClick={()=>go({name:"profile",section:"Badges"})}><Icon n="trophy" size={11}/>All badges</button>}</div>
      </div></div>
-    <p className="text-sm" style={{color:"var(--dim)"}}><b className="text-white">0</b> followers&nbsp;&nbsp;<b className="text-white">0</b> following</p>
-    {!editing&&equippedBadges.length>0&&<div className="flex flex-wrap gap-1.5" aria-label="Showcased badges">
+    <p className="mt-3 text-sm" style={{color:"var(--dim)"}}><b className="text-white">0</b> followers&nbsp;&nbsp;<b className="text-white">0</b> following</p>
+    {!editing&&equippedBadges.length>0&&<div className="mt-2.5 flex flex-wrap gap-1.5" aria-label="Showcased badges">
      {equippedBadges.map((name:string)=>(
       <span key={name} className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold"
        style={{background:"color-mix(in srgb,var(--accent) 18%,transparent)",color:"var(--accent-soft)"}}>
        <Icon n="trophy" size={11}/>{name}</span>))}
     </div>}
+    </div>
     {editing&&<section className="panel p-4" aria-label="Showcased badges">
      <h3 className="text-[15px] font-bold">Showcased badges</h3>
      <p className="mt-0.5 text-sm" style={{color:"var(--dim)"}}>
@@ -10117,18 +10402,18 @@ export function App(){
     </section>}
     {(()=>{const links=(userById(me.id)?.links||{}) as Record<string,string>;
      const entries=LINK_PROVIDERS.filter(([key])=>links[key]);
-     return entries.length?<div className="flex flex-wrap gap-1.5">
+     return entries.length?<div className="profile-box flex flex-wrap gap-1.5 p-4">
       {entries.map(([key,label])=>{const url=linkUrl(key,links[key]!);return url
        ?<a key={key} className="chip inline-flex items-center gap-1.5 hover:border-sky-400" href={url} target="_blank" rel="noreferrer"><ProviderLogo provider={key} size={16}/>{label}: {links[key]}</a>
        :<span key={key} className="chip inline-flex items-center gap-1.5"><ProviderLogo provider={key} size={16}/>{label}: {links[key]}</span>;})}
      </div>:null;})()}
-    {(social.discord||social.twitter||social.website)&&<div className="flex flex-wrap gap-1.5">
+    {(social.discord||social.twitter||social.website)&&<div className="profile-box flex flex-wrap gap-1.5 p-4">
      {social.discord&&<span className="chip inline-flex items-center gap-1.5"><ProviderLogo provider="discord" size={16}/>{social.discord}</span>}
      {social.twitter&&<span className="chip">@{String(social.twitter).replace(/^@/,"")}</span>}
      {social.website&&<span className="chip inline-flex items-center gap-1.5"><ProviderLogo provider="website" size={16}/>{social.website}</span>}
     </div>}
     {editing&&<div>
-     <button className="ghost inline-flex items-center gap-1.5 !rounded-full text-sm" aria-expanded={socialOpen}
+     <button className="ghost inline-flex items-center gap-1.5 !rounded-[7px] text-sm" aria-expanded={socialOpen}
       onClick={()=>{setSocialForm({discord:social.discord||"",twitter:social.twitter||"",website:social.website||""});setSocialOpen(!socialOpen);}}>
       <Icon n="pencil" size={14}/>Edit social media</button>
      {socialOpen&&<form className="panel mt-3 space-y-2.5 p-4" onSubmit={e=>{e.preventDefault();
@@ -10144,11 +10429,11 @@ export function App(){
         onChange={e=>setSocialForm({...socialForm,website:e.target.value})}/></label>
       <button className="btn">Save social media</button></form>}
     </div>}
-    <div>
+    <div className="profile-box p-4 sm:p-5">
      <p className="text-sm leading-relaxed" style={{color:me.bio?"var(--text-soft)":"var(--dim)"}}>{me.bio||"Write a short bio for people visiting your profile."}</p>
-     {editing&&<button className="ghost mt-2.5 inline-flex items-center gap-1.5 !rounded-full text-sm" aria-expanded={bioOpen}
+     {editing&&<button className="ghost mt-2.5 inline-flex items-center gap-1.5 !rounded-[7px] text-sm" aria-expanded={bioOpen}
        onClick={()=>setBioOpen(!bioOpen)}><Icon n="pencil" size={14}/>{me.bio?"Edit bio":"Create bio"}</button>}
-     {editing&&bioOpen&&<form className="panel mt-3 p-4" onSubmit={e=>{e.preventDefault();act("profile",profileForm);setBioOpen(false);}}>
+     {editing&&bioOpen&&<form className="mt-3 rounded-xl border p-4" style={{borderColor:"var(--border-soft)",background:"var(--surface-alt)"}} onSubmit={e=>{e.preventDefault();act("profile",profileForm);setBioOpen(false);}}>
       <label className="block text-sm font-medium">Profile name
        <input className="inp mt-1" aria-label="Profile name" maxLength={40} value={profileForm.profileName}
         onChange={e=>setProfileForm({...profileForm,profileName:e.target.value})}
@@ -10159,16 +10444,17 @@ export function App(){
         onChange={e=>setProfileForm({...profileForm,bio:e.target.value})} placeholder="Tell other readers about your taste…"/></label>
       <button className="btn mt-3">Save profile</button></form>}
     </div>
-    <div className="flex overflow-x-auto rounded-full p-1 no-scrollbar" style={{background:"var(--input)"}} role="tablist" aria-label="Public profile tabs">
+    <div className="flex overflow-x-auto rounded-[7px] p-1 no-scrollbar" style={{background:"var(--input)"}} role="tablist" aria-label="Public profile tabs">
      {[["Overview","user"],["Wall","msg"],["Posts","list"],["Badges","trophy"]].map(([t="",icon=""])=>(
-      <button key={t} role="tab" aria-selected={pubTab===t} className="flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-sm font-medium"
+      <button key={t} role="tab" aria-selected={pubTab===t} className="flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-[7px] px-3 py-1.5 text-sm font-medium"
        style={pubTab===t?{background:"var(--raised)",color:"var(--on-raised)"}:{color:"var(--dim)"}} onClick={()=>setPubTab(t)}>
        <Icon n={icon} size={15}/>{t}</button>))}
     </div>
-    {pubTab==="Overview"&&<div className="space-y-6">
+    {pubTab==="Overview"&&<div className="space-y-5">
      {eyeRow("Statistics","pubShowStats",statKpi())}
      {eyeRow("Series types","pubShowTypes",donut())}
-     {(!editing&&!prefBool("pubShowGenres",true))?null:genreBar(editing)}
+     {(!editing&&!prefBool("pubShowGenres",true))?null
+      :<div className="profile-box p-4 sm:p-5" style={{opacity:editing&&!prefBool("pubShowGenres",true)?.45:1}}>{genreBar(editing)}</div>}
      {eyeRow("Your bookmarks","pubShowBookmarks",
        myBookmarks.length?rail(myBookmarks.map((b:D)=>b.s)):<p className="text-sm" style={{color:"var(--dim)"}}>No bookmarks yet.</p>)}
     </div>}
@@ -10492,7 +10778,7 @@ export function App(){
     {devTab==="Applications"&&<div className="space-y-4">
      {!site.publicApiKeysEnabled&&<div className="flex items-center gap-2.5 rounded-xl border border-amber-500/50 bg-amber-500/10 p-3.5 text-sm text-amber-200">
       <Icon n="lock" size={16}/>Public API keys are off for now. Existing keys stop working until they are turned back on; you can still revoke yours below.</div>}
-     {!verified&&<div>
+     {!verified&&<div className="profile-box p-4 sm:p-5">
       <button className="btn" onClick={()=>act("verifySend",{})}>Verify your email</button>
       <p className="mt-2.5 max-w-md text-sm leading-relaxed" style={{color:"var(--dim)"}}>API keys are tied to a verified email ({me.email}). We will email a 6-digit code (valid 10 minutes){site.emailConfigured?"":" once an admin connects Brevo in Admin → Email — codes are never shown in notifications"}.</p>
       <form className="mt-3 flex max-w-md gap-2" onSubmit={e=>{e.preventDefault();if(verifyCode.trim())act("verifyCheck",{code:verifyCode.trim()});}}>
@@ -10548,8 +10834,8 @@ export function App(){
       {apiTest.result&&<pre className="mt-3 max-h-72 overflow-auto rounded-xl p-3 text-xs leading-relaxed" style={{background:"#111",color:"var(--dim)"}}>{apiTest.result}</pre>}
      </div>
     </div>}
-    {devTab==="Docs"&&<div className="space-y-6">
-     <section><h3 className="text-[15px] font-bold">How it works here</h3>
+    {devTab==="Docs"&&<div className="space-y-5">
+     <section className="profile-box p-4 sm:p-5"><h3 className="text-[15px] font-bold">How it works here</h3>
       <p className="mt-1 text-sm leading-relaxed" style={{color:"var(--dim)"}}>
        {siteName} runs as a hosted app, so there is no public HTTP endpoint to curl from outside yet.
        The API is the <code className="font-mono">publicApi</code> action, authenticated by your per-user key, and the tester above calls it for real.
@@ -10560,7 +10846,7 @@ export function App(){
   query: "moon",        // for search
   id: 1                 // for seriesDetail
 })`}</pre></section>
-     <section><h3 className="text-[15px] font-bold">Resources (read-only)</h3>
+     <section className="profile-box p-4 sm:p-5"><h3 className="text-[15px] font-bold">Resources (read-only)</h3>
       <div className="mt-1 divide-y" style={{borderColor:"var(--border-soft)"}}>
        {resources.map(([r,desc])=>(
         <div key={r} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 py-2.5">
@@ -10632,7 +10918,7 @@ export function App(){
      <p className="mx-auto mt-1 max-w-md text-sm" style={{color:"var(--dim)"}}>
       {premium?"Thanks for supporting the site — every benefit below is on for your account."
        :"Premium is granted by an admin on this site — there is no checkout here yet, so nothing to pay by accident."}</p>
-     {site.premiumPriceText?.trim()&&site.premiumPageEnabled&&<p className="mx-auto mt-3 w-fit max-w-full whitespace-pre-wrap rounded-full border border-sky-400/60 bg-sky-500/10 px-4 py-1.5 text-sm font-semibold text-sky-200">{site.premiumPriceText}</p>}
+     {site.premiumPriceText?.trim()&&site.premiumPageEnabled&&<p className="mx-auto mt-3 w-fit max-w-full whitespace-pre-wrap rounded-[7px] border border-sky-400/60 bg-sky-500/10 px-4 py-1.5 text-sm font-semibold text-sky-200">{site.premiumPriceText}</p>}
      {site.premiumPageEnabled
       ?<button className="btn mt-4" onClick={()=>go({name:"premium"})}>{premium?"Manage Premium":"See Premium plans"}</button>
       :<p className="mt-4 text-sm" style={{color:"var(--dim)"}}>Premium plans are off for now.</p>}
@@ -10655,7 +10941,7 @@ export function App(){
   }
   else if(section==="Offline library"){
    content=<div>
-    <p className="-mt-2 text-sm" style={{color:"var(--dim)"}}>
+    <p className="profile-box p-4 text-sm leading-relaxed" style={{color:"var(--dim)"}}>
      {isPremium?"Downloaded chapters live on this device (page images in Cache Storage, novel text in IndexedDB) and open without a connection."
       :"Offline library is a Premium perk. Download chapters from the reader or a series page once Premium is active."}</p>
     {offlineOpen
@@ -10743,16 +11029,16 @@ export function App(){
        style={prefTab===t?{background:"var(--raised)",color:"var(--on-raised)"}:{color:"var(--dim)"}} onClick={()=>setPrefTab(t)}>
        <Icon n={icon} size={15}/>{t}</button>))}
     </div>
-    {prefTab==="Notifications"&&<div>
+    {prefTab==="Notifications"&&<div className="profile-box p-4 sm:p-5">
      <h3 className="flex items-center gap-2 text-[15px] font-bold"><Icon n="bell" size={17}/>Notifications</h3>
      <p className="mt-1 text-sm" style={{color:"var(--dim)"}}>Choose which updates you want to receive.</p>
-     <div className="panel mt-3.5 flex items-center justify-between gap-3 p-3.5">
+     <div className="mt-3.5 flex items-center justify-between gap-3 rounded-xl border p-3.5" style={{borderColor:"var(--border-soft)",background:"var(--surface-alt)"}}>
       <span><b className="text-sm">Allow group invites</b>
        <span className="block text-xs" style={{color:"var(--dim)"}}>Let group leaders and administrators invite you to scanlator, uploader, and friends groups.</span></span>
       {switchBtn(prefBool("allowGroupInvites",true),"Allow group invites",
        ()=>act("pref",{key:"allowGroupInvites",value:prefBool("allowGroupInvites",true)?"0":"1"}))}
      </div>
-     <div className="panel mt-3.5 flex items-center justify-between gap-3 p-3.5">
+     <div className="mt-3.5 flex items-center justify-between gap-3 rounded-xl border p-3.5" style={{borderColor:"var(--border-soft)",background:"var(--surface-alt)"}}>
       <span><b className="text-sm">This device</b>
        <span className="block text-xs" style={{color:"var(--dim)"}}>Get notifications here even when Suica is closed.</span></span>
       {switchBtn(pushOn,"This device notifications",()=>{
@@ -10772,7 +11058,7 @@ export function App(){
           <span key={c} className="flex justify-center">{switchBtn(cell(r,c),`${r} via ${c}`,()=>setCell(r,c))}</span>))}
         </div>))}
       </div>))}
-     <div className="mt-7">
+     <div className="mt-6 border-t pt-5" style={{borderColor:"var(--border-soft)"}}>
       <h3 className="flex items-center gap-2 text-[15px] font-bold"><span className="text-sky-300"><Icon n="sparkle" size={17}/></span>What's new</h3>
       <p className="mt-1 text-sm" style={{color:"var(--dim)"}}>Reader sheets, home rails, lists, and the new profile — see everything that changed.</p>
       <button className="ghost mt-3 inline-flex items-center gap-1 text-sm" onClick={()=>go({name:"doc",id:"Changelog"})}>
@@ -10815,7 +11101,7 @@ export function App(){
     ["expListenMode","Listen mode","Show the Listen button in the novel reader."],
     ["expInfinite","Infinite explore scroll","Load more series automatically while scrolling Explore. Off keeps the Load more button."]];
    content=<div className="space-y-3">
-    <p className="text-sm" style={{color:"var(--dim)"}}>Try features early, or switch off the ones you don't use. Changes apply right away and follow your account.</p>
+    <p className="profile-box p-4 text-sm leading-relaxed" style={{color:"var(--dim)"}}>Try features early, or switch off the ones you don't use. Changes apply right away and follow your account.</p>
     {exps.map(([key,label,desc])=>{const on=prefBool(key,true);return(
     <div key={key} className="panel flex items-start justify-between gap-3 p-4">
      <span><b className="text-sm">{label}</b><span className="mt-0.5 block text-sm leading-relaxed" style={{color:"var(--dim)"}}>{desc}</span></span>
@@ -10885,14 +11171,14 @@ export function App(){
       <button className="ml-auto text-sm font-semibold text-sky-300 hover:underline" onClick={()=>go({name:"profile",section:"Premium"})}>Upgrade</button></div>}
     </div>
     {defs.map(([cat,list])=>(
-     <section key={cat} aria-label={`${cat} badges`}>
-      <h3 className="mb-2 text-xs font-bold tracking-[0.14em]" style={{color:"var(--dim)"}}>{cat}</h3>
+     <section key={cat} className="profile-box p-4 sm:p-5" aria-label={`${cat} badges`}>
+      <h3 className="mb-3 text-xs font-bold tracking-[0.14em]" style={{color:"var(--dim)"}}>{cat}</h3>
       <div className="space-y-3">{list.map(d=>{
        const curIdx=d.steps.reduce((acc,[need],i)=>d.value>=need?i:acc,-1);
        const next=d.steps[curIdx+1];
        const earned=curIdx>=0;
        const on=equipped.includes(d.name);
-       return <div key={d.name} className="panel p-4">
+       return <div key={d.name} className="rounded-xl border p-4" style={{borderColor:"var(--border-soft)",background:"var(--surface-alt)"}}>
         <div className="flex items-start justify-between gap-3">
          <span>
           <span className="inline-flex items-center gap-1.5 rounded px-2 py-0.5 text-xs font-semibold"
@@ -11089,7 +11375,7 @@ export function App(){
        ?{background:"color-mix(in srgb,var(--accent) 16%,transparent)",borderColor:"var(--accent)",color:"var(--accent-soft)"}
        :{background:"var(--input)",borderColor:"var(--border)",color:"var(--text)"}}
       onClick={e=>bmOpenMenu(key,e)}>{label}
-      {selected.length>0&&<span className="rounded-full px-1.5 text-[11px] font-bold leading-5 text-white"
+      {selected.length>0&&<span className="rounded-[7px] px-1.5 text-[11px] font-bold leading-5 text-white"
        style={{background:"var(--accent)"}}>{selected.length}</span>}
       <span className="inline-block" style={{transform:"rotate(90deg)"}}><Icon n="chev" size={13}/></span>
      </button>
@@ -11133,7 +11419,7 @@ export function App(){
      {b.curCh?`${b.curCh.number} / ${b.lastCh?.number??b.curCh.number}`:"Start"}
      <Icon n="chev" size={14}/></button>);
    const bmBadge=(b:D)=>b.unread>0&&(
-    <span className="absolute -right-1.5 -top-1.5 z-10 rounded-full px-1.5 py-0.5 text-[11px] font-bold leading-4 text-white shadow"
+    <span className="absolute -right-1.5 -top-1.5 z-10 rounded-[7px] px-1.5 py-0.5 text-[11px] font-bold leading-4 text-white shadow"
      style={{background:"#7c3aed"}}>+{b.unread}</span>);
    const bmProgressBar=(b:D)=>(
     <div className="mt-1.5 h-1 overflow-hidden rounded-full" style={{background:"var(--border)"}}
@@ -11449,7 +11735,7 @@ export function App(){
        <span className="inline-flex items-center gap-1.5"><Icon n="eye" size={16}/>0</span>
        <span className="inline-flex items-center gap-1.5"><Icon n="thumb" size={15}/>0</span>
        <span className="inline-flex items-center gap-1.5"><Icon n="book" size={15}/>{items.length}</span>
-       <span className="ml-auto inline-flex items-center gap-1.5 rounded-full py-0.5 pl-0.5 pr-2.5" style={{background:"var(--input)"}}>
+       <span className="ml-auto inline-flex items-center gap-1.5 rounded-[7px] py-0.5 pl-0.5 pr-2.5" style={{background:"var(--input)"}}>
         <Avatar u={me} size={20}/><span data-no-i18n className="max-w-[130px] truncate font-medium text-white">{dname(me)}</span></span>
       </span>
      </button></div>;
@@ -11494,7 +11780,7 @@ export function App(){
         aria-label={`Delete list ${l.name}`} onClick={()=>act("deleteList",{id:l.id})}><Icon n="trash" size={15}/></button>
       </div>))}
     </div>
-    {mine.length===0&&<p className="mt-4 text-sm" style={{color:"var(--dim)"}}>Favorites and Marinating fill themselves from your bookmarks. Create a list to curate your own.</p>}
+    {mine.length===0&&<p className="profile-box mt-4 p-4 text-center text-sm" style={{color:"var(--dim)"}}>Favorites and Marinating fill themselves from your bookmarks. Create a list to curate your own.</p>}
    </div>;
   }
   else if(section==="My groups"){
@@ -11509,7 +11795,7 @@ export function App(){
       ()=>act("pref",{key:"allowGroupInvites",value:prefBool("allowGroupInvites",true)?"0":"1"}))}
     </div>
     <div className="mt-4">{userGroupChips(me.id)}</div>
-    <button className="ghost inline-flex items-center gap-1.5 !rounded-full text-sm" aria-expanded={newGroupOpen}
+    <button className="ghost inline-flex items-center gap-1.5 !rounded-[7px] text-sm" aria-expanded={newGroupOpen}
      onClick={()=>setNewGroupOpen(!newGroupOpen)}><Icon n="plus" size={14}/>New group</button>
     {newGroupOpen&&(!verified
      ?<div className="panel mt-4 px-5 py-10 text-center">
@@ -11546,7 +11832,7 @@ export function App(){
    let savedPosts=data.posts.filter((x:D)=>savedPostIds.includes(String(x.id)));
    let savedComments=data.comments.filter((x:D)=>savedCommentIds.includes(String(x.id)));
    if(savedKind==="Reviews")savedComments=savedComments.filter((c:D)=>c.kind==="review");
-   const passages=data.moments.filter((m:D)=>String(m.note).length>24);
+   const passages=data.moments.filter((m:D)=>m.quote||String(m.note).length>24);
    const sortBy=(arr:D[])=>[...arr].sort((a:D,b:D)=>savedSort==="Oldest"?new Date(a.createdAt).getTime()-new Date(b.createdAt).getTime()
     :savedSort==="Top"?(b.likes||0)-(a.likes||0)
     :new Date(b.createdAt).getTime()-new Date(a.createdAt).getTime());
@@ -11582,7 +11868,7 @@ export function App(){
       :emptyCard("msg","Nothing saved yet","Save a comment from any discussion and it'll be kept here."))}
      {savedTab==="Passages"&&(passages.length?<div className="space-y-3">{passages.map((m:D)=>{const s=seriesById(m.seriesId);return(
        <figure key={m.id} className="panel p-4">
-        <blockquote className="border-l-2 pl-3 font-serif text-[15px] leading-relaxed" style={{borderColor:"var(--accent)"}}>“{m.note}”</blockquote>
+        <blockquote data-no-i18n className="border-l-2 pl-3 font-serif text-[15px] leading-relaxed" style={{borderColor:"var(--accent)"}}>“{m.quote||m.note}”</blockquote>
         <figcaption className="mt-2 flex flex-wrap items-center gap-2 text-xs" style={{color:"var(--dim)"}}>
          {s&&<button data-no-i18n className="font-semibold text-sky-300 hover:underline" onClick={()=>openSeries(s.id)}>{s.title}</button>}
          <span>{ago(m.createdAt)}</span>
@@ -11601,15 +11887,18 @@ export function App(){
     <div key={m.id} className="panel flex gap-3 p-3"><button className="w-16 shrink-0" onClick={()=>openSeries(s.id)} aria-label={`Open ${s.title}`}><Cover s={s} small/></button>
      <div className="min-w-0 flex-1">
       <div className="flex items-center gap-2">{userAvatarLink(u,22)}
-       <span className="truncate text-xs" style={{color:"var(--dim)"}}>{m.userId===me.id?userLink(me,{label:"You"}):userLink(u)} · {ago(m.createdAt)}</span></div>
+       <span className="min-w-0 flex-1 truncate text-xs" style={{color:"var(--dim)"}}>{m.userId===me.id?userLink(me,{label:"You"}):userLink(u)} · {ago(m.createdAt)}</span>
+       {momentDeleteBtn(m)}</div>
       <b data-no-i18n className="mt-1 block truncate">{s.title}</b>
-      {m.imageUrl&&<img src={m.imageUrl} alt="" loading="lazy" className="mt-1.5 max-h-40 w-full rounded-xl object-cover"/>}
-      <p className="line-clamp-3 text-sm" style={{color:"var(--dim)"}}>{m.note}</p>
-      {m.chapterId&&<button className="mt-1 block text-sm text-sky-300 hover:underline" onClick={()=>openChapter(s.id,m.chapterId)}>Jump to chapter</button>}
+      {momentMedia(m,m.imageUrl)}
+      {m.quote&&<blockquote data-no-i18n className="mt-2 line-clamp-4 border-l-2 pl-3 font-serif text-sm leading-relaxed" style={{borderColor:"var(--accent)"}}>“{m.quote}”</blockquote>}
+      {m.note&&<p data-no-i18n className="mt-1 line-clamp-3 whitespace-pre-wrap text-sm" style={{color:"var(--dim)"}}>{m.note}</p>}
+      {m.chapterId&&<button className="mt-1 block text-sm text-sky-300 hover:underline" onClick={()=>openChapter(s.id,m.chapterId)}>Jump to chapter{m.pageIndex!==null&&m.pageIndex!==undefined?" · Page "+(m.pageIndex+1):""}</button>}
      </div></div>);};
    content=<div>
-    <p className="-mt-2 text-sm" style={{color:"var(--dim)"}}>Panels you captured or starred.</p>
-    <div className="mt-3.5 flex flex-wrap items-center gap-1.5">
+    <div className="profile-box p-4">
+    <p className="text-sm" style={{color:"var(--dim)"}}>Panels you captured or starred.</p>
+    <div className="mt-3 flex flex-wrap items-center gap-1.5">
      <span className="mr-1 text-sm" style={{color:"var(--dim)"}}>{shown.length} Moments</span>
      {["All","Mine","Others"].map(t=>(
       <button key={t} aria-pressed={momentsTab===t} className="chip"
@@ -11621,6 +11910,7 @@ export function App(){
        style={(t==="Top"?savedSort==="Top":savedSort!=="Top")?{background:"var(--input)",borderColor:"var(--muted)",color:"var(--on-raised)"}:{color:"var(--dim)"}}
        onClick={()=>setSavedSort(t)}>{t==="Recent"?"Newest":t}</button>))}
     </div>
+    </div>
     <div className="mt-4">{shown.length?<div className="grid gap-4 sm:grid-cols-2">{shown.map(momentCard)}</div>
      :emptyCard("camera","No Moments yet","Hold any panel in the reader to capture one.")}</div>
    </div>;
@@ -11628,11 +11918,13 @@ export function App(){
   else if(section==="Saved media"){
    const quota=me?.savedMediaQuota||site.savedMediaQuota||2000; const used=data.moments.length;
    content=<div>
-    <p className="-mt-2 text-sm" style={{color:"var(--dim)"}}>Saving past {quota.toLocaleString()} drops the oldest.{isPremium?" Premium vault: 5x the free quota.":" Premium members get a 5x larger vault ("+((site.savedMediaQuota||2000)*5).toLocaleString()+")."}</p>
+    <div className="profile-box p-4">
+    <p className="text-sm leading-relaxed" style={{color:"var(--dim)"}}>Saving past {quota.toLocaleString()} drops the oldest.{isPremium?" Premium vault: 5x the free quota.":" Premium members get a 5x larger vault ("+((site.savedMediaQuota||2000)*5).toLocaleString()+")."}</p>
     <p className="mt-2 font-mono text-sm"><b>{used}</b> <span style={{color:"var(--dim)"}}>/ {quota.toLocaleString()}</span></p>
     <div className="mt-2.5 h-2 overflow-hidden rounded-full" style={{background:"var(--border)"}} role="progressbar"
      aria-valuenow={used} aria-valuemin={0} aria-valuemax={quota} aria-label="Saved media quota">
      <div className="progress-fill h-full rounded-full" style={{transform:`scaleX(${Math.max(used?1.5:0,used/quota*100)/100})`,background:"linear-gradient(90deg,var(--accent-deep),var(--accent2))"}}/></div>
+    </div>
     <form className="panel mt-4 grid gap-2 p-3 sm:grid-cols-[1fr_1fr_auto]" aria-label="Upload saved media"
      onSubmit={e=>e.preventDefault()}>
      <Select className="inp" aria-label="Series for saved media" value={momentForm.seriesId}
@@ -11696,8 +11988,8 @@ export function App(){
       <Icon n="trash" size={15}/>Delete {histPicked.length} selected</button>}
     <div className="mt-2">
      {rows.length?groupsHist.map(([label,items])=>(
-      <section key={label} aria-label={`History ${label}`}>
-       <h3 className="mb-1 mt-5 text-sm font-semibold" style={{color:"var(--text-soft)"}}>{label}</h3>
+      <section key={label} className="profile-box mt-4 p-4" aria-label={`History ${label}`}>
+       <h3 className="mb-1 text-sm font-semibold" style={{color:"var(--text-soft)"}}>{label}</h3>
        <div>{items.map((h:D)=>{
         const m=contMeta({h,s:h.s,c:h.c});
         const pct=m.caughtUp?100:Math.max(4,m.overall);
@@ -11898,7 +12190,7 @@ export function App(){
      :{background:"transparent",borderColor:"transparent",color:"var(--dim)"}}
     onClick={()=>go({name:"profile",section:label})}>
     <Icon n={icon} size={16}/>{label}
-    {label==="Notifications"&&unread>0&&<span className="rounded-full px-1.5 text-[10px] font-bold text-white" style={{background:"var(--accent)"}}>{unread}</span>}
+    {label==="Notifications"&&unread>0&&<span className="rounded-[7px] px-1.5 text-[10px] font-bold text-white" style={{background:"var(--accent)"}}>{unread}</span>}
    </button>);
   return <main className="mx-auto max-w-[1170px] px-4 pb-6 sm:px-4">
    {/* Tab profil HP: baris geser dengan padding tepi 16px selaras
@@ -11922,7 +12214,7 @@ export function App(){
         style={section===label?{background:"var(--accent)",color:"var(--on-accent)"}:{color:label==="Sign out"?"var(--danger-soft)":"var(--text-soft)"}}
         onClick={()=>go({name:"profile",section:label})}>
         <Icon n={icon} size={16}/>{label}
-        {label==="Notifications"&&unread>0&&<span className="ml-auto rounded-full px-1.5 text-[10px] font-bold text-white" style={{background:"var(--accent)"}}>{unread}</span>}
+        {label==="Notifications"&&unread>0&&<span className="ml-auto rounded-[7px] px-1.5 text-[10px] font-bold text-white" style={{background:"var(--accent)"}}>{unread}</span>}
        </button>))}
      </nav></aside>
     <section key={section} data-anim="profile-content" className="anim-content min-w-0">
@@ -11999,7 +12291,7 @@ export function App(){
   {view.name!=="reader"&&view.name!=="premium"&&<>
    <div className="h-20 md:hidden" aria-hidden="true"/>
    <nav className="tabbar fixed inset-x-3 bottom-safe-offset-3 z-40 md:hidden" aria-label="Main">
-    <div className="relative mx-auto flex max-w-md items-stretch justify-around rounded-full border px-2 py-1.5 shadow-2xl" style={{background:"var(--surface)",borderColor:"var(--border-strong)"}}>
+    <div className="relative mx-auto flex max-w-md items-stretch justify-around rounded-[7px] border px-2 py-1.5 shadow-2xl" style={{background:"var(--surface)",borderColor:"var(--border-strong)"}}>
      {(()=>{const items:D[]=[["home","Home","home",()=>go({name:"home"})],["compass","Explore","explore",()=>go({name:"explore"})],["bookmark","Library","profile",()=>me?go({name:"profile",section:"Bookmarks"}):setAuthOpen(true)],["msg","Community","community",()=>{setCommMobileView("list");go({name:"community"});}],["user","Profile","profile2",()=>me?go({name:"profile",section:"Overview"}):setAuthOpen(true)]];
       // Tujuan tap (pendingView) yang ditampilkan, jadi pill mulai meluncur
       // pada frame yang sama dengan jari terangkat, bukan 92ms kemudian.
@@ -12011,7 +12303,7 @@ export function App(){
         style={{transform:`translateX(${Math.max(0,activeIdx)*100}%)`,opacity:activeIdx>=0?1:0}}><span/></span>
        {items.map(([icon,label,key,fn]:D,i:number)=>{
         const active=i===activeIdx;
-        return <button key={key} aria-label={label} className="tabbar-btn flex flex-1 items-center justify-center rounded-full py-2"
+        return <button key={key} aria-label={label} className="tabbar-btn flex flex-1 items-center justify-center rounded-[7px] py-2"
          style={active?{color:"var(--on-raised)",transform:"scale(1.1)"}:{color:"var(--dim)",transform:"scale(1)"}}
          aria-current={active?"page":undefined} onClick={fn}>
          <Icon n={icon} size={24}/></button>;})}

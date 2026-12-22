@@ -18,6 +18,7 @@ import {
   normalizeNovelContent, novelBlocks, novelContentToText, sanitizeNovelHtml,
 } from "../server/src/novel-html";
 import { buildAdSrcDoc, cleanAdJsCode } from "../server/src/ad-html";
+import { ageGateDecision, normalizeCharacterRole } from "../server/src/shared-rules";
 
 let passed = 0, failed = 0;
 function check(name: string, cond: unknown) {
@@ -142,6 +143,61 @@ check("like on adult comment rejected before opt-in", !(await act(aliceTok, "lik
 await act(aliceTok, "adultOptIn", { confirm: true });
 data = await boot(aliceTok);
 check("adult opt-in reveals adult series", data.series.some((x: any) => x.id === 1));
+
+// --- konfirmasi 18+ sekali + role karakter Main/Supporting ---
+check("age popup only before first confirmation (local or account ack)",
+  ageGateDecision({ localAck: false, accountAck: false, signedIn: true }) === "popup"
+  && ageGateDecision({ localAck: true, accountAck: false, signedIn: true }) === "enable"
+  && ageGateDecision({ localAck: false, accountAck: true, signedIn: true }) === "enable"
+  && ageGateDecision({ localAck: true, accountAck: false, signedIn: false }) === "login"
+  && ageGateDecision({ localAck: false, accountAck: false, signedIn: false }) === "popup");
+check("character roles normalize to Main/Supporting only",
+  normalizeCharacterRole("Protagonist") === "Main"
+  && normalizeCharacterRole("Deuteragonist") === "Main"
+  && normalizeCharacterRole("Main") === "Main"
+  && normalizeCharacterRole("Supporting") === "Supporting"
+  && normalizeCharacterRole("Antagonist") === "Supporting"
+  && normalizeCharacterRole("Other") === "Supporting"
+  && normalizeCharacterRole("") === "Supporting");
+
+// --- moments dari reader: halaman/kutipan, spoiler, auth, hapus ---
+sqlite.exec(`INSERT INTO chapters (id,series_id,number,title,pages,status,created_at)
+  VALUES (4,2,3,'moment ch',3,'published',${Date.now()})`);
+sqlite.exec(`INSERT INTO chapter_pages (chapter_id,idx,blob_key)
+  VALUES (4,0,'pages/m0.jpg'),(4,1,'pages/m1.jpg'),(4,2,'pages/m2.jpg')`);
+check("moment capture saves page + note + spoiler, image resolves to page",
+  (await act(bobTok, "moment", { seriesId: 2, chapterId: 4, pageIndex: 1,
+    note: "panel favorit", spoiler: true })).ok
+  && (() => { const m = (sqlite.query(
+      "SELECT * FROM moments WHERE note='panel favorit'").get() as any);
+    return m.page_index === 1 && m.spoiler === 1; })());
+{
+  const bootBob = await boot(bobTok);
+  const m = bootBob.allMoments.find((x: any) => x.note === "panel favorit");
+  check("bootstrap moment carries page image + spoiler flag",
+    !!m && m.imageUrl === "/blobs/pages/m1.jpg" && m.spoiler === true
+    && bootBob.moments.some((x: any) => x.id === m.id));
+  check("moment page outside chapter rejected",
+    !(await act(bobTok, "moment", { seriesId: 2, chapterId: 4, pageIndex: 9 })).ok
+    && !(await act(bobTok, "moment", { seriesId: 2, pageIndex: 0 })).ok);
+  check("novel moment quote + spoiler off round-trips",
+    (await act(bobTok, "moment", { seriesId: 2, chapterId: 4,
+      quote: "kutipan novel", note: "catatan", spoiler: false })).ok
+    && (await boot(bobTok)).allMoments.some((x: any) =>
+      x.quote === "kutipan novel" && x.spoiler === false));
+  check("guest cannot save a moment",
+    !(await act("", "moment", { seriesId: 2, chapterId: 4, pageIndex: 0 })).ok);
+  check("moment on adult series rejected before opt-in, ok after",
+    !(await act(carolTok, "moment", { seriesId: 1, note: "adult capture" })).ok
+    && (await act(aliceTok, "moment", { seriesId: 1, note: "adult capture" })).ok
+    && !(await boot()).allMoments.some((x: any) => x.note === "adult capture")
+    && (await boot(aliceTok)).allMoments.some((x: any) => x.note === "adult capture"));
+  check("only owner (or admin) deletes a moment",
+    !(await act(carolTok, "momentDelete", { id: m.id })).ok
+    && (await act(bobTok, "momentDelete", { id: m.id })).ok
+    && !sqlite.query("SELECT id FROM moments WHERE id=?").get(m.id)
+    && sqlite.query("SELECT id FROM chapter_pages WHERE chapter_id=4 AND idx=1").get());
+}
 
 // --- view counts: guest kehitung, anti dobel 30 menit per viewer ---
 sqlite.exec(`INSERT INTO chapters (id,series_id,number,title,pages,status,created_at)
@@ -638,7 +694,7 @@ const ariaId = Number(charAdd.data);
 const ariaRow = sqlite.query("SELECT name,role,image_blob_key FROM characters WHERE id=?")
   .get(ariaId) as any;
 check("group leader adds character with image",
-  charAdd.ok && ariaRow.name === "Aria Thornvale" && ariaRow.role === "Protagonist"
+  charAdd.ok && ariaRow.name === "Aria Thornvale" && ariaRow.role === "Main"
   && String(ariaRow.image_blob_key).startsWith(`characters/${novelSeriesId}/${ariaId}/`));
 const bootChars = (await boot()).characters.filter((c: any) => c.seriesId === novelSeriesId);
 check("bootstrap exposes character name + imageUrl, never blob key",
@@ -662,7 +718,7 @@ const charEdit = await act(carolTok, "seriesCharacterSave",
 const ariaRow2 = sqlite.query("SELECT name,role,image_blob_key FROM characters WHERE id=?")
   .get(ariaId) as any;
 check("group Uploader edits character, old image blob deleted",
-  charEdit.ok && ariaRow2.name === "Aria Thornvale II" && ariaRow2.role === "Deuteragonist"
+  charEdit.ok && ariaRow2.name === "Aria Thornvale II" && ariaRow2.role === "Main"
   && ariaRow2.image_blob_key !== ariaRow.image_blob_key
   && deletedBlobs.includes(ariaRow.image_blob_key));
 // Karakter seri lain tidak bisa diubah lewat seriesId yang salah.

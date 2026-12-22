@@ -7,6 +7,7 @@ import {
   novelContentToText, sanitizeNovelHtml,
 } from "./novel-html";
 import { cleanAdJsCode, isAdMode, safeAdHttpsUrl, sanitizeAdHtml } from "./ad-html";
+import { normalizeCharacterRole } from "./shared-rules";
 
 // Legacy unsalted djb2 hash: verify-only, so existing accounts can still
 // sign in once and get rehashed to argon2id (see login). Never store new
@@ -1434,7 +1435,7 @@ export const Actions={
    comments:commentsOut,
    lists:visibleLists.filter(l=>!bannedIds.has(l.userId)),listItems:allItems.filter(i=>visibleListIds.has(i.listId)&&visibleSeriesIds.has(i.seriesId)),
    groups:groupsOut,groupEmojis:groupEmojisOut,groupPosts:allGroupPosts.filter(x=>!bannedIds.has(x.userId)&&groupVisible(x.groupId)),groupMembers:allGroupMembers.filter(m=>!bannedIds.has(m.userId)).map(m=>({...m,role:normRole(m.role)})),characters:await Promise.all(allChars.filter(c=>visibleSeriesIds.has(c.seriesId))
-    .sort((a,b)=>a.id-b.id).map(async c=>({id:c.id,seriesId:c.seriesId,name:c.name,role:c.role,hue:c.hue,
+    .sort((a,b)=>a.id-b.id).map(async c=>({id:c.id,seriesId:c.seriesId,name:c.name,role:normalizeCharacterRole(c.role),hue:c.hue,
      imageUrl:c.imageBlobKey?await ctx.blobs.getUrl(c.imageBlobKey).catch(()=>null):null}))),
    posts:await Promise.all(allPosts.filter(postVisible).map(async x=>{const{imageBlobKey,...rest}=x;
     return{...rest,reactions:parseReactions(x.reactions),
@@ -1447,15 +1448,22 @@ export const Actions={
       body:isNovelHtml(x.body)?sanitizeNovelHtml(x.body,novelHtmlOpts(site)):x.body,
       commentCount:allComments.filter(c=>c.communityPostId===x.id&&commentVisible(c)).length,
       imageUrl:imageBlobKey?await ctx.blobs.getUrl(imageBlobKey).catch(()=>null):null};})),
-   allMoments:await Promise.all(allMoments.filter(m=>!bannedIds.has(m.userId)&&visibleSeriesIds.has(m.seriesId)&&(!m.chapterId||visibleChapterIds.has(m.chapterId))).map(async m=>({...m,
-    imageUrl:m.imageBlobKey?await ctx.blobs.getUrl(m.imageBlobKey).catch(()=>null):null}))),
+   // Gambar moment: unggahan sendiri, atau halaman chapter yang
+   // ditangkap di reader (pageIndex) — dirujuk, tidak diduplikasi,
+   // supaya menghapus moment tidak ikut menghapus halaman chapter.
+   allMoments:await Promise.all(allMoments.filter(m=>!bannedIds.has(m.userId)&&visibleSeriesIds.has(m.seriesId)&&(!m.chapterId||visibleChapterIds.has(m.chapterId))).map(async m=>({...m,spoiler:!!m.spoiler,
+    imageUrl:m.imageBlobKey?await ctx.blobs.getUrl(m.imageBlobKey).catch(()=>null)
+     :(m.chapterId&&m.pageIndex!==null&&m.pageIndex!==undefined
+       ?(pageMap.get(m.chapterId)||[])[m.pageIndex]?.url||null:null)}))),
    sourceVotes:allVotes.filter(v=>!bannedIds.has(v.userId)&&visibleSeriesIds.has(v.seriesId)),...mine,
    bookmarks:(mine.bookmarks||[]).filter((b:any)=>visibleSeriesIds.has(b.seriesId)),
    ratings:(mine.ratings||[]).filter((r:any)=>visibleSeriesIds.has(r.seriesId)),
    history:(mine.history||[]).filter((h:any)=>visibleSeriesIds.has(h.seriesId)),
    likedChapterIds:(mine.likedChapterIds||[]).filter((id:number)=>visibleChapterIds.has(id)),
-   moments:await Promise.all((mine.moments||[]).filter((m:any)=>visibleSeriesIds.has(m.seriesId)).map(async (m:any)=>({...m,
-    imageUrl:m.imageBlobKey?await ctx.blobs.getUrl(m.imageBlobKey).catch(()=>null):null})))})};
+   moments:await Promise.all((mine.moments||[]).filter((m:any)=>visibleSeriesIds.has(m.seriesId)&&(!m.chapterId||visibleChapterIds.has(m.chapterId))).map(async (m:any)=>({...m,spoiler:!!m.spoiler,
+    imageUrl:m.imageBlobKey?await ctx.blobs.getUrl(m.imageBlobKey).catch(()=>null)
+     :(m.chapterId&&m.pageIndex!==null&&m.pageIndex!==undefined
+       ?(pageMap.get(m.chapterId)||[])[m.pageIndex]?.url||null:null)})))})};
  }}),
  captchaChallenge:defineAction({description:"Issues a fresh slider verification challenge for sign-in/register (unused when Turnstile is configured).",request:z.object({}),response:z.object({ok:z.boolean(),message:z.string(),data:z.string().optional()}),async handler(ctx){
   const site=await getSite(ctx);
@@ -2682,12 +2690,23 @@ export const Actions={
        &&!await hasPremium(ctx,user))
        return{ok:false,message:"That reader theme/font is Premium-only. "+PREMIUM_ONLY_MSG};}
      await setPref(ctx,uid,key,value);message="Saved.";break;}
+   // Moment dari reader: halaman komik (pageIndex), kutipan novel
+   // (quote), catatan pembaca, dan tanda spoiler. Visibilitas series/
+   // chapter dicek ulang di server (termasuk gerbang Safe/18+), jadi
+   // moment 18+ tidak bisa dibuat/dilihat akun yang belum opt-in.
    case "moment":{
      const [mser]=await db.select().from(s.series).where(eq(s.series.id,p.seriesId));
      if(!mser||!await canViewSeries(ctx,user,mser))return{ok:false,message:"That series is not available."};
-     if(p.chapterId){const [mch]=await db.select().from(s.chapters).where(eq(s.chapters.id,p.chapterId));
+     let mch:typeof s.chapters.$inferSelect|undefined;
+     if(p.chapterId){[mch]=await db.select().from(s.chapters).where(eq(s.chapters.id,p.chapterId));
       if(!mch||mch.seriesId!==mser.id||!await canViewChapter(ctx,user,mch))
        return{ok:false,message:"That chapter is not available."};}
+     // Halaman yang ditangkap harus halaman chapter itu sendiri.
+     let pageIndex:number|null=null;
+     if(p.pageIndex!==undefined&&p.pageIndex!==null){
+      if(!mch||!Number.isInteger(p.pageIndex)||p.pageIndex<0||p.pageIndex>=Math.max(1,mch.pages))
+       return{ok:false,message:"That page is not part of this chapter."};
+      pageIndex=p.pageIndex;}
      let imageBlobKey:string|null=null;let imageNote="";
      if(p.imageBase64){const mime=String(p.imageMimeType||"");const ext=AVATAR_TYPES[mime];
       if(!ext)return{ok:false,message:"Saved media images must be JPG, PNG, WebP, or GIF."};
@@ -2698,7 +2717,12 @@ export const Actions={
       if(sniffImage(bytes)!==mime)return{ok:false,message:"That file is not a valid "+ext.toUpperCase()+" image."};
       const put=await ctx.blobs.put("moments/"+uid+"/"+crypto.randomUUID()+"."+ext,bytes,{contentType:mime});
       imageBlobKey=put.stored;if(put.note)imageNote=" "+put.note;}
-     await db.insert(s.moments).values({userId:uid,seriesId:p.seriesId,chapterId:p.chapterId??null,note:String(p.note||"Saved moment").slice(0,300),imageBlobKey});
+     await db.insert(s.moments).values({userId:uid,seriesId:p.seriesId,chapterId:p.chapterId??null,
+      note:String(p.note||"Saved moment").trim().slice(0,300)||"Saved moment",imageBlobKey,pageIndex,
+      // Spoiler default menyala: panel/kutipan dari chapter mana pun
+      // dianggap spoiler sampai pembaca sendiri mematikannya.
+      spoiler:p.spoiler===false||p.spoiler===0?0:1,
+      quote:String(p.quote||"").trim().slice(0,1000)});
      // Saved-media quota: keep the newest N moments, drop the oldest past it.
      const mineMoments=await db.select().from(s.moments).where(eq(s.moments.userId,uid)).orderBy(desc(s.moments.createdAt),desc(s.moments.id));
      const quota=savedMediaQuotaFor(site.savedMediaQuota,await hasPremium(ctx,user));
@@ -2937,8 +2961,10 @@ export const Actions={
       return{ok:false,message:"Only an uploader-group member who manages this series, or an admin, can edit its characters."};
      const name=String(p.name||"").trim().slice(0,80);
      if(!name)return{ok:false,message:"Give the character a name first."};
-     const role=["Protagonist","Deuteragonist","Supporting"].includes(String(p.role))
-      ?String(p.role):"Supporting";
+     // Role karakter hanya Main/Supporting; label lama dari client
+     // lama tetap diterima lalu dipetakan (Protagonist/Deuteragonist
+     // jadi Main, sisanya Supporting).
+     const role=normalizeCharacterRole(p.role);
      const existing=p.characterId
       ?(await db.select().from(s.characters).where(eq(s.characters.id,Number(p.characterId))))[0]
       :undefined;

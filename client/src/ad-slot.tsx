@@ -145,7 +145,7 @@ export function ReaderAdSlot({ label, cfg, closeSeconds, onPremium }: {
       style={{ color: "var(--faint)" }}>Ad · {label}</span>
     <button type="button" disabled={!canClose} onClick={() => setDismissed(true)}
       aria-label={canClose ? "Close ad" : undefined}
-      className="absolute right-2 top-2 inline-flex min-h-9 items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-60"
+      className="absolute right-2 top-2 inline-flex min-h-9 items-center gap-1 rounded-[7px] border px-2.5 py-1 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-60"
       style={{ borderColor: "var(--border-strong)", background: "var(--surface)",
         color: canClose ? "var(--text)" : "var(--dim)" }}>
       {canClose

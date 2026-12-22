@@ -1,6 +1,6 @@
 @import "tailwindcss";
 @theme{--text-xs:12px;--text-xs--line-height:16px;--text-sm:14px;--text-sm--line-height:20px;--text-base:16px;--text-base--line-height:24px;--text-lg:18px;--text-lg--line-height:28px;--text-xl:20px;--text-xl--line-height:28px;--text-2xl:24px;--text-2xl--line-height:32px;--text-3xl:30px;--text-3xl--line-height:36px;--text-4xl:36px;--text-4xl--line-height:40px;--text-5xl:48px;--text-5xl--line-height:52px;}
-:root{color-scheme:dark;--bg:#171717;--surface:#202020;--panel:#202020;--surface-alt:#262626;--surface-deep:#1c1c1c;--input:#2b2b2b;--raised:#3d3d3d;--raised-soft:#2e2e2e;--ghost-hover:#30343a;--text:#f5f5f5;--text-soft:#d4d4d4;--dim:#a3a3a3;--faint:#777;--muted:#555;--border:#333;--border-soft:#2c2c2c;--border-strong:#3a3a3a;--accent:#2b7de9;--accent2:#38a3f8;--accent-deep:#1d6fe0;--accent-soft:#7dd3fc;--on-accent:#fff;--on-raised:#fff;--skeleton-a:#242424;--danger-soft:#fca5a5;--radius:12px;--ease:cubic-bezier(.2,0,0,1);--ease-out:cubic-bezier(.05,.7,.1,1);--ease-in:cubic-bezier(.3,0,.8,.15);--ease-sheet:cubic-bezier(.32,.72,0,1);--ease-spring:cubic-bezier(.34,1.25,.64,1);--ease-fade:cubic-bezier(.4,0,.2,1);--space-surface:var(--surface);--space-surface-alt:var(--surface-alt);--space-muted:var(--dim);--space-border:var(--border);--space-accent:var(--accent);}
+:root{color-scheme:dark;--bg:#171717;--surface:#202020;--panel:#202020;--surface-alt:#262626;--surface-deep:#1c1c1c;--input:#2b2b2b;--raised:#3d3d3d;--raised-soft:#2e2e2e;--ghost-hover:#30343a;--text:#f5f5f5;--text-soft:#d4d4d4;--dim:#a3a3a3;--faint:#777;--muted:#555;--border:#333;--border-soft:#2c2c2c;--border-strong:#3a3a3a;--accent:#2b7de9;--accent2:#38a3f8;--accent-deep:#1d6fe0;--accent-soft:#7dd3fc;--on-accent:#fff;--on-raised:#fff;--skeleton-a:#242424;--danger-soft:#fca5a5;--radius:12px;--pill-radius:7px;--ease:cubic-bezier(.2,0,0,1);--ease-out:cubic-bezier(.05,.7,.1,1);--ease-in:cubic-bezier(.3,0,.8,.15);--ease-sheet:cubic-bezier(.32,.72,0,1);--ease-spring:cubic-bezier(.34,1.25,.64,1);--ease-fade:cubic-bezier(.4,0,.2,1);--space-surface:var(--surface);--space-surface-alt:var(--surface-alt);--space-muted:var(--dim);--space-border:var(--border);--space-accent:var(--accent);}
 html{scroll-behavior:auto;max-width:100%;overflow-x:clip}
 body{background:var(--bg);color:var(--text);font-family:Inter,ui-sans-system,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-tap-highlight-color:transparent;max-width:100%;overflow-x:clip}
 img,video,canvas,svg{max-width:100%}
@@ -13,6 +13,8 @@ img,video,canvas,svg{max-width:100%}
 ::-webkit-scrollbar{width:10px;height:8px}::-webkit-scrollbar-thumb{background:var(--border-strong);border-radius:99px;border:2px solid var(--bg)}::-webkit-scrollbar-thumb:hover{background:var(--accent)}::-webkit-scrollbar-track{background:transparent}
 @layer base{button,[role="button"],select,summary,input:not([type="checkbox"],[type="radio"]){min-height:2.25rem;}button{cursor:pointer;}}
 :focus-visible{outline:2px solid var(--accent2);outline-offset:2px;border-radius:6px}
+/* Input pencarian dropdown: wadahnya yang jadi fokus visual, bukan kotak di dalam kotak. */
+.search-input:focus-visible{outline:none}
 .inp{background:var(--input);border:1px solid var(--border);border-radius:10px;padding:.55rem .8rem;color:var(--text);width:100%;min-width:0;outline:none;transition:border-color .2s var(--ease),box-shadow .2s var(--ease),background .2s}
 .inp:hover{border-color:var(--border-strong)}
 .inp:focus{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 25%,transparent)}
@@ -36,7 +38,7 @@ img,video,canvas,svg{max-width:100%}
 .inp.inp-plan{background:rgba(139,92,246,.12);border-color:rgba(167,139,250,.55);color:#c4b5fd}
 .inp.inp-plan:hover{border-color:rgba(167,139,250,.85)}
 .inp.inp-plan:focus{border-color:#a78bfa;box-shadow:0 0 0 3px rgba(139,92,246,.25)}
-.chip{background:var(--input);border:1px solid var(--border);border-radius:999px;padding:.3rem .75rem;font-size:13px;white-space:nowrap;transition:background .25s var(--ease),border-color .25s,color .25s,transform .15s var(--ease)}
+.chip{background:var(--input);border:1px solid var(--border);border-radius:var(--pill-radius);padding:.3rem .75rem;font-size:13px;white-space:nowrap;transition:background .25s var(--ease),border-color .25s,color .25s,transform .15s var(--ease)}
 .chip:hover{border-color:var(--accent)}
 .chip:active{transform:scale(.95)}
 .chip.on{background:linear-gradient(135deg,var(--accent-deep),var(--accent2));border-color:transparent;color:var(--on-accent);box-shadow:0 4px 16px color-mix(in srgb,var(--accent) 35%,transparent)}
@@ -146,7 +148,7 @@ input[type="checkbox"]{accent-color:var(--accent)}
 .acc-chev{transition:transform .24s var(--ease)}
 .acc-chev.open{transform:rotate(90deg)}
 [data-tip]{position:relative}
-[data-tip]::after{content:attr(data-tip);position:absolute;right:calc(100% + 10px);top:50%;transform:translateY(-50%) translateX(4px);background:var(--border);border:1px solid var(--border-strong);color:var(--text);font-size:12px;font-weight:500;padding:.3rem .65rem;border-radius:999px;white-space:nowrap;opacity:0;pointer-events:none;transition:opacity .2s var(--ease),transform .2s var(--ease);z-index:60;box-shadow:0 8px 24px rgba(0,0,0,.5)}
+[data-tip]::after{content:attr(data-tip);position:absolute;right:calc(100% + 10px);top:50%;transform:translateY(-50%) translateX(4px);background:var(--border);border:1px solid var(--border-strong);color:var(--text);font-size:12px;font-weight:500;padding:.3rem .65rem;border-radius:var(--pill-radius);white-space:nowrap;opacity:0;pointer-events:none;transition:opacity .2s var(--ease),transform .2s var(--ease);z-index:60;box-shadow:0 8px 24px rgba(0,0,0,.5)}
 [data-tip]:hover::after,[data-tip]:focus-visible::after{opacity:1;transform:translateY(-50%) translateX(0)}
 [data-tip-pos="bottom"]::after{right:auto;left:50%;top:calc(100% + 8px);transform:translateX(-50%) translateY(-4px)}
 [data-tip-pos="bottom"]:hover::after{transform:translateX(-50%) translateY(0)}
@@ -351,11 +353,31 @@ input[type="number"]::-webkit-outer-spin-button,input[type="number"]::-webkit-in
 .tabbar-ind{position:absolute;top:.375rem;bottom:.375rem;left:.5rem;
  width:calc((100% - 1rem)/5);pointer-events:none;
  transition:transform .48s var(--ease-spring),opacity .22s var(--ease-fade)}
-.tabbar-ind>span{display:block;height:100%;margin:0 .3rem;border-radius:999px;
+.tabbar-ind>span{display:block;height:100%;margin:0 .3rem;border-radius:8px;
  background:color-mix(in srgb,var(--accent) 24%,transparent)}
 .tabbar-btn{position:relative;z-index:1;
  transition:color .25s var(--ease-fade),transform .38s var(--ease-spring)}
 .tabbar-btn:active{transform:scale(.9)!important;transition-duration:.07s}
+
+/* ---- box profil, angka statistik pop-in, error field shake ---- */
+/* Box besar profil: border + radius lega, warna ikut tema aktif. */
+.profile-box{background:var(--panel);border:1px solid var(--border);border-radius:18px}
+/* Angka statistik muncul pop-in bergantian (--stat-i = urutan). */
+.stat-pop{display:inline-block;animation:statPop .55s var(--ease-spring) backwards;
+ animation-delay:calc(var(--stat-i,0)*70ms)}
+@keyframes statPop{0%{opacity:0;transform:translateY(8px) scale(.6)}
+ 60%{opacity:1;transform:translateY(-2px) scale(1.12)}
+ 100%{opacity:1;transform:translateY(0) scale(1)}}
+/* Field error: border merah + ring lembut, tetap kelihatan saat fokus. */
+.field-error{border-color:#f87171!important;box-shadow:0 0 0 3px rgba(248,113,113,.22)}
+.field-error:focus{border-color:#f87171!important;box-shadow:0 0 0 3px rgba(248,113,113,.38)}
+/* Goyang kiri-kanan sekali tiap submit gagal (key diganti dari React). */
+.field-shake{animation:fieldShake .45s var(--ease)}
+@keyframes fieldShake{0%,100%{transform:translateX(0)}20%{transform:translateX(-7px)}
+ 40%{transform:translateX(6px)}60%{transform:translateX(-4px)}80%{transform:translateX(3px)}}
+@media (prefers-reduced-motion:reduce){
+ .stat-pop,.field-shake{animation:none}
+}
 @media (prefers-reduced-motion:reduce){
  html{scroll-behavior:auto}
  *,*::before,*::after{animation-duration:.01ms!important;animation-delay:0ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;transition-delay:0ms!important}
