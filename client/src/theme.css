@@ -120,7 +120,20 @@ html.is-scrolling .cover{transition:none;box-shadow:none!important;filter:none!i
 .progress-fill{width:100%;transform-origin:left center;transition:transform .45s var(--ease)}
 /* Bar reader mengikuti scroll langsung, tanpa transisi yang mengejar. */
 .reader-progress{width:100%;transform-origin:left center}
-.toggle-knob{transition:transform .22s var(--ease)}
+/* Toggle ala referensi video: track ramping 40x24, knob putih 18px
+   meluncur cepat dengan settle spring ringan, track aksen saat on dan
+   abu gelap ber-outline tipis saat off. Warna ikut tema Suica aktif.
+   Satu class untuk semua role="switch" (preferensi konten, reader,
+   profil, admin, customize home, spoiler momen). */
+.suica-switch{position:relative;flex:none;width:40px;height:24px;min-height:24px;padding:0;border-radius:999px;border:1px solid var(--border-strong);background:color-mix(in srgb,var(--text) 10%,var(--surface-deep));cursor:pointer;transition:background-color .22s var(--ease-fade),border-color .22s var(--ease-fade),box-shadow .22s var(--ease-fade),transform .12s var(--ease)}
+.suica-switch:hover{border-color:color-mix(in srgb,var(--accent2) 55%,var(--border-strong))}
+.suica-switch:active{transform:scale(.94)}
+.suica-switch[aria-checked="true"]{background:var(--accent);border-color:transparent;box-shadow:0 2px 10px color-mix(in srgb,var(--accent) 38%,transparent)}
+.suica-switch:disabled{opacity:.45;cursor:not-allowed}
+.toggle-knob{position:absolute;left:2px;top:2px;width:18px;height:18px;border-radius:999px;background:color-mix(in srgb,var(--text) 80%,var(--surface));box-shadow:0 1px 3px rgba(0,0,0,.45);transition:transform .24s cubic-bezier(.34,1.3,.64,1),background-color .22s var(--ease-fade)}
+.suica-switch[aria-checked="true"] .toggle-knob{transform:translateX(18px);background:#fff}
+.suica-switch:active .toggle-knob{transform:scale(.9)}
+.suica-switch[aria-checked="true"]:active .toggle-knob{transform:translateX(18px) scale(.9)}
 input[type="range"]{-webkit-appearance:none;appearance:none;min-height:0!important;height:6px;margin:14px 0;border-radius:99px;background:linear-gradient(90deg,var(--accent-deep),var(--accent2));outline:none;cursor:pointer}
 input[type="range"]::-webkit-slider-thumb{-webkit-appearance:none;width:20px;height:20px;border-radius:50%;background:#fff;border:3px solid var(--accent);box-shadow:0 2px 10px color-mix(in srgb,var(--accent) 55%,transparent);transition:transform .18s var(--ease)}
 input[type="range"]::-webkit-slider-thumb:hover{transform:scale(1.18)}
@@ -255,9 +268,7 @@ html[data-theme="Snowfall"] .inp.inp-plan{color:#6d28d9}
 .custom-slider-fill{position:absolute;left:4px;top:4px;bottom:4px;max-width:calc(100% - 8px);border-radius:999px;background:linear-gradient(90deg,var(--accent-deep),var(--accent2));pointer-events:none}
 .custom-slider-thumb{position:absolute;top:50%;width:22px;height:22px;border-radius:999px;background:#fff;border:3px solid var(--accent);box-shadow:0 2px 10px color-mix(in srgb,var(--accent) 55%,transparent);transform:translate(-50%,-50%);pointer-events:none;transition:transform .16s var(--ease)}
 .custom-slider:hover .custom-slider-thumb,.custom-slider:focus-visible .custom-slider-thumb{transform:translate(-50%,-50%) scale(1.14)}
-button[role="switch"]{cursor:pointer;transition:background .3s var(--ease),box-shadow .3s,transform .15s var(--ease)}
-button[role="switch"]:active{transform:scale(.94)}
-button[role="switch"][aria-checked="true"]{box-shadow:0 3px 14px color-mix(in srgb,var(--accent) 40%,transparent)}
+/* switch styling: .suica-switch di atas */
 button[role="radio"]{cursor:pointer}
 input[type="number"]{-moz-appearance:textfield;appearance:textfield}
 input[type="number"]::-webkit-outer-spin-button,input[type="number"]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
@@ -383,3 +394,7 @@ input[type="number"]::-webkit-outer-spin-button,input[type="number"]::-webkit-in
  *,*::before,*::after{animation-duration:.01ms!important;animation-delay:0ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;transition-delay:0ms!important}
  .cover img{opacity:1}
 }
+
+/* ---- composer markdown: spoiler blur + bar hasil polling ---- */
+.md-spoiler-hidden{filter:blur(5px);user-select:none}
+.poll-bar{transition:width .45s var(--ease-out)}

@@ -1277,6 +1277,233 @@ check("clearing Turnstile secret falls back to slider",
   check("ads toggle off again", (await boot()).site.adsEnabled === false);
 }
 
+
+// --- composer: emoji situs, poll, mention, GIF ---
+{
+  // PNG 32x32 minimal (header saja cukup untuk sniff + imageSize server).
+  const png32 = Buffer.from([137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,
+    0,0,0,32,0,0,0,32,8,6,0,0,0,0,0,0,0]).toString("base64");
+  check("site emoji upload rejected for non-admin",
+    !(await act(aliceTok, "siteEmojiUpload",
+      { name: "wave_cat", dataBase64: png32, mimeType: "image/png" })).ok);
+  check("admin uploads site emoji",
+    (await act(adminTok, "siteEmojiUpload",
+      { name: "wave_cat", dataBase64: png32, mimeType: "image/png" })).ok);
+  check("duplicate site emoji name rejected",
+    !(await act(adminTok, "siteEmojiUpload",
+      { name: "wave_cat", dataBase64: png32, mimeType: "image/png" })).ok);
+  check("admin uploads second site emoji",
+    (await act(adminTok, "siteEmojiUpload",
+      { name: "wave_dog", dataBase64: png32, mimeType: "image/png" })).ok);
+  let bootData = await boot();
+  const waveCat = bootData.siteEmojis.find((e: any) => e.name === "wave_cat");
+  check("bootstrap lists site emojis with blob urls",
+    !!waveCat && waveCat.url.startsWith("/blobs/site-emojis/")
+    && waveCat.animated === false
+    && bootData.siteEmojis.some((e: any) => e.name === "wave_dog"));
+  const waveDog = bootData.siteEmojis.find((e: any) => e.name === "wave_dog");
+  check("site emoji delete rejected for non-admin",
+    !(await act(aliceTok, "siteEmojiDelete", { id: waveDog.id })).ok);
+  check("admin deletes site emoji",
+    (await act(adminTok, "siteEmojiDelete", { id: waveDog.id })).ok
+    && !(await boot()).siteEmojis.some((e: any) => e.name === "wave_dog"));
+
+  // GIPHY: tanpa kunci pesan setup persis; kunci tidak pernah ke client.
+  check("giphy disabled by default in bootstrap site",
+    (await boot()).site.giphyEnabled === false);
+  const noKey = await act(aliceTok, "gifSearch", { query: "cat" });
+  check("gifSearch without key returns setup message",
+    !noKey.ok && noKey.message ===
+      "GIF search is not set up yet — an admin can add a GIPHY API key in Admin settings.");
+  await call("admin", { token: adminTok, kind: "saveSettings",
+    payload: JSON.stringify({ patch: { giphyApiKey: "test-giphy-key-1234" } }) });
+  bootData = await boot(aliceTok);
+  check("giphyEnabled true after admin saves key, key never in bootstrap",
+    bootData.site.giphyEnabled === true
+    && !JSON.stringify(bootData).includes("test-giphy-key-1234"));
+  const adminSettings = JSON.parse(
+    (await call("adminData", { token: adminTok })).data).settings;
+  check("adminData masks giphy key",
+    adminSettings.giphyApiKey.has === true
+    && adminSettings.giphyApiKey.last4 === "1234");
+  await call("admin", { token: adminTok, kind: "saveSettings",
+    payload: JSON.stringify({ patch: { giphyApiKeyClear: true } }) });
+  check("giphy key cleared via giphyApiKeyClear",
+    (await boot()).site.giphyEnabled === false);
+
+  // Poll lewat komentar (body kosong boleh bila poll valid).
+  check("poll comment with empty body accepted",
+    (await act(aliceTok, "comment", { seriesId: 2, body: "",
+      poll: { question: "Best girl?", options: ["Yes", "No"],
+        multiple: false, endsInHours: 24 } })).ok);
+  bootData = await boot(bobTok);
+  const singlePoll = bootData.polls.find(
+    (x: any) => x.question === "Best girl?");
+  check("bootstrap poll shape (options/votes/myVotes/endsAt)",
+    !!singlePoll && singlePoll.ownerType === "comment"
+    && singlePoll.options.length === 2
+    && singlePoll.options[0].text === "Yes"
+    && singlePoll.multiple === false && singlePoll.totalVotes === 0
+    && Array.isArray(singlePoll.myVotes) && singlePoll.myVotes.length === 0
+    && typeof singlePoll.endsAt === "number"
+    && singlePoll.endsAt > Date.now());
+  check("poll vote counted",
+    (await act(bobTok, "pollVote",
+      { pollId: singlePoll.id, optionIdx: 0 })).ok);
+  let pollNow = (await boot(bobTok)).polls.find(
+    (x: any) => x.id === singlePoll.id);
+  check("single-choice vote visible in bootstrap",
+    pollNow.myVotes.join() === "0" && pollNow.totalVotes === 1
+    && pollNow.options[0].votes === 1);
+  check("single-choice vote replaces previous option",
+    (await act(bobTok, "pollVote",
+      { pollId: singlePoll.id, optionIdx: 1 })).ok);
+  pollNow = (await boot(bobTok)).polls.find((x: any) => x.id === singlePoll.id);
+  check("replaced vote moves, total stays 1",
+    pollNow.myVotes.join() === "1" && pollNow.totalVotes === 1
+    && pollNow.options[0].votes === 0 && pollNow.options[1].votes === 1);
+  check("voting same option toggles it off",
+    (await act(bobTok, "pollVote",
+      { pollId: singlePoll.id, optionIdx: 1 })).ok);
+  pollNow = (await boot(bobTok)).polls.find((x: any) => x.id === singlePoll.id);
+  check("toggled-off vote removed",
+    pollNow.myVotes.length === 0 && pollNow.totalVotes === 0);
+  check("invalid poll option index rejected",
+    !(await act(bobTok, "pollVote",
+      { pollId: singlePoll.id, optionIdx: 9 })).ok);
+
+  // Poll multiple + validasi poll invalid menolak create.
+  check("multiple-choice poll comment accepted",
+    (await act(aliceTok, "comment", { seriesId: 2, body: "pick many",
+      poll: { question: "Pick many", options: ["A", "B", "C"],
+        multiple: true, endsInHours: null } })).ok);
+  const multiPoll = (await boot(bobTok)).polls.find(
+    (x: any) => x.question === "Pick many");
+  await act(bobTok, "pollVote", { pollId: multiPoll.id, optionIdx: 0 });
+  await act(bobTok, "pollVote", { pollId: multiPoll.id, optionIdx: 2 });
+  pollNow = (await boot(bobTok)).polls.find((x: any) => x.id === multiPoll.id);
+  check("multiple-choice keeps both votes, endsAt null",
+    pollNow.myVotes.join() === "0,2" && pollNow.totalVotes === 2
+    && pollNow.endsAt === null && pollNow.multiple === true);
+  check("poll with one option rejected",
+    !(await act(aliceTok, "comment", { seriesId: 2, body: "x",
+      poll: { question: "Q", options: ["only"], multiple: false,
+        endsInHours: null } })).ok);
+  check("poll with duplicate options rejected",
+    !(await act(aliceTok, "comment", { seriesId: 2, body: "x",
+      poll: { question: "Q", options: ["Same", "same"], multiple: false,
+        endsInHours: null } })).ok);
+  check("poll with bad duration rejected",
+    !(await act(aliceTok, "comment", { seriesId: 2, body: "x",
+      poll: { question: "Q", options: ["A", "B"], multiple: false,
+        endsInHours: 5 } })).ok);
+
+  // Poll berakhir: vote ditolak.
+  sqlite.query("UPDATE polls SET ends_at = ? WHERE id = ?")
+    .run(Date.now() - 1000, multiPoll.id);
+  check("vote on ended poll rejected",
+    !(await act(carolTok, "pollVote",
+      { pollId: multiPoll.id, optionIdx: 1 })).ok);
+
+  // Poll owner tidak visible (forum 18+) tidak bocor ke guest.
+  const adultPost = sqlite.query(
+    `INSERT INTO community_posts (user_id,category,title,body,adult,created_at,updated_at)
+     VALUES (?,'General','Adult poll thread','secret',1,?,?) RETURNING id`)
+    .get(bobId, Date.now(), Date.now()) as { id: number };
+  sqlite.query(
+    `INSERT INTO polls (owner_type,owner_id,question,options,multiple,created_at)
+     VALUES ('communityPost',?,'Adult poll?','["A","B"]',0,?)`)
+    .run(adultPost.id, Date.now());
+  check("guest bootstrap hides poll on 18+ forum post",
+    !(await boot()).polls.some((x: any) => x.question === "Adult poll?"));
+
+  // Hapus komentar owner -> poll + vote ikut hilang.
+  await act(bobTok, "pollVote", { pollId: singlePoll.id, optionIdx: 0 });
+  await act(aliceTok, "deleteComment", { id: singlePoll.ownerId });
+  check("deleting owner comment deletes its poll and votes",
+    !(await boot(bobTok)).polls.some((x: any) => x.id === singlePoll.id)
+    && (sqlite.query("SELECT COUNT(*) AS n FROM poll_votes WHERE poll_id = ?")
+      .get(singlePoll.id) as { n: number }).n === 0);
+
+  // Mention: notif ke yang disebut, bukan diri sendiri, hormati blokir.
+  const mentionCount = async (tok: string) =>
+    (await boot(tok)).notifications
+      .filter((n: any) => /mentioned you/.test(n.text)).length;
+  const bobMentions0 = await mentionCount(bobTok);
+  const aliceMentions0 = await mentionCount(aliceTok);
+  await act(aliceTok, "comment",
+    { seriesId: 2, body: "hi @bob and @alice, nice thread" });
+  check("mention notifies mentioned user, not the sender",
+    await mentionCount(bobTok) === bobMentions0 + 1
+    && await mentionCount(aliceTok) === aliceMentions0);
+  const carolMentions0 = await mentionCount(carolTok);
+  await act(carolTok, "block", { name: "alice" });
+  await act(aliceTok, "comment", { seriesId: 2, body: "hey @carol" });
+  check("mention does not notify a user who blocked the sender",
+    await mentionCount(carolTok) === carolMentions0);
+  await act(carolTok, "block", { name: "alice" }); // unblock lagi
+  // Reply + mention orang yang sama: satu notif saja (reply).
+  await act(bobTok, "comment", { seriesId: 2, body: "parent comment here" });
+  const parent = (await boot(bobTok)).comments
+    .find((c: any) => c.body === "parent comment here");
+  const bobNotifs0 = (await boot(bobTok)).notifications.length;
+  await act(aliceTok, "comment",
+    { parentId: parent.id, body: "@bob agreed!" });
+  check("reply mention does not double-notify the parent author",
+    (await boot(bobTok)).notifications.length === bobNotifs0 + 1);
+
+  // GIF markdown: hanya host GIPHY / blob sendiri; link biasa bebas.
+  check("markdown image from non-giphy host rejected",
+    !(await act(aliceTok, "comment",
+      { seriesId: 2, body: "![x](https://evil.example.com/x.gif)" })).ok);
+  check("markdown GIF from giphy host accepted",
+    (await act(aliceTok, "comment",
+      { seriesId: 2,
+        body: "![GIF](https://media1.giphy.com/media/abc/giphy.gif)" })).ok);
+  check("plain markdown link to any https site still allowed",
+    (await act(aliceTok, "comment",
+      { seriesId: 2, body: "[site](https://example.com/page)" })).ok);
+  check("poll + GIF on community post accepted, title still required",
+    (await act(aliceTok, "communityPost",
+      { category: "General", title: "Poll thread", body: "",
+        poll: { question: "Forum poll?", options: ["Up", "Down"],
+          multiple: false, endsInHours: 6 } })).ok
+    && (await boot()).polls.some(
+      (x: any) => x.question === "Forum poll?"
+        && x.ownerType === "communityPost")
+    && !(await act(aliceTok, "communityPost",
+      { category: "General", title: "", body: "x",
+        poll: { question: "Q?", options: ["A", "B"], multiple: false,
+          endsInHours: null } })).ok);
+  // Poll juga menempel ke groupPost dan post chat.
+  await act(aliceTok, "createGroup",
+    { name: "Poll Club", description: "polls", type: "Friends" });
+  const pollGroup = (await boot(aliceTok)).groups
+    .find((g: any) => g.name === "Poll Club");
+  check("poll on group post accepted",
+    !!pollGroup && (await act(aliceTok, "groupPost",
+      { groupId: pollGroup.id, title: "Group poll thread", body: "",
+        poll: { question: "Group poll?", options: ["X", "Y"],
+          multiple: false, endsInHours: 72 } })).ok
+    && (await boot()).polls.some(
+      (x: any) => x.question === "Group poll?"
+        && x.ownerType === "groupPost"));
+  check("poll on chat post accepted and votable",
+    (await act(aliceTok, "post",
+      { channel: "general", body: "chat poll @bob",
+        poll: { question: "Chat poll?", options: ["1", "2"],
+          multiple: true, endsInHours: 1 } })).ok);
+  const chatPoll = (await boot(bobTok)).polls
+    .find((x: any) => x.question === "Chat poll?");
+  check("chat poll ownerType post + vote works",
+    !!chatPoll && chatPoll.ownerType === "post"
+    && (await act(bobTok, "pollVote",
+      { pollId: chatPoll.id, optionIdx: 1 })).ok);
+  await act(aliceTok, "postDeleteOwn", { id: chatPoll.ownerId });
+  check("deleting chat post deletes its poll",
+    !(await boot()).polls.some((x: any) => x.id === chatPoll.id));
+}
+
 // --- auth rate limiter (last: locks bob's login) ---
 for (let i = 0; i < 10; i++)
   await login("bob", "Wrong-password-1");

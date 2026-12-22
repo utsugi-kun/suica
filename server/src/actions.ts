@@ -1,6 +1,6 @@
 // Suica server actions: auth and all user interactions. Clean install: no dummy seed data.
 import { defineAction, z, type ActionsModule, type Ctx } from "./sdk";
-import { asc, desc, eq, and, isNull, or, sql } from "drizzle-orm";
+import { asc, desc, eq, and, inArray, isNull, or, sql } from "drizzle-orm";
 import * as s from "./schema";
 import {
   NOVEL_CONTENT_MAX, isNovelHtml, normalizeNovelContent, novelBlocks,
@@ -444,6 +444,9 @@ type SiteSettings={
  // Captcha login/register: Turnstile bila site+secret key terisi admin,
  // selain itu slider/press-and-hold + honeypot + timing server.
  turnstileSiteKey:string;turnstileSecretKey:string;
+ // Kunci GIPHY untuk pencarian GIF di composer: server-only seperti
+ // secret Turnstile, client hanya menerima flag giphyEnabled.
+ giphyApiKey:string;
 };
 const SITE_DEFAULTS:SiteSettings={
  siteName:"Suica",tagline:"Manga, manhwa, manhua, and novels, all in one place — keep your library tidy, make lists you'll actually come back to, and hang out with other readers.",
@@ -479,7 +482,7 @@ const SITE_DEFAULTS:SiteSettings={
  storageBunnyZoneName:"",storageBunnyZonePassword:"",
  storageBunnyRegionEndpoint:"",storageBunnyCdnHostname:"",
  storageBunnyPathPrefix:"",
- turnstileSiteKey:"",turnstileSecretKey:"",
+ turnstileSiteKey:"",turnstileSecretKey:"",giphyApiKey:"",
 };
 // Must match HOME_SECTIONS in the client.
 const HOME_RAIL_IDS=["continue","updatesForYou","bookmarks","hotUpdates","updated","popular","rising","hotArrivals","mostBookmarked","recommended","because","community","spotlight","listsForYou","topLists","talked","added","rated","hotLists","hiddenGems","newLists","binge","oneSitting","polarizing"];
@@ -575,6 +578,7 @@ async function getSite(ctx:Ctx):Promise<SiteSettings>{
   storageBunnyRegionEndpoint:str("storageBunnyRegionEndpoint",""),
   storageBunnyCdnHostname:str("storageBunnyCdnHostname",""),storageBunnyPathPrefix:str("storageBunnyPathPrefix",""),
   turnstileSiteKey:str("turnstileSiteKey",""),turnstileSecretKey:str("turnstileSecretKey",""),
+  giphyApiKey:str("giphyApiKey",""),
  };
 }
 async function setSite(ctx:Ctx,key:string,value:string){
@@ -635,7 +639,9 @@ function publicSite(site:SiteSettings,viewerPremium=false){
   // Hanya mode + site key publik; secret Turnstile tidak pernah keluar.
   captchaMode:turnstileConfigured(site)?"turnstile":"slider",
   turnstileSiteKey:turnstileConfigured(site)?site.turnstileSiteKey:"",
-  paymentConfigured:site.paymentProvider!=="none"&&!!site.paymentPublicKey};
+  paymentConfigured:site.paymentProvider!=="none"&&!!site.paymentPublicKey,
+  // Hanya flag-nya; kunci GIPHY tidak pernah keluar ke client.
+  giphyEnabled:!!site.giphyApiKey.trim()};
 }
 async function audit(ctx:Ctx,adminId:number,action:string,detail:string){
  await ctx.db<typeof s>().insert(s.auditLog).values({adminId,action,detail:detail.slice(0,500)});
@@ -985,6 +991,170 @@ function allowedNovelImageSrc(site:SiteSettings,src:string):boolean{
   return /^[A-Za-z0-9._\-/]+$/.test(rest)&&!rest.split("/").some(seg=>!seg)
    &&/\.(?:jpe?g|png|webp|gif)$/i.test(rest);});}
 const novelHtmlOpts=(site:SiteSettings)=>({allowedImageSrc:(src:string)=>allowedNovelImageSrc(site,src)});
+
+// ---------- Composer: poll, mention, GIF ----------
+// Poll menempel ke satu owner (comment/communityPost/groupPost/post).
+// Poll divalidasi sebelum owner dibuat: poll invalid menolak seluruh
+// create dengan pesan jelas, tidak dibuang diam-diam.
+type PollInput={question:string;options:string[];multiple:boolean;endsAt:number|null};
+const POLL_END_HOURS=[1,6,24,72,168];
+function parsePollInput(raw:unknown):{poll:PollInput|null}|{error:string}{
+ if(raw===undefined||raw===null)return{poll:null};
+ if(typeof raw!=="object"||Array.isArray(raw))
+  return{error:"That poll is not valid. Check the question and options, then try again."};
+ const p=raw as any;
+ const question=String(p.question||"").trim();
+ if(!question||question.length>200)
+  return{error:"Poll question must be 1-200 characters."};
+ if(!Array.isArray(p.options))
+  return{error:"A poll needs 2-6 options."};
+ const options:string[]=p.options.map((o:unknown)=>String(o??"").trim());
+ if(options.length<2||options.length>6||options.some(o=>!o||o.length>80))
+  return{error:"A poll needs 2-6 options, each 1-80 characters."};
+ if(new Set(options.map(o=>o.toLowerCase())).size!==options.length)
+  return{error:"Poll options must all be different."};
+ const ends=p.endsInHours??null;
+ if(ends!==null&&!POLL_END_HOURS.includes(Number(ends)))
+  return{error:"Poll duration must be 1 hour, 6 hours, 1 day, 3 days, 7 days, or no end."};
+ return{poll:{question,options,multiple:!!p.multiple,
+  endsAt:ends===null?null:Date.now()+Number(ends)*3600000}};}
+async function insertPoll(ctx:Ctx,ownerType:string,ownerId:number,poll:PollInput|null){
+ if(!poll)return;
+ await ctx.db<typeof s>().insert(s.polls).values({ownerType,ownerId,
+  question:poll.question,options:JSON.stringify(poll.options),
+  multiple:poll.multiple?1:0,endsAt:poll.endsAt});}
+// Owner dihapus -> poll dan semua vote-nya ikut dihapus.
+async function deletePolls(ctx:Ctx,ownerType:string,ownerIds:number[]){
+ const ids=[...new Set(ownerIds.filter(id=>Number.isInteger(id)&&id>0))];
+ if(!ids.length)return;
+ const db=ctx.db<typeof s>();
+ const rows=await db.select({id:s.polls.id}).from(s.polls)
+  .where(and(eq(s.polls.ownerType,ownerType),inArray(s.polls.ownerId,ids)));
+ if(!rows.length)return;
+ const pollIds=rows.map(r=>r.id);
+ await db.delete(s.pollVotes).where(inArray(s.pollVotes.pollId,pollIds));
+ await db.delete(s.polls).where(inArray(s.polls.id,pollIds));}
+// Varian scope: kumpulkan id owner yang akan dihapus massal (mis. semua
+// komentar satu seri) lalu hapus poll-nya sebelum baris owner hilang.
+async function deletePollsInScope(ctx:Ctx,table:any,ownerType:string,cond:any){
+ const rows=await ctx.db<typeof s>().select({id:table.id}).from(table).where(cond);
+ await deletePolls(ctx,ownerType,rows.map((r:any)=>r.id));}
+// GIF hanya dari host GIPHY (https); gambar markdown lain di body hanya
+// boleh blob situs sendiri. Link markdown biasa tetap bebas https.
+const isGiphyImageUrl=(raw:string)=>{
+ try{const u=new URL(raw);
+  return u.protocol==="https:"&&!u.username&&!u.password
+   &&u.hostname.endsWith(".giphy.com");}
+ catch{return false;}};
+function markdownImageProblem(site:SiteSettings,body:string):string|null{
+ const re=/!\[([^\]]*)\]\(\s*<?([^)\s>]+)>?(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)/g;
+ for(const m of body.matchAll(re)){
+  const url=m[2]!;
+  if(isGiphyImageUrl(url))continue;
+  if(url.startsWith("/blobs/")&&!url.includes("..")&&!url.includes("\\"))continue;
+  if(allowedNovelImageSrc(site,url))continue;
+  return "Images in posts can only be GIFs from GIPHY or images uploaded to this site. Remove that image link and try again.";}
+ return null;}
+// Body forum rich text: gambar blob sendiri + GIF GIPHY boleh tampil;
+// host eksternal lain tetap dibuang sanitizer seperti sebelumnya.
+const communityHtmlOpts=(site:SiteSettings)=>({allowedImageSrc:(src:string)=>
+ allowedNovelImageSrc(site,src)||isGiphyImageUrl(src)});
+// Notifikasi @mention: maks 10 nama unik, bukan diri sendiri/banned,
+// hormati blokir penerima, dan penerima harus bisa melihat owner-nya
+// (mention di grup privat/forum 18+ tidak bocor ke yang tidak berhak).
+// exclude = user yang sudah dapat notif reply/komentar untuk aksi sama.
+async function notifyMentions(ctx:Ctx,sender:typeof s.users.$inferSelect,
+ body:string,label:string,exclude:Set<number>,
+ visibleTo?:(target:typeof s.users.$inferSelect)=>Promise<boolean>){
+ const text=body.replace(/<[^>]*>/g," ");
+ const names:string[]=[];const seen=new Set<string>();
+ for(const m of text.matchAll(/(?<![A-Za-z0-9_.\-])@([A-Za-z0-9_.\-]{3,30})/g)){
+  const name=m[1]!.replace(/[.\-]+$/,"");
+  if(!USERNAME_RE.test(name))continue;
+  const key=name.toLowerCase();if(seen.has(key))continue;
+  seen.add(key);names.push(key);if(names.length>=10)break;}
+ if(!names.length)return;
+ const db=ctx.db<typeof s>();
+ for(const name of names){
+  const [target]=await db.select().from(s.users)
+   .where(sql`lower(${s.users.username})=${name}`);
+  if(!target||target.id===sender.id||target.banned||exclude.has(target.id))continue;
+  const blocks=await db.select().from(s.blocked)
+   .where(eq(s.blocked.userId,target.id));
+  if(blocks.some(b=>b.name.toLowerCase()===sender.username.toLowerCase()))continue;
+  if(visibleTo&&!await visibleTo(target))continue;
+  await notify(ctx,target.id,
+   displayName(sender)+" mentioned you "+label+".","Social");}}
+// Visibility owner poll untuk satu viewer (bootstrap + pollVote):
+// memakai aturan yang sama dengan bootstrap, termasuk guest.
+async function pollOwnerVisible(ctx:Ctx,
+ user:typeof s.users.$inferSelect|null,
+ ownerType:string,ownerId:number):Promise<boolean>{
+ const db=ctx.db<typeof s>();
+ const authorBanned=async(id:number)=>{
+  const [a]=await db.select().from(s.users).where(eq(s.users.id,id));
+  return !a||!!a.banned;};
+ const groupOk=async(gid:number)=>{
+  const [g]=await db.select().from(s.groups).where(eq(s.groups.id,gid));
+  if(!g)return false;
+  return user?canViewGroupContent(ctx,user,g)
+   :groupContentVisible(null,g,new Set<number>());};
+ if(ownerType==="comment"){
+  const [c]=await db.select().from(s.comments).where(eq(s.comments.id,ownerId));
+  if(!c||await authorBanned(c.userId))return false;
+  if(user)return canViewComment(ctx,user,c);
+  if(c.hidden)return false;
+  if(c.chapterId){
+   const [ch]=await db.select().from(s.chapters)
+    .where(eq(s.chapters.id,c.chapterId));
+   if(!ch||ch.status!=="published")return false;
+   const [ser]=await db.select().from(s.series)
+    .where(eq(s.series.id,ch.seriesId));
+   return !!ser&&seriesVisibleTo(null,false,ser);}
+  if(c.seriesId){
+   const [ser]=await db.select().from(s.series)
+    .where(eq(s.series.id,c.seriesId));
+   return !!ser&&seriesVisibleTo(null,false,ser);}
+  if(c.listId){
+   const [lst]=await db.select().from(s.lists).where(eq(s.lists.id,c.listId));
+   return !!lst&&!!lst.isPublic;}
+  if(c.groupPostId){
+   const [post]=await db.select().from(s.groupPosts)
+    .where(eq(s.groupPosts.id,c.groupPostId));
+   return !!post&&await groupOk(post.groupId);}
+  if(c.communityPostId){
+   const [cp]=await db.select().from(s.communityPosts)
+    .where(eq(s.communityPosts.id,c.communityPostId));
+   if(!cp)return false;
+   return communityPostVisible(null,false,cp,
+    new Set(await authorBanned(cp.userId)?[cp.userId]:[]));}
+  if(c.groupId)return groupOk(c.groupId);
+  return true;}
+ if(ownerType==="communityPost"){
+  const [cp]=await db.select().from(s.communityPosts)
+   .where(eq(s.communityPosts.id,ownerId));
+  if(!cp)return false;
+  return communityPostVisible(user,await forumAdultOk(ctx,user),cp,
+   new Set(await authorBanned(cp.userId)?[cp.userId]:[]));}
+ if(ownerType==="groupPost"){
+  const [post]=await db.select().from(s.groupPosts)
+   .where(eq(s.groupPosts.id,ownerId));
+  if(!post||await authorBanned(post.userId))return false;
+  return groupOk(post.groupId);}
+ if(ownerType==="post"){
+  const [x]=await db.select().from(s.posts).where(eq(s.posts.id,ownerId));
+  if(!x||await authorBanned(x.userId))return false;
+  if(x.hidden&&!(user&&(user.role==="admin"||x.userId===user.id)))return false;
+  if(x.channel.startsWith("dm:")){
+   const pair=parseDmChannel(x.channel);
+   return pair?!!user&&pair.includes(user.id)
+    :!!user&&x.userId===user.id;}
+  if(x.channel.startsWith("group:"))
+   return groupOk(Number(x.channel.slice(6)));
+  if(x.channel.startsWith("wall:"))return true;
+  return COMMUNITY_CHANNELS.includes(x.channel)
+   ||!!(user&&x.userId===user.id);}
+ return false;}
 // Scanlator/uploader groups are verified production teams. Roles:
 // Leader > Administrator > Uploader > Member. Only Uploader and above may
 // publish under the group; plain Members can read, post, and chat but not
@@ -1161,6 +1331,7 @@ async function deleteSeriesCascade(ctx:Ctx,id:number){
   const pageRows=await db.select().from(s.chapterPages).where(eq(s.chapterPages.chapterId,c.id));
   for(const r of pageRows)await ctx.blobs.delete(r.blobKey).catch(()=>undefined);
   await db.delete(s.chapterPages).where(eq(s.chapterPages.chapterId,c.id));
+  await deletePollsInScope(ctx,s.comments,"comment",eq(s.comments.chapterId,c.id));
   await db.delete(s.comments).where(eq(s.comments.chapterId,c.id));
   await db.delete(s.likedChapters).where(eq(s.likedChapters.chapterId,c.id));
   await db.delete(s.chapterReads).where(eq(s.chapterReads.chapterId,c.id));
@@ -1168,6 +1339,7 @@ async function deleteSeriesCascade(ctx:Ctx,id:number){
  }
  await db.delete(s.chapters).where(eq(s.chapters.seriesId,id));
  await deleteStoredFiles(ctx,(await db.select().from(s.comments).where(eq(s.comments.seriesId,id))).map(c=>c.imageBlobKey));
+ await deletePollsInScope(ctx,s.comments,"comment",eq(s.comments.seriesId,id));
  await db.delete(s.comments).where(eq(s.comments.seriesId,id));
  await db.delete(s.bookmarks).where(eq(s.bookmarks.seriesId,id));
  await db.delete(s.ratings).where(eq(s.ratings.seriesId,id));
@@ -1193,6 +1365,7 @@ async function deleteUserCascade(ctx:Ctx,id:number){
  const myLists=await db.select().from(s.lists).where(eq(s.lists.userId,id));
  for(const l of myLists){
   await db.delete(s.listItems).where(eq(s.listItems.listId,l.id));
+  await deletePollsInScope(ctx,s.comments,"comment",eq(s.comments.listId,l.id));
   await db.delete(s.comments).where(eq(s.comments.listId,l.id));
   await db.delete(s.lists).where(eq(s.lists.id,l.id));
  }
@@ -1217,13 +1390,18 @@ async function deleteUserCascade(ctx:Ctx,id:number){
  for(const cp of myCommunity){
   await deleteStoredFiles(ctx,(await db.select().from(s.comments)
    .where(eq(s.comments.communityPostId,cp.id))).map(c=>c.imageBlobKey));
+  await deletePollsInScope(ctx,s.comments,"comment",eq(s.comments.communityPostId,cp.id));
   await db.delete(s.comments).where(eq(s.comments.communityPostId,cp.id));
   if(cp.imageBlobKey)await ctx.blobs.delete(cp.imageBlobKey).catch(()=>undefined);}
+ await deletePolls(ctx,"communityPost",myCommunity.map(cp=>cp.id));
  await db.delete(s.communityPosts).where(eq(s.communityPosts.userId,id));
  await deleteStoredFiles(ctx,(await db.select().from(s.posts)
   .where(eq(s.posts.userId,id))).map(x=>x.imageBlobKey));
+ await deletePollsInScope(ctx,s.comments,"comment",eq(s.comments.userId,id));
+ await deletePollsInScope(ctx,s.posts,"post",eq(s.posts.userId,id));
  await db.delete(s.comments).where(eq(s.comments.userId,id));
  await db.delete(s.posts).where(eq(s.posts.userId,id));
+ await db.delete(s.pollVotes).where(eq(s.pollVotes.userId,id));
  await db.delete(s.reports).where(eq(s.reports.userId,id));
  await db.delete(s.uploaderGroupApplications).where(eq(s.uploaderGroupApplications.userId,id));
  await db.delete(s.seriesRequests).where(eq(s.seriesRequests.userId,id));
@@ -1239,11 +1417,12 @@ async function deleteUserCascade(ctx:Ctx,id:number){
 type StorageRef={category:string;table:string;id:number;field:string;stored:string};
 async function collectStorageRefs(ctx:Ctx):Promise<StorageRef[]>{
  const db=ctx.db<typeof s>();
- const [users,series,pages,comments,emojis,groups,moments,characters,chatPosts,forumPosts]=await Promise.all([
+ const [users,series,pages,comments,emojis,groups,moments,characters,chatPosts,forumPosts,siteEmojiRows]=await Promise.all([
   db.select().from(s.users),db.select().from(s.series),db.select().from(s.chapterPages),
   db.select().from(s.comments),db.select().from(s.groupEmojis),db.select().from(s.groups),
   db.select().from(s.moments),db.select().from(s.characters),
-  db.select().from(s.posts),db.select().from(s.communityPosts)]);
+  db.select().from(s.posts),db.select().from(s.communityPosts),
+  db.select().from(s.siteEmojis)]);
  const refs:StorageRef[]=[];
  const add=(category:string,table:string,id:number,field:string,stored:string|null)=>{
   if(stored)refs.push({category,table,id,field,stored});};
@@ -1254,6 +1433,7 @@ async function collectStorageRefs(ctx:Ctx):Promise<StorageRef[]>{
  for(const r of pages)add("Chapter pages","chapterPages",r.id,"blobKey",r.blobKey);
  for(const c of comments)add("Comment images","comments",c.id,"imageBlobKey",c.imageBlobKey);
  for(const e of emojis)add("Group emojis","groupEmojis",e.id,"blobKey",e.blobKey);
+ for(const e of siteEmojiRows)add("Site emojis","siteEmojis",e.id,"blobKey",e.blobKey);
  for(const g of groups){add("Group icons","groups",g.id,"iconBlobKey",g.iconBlobKey);
   add("Group banners","groups",g.id,"bannerBlobKey",g.bannerBlobKey);}
  for(const m of moments)add("Saved media / moments","moments",m.id,"imageBlobKey",m.imageBlobKey);
@@ -1269,6 +1449,7 @@ async function updateStorageRef(ctx:Ctx,ref:StorageRef,stored:string){
  else if(ref.table==="chapterPages")await db.update(s.chapterPages).set(set).where(eq(s.chapterPages.id,ref.id));
  else if(ref.table==="comments")await db.update(s.comments).set(set).where(eq(s.comments.id,ref.id));
  else if(ref.table==="groupEmojis")await db.update(s.groupEmojis).set(set).where(eq(s.groupEmojis.id,ref.id));
+ else if(ref.table==="siteEmojis")await db.update(s.siteEmojis).set(set).where(eq(s.siteEmojis.id,ref.id));
  else if(ref.table==="groups")await db.update(s.groups).set(set).where(eq(s.groups.id,ref.id));
  else if(ref.table==="moments")await db.update(s.moments).set(set).where(eq(s.moments.id,ref.id));
  else if(ref.table==="characters")await db.update(s.characters).set(set).where(eq(s.characters.id,ref.id));
@@ -1416,6 +1597,52 @@ export const Actions={
   const commentsOut=await Promise.all(allComments
    .filter(c=>commentVisible(c)&&(!c.listId||visibleListIds.has(c.listId)))
    .map(async c=>({...c,imageUrl:c.imageBlobKey?await ctx.blobs.getUrl(c.imageBlobKey).catch(()=>null):null})));
+  // Emoji situs: semua tampil untuk semua viewer (shortcode global).
+  const [allSiteEmojis,allPolls,allPollVotes]=await Promise.all([
+   db.select().from(s.siteEmojis).orderBy(asc(s.siteEmojis.name)),
+   db.select().from(s.polls).orderBy(asc(s.polls.id)),
+   db.select().from(s.pollVotes)]);
+  const siteEmojisOut=await Promise.all(allSiteEmojis.map(async e=>({id:e.id,
+   name:e.name,url:await ctx.blobs.getUrl(e.blobKey).catch(()=>null),
+   animated:!!e.animated})));
+  // Poll hanya dikirim bila owner-nya visible buat viewer ini (aturan
+  // yang sama dengan komentar/post/forum di atas); owner lama di luar
+  // jendela bootstrap dicek ulang per baris lewat pollOwnerVisible.
+  const commentById=new Map(allComments.map(c=>[c.id,c]));
+  const postById=new Map(allPosts.map(x=>[x.id,x]));
+  const pollVisible=async(poll:typeof s.polls.$inferSelect)=>{
+   if(poll.ownerType==="comment"){
+    const c=commentById.get(poll.ownerId);
+    return c?commentVisible(c)&&(!c.listId||visibleListIds.has(c.listId))
+     :pollOwnerVisible(ctx,user,poll.ownerType,poll.ownerId);}
+   if(poll.ownerType==="communityPost"){
+    const cp=communityById.get(poll.ownerId);
+    return cp?communityVisible(cp)
+     :pollOwnerVisible(ctx,user,poll.ownerType,poll.ownerId);}
+   if(poll.ownerType==="groupPost"){
+    const gp=groupPostById.get(poll.ownerId);
+    return gp?!bannedIds.has(gp.userId)&&groupVisible(gp.groupId)
+     :pollOwnerVisible(ctx,user,poll.ownerType,poll.ownerId);}
+   if(poll.ownerType==="post"){
+    const x=postById.get(poll.ownerId);
+    return x?postVisible(x)
+     :pollOwnerVisible(ctx,user,poll.ownerType,poll.ownerId);}
+   return false;};
+  const pollsOut:any[]=[];
+  for(const poll of allPolls){
+   if(!await pollVisible(poll))continue;
+   let optionTexts:string[]=[];
+   try{const v=JSON.parse(poll.options);
+    if(Array.isArray(v))optionTexts=v.map((o:unknown)=>String(o));}catch{/* poll rusak: lewati opsi */}
+   const votes=allPollVotes.filter(v=>v.pollId===poll.id);
+   pollsOut.push({id:poll.id,ownerType:poll.ownerType,ownerId:poll.ownerId,
+    question:poll.question,
+    options:optionTexts.map((text,idx)=>({text,
+     votes:votes.filter(v=>v.optionIdx===idx).length})),
+    multiple:!!poll.multiple,endsAt:poll.endsAt,
+    myVotes:user?votes.filter(v=>v.userId===user.id)
+     .map(v=>v.optionIdx).sort((a,b)=>a-b):[],
+    totalVotes:votes.length});}
   // Chapter novel lama yang mungkin berisi HTML mentah disaring lagi di
   // jalan keluar; teks polos lama dikirim apa adanya untuk reader.
   const novelSeriesIds=new Set(allSeries.filter(x=>x.type==="Novel").map(x=>x.id));
@@ -1434,7 +1661,7 @@ export const Actions={
     pageIdxs:(pageMap.get(c.id)||[]).map(x=>x.idx)})),users:pubUsers,
    comments:commentsOut,
    lists:visibleLists.filter(l=>!bannedIds.has(l.userId)),listItems:allItems.filter(i=>visibleListIds.has(i.listId)&&visibleSeriesIds.has(i.seriesId)),
-   groups:groupsOut,groupEmojis:groupEmojisOut,groupPosts:allGroupPosts.filter(x=>!bannedIds.has(x.userId)&&groupVisible(x.groupId)),groupMembers:allGroupMembers.filter(m=>!bannedIds.has(m.userId)).map(m=>({...m,role:normRole(m.role)})),characters:await Promise.all(allChars.filter(c=>visibleSeriesIds.has(c.seriesId))
+   groups:groupsOut,groupEmojis:groupEmojisOut,siteEmojis:siteEmojisOut,polls:pollsOut,groupPosts:allGroupPosts.filter(x=>!bannedIds.has(x.userId)&&groupVisible(x.groupId)),groupMembers:allGroupMembers.filter(m=>!bannedIds.has(m.userId)).map(m=>({...m,role:normRole(m.role)})),characters:await Promise.all(allChars.filter(c=>visibleSeriesIds.has(c.seriesId))
     .sort((a,b)=>a.id-b.id).map(async c=>({id:c.id,seriesId:c.seriesId,name:c.name,role:normalizeCharacterRole(c.role),hue:c.hue,
      imageUrl:c.imageBlobKey?await ctx.blobs.getUrl(c.imageBlobKey).catch(()=>null):null}))),
    posts:await Promise.all(allPosts.filter(postVisible).map(async x=>{const{imageBlobKey,...rest}=x;
@@ -1445,7 +1672,7 @@ export const Actions={
      return{...rest,adult:!!x.adult,pinned:!!x.pinned,closed:!!x.closed,hidden:!!x.hidden,
       tags:cleanForumTags(x.tags),score:(x.likes||0)-(x.dislikes||0),
       // Body rich text disaring lagi di jalan keluar; teks polos lama utuh.
-      body:isNovelHtml(x.body)?sanitizeNovelHtml(x.body,novelHtmlOpts(site)):x.body,
+      body:isNovelHtml(x.body)?sanitizeNovelHtml(x.body,communityHtmlOpts(site)):x.body,
       commentCount:allComments.filter(c=>c.communityPostId===x.id&&commentVisible(c)).length,
       imageUrl:imageBlobKey?await ctx.blobs.getUrl(imageBlobKey).catch(()=>null):null};})),
    // Gambar moment: unggahan sendiri, atau halaman chapter yang
@@ -1717,6 +1944,12 @@ export const Actions={
         (b.userId===uid&&b.name.toLowerCase()===cpAuthor.username.toLowerCase())
         ||(b.userId===cpAuthor.id&&b.name.toLowerCase()===user.username.toLowerCase())))
        return{ok:false,message:"You can't reply to this post."};}
+     // Poll + gambar markdown divalidasi sebelum gambar diupload,
+     // supaya penolakan tidak meninggalkan blob yatim.
+     const pollParsed=parsePollInput(p.poll);
+     if("error" in pollParsed)return{ok:false,message:pollParsed.error};
+     const gifProblem=markdownImageProblem(site,String(p.body||""));
+     if(gifProblem)return{ok:false,message:gifProblem};
      let imageBlobKey:string|null=null;let imageNote="";
      if(p.imageBase64&&!site.commentImageAttachmentsEnabled&&user.role!=="admin")
       return{ok:false,message:"Image attachments on comments are off for now."};
@@ -1732,13 +1965,21 @@ export const Actions={
      const commentBody=String(p.body||"");
      if(commentBody.length>site.commentMaxLength)
       return{ok:false,message:"Comments are limited to "+site.commentMaxLength+" characters (yours is "+commentBody.length+"). Shorten it and post again."};
-     await db.insert(s.comments).values({userId:uid,seriesId,chapterId,listId,groupId,groupPostId,communityPostId,parentId:p.parentId??null,kind,body:commentBody,imageBlobKey}).returning();await addExp(ctx,uid,10);
+     // Body boleh kosong bila ada poll valid (atau gambar): komentar
+     // poll-only memang tidak punya teks.
+     const [newComment]=await db.insert(s.comments).values({userId:uid,seriesId,chapterId,listId,groupId,groupPostId,communityPostId,parentId:p.parentId??null,kind,body:commentBody,imageBlobKey}).returning();
+     if(newComment)await insertPoll(ctx,"comment",newComment.id,pollParsed.poll);
+     await addExp(ctx,uid,10);
+     const notified=new Set<number>();
      if(communityPostId&&!p.parentId){const [cp]=await db.select().from(s.communityPosts)
        .where(eq(s.communityPosts.id,communityPostId));
-      if(cp&&cp.userId!==uid)await notify(ctx,cp.userId,
-       displayName(user)+" commented on your forum post “"+cp.title+"”.","Social");}
-     if(p.parentId){const [parent]=await db.select().from(s.comments).where(eq(s.comments.id,p.parentId));if(parent&&parent.userId!==uid)await notify(ctx,parent.userId,displayName(user)+" replied to your comment.","Social");}
-     if(listId){const [lst]=await db.select().from(s.lists).where(eq(s.lists.id,listId));if(lst&&lst.userId!==uid)await notify(ctx,lst.userId,displayName(user)+" commented on your list “"+lst.name+"”.","Social");}
+      if(cp&&cp.userId!==uid){await notify(ctx,cp.userId,
+       displayName(user)+" commented on your forum post “"+cp.title+"”.","Social");
+       notified.add(cp.userId);}}
+     if(p.parentId){const [parent]=await db.select().from(s.comments).where(eq(s.comments.id,p.parentId));if(parent&&parent.userId!==uid){await notify(ctx,parent.userId,displayName(user)+" replied to your comment.","Social");notified.add(parent.userId);}}
+     if(listId){const [lst]=await db.select().from(s.lists).where(eq(s.lists.id,listId));if(lst&&lst.userId!==uid){await notify(ctx,lst.userId,displayName(user)+" commented on your list “"+lst.name+"”.","Social");notified.add(lst.userId);}}
+     if(newComment)await notifyMentions(ctx,user,commentBody,"in a comment",
+      notified,async target=>canViewComment(ctx,target,newComment));
      message=(kind==="review"?"Review":"Comment")+" posted."+imageNote;break;}
    case "listView":{const [lst]=await db.select().from(s.lists).where(eq(s.lists.id,p.id));if(lst&&(lst.isPublic||lst.userId===uid))await db.update(s.lists).set({views:lst.views+1}).where(eq(s.lists.id,p.id));message="View counted.";break;}
    case "likeList":{const [lst]=await db.select().from(s.lists).where(eq(s.lists.id,p.id));if(!lst||(!lst.isPublic&&lst.userId!==uid))return{ok:false,message:"That list no longer exists."};
@@ -1776,6 +2017,7 @@ export const Actions={
      if(c&&(c.userId===uid||user.role==="admin")){
       // Replies go with their parent so chapter/series counts stay exact.
       const replies=await db.select().from(s.comments).where(eq(s.comments.parentId,p.id));
+      await deletePolls(ctx,"comment",[c.id,...replies.map(r=>r.id)]);
       await db.delete(s.comments).where(eq(s.comments.parentId,p.id));
       await db.delete(s.comments).where(eq(s.comments.id,p.id));
       for(const r of[c,...replies])if(r.imageBlobKey)await ctx.blobs.delete(r.imageBlobKey).catch(()=>undefined);}
@@ -1793,6 +2035,7 @@ export const Actions={
    case "deleteList":{const [lst]=await db.select().from(s.lists).where(eq(s.lists.id,p.id));
      if(!lst||lst.userId!==uid)return{ok:false,message:"That list no longer exists."};
      await db.delete(s.listItems).where(eq(s.listItems.listId,p.id));
+     await deletePollsInScope(ctx,s.comments,"comment",eq(s.comments.listId,p.id));
      await db.delete(s.comments).where(eq(s.comments.listId,p.id));
      await db.delete(s.lists).where(eq(s.lists.id,p.id));message="List deleted.";break;}
    case "searchCandidates":{
@@ -2106,6 +2349,7 @@ export const Actions={
      const pageRows=await db.select().from(s.chapterPages).where(eq(s.chapterPages.chapterId,ch.id));
      for(const r of pageRows)await ctx.blobs.delete(r.blobKey).catch(()=>undefined);
      await db.delete(s.chapterPages).where(eq(s.chapterPages.chapterId,ch.id));
+     await deletePollsInScope(ctx,s.comments,"comment",eq(s.comments.chapterId,ch.id));
      await db.delete(s.comments).where(eq(s.comments.chapterId,ch.id));
      await db.delete(s.likedChapters).where(eq(s.likedChapters.chapterId,ch.id));
      await db.delete(s.chapterReads).where(eq(s.chapterReads.chapterId,ch.id));
@@ -2351,6 +2595,110 @@ export const Actions={
      await db.delete(s.groupEmojis).where(eq(s.groupEmojis.id,e.id));
      await ctx.blobs.delete(e.blobKey).catch(()=>undefined);
      message="Emoji :"+e.name+": deleted from "+g.name+".";break;}
+   // Emoji custom situs: hanya admin yang upload/hapus, shortcode-nya
+   // berlaku di semua composer. Validasi sama persis emoji grup.
+   case "siteEmojiUpload":{
+     if(user.role!=="admin")
+      return{ok:false,message:"Only an admin can upload site emojis."};
+     const name=sanitizeEmojiName(String(p.name||""));
+     if(!name||!/^[a-z0-9][a-z0-9_-]*$/.test(name))
+      return{ok:false,message:"Give the emoji a name with letters or numbers, e.g. :wave_cat:."};
+     const existing=await db.select().from(s.siteEmojis);
+     if(existing.length>=500)
+      return{ok:false,message:"The site already has 500 emojis (the limit). Delete one first."};
+     if(existing.some(e=>e.name===name))
+      return{ok:false,message:":"+name+": already exists on this site. Pick another name."};
+     const mime=String(p.mimeType||"");const ext=AVATAR_TYPES[mime];
+     if(!ext)return{ok:false,message:"Site emojis must be JPG, PNG, WebP, or GIF."};
+     const data=String(p.dataBase64||"");
+     if(!data||data.length>Math.ceil(EMOJI_MAX_BYTES*4/3)+8)
+      return{ok:false,message:"That emoji is too large. Choose one under 2 MB."};
+     let bytes:Uint8Array;try{bytes=fromBase64(data);}catch{return{ok:false,message:"We couldn't read that image. Try a different file."};}
+     if(bytes.length>EMOJI_MAX_BYTES)return{ok:false,message:"That emoji is too large. Choose one under 2 MB."};
+     if(sniffImage(bytes)!==mime)return{ok:false,message:"That file is not a valid "+ext.toUpperCase()+" image."};
+     const size=imageSize(bytes,mime);
+     if(!size||size.width<EMOJI_MIN_DIM||size.height<EMOJI_MIN_DIM)
+      return{ok:false,message:"That image is too small or unreadable. Emojis need at least "+EMOJI_MIN_DIM+"×"+EMOJI_MIN_DIM+" px."};
+     if(size.width>EMOJI_MAX_DIM||size.height>EMOJI_MAX_DIM)
+      return{ok:false,message:"That emoji is "+size.width+"×"+size.height+" px. Emojis can be at most "+EMOJI_MAX_DIM+"×"+EMOJI_MAX_DIM+" px."};
+     const animated=isAnimatedImage(bytes,mime)?1:0;
+     const put=await ctx.blobs.put("site-emojis/"+crypto.randomUUID()+"."+ext,bytes,{contentType:mime});
+     try{await db.insert(s.siteEmojis).values({name,blobKey:put.stored,mime,
+      width:size.width,height:size.height,animated,createdBy:uid});}
+     catch(e){await ctx.blobs.delete(put.stored).catch(()=>undefined);
+      return{ok:false,message:":"+name+": already exists on this site. Pick another name."};}
+     message="Emoji :"+name+": added to the site"+(animated?" (animated)":"")+". Type :"+name+": to use it."+(put.note?" "+put.note:"");break;}
+   case "siteEmojiDelete":{
+     if(user.role!=="admin")
+      return{ok:false,message:"Only an admin can delete site emojis."};
+     const [e]=await db.select().from(s.siteEmojis).where(eq(s.siteEmojis.id,Number(p.id)));
+     if(!e)return{ok:false,message:"That emoji no longer exists."};
+     await db.delete(s.siteEmojis).where(eq(s.siteEmojis.id,e.id));
+     await ctx.blobs.delete(e.blobKey).catch(()=>undefined);
+     message="Emoji :"+e.name+": deleted from the site.";break;}
+   // Vote poll: toggle opsi yang sama = cabut; poll pilihan tunggal
+   // mencabut vote opsi lain dulu. Owner dicek ulang visibility-nya.
+   case "pollVote":{
+     const pollId=Number(p.pollId),optionIdx=Number(p.optionIdx);
+     const [poll]=await db.select().from(s.polls).where(eq(s.polls.id,pollId));
+     if(!poll)return{ok:false,message:"That poll no longer exists."};
+     let optionTexts:string[]=[];
+     try{const v=JSON.parse(poll.options);
+      if(Array.isArray(v))optionTexts=v.map((o:unknown)=>String(o));}catch{/* opsi rusak */}
+     if(!Number.isInteger(optionIdx)||optionIdx<0||optionIdx>=optionTexts.length)
+      return{ok:false,message:"Pick one of the poll options."};
+     if(poll.endsAt!==null&&poll.endsAt<=Date.now())
+      return{ok:false,message:"This poll has ended."};
+     if(!await pollOwnerVisible(ctx,user,poll.ownerType,poll.ownerId))
+      return{ok:false,message:"That poll no longer exists."};
+     const voteKey="pollVote:"+uid;
+     if(rateExceeded(voteKey,60,10*60000))
+      return{ok:false,message:"Too many votes too fast. Wait a few minutes and try again."};
+     rateRecord(voteKey,10*60000);
+     const mine=await db.select().from(s.pollVotes)
+      .where(and(eq(s.pollVotes.pollId,poll.id),eq(s.pollVotes.userId,uid)));
+     if(mine.some(v=>v.optionIdx===optionIdx)){
+      await db.delete(s.pollVotes).where(and(eq(s.pollVotes.pollId,poll.id),
+       eq(s.pollVotes.userId,uid),eq(s.pollVotes.optionIdx,optionIdx)));
+      message="Vote removed.";}
+     else{
+      if(!poll.multiple)
+       await db.delete(s.pollVotes).where(and(eq(s.pollVotes.pollId,poll.id),
+        eq(s.pollVotes.userId,uid)));
+      await db.insert(s.pollVotes).values({pollId:poll.id,userId:uid,optionIdx});
+      message="Vote counted.";}
+     break;}
+   // Pencarian GIF lewat GIPHY dari server: kunci API tidak pernah ke
+   // client, tidak di-log, dan tidak ikut di pesan error.
+   case "gifSearch":{
+     const key=site.giphyApiKey.trim();
+     if(!key)return{ok:false,message:"GIF search is not set up yet — an admin can add a GIPHY API key in Admin settings."};
+     const gifKey="gifSearch:"+uid;
+     if(rateExceeded(gifKey,60,10*60000))
+      return{ok:false,message:"Too many GIF searches too fast. Wait a few minutes and try again."};
+     rateRecord(gifKey,10*60000);
+     const query=String(p.query||"").trim().slice(0,100);
+     const params=new URLSearchParams({api_key:key,limit:"24",rating:"pg-13"});
+     if(query)params.set("q",query);
+     let res:Response;
+     try{res=await fetch("https://api.giphy.com/v1/gifs/"
+       +(query?"search":"trending")+"?"+params.toString(),
+       {signal:AbortSignal.timeout(8000)});}
+     catch{return{ok:false,message:"Could not reach GIPHY. Check the connection and try again."};}
+     if(!res.ok)
+      return{ok:false,message:"GIF search failed (GIPHY returned "+res.status+"). Try again later."};
+     const data=await res.json().catch(()=>null) as any;
+     const rows=Array.isArray(data?.data)?data.data:[];
+     const results=rows.map((g:any)=>{
+      const images=g?.images||{};
+      const url=images.original?.url||images.downsized?.url||"";
+      const preview=images.fixed_width_small?.url
+       ||images.fixed_height_small?.url||url;
+      return{id:String(g?.id||""),title:String(g?.title||""),url,preview,
+       width:Number(images.original?.width)||0,
+       height:Number(images.original?.height)||0};})
+      .filter((r:any)=>r.id&&/^https:\/\//.test(r.url));
+     return{ok:true,message:"",data:JSON.stringify({results})};}
    case "groupArtUpload":case "groupArtRemove":{
      const [g]=await db.select().from(s.groups).where(eq(s.groups.id,Number(p.groupId)));
      if(!g)return{ok:false,message:"That group no longer exists."};
@@ -2380,7 +2728,15 @@ export const Actions={
      const title=String(p.title||"").trim().slice(0,140);
      if(!title)return{ok:false,message:"Give your forum post a title first."};
      const category=["Discussion","Recommendations","Question","Announcement","Media","Memes","Spoilers"].includes(String(p.category))?String(p.category):"Discussion";
-     await withPublicId(publicId=>db.insert(s.groupPosts).values({publicId,groupId:p.groupId,userId:uid,category,title,body:String(p.body||"").slice(0,4000),tag:String(p.tag||"").trim().slice(0,24)}));
+     const body=String(p.body||"").slice(0,4000);
+     const pollParsed=parsePollInput(p.poll);
+     if("error" in pollParsed)return{ok:false,message:pollParsed.error};
+     const gifProblem=markdownImageProblem(site,body);
+     if(gifProblem)return{ok:false,message:gifProblem};
+     const [newGroupPost]=await withPublicId(publicId=>db.insert(s.groupPosts).values({publicId,groupId:p.groupId,userId:uid,category,title,body,tag:String(p.tag||"").trim().slice(0,24)}).returning());
+     if(newGroupPost)await insertPoll(ctx,"groupPost",newGroupPost.id,pollParsed.poll);
+     await notifyMentions(ctx,user,body,"in a group post",new Set(),
+      async target=>canViewGroupContent(ctx,target,g));
      await addExp(ctx,uid,10);message="Forum post published.";break;}
    case "groupPostLike":{const [post]=await db.select().from(s.groupPosts).where(eq(s.groupPosts.id,p.id));
      if(!post)return{ok:false,message:"That forum post no longer exists."};
@@ -2431,6 +2787,8 @@ export const Actions={
      if(!post)return{ok:false,message:"That forum post no longer exists."};
      const [g]=await db.select().from(s.groups).where(eq(s.groups.id,post.groupId));
      if(post.userId!==uid&&(!g||roleRank(await groupRoleOf(ctx,g,user))<3))return{ok:false,message:"Only the author, group leader, or an administrator can delete this post."};
+     await deletePollsInScope(ctx,s.comments,"comment",eq(s.comments.groupPostId,p.id));
+     await deletePolls(ctx,"groupPost",[post.id]);
      await db.delete(s.comments).where(eq(s.comments.groupPostId,p.id));
      await db.delete(s.groupPosts).where(eq(s.groupPosts.id,p.id));
      message="Forum post deleted.";break;}
@@ -2444,10 +2802,15 @@ export const Actions={
      // Body rich text (editor forum): HTML allowlist yang sama dengan
      // chapter novel, disanitasi server; teks polos lama tetap diterima.
      const rawBody=String(p.body||"").trim().slice(0,30000);
+     const pollParsed=parsePollInput(p.poll);
+     if("error" in pollParsed)return{ok:false,message:pollParsed.error};
+     const gifProblem=markdownImageProblem(site,rawBody);
+     if(gifProblem)return{ok:false,message:gifProblem};
      const body=isNovelHtml(rawBody)
-      ?sanitizeNovelHtml(rawBody,novelHtmlOpts(site)).slice(0,20000)
+      ?sanitizeNovelHtml(rawBody,communityHtmlOpts(site)).slice(0,20000)
       :rawBody.slice(0,8000);
-     if(!novelContentToText(body)&&!/<img[\s>]/.test(body)&&!p.imageBase64)
+     // Judul tetap wajib; body boleh kosong bila ada poll valid.
+     if(!novelContentToText(body)&&!/<img[\s>]/.test(body)&&!p.imageBase64&&!pollParsed.poll)
       return{ok:false,message:"Write something for your post first."};
      const tags=cleanForumTags(p.tags).join(",");
      const adult=p.adult===true||p.adult===1||p.adult==="1";
@@ -2460,9 +2823,13 @@ export const Actions={
       return{ok:false,message:"Confirm you are 18+ (switch to 18+ mode) before posting 18+ threads."};
      const img=await storeCommunityImage(ctx,uid,p,"community-forum-images");
      if("error" in img)return{ok:false,message:img.error};
-     await withPublicId(publicId=>db.insert(s.communityPosts).values(
+     const [newCommunityPost]=await withPublicId(publicId=>db.insert(s.communityPosts).values(
       {publicId,userId:uid,category,title,body,tags,imageBlobKey:img.key,
-       adult:adult?1:0}));
+       adult:adult?1:0}).returning());
+     if(newCommunityPost){
+      await insertPoll(ctx,"communityPost",newCommunityPost.id,pollParsed.poll);
+      await notifyMentions(ctx,user,body,"in a forum post",new Set(),
+       async target=>canViewCommunityPost(ctx,target,newCommunityPost));}
      await addExp(ctx,uid,10);message="Forum post published."+img.note;break;}
    // Vote forum: up (like lama) / down, saling eksklusif per user.
    // Skor tampil = likes - dislikes; toggle arah yang sama = batal.
@@ -2525,6 +2892,8 @@ export const Actions={
       return{ok:false,message:"That forum post no longer exists."};
      await deleteStoredFiles(ctx,(await db.select().from(s.comments)
       .where(eq(s.comments.communityPostId,cp.id))).map(c=>c.imageBlobKey));
+     await deletePollsInScope(ctx,s.comments,"comment",eq(s.comments.communityPostId,cp.id));
+     await deletePolls(ctx,"communityPost",[cp.id]);
      await db.delete(s.comments).where(eq(s.comments.communityPostId,cp.id));
      if(cp.imageBlobKey)await ctx.blobs.delete(cp.imageBlobKey).catch(()=>undefined);
      await db.delete(s.reports).where(and(eq(s.reports.targetType,"communityPost"),
@@ -2606,20 +2975,38 @@ export const Actions={
       if(!mem&&g.ownerId!==uid&&user.role!=="admin")return{ok:false,message:"Join "+g.name+" to chat with its members."};
       if((user.exp||0)<=site.groupChatReputationGate&&user.role!=="admin")return{ok:false,message:"You need more than "+site.groupChatReputationGate+" reputation to chat here."};}
      const body=String(p.body||"").trim().slice(0,1000);
-     if(!body&&!p.imageBase64)return{ok:false,message:"Write a message first."};
+     const pollParsed=parsePollInput(p.poll);
+     if("error" in pollParsed)return{ok:false,message:pollParsed.error};
+     const gifProblem=markdownImageProblem(site,body);
+     if(gifProblem)return{ok:false,message:gifProblem};
+     if(!body&&!p.imageBase64&&!pollParsed.poll)return{ok:false,message:"Write a message first."};
      // Reply-to harus pesan di channel yang sama persis (bukan DM/grup lain).
      let parentId:number|null=null;
+     const notified=new Set<number>();
      if(p.parentId){const [parent]=await db.select().from(s.posts)
        .where(eq(s.posts.id,Number(p.parentId)));
       if(!parent||parent.channel!==channel||parent.hidden)
        return{ok:false,message:"That message no longer exists in this room."};
       parentId=parent.id;
-      if(parent.userId!==uid)await notify(ctx,parent.userId,
-       displayName(user)+" replied to your message in #"+channel+".","Social");}
+      if(parent.userId!==uid){await notify(ctx,parent.userId,
+       displayName(user)+" replied to your message in #"+channel+".","Social");
+       notified.add(parent.userId);}}
      const img=await storeCommunityImage(ctx,uid,p,"community-chat-images");
      if("error" in img)return{ok:false,message:img.error};
-     await db.insert(s.posts).values({userId:uid,channel,body,parentId,
-      imageBlobKey:img.key});await addExp(ctx,uid,8);
+     const [newPost]=await db.insert(s.posts).values({userId:uid,channel,body,parentId,
+      imageBlobKey:img.key}).returning();
+     if(newPost)await insertPoll(ctx,"post",newPost.id,pollParsed.poll);
+     // Mention di DM tidak dinotifikasi ke pihak ketiga (privasi DM).
+     if(!channel.startsWith("dm:"))
+      await notifyMentions(ctx,user,body,
+       channel.startsWith("group:")?"in a group chat"
+        :channel.startsWith("wall:")?"in a post":"in #"+channel,
+       notified,async target=>{
+        if(!channel.startsWith("group:"))return true;
+        const [mg]=await db.select().from(s.groups)
+         .where(eq(s.groups.id,Number(channel.slice(6))));
+        return !!mg&&await canViewGroupContent(ctx,target,mg);});
+     await addExp(ctx,uid,8);
      message="Posted."+img.note;break;}
    case "postReact":{const [x]=await db.select().from(s.posts).where(eq(s.posts.id,Number(p.id)));
      if(!x||(x.hidden&&user.role!=="admin"&&x.userId!==uid))
@@ -2646,6 +3033,7 @@ export const Actions={
      if(!x||(x.userId!==uid&&user.role!=="admin"))
       return{ok:false,message:"That message no longer exists."};
      if(x.imageBlobKey)await ctx.blobs.delete(x.imageBlobKey).catch(()=>undefined);
+     await deletePolls(ctx,"post",[x.id]);
      await db.delete(s.posts).where(eq(s.posts.id,x.id));
      message="Message deleted.";break;}
    case "postPin":{const [x]=await db.select().from(s.posts).where(eq(s.posts.id,Number(p.id)));
@@ -2867,6 +3255,7 @@ export const Actions={
      await db.delete(s.prefs).where(eq(s.prefs.userId,uid));
      await db.delete(s.moments).where(eq(s.moments.userId,uid));
      await db.delete(s.blocked).where(eq(s.blocked.userId,uid));
+     await db.delete(s.pollVotes).where(eq(s.pollVotes.userId,uid));
      const myLists=await db.select().from(s.lists).where(eq(s.lists.userId,uid));
      for(const l of myLists){await db.delete(s.listItems).where(eq(s.listItems.listId,l.id));await db.delete(s.lists).where(eq(s.lists.id,l.id));}
      await db.delete(s.sessions).where(eq(s.sessions.userId,uid));
@@ -3133,7 +3522,8 @@ export const Actions={
    storageBunnyZoneName:site.storageBunnyZoneName,storageBunnyZonePassword:mask(site.storageBunnyZonePassword),
    storageBunnyRegionEndpoint:site.storageBunnyRegionEndpoint,
    storageBunnyCdnHostname:site.storageBunnyCdnHostname,storageBunnyPathPrefix:site.storageBunnyPathPrefix,
-   turnstileSiteKey:site.turnstileSiteKey,turnstileSecretKey:mask(site.turnstileSecretKey)};
+   turnstileSiteKey:site.turnstileSiteKey,turnstileSecretKey:mask(site.turnstileSecretKey),
+   giphyApiKey:mask(site.giphyApiKey)};
   const storageRefs=await collectStorageRefs(ctx);
   const lastTest=async(key:string)=>{try{
    const [row]=await db.select().from(s.siteSettings).where(eq(s.siteSettings.key,key));
@@ -3310,7 +3700,7 @@ export const Actions={
       if(HOME_RAIL_IDS.includes(id)&&!seen.has(id)){seen.add(id);rails.push({id,on:x?.on!==false});}}
      await setSite(ctx,"homeRailsDefault",JSON.stringify(rails));changed.push("homeRailsDefault");}
     // Secrets: only overwritten when a new value is typed, or explicitly cleared.
-    for(const k of["emailApiKey","smtpPass","paymentSecretKey","storageS3AccessKey","storageS3SecretKey","storageBunnyZonePassword","turnstileSecretKey"]){
+    for(const k of["emailApiKey","smtpPass","paymentSecretKey","storageS3AccessKey","storageS3SecretKey","storageBunnyZonePassword","turnstileSecretKey","giphyApiKey"]){
      if(patch[k+"Clear"]){await setSite(ctx,k,"");changed.push(k+" (cleared)");}
      else if(typeof patch[k]==="string"&&patch[k].trim()){await setSite(ctx,k,patch[k].trim().slice(0,500));changed.push(k);}}
     if(!changed.length)return{ok:false,message:"Nothing to save."};
@@ -3454,6 +3844,7 @@ export const Actions={
     const pageRows=await db.select().from(s.chapterPages).where(eq(s.chapterPages.chapterId,p.id));
     for(const r of pageRows)await ctx.blobs.delete(r.blobKey).catch(()=>undefined);
     await db.delete(s.chapterPages).where(eq(s.chapterPages.chapterId,p.id));
+    await deletePollsInScope(ctx,s.comments,"comment",eq(s.comments.chapterId,p.id));
     await db.delete(s.comments).where(eq(s.comments.chapterId,p.id));
     await db.delete(s.likedChapters).where(eq(s.likedChapters.chapterId,p.id));
     await db.delete(s.history).where(eq(s.history.chapterId,p.id));
@@ -3505,6 +3896,8 @@ export const Actions={
    case "commentDelete":{
     const [c]=await db.select().from(s.comments).where(eq(s.comments.id,p.id));
     if(!c)return{ok:false,message:"Comment not found."};
+    await deletePollsInScope(ctx,s.comments,"comment",eq(s.comments.parentId,p.id));
+    await deletePolls(ctx,"comment",[c.id]);
     await db.delete(s.comments).where(eq(s.comments.parentId,p.id));
     await db.delete(s.comments).where(eq(s.comments.id,p.id));
     return done("comment.delete","Comment #"+p.id+" by user #"+c.userId,"Comment deleted.");}
@@ -3512,6 +3905,7 @@ export const Actions={
     const [post]=await db.select().from(s.posts).where(eq(s.posts.id,p.id));
     if(!post)return{ok:false,message:"Post not found."};
     if(post.imageBlobKey)await ctx.blobs.delete(post.imageBlobKey).catch(()=>undefined);
+    await deletePolls(ctx,"post",[post.id]);
     await db.delete(s.posts).where(eq(s.posts.id,p.id));
     return done("post.delete","Post #"+p.id+" in #"+post.channel,"Post deleted.");}
    case "reportAction":{
@@ -3531,13 +3925,16 @@ export const Actions={
      return done("report.unhide",r.targetType+" #"+r.targetId,
       "Unhidden. The "+r.targetType+" is visible again and its open reports were dismissed.");}
     if(p.action==="deleteContent"){
-     if(r.targetType==="comment"){await db.delete(s.comments).where(eq(s.comments.parentId,r.targetId));await db.delete(s.comments).where(eq(s.comments.id,r.targetId));}
+     if(r.targetType==="comment"){await deletePollsInScope(ctx,s.comments,"comment",eq(s.comments.parentId,r.targetId));await deletePolls(ctx,"comment",[r.targetId]);await db.delete(s.comments).where(eq(s.comments.parentId,r.targetId));await db.delete(s.comments).where(eq(s.comments.id,r.targetId));}
      else if(r.targetType==="post"){const [rp]=await db.select().from(s.posts).where(eq(s.posts.id,r.targetId));
       if(rp?.imageBlobKey)await ctx.blobs.delete(rp.imageBlobKey).catch(()=>undefined);
+      await deletePolls(ctx,"post",[r.targetId]);
       await db.delete(s.posts).where(eq(s.posts.id,r.targetId));}
      else if(r.targetType==="communityPost"){const [cp]=await db.select().from(s.communityPosts).where(eq(s.communityPosts.id,r.targetId));
       await deleteStoredFiles(ctx,(await db.select().from(s.comments)
        .where(eq(s.comments.communityPostId,r.targetId))).map(c=>c.imageBlobKey));
+      await deletePollsInScope(ctx,s.comments,"comment",eq(s.comments.communityPostId,r.targetId));
+      await deletePolls(ctx,"communityPost",[r.targetId]);
       await db.delete(s.comments).where(eq(s.comments.communityPostId,r.targetId));
       if(cp?.imageBlobKey)await ctx.blobs.delete(cp.imageBlobKey).catch(()=>undefined);
       await db.delete(s.communityPosts).where(eq(s.communityPosts.id,r.targetId));}
@@ -3571,6 +3968,15 @@ export const Actions={
      const deadEmojis=await db.select().from(s.groupEmojis).where(eq(s.groupEmojis.groupId,p.id));
      await db.delete(s.groupEmojis).where(eq(s.groupEmojis.groupId,p.id));
      for(const e of deadEmojis)await ctx.blobs.delete(e.blobKey).catch(()=>undefined);
+    // Poll di forum/chat/wall grup ikut terhapus bersama grupnya.
+    const deadGroupPosts=await db.select({id:s.groupPosts.id}).from(s.groupPosts)
+     .where(eq(s.groupPosts.groupId,p.id));
+    if(deadGroupPosts.length)
+     await deletePollsInScope(ctx,s.comments,"comment",
+      inArray(s.comments.groupPostId,deadGroupPosts.map(x=>x.id)));
+    await deletePolls(ctx,"groupPost",deadGroupPosts.map(x=>x.id));
+    await deletePollsInScope(ctx,s.comments,"comment",eq(s.comments.groupId,p.id));
+    await deletePollsInScope(ctx,s.posts,"post",eq(s.posts.channel,"group:"+p.id));
     await db.delete(s.groupPosts).where(eq(s.groupPosts.groupId,p.id));
     await db.delete(s.comments).where(eq(s.comments.groupId,p.id));
     await db.delete(s.posts).where(eq(s.posts.channel,"group:"+p.id));
