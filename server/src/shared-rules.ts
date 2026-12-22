@@ -31,117 +31,154 @@ export function ageGateDecision(input: {
 }
 
 // ---------- Badge ----------
-// Katalog satu sumber untuk client + server. Badge hanya bisa
-// diaktifkan (equip) bila sudah earned; server menolak nama terkunci,
-// tidak dikenal, duplikat, atau melebihi slot. Di samping username
-// badge tampil ikon saja, sesudah EXP: @username EXP [ikon...].
-export type BadgeStats = {
-  exp: number; reputation: number; comments: number; bookmarks: number;
-  chaptersRead: number; lists: number; specialistType: string;
-  specialistCount: number; completed: number; ratings: number;
-  forumPosts: number; moments: number; groups: number; groupLeader: number;
-  uploads: number; streak: number; genres: number; accountDays: number;
-  premium: boolean; admin: boolean;
-};
-export const emptyBadgeStats = (): BadgeStats => ({
-  exp: 0, reputation: 0, comments: 0, bookmarks: 0, chaptersRead: 0,
-  lists: 0, specialistType: "", specialistCount: 0, completed: 0,
-  ratings: 0, forumPosts: 0, moments: 0, groups: 0, groupLeader: 0,
-  uploads: 0, streak: 0, genres: 0, accountDays: 0,
-  premium: false, admin: false,
-});
-export type BadgeDef = {
-  name: string; category: string; desc: string; icon: string; chip: string;
-  value: number; steps: [number, string][]; earned: boolean;
-};
-const badgeDef = (
-  category: string, name: string, desc: string, icon: string, chip: string,
-  value: number, steps: [number, string][],
-): BadgeDef => ({
-  category, name, desc, icon, chip, value, steps,
-  earned: steps.length > 0 && value >= (steps[0]?.[0] ?? Infinity),
-});
-export function badgeCatalog(raw: Partial<BadgeStats> | null | undefined): BadgeDef[] {
-  const s = { ...emptyBadgeStats(), ...(raw || {}) };
-  const specialist = s.specialistType
-    ? `${s.specialistType} Specialist` : "Type Specialist";
-  return [
-    badgeDef("REPUTATION", "Reputation", "Earned, never given.", "heart", "#fb7185", s.reputation,
-      [[0, "Awakened"], [50, "Ascended"], [200, "Transcended"], [500, "Mythic"]]),
-    badgeDef("ACTIVITY", "Keyboard Warrior", "Always has something to say.", "keyboard", "#f59e0b", s.comments,
-      [[1, "First Words"], [10, "Chatterbox"], [50, "Debater"], [200, "Keyboard Warrior"]]),
-    badgeDef("ACTIVITY", "Power Reader", "The shelves never stay full for long.", "book", "#8b7cf6", s.bookmarks,
-      [[5, "Avid Reader"], [25, "Bookworm"], [100, "Power Reader"], [200, "Bibliophile"]]),
-    badgeDef("ACTIVITY", "Read Time", "Hours disappear here.", "clock", "#14b8a6", s.chaptersRead,
-      [[10, "Committed"], [50, "Master Reader"], [100, "Immortal"], [500, "Legend"]]),
-    badgeDef("ACTIVITY", "List Curator", "Taste, written down.", "list", "#e93d82", s.lists,
-      [[1, "First List"], [3, "Curator"], [10, "Tastemaker"], [25, "List Curator"]]),
-    badgeDef("ACTIVITY", "Superstar", "A name people know.", "star", "#facc15", s.exp,
-      [[500, "Popular"], [2000, "Famous"], [10000, "Celebrity"], [50000, "Superstar"]]),
-    badgeDef("READING", specialist,
-      s.specialistType === "Manga" ? "Right to left, every time."
-        : s.specialistType === "Novel" ? "Words first, pictures in your head."
-        : "Full color, top to bottom.",
-      "sparkle", "#38bdf8", s.specialistCount,
-      [[1, "Reader"], [10, "Fan"], [30, "Specialist"], [100, "Devotee"]]),
-    badgeDef("READING", "Series Finisher", "Endings matter.", "trophy", "#34d399", s.completed,
-      [[1, "Finished One"], [5, "Completionist"], [20, "Marathoner"], [50, "Series Finisher"]]),
-    badgeDef("READING", "Critic", "Stars with opinions.", "pencil", "#fb7185", s.ratings,
-      [[1, "First Rating"], [10, "Reviewer"], [50, "Critic"], [200, "Tastemaker"]]),
-    badgeDef("READING", "Reading Streak", "Back again tomorrow.", "flame", "#fb923c", s.streak,
-      [[3, "Warm-up"], [7, "One Week"], [14, "Two Weeks"], [30, "Unbroken"]]),
-    badgeDef("READING", "Genre Explorer", "No shelf left unexplored.", "compass", "#22d3ee", s.genres,
-      [[3, "Curious"], [5, "Explorer"], [8, "Wanderer"], [12, "Cartographer"]]),
-    badgeDef("COMMUNITY", "Forum Voice", "Threads know this name.", "megaphone", "#a78bfa", s.forumPosts,
-      [[1, "First Thread"], [10, "Regular"], [50, "Voice"], [200, "Forum Voice"]]),
-    badgeDef("COMMUNITY", "Moment Hunter", "Panels worth keeping.", "camera", "#f472b6", s.moments,
-      [[1, "First Clip"], [10, "Collector"], [50, "Curator"], [200, "Moment Hunter"]]),
-    badgeDef("COMMUNITY", "Group Regular", "Finds a crew, stays a while.", "users", "#60a5fa", s.groups,
-      [[1, "Joined"], [3, "Regular"], [10, "Social"], [25, "Group Regular"]]),
-    badgeDef("CONTRIBUTION", "Chapter Uploader", "New chapters, thanks to them.", "upload", "#34d399", s.uploads,
-      [[1, "First Upload"], [10, "Uploader"], [50, "Provider"], [200, "Chapter Uploader"]]),
-    badgeDef("CONTRIBUTION", "Group Leader", "Leads a scanlator/uploader group.", "crown", "#fbbf24", s.groupLeader,
-      [[1, "Leader"], [3, "Captain"], [5, "Guildmaster"], [10, "Group Leader"]]),
-    badgeDef("MILESTONES", "Veteran Reader", "Here for the long story.", "history", "#94a3b8", s.accountDays,
-      [[30, "Settled In"], [90, "Regular"], [180, "Veteran"], [365, "Old Guard"]]),
-    badgeDef("SPECIAL", "Premium Member", "Premium member.", "gem", "#f5b83d", s.premium ? 1 : 0,
-      [[1, "Premium"]]),
-    badgeDef("SPECIAL", "Admin", "Site admin.", "shield", "#f87171", s.admin ? 1 : 0,
-      [[1, "Admin"]]),
-  ];
+// Katalog satu sumber untuk client + server, sama persis dengan hosted
+// (pola atsu.moe: kategori + tier + equip). Badge tampil di sebelah
+// username HANYA kalau di-equip di Profile > Badges, master toggle
+// showNameBadges menyala, dan tier pertamanya sudah terpenuhi; yang
+// belum memenuhi kriteria terkunci, tidak bisa di-equip (server menolak)
+// dan tidak ditampilkan. Di samping username badge tampil ikon saja
+// sesudah EXP: @username EXP [ikon badge...]. Slot 5 gratis, 10 Premium.
+// Statistiknya dihitung server (badgeStats per user di bootstrap).
+export type BadgeStats = Record<string, number>;
+export const emptyBadgeStats = (): BadgeStats => ({});
+export type BadgeDef={id:string;cat:string;name:string;desc:string;icon:string;color:string;
+ stat:string;unit:string;criteria?:string;steps:[number,string][]};
+export const BADGE_GENRE_DEFS:[string,string,string][]=[
+ ["Action","swords","#ef4444"],["Comedy","smile","#facc15"],["Fantasy","sparkle","#a78bfa"],
+ ["Horror","ghost","#94a3b8"],["Martial Arts","flame","#fb923c"],["Mystery","search","#818cf8"],
+ ["Romance","heart","#f472b6"],["School","book","#38bdf8"],["Slice of Life","coffee","#34d399"],
+ ["Supernatural","eye","#c084fc"]];
+export const BADGE_CATALOG:BadgeDef[]=[
+ {id:"reputation",cat:"REPUTATION",name:"Reputation",desc:"Earned, never given. Likes on your comments and posts add up.",
+  icon:"zap",color:"#38bdf8",stat:"reputation",unit:"likes received",
+  steps:[[10,"Awakened"],[50,"Ascended"],[200,"Transcended"],[500,"Mythic"],[1000,"Celestial"],[2500,"Eternal"]]},
+ {id:"keyboard-warrior",cat:"ACTIVITY",name:"Keyboard Warrior",desc:"Always has something to say.",
+  icon:"keyboard",color:"#f59e0b",stat:"comments",unit:"comments",
+  steps:[[1,"First Words"],[10,"Chatterbox"],[50,"Debater"],[200,"Chatter"],[1000,"Keyboard Warrior"]]},
+ {id:"forum-poster",cat:"ACTIVITY",name:"Forum Poster",desc:"Threads that get people talking.",
+  icon:"megaphone",color:"#fb923c",stat:"forumPosts",unit:"forum posts",
+  steps:[[1,"First Post"],[10,"Regular"],[50,"Poster"],[200,"Forum Poster"]]},
+ {id:"reviewer",cat:"ACTIVITY",name:"Reviewer",desc:"Reviews other readers actually read.",
+  icon:"feather",color:"#f472b6",stat:"reviews",unit:"reviews",
+  steps:[[1,"First Review"],[5,"Reviewer"],[25,"Seasoned Reviewer"],[100,"Top Reviewer"]]},
+ {id:"daily-streak",cat:"ACTIVITY",name:"Daily Streak",desc:"Finish a chapter every day. Longest streak counts.",
+  icon:"flame",color:"#ef4444",stat:"streak",unit:"day streak",
+  steps:[[3,"Spark"],[7,"Ember"],[30,"Wildfire"],[100,"Firestorm"],[365,"Undying"]]},
+ {id:"power-reader",cat:"ACTIVITY",name:"Power Reader",desc:"The shelves never stay full for long.",
+  icon:"bookmark",color:"#8b7cf6",stat:"bookmarks",unit:"bookmarks",
+  steps:[[5,"Avid Reader"],[25,"Bookworm"],[100,"Power Reader"],[200,"Bibliophile"]]},
+ {id:"read-time",cat:"ACTIVITY",name:"Read Time",desc:"Hours disappear here, one finished chapter at a time.",
+  icon:"clock",color:"#14b8a6",stat:"chaptersRead",unit:"chapters finished",
+  steps:[[10,"Committed"],[50,"Master Reader"],[100,"Immortal"],[500,"Legend"],[1000,"Timeless"]]},
+ {id:"list-curator",cat:"ACTIVITY",name:"List Curator",desc:"Taste, written down.",
+  icon:"list",color:"#e93d82",stat:"lists",unit:"lists",
+  steps:[[1,"First List"],[3,"Curator"],[10,"Taste Maker"],[25,"List Curator"]]},
+ {id:"superstar",cat:"ACTIVITY",name:"Superstar",desc:"A name people know.",
+  icon:"star",color:"#facc15",stat:"exp",unit:"EXP",
+  steps:[[500,"Popular"],[2000,"Famous"],[10000,"Celebrity"],[50000,"Superstar"]]},
+ {id:"uploader",cat:"ACTIVITY",name:"Uploader",desc:"Chapters you published for everyone else.",
+  icon:"upload",color:"#22c55e",stat:"uploads",unit:"chapters uploaded",
+  steps:[[1,"First Chapter"],[25,"Uploader"],[100,"Prolific"],[500,"Veteran Uploader"],[1000,"Upload Master"]]},
+ {id:"group-leader",cat:"ACTIVITY",name:"Group Leader",desc:"Leading a scanlator or uploader group.",
+  icon:"users",color:"#60a5fa",stat:"groupsLed",unit:"groups led",
+  steps:[[1,"Group Leader"],[3,"Team Captain"],[5,"Guild Master"]]},
+ {id:"moment-maker",cat:"ACTIVITY",name:"Moment Maker",desc:"Panels worth saving, saved.",
+  icon:"camera",color:"#a78bfa",stat:"moments",unit:"moments",
+  steps:[[1,"First Moment"],[10,"Moment Maker"],[50,"Panel Hunter"],[200,"Moment Master"]]},
+ ...([["Manga","book","#8b7cf6"],["Manhwa","layers","#2f7de1"],["Manhua","book","#e07b2a"],["Novel","feather","#14b8a6"]] as [string,string,string][])
+  .map(([t,icon,color]):BadgeDef=>({id:"type-"+t.toLowerCase(),cat:"READING",name:t+" Specialist",
+   desc:t==="Manga"?"Right to left, every time.":t==="Novel"?"Words first, pictures in your head.":"Full color, top to bottom.",
+   icon,color,stat:"type:"+t,unit:"bookmarked "+t.toLowerCase(),
+   steps:[[1,"Reader"],[10,"Fan"],[30,"Specialist"],[100,"Devotee"]]})),
+ ...BADGE_GENRE_DEFS.map(([g,icon,color]):BadgeDef=>({id:"genre-"+g.toLowerCase().replace(/\s+/g,"-"),
+   cat:"READING",name:g,desc:"Bookmark "+g+" series and wear it.",
+   icon,color,stat:"genre:"+g,unit:"bookmarked "+g+" series",
+   steps:[[3,"Curious"],[10,"Fan"],[25,"Devotee"],[50,"Obsessed"]]})),
+ {id:"genre-explorer",cat:"READING",name:"Genre Explorer",desc:"Every shelf, eventually.",
+  icon:"compass",color:"#34d399",stat:"genreExplorer",unit:"genres bookmarked",
+  steps:[[3,"Tourist"],[6,"Wanderer"],[10,"Globetrotter"],[14,"Jack of All Trades"]]},
+ {id:"series-finisher",cat:"READING",name:"Series Finisher",desc:"Endings matter.",
+  icon:"trophy",color:"#34d399",stat:"completed",unit:"completed series",
+  steps:[[1,"Finished One"],[5,"Completionist"],[20,"Marathoner"],[50,"Series Finisher"]]},
+ {id:"critic",cat:"READING",name:"Critic",desc:"Stars with opinions.",
+  icon:"star",color:"#fb7185",stat:"ratings",unit:"ratings",
+  steps:[[1,"First Rating"],[10,"Rater"],[50,"Critic"],[200,"Star Judge"]]},
+ {id:"admin",cat:"ROLE",name:"Admin",desc:"Keeps Suica running.",
+  icon:"shield",color:"#f87171",stat:"admin",unit:"",criteria:"Suica admin account",
+  steps:[[1,"Admin"]]},
+ {id:"trusted-uploader",cat:"ROLE",name:"Trusted Uploader",desc:"Publishes without review.",
+  icon:"badgeCheck",color:"#38bdf8",stat:"trusted",unit:"",
+  criteria:"Granted by an admin to uploaders who publish without review",
+  steps:[[1,"Trusted Uploader"]]},
+ {id:"premium",cat:"SUBSCRIPTION",name:"Premium",desc:"Suica Premium member.",
+  icon:"crown",color:"#f5b83d",stat:"premium",unit:"",criteria:"Active Suica Premium",
+  steps:[[1,"Premium"]]},
+ {id:"early-adopter",cat:"SPECIAL",name:"Early Adopter",desc:"Here before it was cool.",
+  icon:"rocket",color:"#fbbf24",stat:"early",unit:"",criteria:"One of Suica's first 100 readers",
+  steps:[[1,"Early Adopter"]]},
+ {id:"veteran",cat:"SPECIAL",name:"Veteran",desc:"Still here, still reading.",
+  icon:"history",color:"#94a3b8",stat:"veteranDays",unit:"days on Suica",
+  steps:[[30,"Regular"],[180,"Veteran"],[365,"Old Guard"],[730,"Ancient One"]]},
+ {id:"night-owl",cat:"SPECIAL",name:"Night Owl",desc:"One more chapter, said at 2 AM.",
+  icon:"moon",color:"#818cf8",stat:"nightOwl",unit:"late-night posts",
+  steps:[[1,"Night Owl"],[10,"Midnight Reader"],[50,"Creature of the Night"]]}];
+export const BADGE_CATS=["REPUTATION","ACTIVITY","READING","ROLE","SUBSCRIPTION","SPECIAL"];
+
+export const badgeDefById = new Map(BADGE_CATALOG.map(d => [d.id, d]));
+export const badgeValue = (stats: BadgeStats | null | undefined, d: BadgeDef) =>
+  Number(stats?.[d.stat] || 0);
+export const badgeTierIdx = (stats: BadgeStats | null | undefined, d: BadgeDef) =>
+  d.steps.reduce((acc, [need], i) => badgeValue(stats, d) >= need ? i : acc, -1);
+export const badgeEarned = (stats: BadgeStats | null | undefined, d: BadgeDef) =>
+  badgeTierIdx(stats, d) >= 0;
+export type BadgeState = BadgeDef & { value: number; tierIdx: number; earned: boolean };
+// Katalog + keadaan user ini (nilai, tier sekarang, terkunci atau tidak).
+export function badgeCatalog(stats: BadgeStats | null | undefined): BadgeState[] {
+  return BADGE_CATALOG.map(d => {
+    const tierIdx = badgeTierIdx(stats, d);
+    return { ...d, value: badgeValue(stats, d), tierIdx, earned: tierIdx >= 0 };
+  });
 }
-// Nama badge lama dipetakan ke katalog baru supaya pref lama tidak
-// hilang; "Level N" sengaja tidak dipetakan (level diganti EXP).
-export function normalizeBadgeName(name: unknown): string {
-  const n = String(name || "").trim();
-  if (n === "Bookworm") return "Power Reader";
-  if (n === "Premium") return "Premium Member";
-  if (/^(Diamond|Platinum|Gold|Silver|Bronze) Uploader$/.test(n) || n === "Uploader")
-    return "Chapter Uploader";
-  return n;
+// Nama badge lama (pref equippedBadges versi nama, termasuk katalog
+// self-host sebelumnya) dipetakan ke id stabil supaya equip lama tidak
+// hilang. "Group Regular" dan "Type Specialist" tidak punya padanan di
+// katalog sekarang, jadi dibuang saat dibaca.
+const LEGACY_BADGE_NAMES: Record<string, string> = {
+  Bookworm: "power-reader", Premium: "premium", "Premium Member": "premium",
+  Uploader: "uploader", "Chapter Uploader": "uploader",
+  "Forum Voice": "forum-poster", "Moment Hunter": "moment-maker",
+  "Reading Streak": "daily-streak", "Veteran Reader": "veteran",
+};
+for (const d of BADGE_CATALOG) LEGACY_BADGE_NAMES[d.name] = d.id;
+for (const tier of ["Diamond", "Platinum", "Gold", "Silver", "Bronze"])
+  LEGACY_BADGE_NAMES[tier + " Uploader"] = "uploader";
+export function normalizeBadgeId(value: unknown): string {
+  const n = String(value || "").trim();
+  if (badgeDefById.has(n)) return n;
+  return LEGACY_BADGE_NAMES[n] || "";
 }
 export function parseEquippedBadges(value: unknown): string[] {
   const rows = Array.isArray(value) ? value : String(value || "").split(",");
-  return [...new Set(rows.map(normalizeBadgeName).filter(Boolean))];
+  return [...new Set(rows.map(normalizeBadgeId).filter(Boolean))];
 }
-export const badgeSlotLimit = (premium: boolean) => premium ? 7 : 2;
-// Validasi equip: semua nama harus dikenal + earned + dalam slot.
-// Mengembalikan daftar ternormalisasi, atau pesan error.
+export const badgeSlotLimit = (premium: boolean) => premium ? 10 : 5;
+// Validasi equip: semua badge harus dikenal + sudah earned + dalam slot.
+// Mengembalikan daftar id ternormalisasi, atau pesan error.
 export function validateEquippedBadges(
-  value: unknown, stats: Partial<BadgeStats> | null | undefined, premium: boolean,
+  value: unknown, stats: BadgeStats | null | undefined, premium: boolean,
 ): { ok: true; badges: string[] } | { ok: false; message: string } {
+  const rawParts = (Array.isArray(value) ? value : String(value || "").split(","))
+    .map(x => String(x).trim()).filter(Boolean);
   const badges = parseEquippedBadges(value);
-  const catalog = new Map(badgeCatalog(stats).map(d => [d.name, d]));
-  for (const name of badges) {
-    const def = catalog.get(name);
-    if (!def) return { ok: false, message: `Unknown badge: ${name}.` };
-    if (!def.earned)
-      return { ok: false, message: `${name} is still locked and cannot be shown yet.` };
+  if (badges.length !== new Set(rawParts).size)
+    return { ok: false, message: "That badge does not exist." };
+  const slots = badgeSlotLimit(premium);
+  if (badges.length > slots)
+    return { ok: false, message: "You have " + slots + " badge slots. Unequip one first, or Premium opens 10." };
+  for (const id of badges) {
+    const def = badgeDefById.get(id);
+    if (!def || !badgeEarned(stats, def))
+      return { ok: false, message: "That badge is still locked. Reach its first tier before showing it next to your name." };
   }
-  const limit = badgeSlotLimit(premium);
-  if (badges.length > limit)
-    return { ok: false, message: premium
-      ? `You can show up to ${limit} badges.`
-      : `Free accounts can show ${limit} badges. Premium adds 5 more slots.` };
   return { ok: true, badges };
 }

@@ -1257,31 +1257,36 @@ check("clearing Turnstile secret falls back to slider",
     && premBoot.users.find((u: any) => u.id === carolId)?.premium === false
     && guestBoot.users.find((u: any) => u.id === bobId)?.premium === true);
   // Badge: katalog berikon, terkunci tidak bisa diaktifkan (server).
-  check("badge catalog has an icon per badge + new community/contribution types",
-    badgeCatalog({}).every(d => !!d.icon)
-    && ["Forum Voice","Moment Hunter","Group Regular","Chapter Uploader",
-      "Reading Streak","Genre Explorer","Veteran Reader","Premium Member","Admin"]
+  check("badge catalog matches hosted: 35 badges, icon per badge, genre/type badges",
+    badgeCatalog({}).length === 35
+    && badgeCatalog({}).every(d => !!d.icon && !!d.id)
+    && ["Forum Poster","Moment Maker","Daily Streak","Night Owl","Early Adopter",
+      "Trusted Uploader","Manhwa Specialist","Action","Genre Explorer","Admin"]
       .every(name => badgeCatalog({}).some(d => d.name === name)));
   check("locked/unknown badges cannot be equipped, earned can",
     !validateEquippedBadges("Admin", {}, false).ok
     && !validateEquippedBadges("Nope Badge", {}, false).ok
-    && validateEquippedBadges("Reputation", {}, false).ok
+    && !validateEquippedBadges("Reputation", {}, false).ok
+    && validateEquippedBadges("Reputation", { reputation: 10 }, false).ok
     && !(await act(carolTok, "pref", { key: "equippedBadges", value: "Admin" })).ok
     && !(await act(carolTok, "pref", { key: "equippedBadges", value: "Superstar" })).ok
-    && (await act(carolTok, "pref", { key: "equippedBadges", value: "Reputation" })).ok
+    && (await act(carolTok, "pref", { key: "equippedBadges", value: "Early Adopter" })).ok
     && (await boot()).users.find((u: any) => u.id === carolId)
-      ?.equippedBadges?.join(",") === "Reputation");
+      ?.equippedBadges?.join(",") === "early-adopter");
   check("premium badge equippable only by premium, slot limit enforced",
     !(await act(carolTok, "pref", { key: "equippedBadges", value: "Premium Member" })).ok
     && (await act(bobTok, "pref",
-      { key: "equippedBadges", value: "Premium Member,Reputation" })).ok
-    && !validateEquippedBadges("Reputation,Keyboard Warrior,Power Reader",
-      { comments: 5, bookmarks: 9 }, false).ok);
+      { key: "equippedBadges", value: "Premium Member,Early Adopter" })).ok
+    && validateEquippedBadges("Reputation,Keyboard Warrior,Power Reader",
+      { comments: 5, bookmarks: 9, reputation: 10 }, false).ok
+    && !validateEquippedBadges(
+      "Reputation,Early Adopter,Keyboard Warrior,Power Reader,List Curator,Forum Poster",
+      { comments: 5, bookmarks: 9, lists: 2, forumPosts: 2, reputation: 10, early: 1 }, false).ok);
   sqlite.query("INSERT INTO prefs (user_id,key,value) VALUES (?,?,?)")
-    .run(carolId, "equippedBadges", "Admin,Reputation");
-  check("legacy locked equipped badge is filtered from bootstrap",
+    .run(carolId, "equippedBadges", "Admin,Reading Streak,Early Adopter");
+  check("legacy locked equipped badge filtered, legacy names map to stable id",
     (await boot()).users.find((u: any) => u.id === carolId)
-      ?.equippedBadges?.join(",") === "Reputation");
+      ?.equippedBadges?.join(",") === "early-adopter");
   check("offlineDownload premium-only + returns chapter payload",
     !(await act(carolTok, "offlineDownload", { chapterId: 900 })).ok
     && await (async () => { const r = await act(bobTok, "offlineDownload", { chapterId: 901 });
