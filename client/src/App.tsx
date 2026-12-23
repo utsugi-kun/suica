@@ -1,7 +1,6 @@
 import { Children, Suspense, isValidElement, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { PAGE_MIME_BY_EXT, PAGE_MAX_FILE, extOf, naturalCmp } from "./page-files";
+import { PAGE_MIME_BY_EXT, PAGE_MAX_FILE, extOf, fmt, naturalCmp } from "./page-files";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-const SafeAreaTopScrim = (_p:{backgroundColor?:string}) => null;
 import { api } from "./api";
 import { hashRoutePath, isSameView, parsePath, pathForView, viewFromLocation } from "./router";
 import { NovelRichTextEditor } from "./novel-editor";
@@ -12,7 +11,7 @@ import { isHttpsImageSrc, normalizeNovelContent, novelBlocks, novelContentToText
 import { AdBody, ReaderAdSlot } from "./ad-slot";
 import { Icon } from "./icons";
 import { BufferedPageImage } from "./reader-preload";
-import { AGE_ACK_KEY, ageGateDecision, normalizeCharacterRole, badgeCatalog, badgeTierIcon, badgeTierColor, parseEquippedBadges, badgeSlotLimit } from "../../server/src/shared-rules";
+import { AGE_ACK_KEY, ageGateDecision, normalizeCharacterRole, badgeCatalog, badgeTierIcon, badgeTierColor, parseEquippedBadges, badgeSlotLimit, isAnimatedImage } from "../../server/src/shared-rules";
 /* Dummy catalog covers: original anime-style illustrations generated for
    Suica's seeded series (no copyrighted manga art). Stored as owned build
    assets; a real uploaded cover (coverUrl) always takes precedence. */
@@ -270,7 +269,6 @@ const BROWSE_MENU:[string,string,string][]=[
  ["Random","shuffle","A shuffled shelf — roll again for a new mix."]];
 const SORTS = ["Most Popular","Trending Now","Highest Rated","Most Followed","Most Viewed","Recently Updated","Recently Added","Oldest Added","Title A–Z","Title Z–A","Most Chapters","Fewest Chapters","Newest Year","Oldest Year","Rating: Low to High","Views: Low to High","Follows: Low to High","Random"];
 const typeColor = (t:string)=> t==="Manga"?"var(--accent)":t==="Manhwa"?"#2f7de1":t==="Manhua"?"#e07b2a":"#14919b";
-const fmt=(n:number)=> n>=1e6?(n/1e6).toFixed(1)+"M":n>=1e3?(n/1e3).toFixed(1)+"K":String(n??0);
 const ago=(d:string|number)=>{const s=(Date.now()-new Date(d).getTime())/1000;if(s<3600)return Math.max(1,Math.floor(s/60))+"m ago";if(s<86400)return Math.floor(s/3600)+"h ago";if(s<86400*30)return Math.floor(s/86400)+"d ago";if(s<86400*365)return Math.floor(s/(86400*30))+"mo ago";return Math.floor(s/(86400*365))+"y ago";};
 // Level dari reputasi: L mulai di (L-1)^2*25 reputasi.
 const level=(rep:number)=>Math.floor(Math.sqrt((rep||0)/25))+1;
@@ -1655,13 +1653,8 @@ export function App(){
  const groupEmojisOf=(gid:number):D[]=>((data.groupEmojis||[]) as D[])
   .filter((e:D)=>e.groupId===gid&&e.url).sort((a:D,b:D)=>a.name.localeCompare(b.name));
  const emojiAnimated=async(blob:Blob,mime:string)=>{
-  try{const b=new Uint8Array(await blob.arrayBuffer());
-   if(mime==="image/gif"){let n=0;for(let i=0;i+1<b.length;i++)
-     if(b[i]===0x21&&b[i+1]===0xf9){n++;if(n>1)return true;}return false;}
-   if(mime==="image/webp"){for(let i=12;i+3<b.length;i++)
-     if(b[i]===0x41&&b[i+1]===0x4e&&b[i+2]===0x49&&b[i+3]===0x4d)return true;}
-  }catch{/* preview badge only */}
-  return false;};
+  try{return isAnimatedImage(new Uint8Array(await blob.arrayBuffer()),mime);}
+  catch{return false;/* preview badge only */}};
  // Validates one emoji file. GIFs (and small-enough stills) keep their exact
  // bytes so animation/transparency survive; only oversized stills are
  // downscaled in the browser to fit 512px / 2 MB.
@@ -13005,7 +12998,6 @@ export function App(){
 
 
  if(q.isPending)return <div className="min-h-screen" style={{background:"var(--bg)"}} aria-busy="true" aria-label="Loading Suica">
-  <SafeAreaTopScrim backgroundColor="var(--bg)"/>
   <div className="border-b pt-safe" style={{borderColor:"var(--border)"}}><div className="mx-auto flex h-14 max-w-[1170px] items-center gap-3 px-4">
    <span className="text-lg font-black tracking-[0.14em]">{siteName.toUpperCase()}</span><div className="skeleton mx-auto hidden h-9 w-full max-w-md md:block"/><div className="skeleton ml-auto h-9 w-24"/></div></div>
   <main className="mx-auto max-w-[1170px] px-4 sm:px-4">
@@ -13021,7 +13013,6 @@ export function App(){
  if(needsResolve(view))return <div className="min-h-screen flex items-center justify-center gap-2.5 p-6 text-center" style={{background:"var(--bg)",color:"var(--dim)"}} aria-busy="true"><Spinner size={20}/>Loading…</div>;
  // ---------- Shell ----------
  if(site.maintenance&&me?.role!=="admin")return <div className="flex min-h-screen flex-col items-center justify-center p-6 text-center" style={{background:"var(--bg)",color:"var(--text)"}}>
-  <SafeAreaTopScrim backgroundColor="var(--bg)"/>
   <span className="flex h-16 w-16 items-center justify-center rounded-full text-sky-300" style={{background:"color-mix(in srgb,var(--accent) 16%,transparent)"}}><Icon n="settings" size={30}/></span>
   <div className="mt-4 text-xl font-black tracking-[0.18em]">{siteName.toUpperCase()}</div>
   <h1 className="mt-2 text-2xl font-black">Under maintenance</h1>
@@ -13033,7 +13024,6 @@ export function App(){
   {modals}
  </div>;
  return <div className="min-h-screen" style={{background:view.name==="reader"?"#000":"var(--bg)",color:"var(--text)"}}>
-  <SafeAreaTopScrim backgroundColor={view.name==="reader"?"#000":"var(--bg)"}/>
   {header}
   {/* Animasi loading transisi halaman: bar di atas + spinner melayang
       selama view tujuan belum ditukar (pendingView). */}

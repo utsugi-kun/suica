@@ -4,6 +4,7 @@
 // komponen ini tidak tahu soal API selain callback gifSearch.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "./icons";
+import { fmt as fmtNum } from "./page-files";
 
 export type PollDraft = {
   question: string; options: string[]; multiple: boolean;
@@ -29,9 +30,6 @@ export type GifResult = {
 };
 
 // Ikon composer: Heroicons lewat ./icons (sama dengan App).
-
-const fmtNum = (n: number) => n >= 1e6 ? (n / 1e6).toFixed(1) + "M"
-  : n >= 1e3 ? (n / 1e3).toFixed(1) + "K" : String(n ?? 0);
 
 // ---------------------------------------------------------------------------
 // Render markdown aman. Hanya subset yang ada di panduan: bold, italic,

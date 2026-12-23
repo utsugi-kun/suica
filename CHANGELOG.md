@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Pembaruan (Bahasa Indonesia)
+- Ponytail audit: helper duplikat digabung satu sumber (parseAttrs/escapeAttr/cleanText sanitizer, fmt angka, deteksi gambar animasi client=server) dan dead code dibuang (ICON_NAMES, stub SafeAreaTopScrim, CSS .mega-pop/.tab-btn/.reader-chrome/.reader-tools + keyframes slideDown). Tanpa perubahan perilaku/UI.
 - Popup konfirmasi 18+ sekarang hanya muncul satu kali: tanda konfirmasi tersimpan di perangkat dan opt-in akun, jadi reload/navigasi/ganti mode tidak memunculkannya lagi. Gerbang konten 18+ tetap dijaga server (opt-in akun, default mati).
 - Moments di reader berfungsi penuh: tombol Capture/long-press membuka lembar simpan berisi pratinjau halaman yang sedang dibaca, catatan, dan toggle spoiler (default menyala); reader novel menyimpan teks terpilih/paragraf aktif sebagai kutipan. Moment tampil di tab Moments seri, drawer momen tersimpan di reader, dan profil (spoiler orang lain diburamkan sampai diketuk), dan bisa dihapus pemiliknya. Server memvalidasi halaman/kutipan/spoiler dan visibilitas Safe/18+.
 - Role karakter hanya **Main** dan **Supporting**: label lama dipetakan otomatis (Protagonist/Deuteragonist jadi Main, Supporting/Antagonist/lainnya jadi Supporting) lewat migrasi dan normalisasi baca/tulis, form hanya dua opsi, dan daftar karakter dikelompokkan Main lalu Supporting.
@@ -47,6 +48,7 @@
 - Semua ikon UI diganti **Tailwind Heroicons** (outline 24px, satu sumber `client/src/icons.tsx`): navigasi, tombol, menu titik tiga, composer, toolbar editor novel, ikon badge, captcha, panah/chevron, bintang rating, hati, dan glyph teks lama (✓ ‹ › ★ ♥ ▲ ← →) sekarang Heroicons; logo brand provider (Discord/AniList/MyAnimeList/dll) tetap logo aslinya.
 
 ### Updates
+- Ponytail audit: duplicate helpers merged to one source (sanitizer parseAttrs/escapeAttr/cleanText, number fmt, animated-image detection client=server) and dead code removed (ICON_NAMES, SafeAreaTopScrim stub, .mega-pop/.tab-btn/.reader-chrome/.reader-tools CSS + slideDown keyframes). No behavior/UI change.
 - The 18+ confirmation popup now appears only once: the confirmation is remembered on the device and in the account opt-in, so reloads, navigation, and mode switches never show it again. The 18+ content gate itself stays server-enforced (account opt-in, off by default).
 - Reader Moments are fully functional: Capture/long-press opens a save sheet with a preview of the current page, a note field, and a spoiler toggle (on by default); the novel reader saves the selected text or current paragraph as a quote. Moments show on the series Moments tab, the reader saved-moments drawer, and the profile (other readers' spoilers are blurred until tapped), and owners can delete theirs. The server validates page/quote/spoiler and Safe/18+ visibility.
 - Character roles are only **Main** and **Supporting**: old labels map automatically (Protagonist/Deuteragonist become Main; Supporting/Antagonist/anything else becomes Supporting) via migration plus read/write normalization, the form offers just the two, and the character list groups Main first, then Supporting.

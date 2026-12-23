@@ -265,3 +265,12 @@ export function validateEquippedBadges(
   }
   return { ok: true, badges };
 }
+
+// Animasi = >1 blok graphic-control GIF, atau chunk ANIM WebP. Dipakai
+// client (preview emoji) dan server (nilai tersimpan) supaya sepakat.
+export function isAnimatedImage(b:Uint8Array,mime:string):boolean{
+ if(mime==="image/gif"){let n=0;for(let i=0;i+1<b.length;i++)
+   if(b[i]===0x21&&b[i+1]===0xf9){n++;if(n>1)return true;}return false;}
+ if(mime==="image/webp"){for(let i=12;i+3<b.length;i++)
+   if(b[i]===0x41&&b[i+1]===0x4e&&b[i+2]===0x49&&b[i+3]===0x4d)return true;}
+ return false;}

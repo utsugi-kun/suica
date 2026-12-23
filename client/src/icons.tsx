@@ -285,4 +285,3 @@ export function Icon({ n, size = 20, strokeWidth = 1.5 }: {
     aria-hidden="true" className="shrink-0" />;
 }
 
-export const ICON_NAMES = Object.keys(ICONS);

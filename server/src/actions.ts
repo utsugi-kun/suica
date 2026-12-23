@@ -7,7 +7,7 @@ import {
   novelContentToText, sanitizeNovelHtml,
 } from "./novel-html";
 import { cleanAdJsCode, isAdMode, safeAdHttpsUrl, sanitizeAdHtml } from "./ad-html";
-import { normalizeCharacterRole, emptyBadgeStats, parseEquippedBadges, validateEquippedBadges, badgeSlotLimit, badgeDefById, badgeCatalog, reputationScore, emptyRepRows, type BadgeStats, type RepRows } from "./shared-rules";
+import { normalizeCharacterRole, emptyBadgeStats, parseEquippedBadges, validateEquippedBadges, badgeSlotLimit, badgeDefById, isAnimatedImage, badgeCatalog, reputationScore, emptyRepRows, type BadgeStats, type RepRows } from "./shared-rules";
 
 // Legacy unsalted djb2 hash: verify-only, so existing accounts can still
 // sign in once and get rehashed to argon2id (see login). Never store new
@@ -479,14 +479,6 @@ function imageSize(b:Uint8Array,mime:string):{width:number;height:number}|null{
     return{height:((b[o+5]??0)<<8)|(b[o+6]??0),width:((b[o+7]??0)<<8)|(b[o+8]??0)};
    o+=2+len;}}
  return null;}
-// Animated = more than one GIF graphic-control block, or a WebP ANIM chunk.
-// The original bytes are stored untouched, so animation always survives.
-function isAnimatedImage(b:Uint8Array,mime:string):boolean{
- if(mime==="image/gif"){let n=0;for(let i=0;i+1<b.length;i++)
-   if(b[i]===0x21&&b[i+1]===0xf9){n++;if(n>1)return true;}return false;}
- if(mime==="image/webp"){for(let i=12;i+3<b.length;i++)
-   if(b[i]===0x41&&b[i+1]===0x4e&&b[i+2]===0x49&&b[i+3]===0x4d)return true;}
- return false;}
 async function notify(ctx:Ctx,userId:number,text:string,category="General",force=false){
  if(!force){
   const site=await getSite(ctx);

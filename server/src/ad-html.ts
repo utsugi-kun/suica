@@ -8,7 +8,7 @@
 // dirender di dalam iframe sandbox srcdoc ber-origin buram (tanpa
 // allow-same-origin) + CSP meta ketat di buildAdSrcDoc di bawah, jadi
 // script iklan tidak bisa menyentuh halaman, cookie, atau akun Suica.
-import { decodeEntities, escapeHtml } from "./novel-html";
+import { cleanText, escapeAttr, escapeHtml, parseAttrs } from "./novel-html";
 
 export const AD_CODE_MAX = 8000;
 export const AD_JS_CODE_MAX = 20000;
@@ -94,10 +94,6 @@ const STYLE_PROPS = new Set([
   "display", "line-height",
 ]);
 
-const escapeAttr = (text: string) => escapeHtml(text).replace(/"/g, "&quot;");
-const cleanText = (text: string) =>
-  decodeEntities(text).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u202a-\u202e\u2066-\u2069\ufeff]/g, "");
-
 // Hanya URL https penuh (tanpa kredensial) yang boleh jadi href/src iklan.
 export function safeAdHttpsUrl(raw: string): string | null {
   const url = cleanText(raw || "").trim();
@@ -125,17 +121,6 @@ function sanitizeStyle(raw: string): string {
     kept.push(prop + ":" + value);
   }
   return kept.join(";");
-}
-
-function parseAttrs(raw: string): Record<string, string> {
-  const attrs: Record<string, string> = {};
-  const re = /([^\s"'<>\/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>=`]+)))?/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(raw))) {
-    const name = m[1]!.toLowerCase();
-    if (!(name in attrs)) attrs[name] = m[2] ?? m[3] ?? m[4] ?? "";
-  }
-  return attrs;
 }
 
 // Sanitasi kode iklan ke allowlist. Tag tak dikenal di-unwrap (isinya

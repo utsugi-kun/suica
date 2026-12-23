@@ -76,11 +76,11 @@ export function decodeEntities(text: string): string {
 export function escapeHtml(text: string): string {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
-const escapeAttr = (text: string) => escapeHtml(text).replace(/"/g, "&quot;");
+export const escapeAttr = (text: string) => escapeHtml(text).replace(/"/g, "&quot;");
 
 // Buang karakter kontrol dan penanda arah teks (bidi) yang bisa dipakai
 // menyamarkan isi; tab dan newline dipertahankan.
-const cleanText = (text: string) =>
+export const cleanText = (text: string) =>
   decodeEntities(text).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u202a-\u202e\u2066-\u2069\ufeff]/g, "");
 
 // Chapter lama berupa teks polos. HTML editor biasanya diawali tag
@@ -173,7 +173,7 @@ const alignOf = (attrs: Record<string, string>): string | null => {
 };
 
 // Parse atribut satu tag: nama="nilai" / nama='nilai' / nama=nilai / nama.
-function parseAttrs(raw: string): Record<string, string> {
+export function parseAttrs(raw: string): Record<string, string> {
   const attrs: Record<string, string> = {};
   const re = /([^\s"'<>\/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>=`]+)))?/g;
   let m: RegExpExecArray | null;
