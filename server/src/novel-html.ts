@@ -143,13 +143,16 @@ export function isSafeBlobImageSrc(src: string): boolean {
 }
 
 // Untuk preview/reader client: gambar CDN situs sendiri berbentuk URL
-// https. Host mana yang benar-benar diizinkan tetap diputuskan server
-// saat menyimpan dan saat bootstrap; paste eksternal sudah dibuang
-// sebelum masuk editor.
+// http(s). CDN custom admin bisa http (mis. hostname lokal/self-host),
+// dan gambar hasil upload editor tidak boleh hilang di preview/reader
+// hanya karena skemanya http. Host mana yang benar-benar diizinkan
+// tetap diputuskan server saat menyimpan dan saat bootstrap; paste
+// eksternal sudah dibuang sebelum masuk editor.
 export function isHttpsImageSrc(src: string): boolean {
   try {
     const url = new URL(src);
-    return url.protocol === "https:" && !url.username && !url.password
+    return (url.protocol === "https:" || url.protocol === "http:")
+      && !url.username && !url.password
       && /\.(jpe?g|png|webp|gif)$/i.test(url.pathname);
   } catch { return false; }
 }

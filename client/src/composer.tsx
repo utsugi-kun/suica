@@ -19,7 +19,8 @@ export type EmojiItem = {
 };
 export type MentionUser = {
   id: number; username: string; profileName?: string;
-  exp?: number; avatarUrl?: string; hue?: number;
+  reputation?: number; badgeStats?: { reputation?: number };
+  avatarUrl?: string; hue?: number;
 };
 export type GifResult = {
   id: string; title: string; url: string; preview: string;
@@ -406,7 +407,7 @@ export function Composer(props: ComposerProps) {
         const q = mentionQuery.toLowerCase();
         const rank = (u: MentionUser) =>
           u.username.toLowerCase().startsWith(q) ? 0 : 1;
-        return rank(a) - rank(b) || (b.exp || 0) - (a.exp || 0);
+        return rank(a) - rank(b) || (b.reputation ?? b.badgeStats?.reputation ?? 0) - (a.reputation ?? a.badgeStats?.reputation ?? 0);
       })
       .slice(0, 8);
   useEffect(() => { setMentionActive(0); }, [mentionQuery]);
@@ -530,7 +531,7 @@ export function Composer(props: ComposerProps) {
             style={{ color: "var(--dim)" }}>@{u.username}</span>
         </span>
         <span className="shrink-0 text-xs font-bold"
-          style={{ color: "var(--accent-soft)" }}>{fmtNum(u.exp || 0)} EXP</span>
+          style={{ color: "var(--accent-soft)" }}>{fmtNum(u.reputation ?? u.badgeStats?.reputation ?? 0)} Reputation</span>
       </button>)}
     </div>}
     {props.attachedPreview}

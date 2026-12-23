@@ -22,7 +22,7 @@ import {
   normalizeNovelContent, novelBlocks, novelContentToText, sanitizeNovelHtml,
 } from "../server/src/novel-html";
 import { buildAdSrcDoc, cleanAdJsCode } from "../server/src/ad-html";
-import { ageGateDecision, normalizeCharacterRole, badgeCatalog, validateEquippedBadges } from "../server/src/shared-rules";
+import { ageGateDecision, normalizeCharacterRole, badgeCatalog, badgeTierIcon, reputationScore, emptyRepRows, validateEquippedBadges } from "../server/src/shared-rules";
 
 let passed = 0, failed = 0;
 function check(name: string, cond: unknown) {
@@ -619,6 +619,17 @@ check("createChapter stores sanitized HTML, keeps configured CDN img, counts blo
   && !/script|iframe|onclick|javascript:|evil\.example/i.test(richRow.content)
   && richRow.content.includes("https://cdn.example.com/base/suica/chapter-pages/")
   && richRow.pages === novelBlocks(richRow.content, { allowedImageSrc: () => true }).length);
+const cdnPrefixChapter = await act(aliceTok, "createChapter", {
+  seriesId: novelSeriesId, number: 7, title: "CDN prefix", groupId: 1, intent: "draft",
+  content: `<p>Text</p><p><img src="https://cdn.example.com/lama/chapter-pages/${aliceId}/up9/0.jpg" alt="own cdn"></p>`
+    + `<p><img src="https://evil.example/chapter-pages/${aliceId}/up9/0.jpg" alt="foreign"></p>`,
+});
+const cdnPrefixRow = sqlite.query("SELECT content FROM chapters WHERE id=?")
+  .get(Number(cdnPrefixChapter.data)) as any;
+check("novel editor image on own CDN survives prefix change, foreign host stripped",
+  cdnPrefixChapter.ok
+  && cdnPrefixRow.content.includes("https://cdn.example.com/lama/chapter-pages/")
+  && !cdnPrefixRow.content.includes("evil.example"));
 check("non-group user cannot publish novel chapter",
   !(await act(carolTok, "createChapter",
     { seriesId: novelSeriesId, number: 2, groupId: 1, intent: "publish", content: "<p>x</p>" })).ok);
@@ -1411,6 +1422,42 @@ const kitsu = parseKitsuNovelCandidates({ data: [{
     && ["Forum Poster","Moment Maker","Daily Streak","Night Owl","Early Adopter",
       "Trusted Uploader","Manhwa Specialist","Action","Genre Explorer","Admin"]
       .every(name => badgeCatalog({}).some(d => d.name === name)));
+  check("reputation matches hosted formula: 5x points, daily caps, chat per 5, max 10000",
+    (() => { const day = new Date("2026-12-23T10:00:00Z");
+      const rows = emptyRepRows();
+      // 15 komentar hari sama (2 review): like 15, talk cap 10, review cap 3.
+      for (let i = 0; i < 15; i++)
+        rows.comments.push({ kind: i < 2 ? "review" : "comment", likes: 1, createdAt: day });
+      // 5 thread hari sama: like 0, thread cap 3 x +2.
+      for (let i = 0; i < 5; i++) rows.groupPosts.push({ likes: 0, createdAt: day });
+      // 30 chat hari sama: +4 maks; wall cap 3 x +1; DM tidak dihitung.
+      for (let i = 0; i < 30; i++)
+        rows.posts.push({ channel: "general", parentId: null, likes: 0, createdAt: day });
+      for (let i = 0; i < 5; i++)
+        rows.posts.push({ channel: "wall:1", parentId: null, likes: 0, createdAt: day });
+      rows.posts.push({ channel: "dm:1:2", parentId: null, likes: 99, createdAt: day });
+      rows.momentLikes = 4; rows.groupsJoined = 20; rows.groupsLed = 9;
+      const capped = emptyRepRows();
+      capped.comments.push({ kind: "comment", likes: 99999, createdAt: day });
+      // Rumus dasar 69 poin (like 15 + talk 10 + review 2 + thread 6 +
+      // wall 3 + chat 4 + momen 4 + grup 10 + leader 15), skala 5x = 345.
+      return reputationScore(rows) === 345
+        && reputationScore(capped) === 10000
+        && reputationScore(emptyRepRows()) === 0; })());
+  check("badge icon changes significantly every tier",
+    badgeCatalog({}).every(d => !d.icons
+      || (d.icons.length === d.steps.length
+        && new Set(d.icons).size === d.icons.length))
+    && badgeCatalog({ reputation: 5 }).find(d => d.id === "reputation")?.icon === "sprout"
+    && badgeCatalog({ reputation: 100 }).find(d => d.id === "reputation")?.icon === "wind"
+    && badgeTierIcon(badgeCatalog({})[0], 99) === "infinity");
+  check("username popup data: earned badge ids only, badgeStats counters, rarity",
+    (() => { const bob = guestBoot.users.find((u: any) => u.id === bobId);
+      return Array.isArray(bob?.earnedBadges) && bob.earnedBadges.includes("premium")
+        && typeof bob?.badgeStats?.comments === "number"
+        && typeof bob?.badgeStats?.reputation === "number"
+        && typeof bob?.badgeStats?.chaptersRead === "number"
+        && typeof bob?.badgeRarity?.premium === "number"; })());
   check("locked/unknown badges cannot be equipped, earned can",
     !validateEquippedBadges("Admin", {}, false).ok
     && !validateEquippedBadges("Nope Badge", {}, false).ok

@@ -128,23 +128,60 @@ export function NovelRichTextEditor({ value, onChange, disabled, ariaLabel = "Ch
     exec("formatBlock", block === tag ? "p" : tag);
   };
 
-  const insertHtml = (html: string) => {
+  const insertHtml = (html: string): boolean => {
+    const el = editorRef.current;
+    if (!el) return false;
     restoreSelection();
-    document.execCommand("insertHTML", false, html);
+    const before = el.innerHTML;
+    // execCommand insertHTML bisa gagal diam-diam (seleksi basi setelah
+    // file picker / fokus pindah di HP). Kalau tidak ada perubahan,
+    // sisipkan langsung ke DOM di posisi kursor terakhir, atau di akhir
+    // teks — gambar hasil upload tidak boleh hilang tanpa pesan.
+    let ok = false;
+    try { ok = document.execCommand("insertHTML", false, html); } catch { ok = false; }
+    if (!ok || el.innerHTML === before) {
+      const tpl = document.createElement("template");
+      tpl.innerHTML = html;
+      const frag = tpl.content;
+      const sel = window.getSelection();
+      const range = savedRangeRef.current;
+      if (range && el.contains(range.startContainer)) {
+        range.deleteContents();
+        const last = frag.lastChild;
+        range.insertNode(frag);
+        if (last) {
+          const after = document.createRange();
+          after.setStartAfter(last);
+          after.collapse(true);
+          sel?.removeAllRanges();
+          sel?.addRange(after);
+        }
+      } else {
+        el.appendChild(frag);
+      }
+    }
     saveSelection();
     emit();
+    return el.innerHTML !== before;
   };
-  const insertImage = (src: string, alt: string) => {
-    insertHtml(`<p><img src="${escapeHtml(src).replace(/"/g, "&quot;")}" alt="${escapeHtml(alt).replace(/"/g, "&quot;")}"></p><p></p>`);
-    setPanel(null);
-    setImageUrl("");
-    setImageAlt("");
-    setError("");
+  const insertImage = (src: string, alt: string): boolean => {
+    const ok = insertHtml(`<p><img src="${escapeHtml(src).replace(/"/g, "&quot;")}" alt="${escapeHtml(alt).replace(/"/g, "&quot;")}"></p><p></p>`)
+      && !!editorRef.current?.querySelector(`img[src="${CSS.escape(src)}"]`);
+    if (ok) {
+      setPanel(null);
+      setImageUrl("");
+      setImageAlt("");
+      setError("");
+    }
+    return ok;
   };
   const uploadImage = async (file: File | undefined) => {
     if (!file) return;
     if (!onUploadImage) { setError("Image upload is not available here."); return; }
-    if (!["image/jpeg", "image/png", "image/webp", "image/gif"].includes(file.type)) {
+    // Sebagian file manager HP mengirim type kosong; ekstensi jadi
+    // penentu cadangan (server tetap mengecek magic bytes).
+    const extOk = /\.(jpe?g|png|webp|gif)$/i.test(file.name);
+    if (!["image/jpeg", "image/png", "image/webp", "image/gif"].includes(file.type) && !extOk) {
       setError("Images must be JPG, PNG, WebP, or GIF.");
       return;
     }
@@ -152,14 +189,21 @@ export function NovelRichTextEditor({ value, onChange, disabled, ariaLabel = "Ch
     setError("");
     try {
       const src = await onUploadImage(file);
-      if (!isSafeBlobImageSrc(src) && !/^https:\/\//.test(src)) {
+      if (!isSafeBlobImageSrc(src) && !/^https?:\/\//.test(src)) {
         throw new Error("That image could not be added.");
       }
-      insertImage(src, imageAlt || file.name.replace(/\.[^.]+$/, ""));
+      if (!insertImage(src, imageAlt || file.name.replace(/\.[^.]+$/, ""))) {
+        throw new Error("The image uploaded, but could not be placed in the text. Tap in the text where it should go, then upload again.");
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Image upload failed. Try again.");
+    } finally {
+      setBusy(false);
     }
-    setBusy(false);
+  };
+  const uploadImages = async (files: FileList | null) => {
+    if (!files?.length) return;
+    for (const file of Array.from(files)) await uploadImage(file);
   };
 
   const applyLink = () => {
@@ -330,9 +374,9 @@ export function NovelRichTextEditor({ value, onChange, disabled, ariaLabel = "Ch
           </div>
         </div>
       )}
-      <input ref={fileRef} type="file" className="hidden" aria-label="Choose image"
-        accept="image/jpeg,image/png,image/webp,image/gif"
-        onChange={(e) => { void uploadImage(e.target.files?.[0]); e.target.value = ""; }} />
+      <input ref={fileRef} type="file" className="sr-only" aria-label="Choose image"
+        accept="image/jpeg,image/png,image/webp,image/gif" multiple
+        onChange={(e) => { void uploadImages(e.target.files); e.target.value = ""; }} />
       {error && (
         <p role="alert" className="border-b border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-200">{error}</p>
       )}

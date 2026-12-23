@@ -7,7 +7,7 @@ import {
   novelContentToText, sanitizeNovelHtml,
 } from "./novel-html";
 import { cleanAdJsCode, isAdMode, safeAdHttpsUrl, sanitizeAdHtml } from "./ad-html";
-import { normalizeCharacterRole, emptyBadgeStats, parseEquippedBadges, validateEquippedBadges, badgeSlotLimit, badgeDefById, type BadgeStats } from "./shared-rules";
+import { normalizeCharacterRole, emptyBadgeStats, parseEquippedBadges, validateEquippedBadges, badgeSlotLimit, badgeDefById, badgeCatalog, reputationScore, emptyRepRows, type BadgeStats, type RepRows } from "./shared-rules";
 
 // Legacy unsalted djb2 hash: verify-only, so existing accounts can still
 // sign in once and get rehashed to argon2id (see login). Never store new
@@ -1255,10 +1255,17 @@ function allowedNovelImageSrc(site:SiteSettings,src:string):boolean{
  return cloudImageBases(site).some(b=>{
   if(url.origin!==b.origin)return false;
   const want=b.basePath+(b.prefix?"/"+b.prefix:"")+"/";
-  if(!path.startsWith(want))return false;
-  const rest=path.slice(want.length);
-  return /^[A-Za-z0-9._\-/]+$/.test(rest)&&!rest.split("/").some(seg=>!seg)
-   &&/\.(?:jpe?g|png|webp|gif)$/i.test(rest);});}
+  if(path.startsWith(want)){
+   const rest=path.slice(want.length);
+   if(/^[A-Za-z0-9._\-/]+$/.test(rest)&&!rest.split("/").some(seg=>!seg)
+    &&/\.(?:jpe?g|png|webp|gif)$/i.test(rest))return true;}
+  // Gambar chapter yang baru di-upload editor novel selalu berbentuk
+  // .../chapter-pages/<uid>/<uploadId>/<index>.<ext> di host CDN yang
+  // dikonfigurasi admin. Prefix yang tersimpan bisa beda dari prefix
+  // saat file di-upload (admin mengganti prefix / hostname berisi path),
+  // dan gambarnya tidak boleh hilang diam-diam saat chapter disimpan.
+  // Host tetap harus host storage situs sendiri, pola path tetap ketat.
+  return /(?:^|\/)chapter-pages\/\d+\/[A-Za-z0-9-]+\/\d+\.(?:jpe?g|png|webp|gif)$/i.test(path);});}
 const novelHtmlOpts=(site:SiteSettings)=>({allowedImageSrc:(src:string)=>allowedNovelImageSrc(site,src)});
 
 // ---------- Composer: poll, mention, GIF ----------
@@ -1446,10 +1453,10 @@ async function loadBadgeData(ctx:Ctx,users:(typeof s.users.$inferSelect)[],
   db.select({userId:s.ratings.userId}).from(s.ratings),
   db.select({userId:s.chapterReads.userId,finishedAt:s.chapterReads.finishedAt}).from(s.chapterReads),
   db.select({userId:s.comments.userId,likes:s.comments.likes,hidden:s.comments.hidden,kind:s.comments.kind,createdAt:s.comments.createdAt}).from(s.comments),
-  db.select({userId:s.posts.userId,channel:s.posts.channel,likes:s.posts.likes,hidden:s.posts.hidden,createdAt:s.posts.createdAt}).from(s.posts),
+  db.select({userId:s.posts.userId,channel:s.posts.channel,parentId:s.posts.parentId,likes:s.posts.likes,hidden:s.posts.hidden,createdAt:s.posts.createdAt}).from(s.posts),
   db.select({userId:s.lists.userId}).from(s.lists),
-  db.select({userId:s.moments.userId}).from(s.moments),
-  db.select({userId:s.groupPosts.userId,likes:s.groupPosts.likes}).from(s.groupPosts),
+  db.select({userId:s.moments.userId,likes:s.moments.likes}).from(s.moments),
+  db.select({userId:s.groupPosts.userId,likes:s.groupPosts.likes,createdAt:s.groupPosts.createdAt}).from(s.groupPosts),
   db.select({userId:s.communityPosts.userId,likes:s.communityPosts.likes,hidden:s.communityPosts.hidden,createdAt:s.communityPosts.createdAt}).from(s.communityPosts),
   db.select({userId:s.groupMembers.userId,groupId:s.groupMembers.groupId,role:s.groupMembers.role}).from(s.groupMembers),
   db.select({id:s.groups.id,type:s.groups.type,ownerId:s.groups.ownerId}).from(s.groups),
@@ -1475,6 +1482,10 @@ async function loadBadgeData(ctx:Ctx,users:(typeof s.users.$inferSelect)[],
   readDaysOf.set(u.id,new Set());}
  const bump=(uid:number|null|undefined,fn:(st:BadgeStats)=>void)=>{
   if(uid==null)return;const row=out.get(uid);if(row)fn(row.stats);};
+ // Baris aktivitas mentah per user buat formula reputasi hosted
+ // (cap harian per jenis, skala poin 5x, chat per 5 pesan, dst).
+ const repRows=new Map<number,RepRows>();
+ const repOf=(uid:number)=>{let r=repRows.get(uid);if(!r){r=emptyRepRows();repRows.set(uid,r);}return r;};
  for(const b of bookmarks)bump(b.userId,st=>{
   st.bookmarks=(st.bookmarks||0)+1;if(b.status==="Completed")st.completed=(st.completed||0)+1;
   const ser=seriesById.get(b.seriesId);if(!ser)return;
@@ -1492,19 +1503,26 @@ async function loadBadgeData(ctx:Ctx,users:(typeof s.users.$inferSelect)[],
  // sama dengan hosted. Konten hidden tidak ikut terhitung.
  const hourFmt=new Intl.DateTimeFormat("en-US",{hour:"numeric",hourCycle:"h23",timeZone:"Asia/Jakarta"});
  const isNight=(d:Date)=>{const h=Number(hourFmt.format(d));return h>=0&&h<4;};
- for(const c of comments)if(!c.hidden)bump(c.userId,st=>{
-  st.comments=(st.comments||0)+1;st.reputation=(st.reputation||0)+(c.likes||0);
+ for(const c of comments)if(!c.hidden){repOf(c.userId).comments.push(c);bump(c.userId,st=>{
+  st.comments=(st.comments||0)+1;st.likesReceived=(st.likesReceived||0)+(c.likes||0);
   if(c.kind==="review")st.reviews=(st.reviews||0)+1;
-  if(isNight(c.createdAt))st.nightOwl=(st.nightOwl||0)+1;});
- for(const x of posts)if(!x.hidden&&!x.channel.startsWith("dm:"))bump(x.userId,st=>{
-  st.reputation=(st.reputation||0)+(x.likes||0);
-  if(isNight(x.createdAt))st.nightOwl=(st.nightOwl||0)+1;});
+  if(isNight(c.createdAt))st.nightOwl=(st.nightOwl||0)+1;});}
+ for(const x of posts)if(!x.hidden&&!x.channel.startsWith("dm:")){
+  repOf(x.userId).posts.push(x);
+  bump(x.userId,st=>{
+  st.likesReceived=(st.likesReceived||0)+(x.likes||0);
+  if(isNight(x.createdAt))st.nightOwl=(st.nightOwl||0)+1;});}
  for(const l of lists)bump(l.userId,st=>{st.lists=(st.lists||0)+1;});
- for(const m of moments)bump(m.userId,st=>{st.moments=(st.moments||0)+1;});
- for(const x of groupPosts)bump(x.userId,st=>{st.forumPosts=(st.forumPosts||0)+1;st.reputation=(st.reputation||0)+(x.likes||0);});
- for(const x of communityPosts)if(!x.hidden)bump(x.userId,st=>{
-  st.forumPosts=(st.forumPosts||0)+1;st.reputation=(st.reputation||0)+(x.likes||0);
-  if(isNight(x.createdAt))st.nightOwl=(st.nightOwl||0)+1;});
+ for(const m of moments){repOf(m.userId).momentLikes+=Math.max(0,m.likes||0);
+  bump(m.userId,st=>{st.moments=(st.moments||0)+1;});}
+ // Thread forum komunitas + post forum grup = bucket "thread" hosted
+ // (+10, maks +30/hari, like +5). Self-host memisah tabelnya, formula sama.
+ for(const x of groupPosts){repOf(x.userId).groupPosts.push(x);
+  bump(x.userId,st=>{st.forumPosts=(st.forumPosts||0)+1;st.likesReceived=(st.likesReceived||0)+(x.likes||0);});}
+ for(const x of communityPosts)if(!x.hidden){repOf(x.userId).groupPosts.push(x);
+  bump(x.userId,st=>{
+  st.forumPosts=(st.forumPosts||0)+1;st.likesReceived=(st.likesReceived||0)+(x.likes||0);
+  if(isNight(x.createdAt))st.nightOwl=(st.nightOwl||0)+1;});}
  const ledBy=new Map<number,Set<number>>();
  const markLed=(uid:number|null|undefined,gid:number)=>{if(uid==null)return;
   let set=ledBy.get(uid);if(!set){set=new Set();ledBy.set(uid,set);}set.add(gid);};
@@ -1518,6 +1536,11 @@ async function loadBadgeData(ctx:Ctx,users:(typeof s.users.$inferSelect)[],
   bump(c.uploaderId,st=>{st.uploads=(st.uploads||0)+1;});
  for(const u of users){
   const row=out.get(u.id)!;const st=row.stats;
+  const rows=repOf(u.id);
+  rows.groupsJoined=members.filter(m=>m.userId===u.id).length;
+  rows.groupsLed=st.groupsLed||0;
+  st.groupsJoined=rows.groupsJoined;
+  st.reputation=reputationScore(rows);
   for(const [type,n] of typeCountsOf.get(u.id)!)st["type:"+type]=n;
   st.genreExplorer=genresOf.get(u.id)!.size;
   const days=[...readDaysOf.get(u.id)!].sort();
@@ -1976,21 +1999,48 @@ export const Actions={
    const st={...(badgeData.get(uid)?.stats||{})};
    for(const d of badgeDefById.values())if(st[d.stat]===undefined)st[d.stat]=0;
    return st;};
-  const pubUsers=await Promise.all(allUsers.filter(u=>!u.banned).map(async u=>{
+  // Kartu profil (tap username) + kartu detail badge (tap ikon badge)
+  // butuh daftar badge yang sudah earned tiap user, nilai stat badge
+  // earned itu, rarity-nya, dan counter publik reputasi/komentar/bab
+  // dibaca. Rarity = persen user aktif yang nilainya >= nilai user ini
+  // untuk stat badge tersebut ("Top 6,9%"). Toggle showNameBadges mati
+  // menyembunyikan daftar earned + rarity; counter publik tetap tampil
+  // karena memang tampil di profil publik. Sama dengan hosted.
+  const activeUsers=allUsers.filter(u=>!u.banned);
+  const earnedOf=new Map(activeUsers.map(u=>{
+   const st=badgeData.get(u.id)?.stats||{};
+   return[u.id,badgeCatalog(st).filter(d=>d.earned).map(d=>d.id)] as const;}));
+  const rarityOf=new Map(activeUsers.map(u=>{
+   const st=badgeData.get(u.id)?.stats||{};
+   const rarity:Record<string,number>={};
+   for(const id of earnedOf.get(u.id)||[]){
+    const def=badgeDefById.get(id);if(!def)continue;
+    const mine=st[def.stat]||0;
+    const holders=activeUsers.filter(x=>(badgeData.get(x.id)?.stats[def.stat]||0)>=mine).length;
+    rarity[id]=activeUsers.length
+     ?Math.round(holders/activeUsers.length*1000)/10:100;}
+   return[u.id,rarity] as const;}));
+  const pubUsers=await Promise.all(activeUsers.map(async u=>{
    const row=badgeData.get(u.id);
    const equipped=row?.equippedBadges||[];
    const show=row?.showNameBadges!==false;
-   const visibleStats:BadgeStats={};
-   if(show)for(const id of equipped){
+   const full=row?.stats||{};
+   const visibleStats:BadgeStats={
+    reputation:full.reputation||0,comments:full.comments||0,
+    chaptersRead:full.chaptersRead||0};
+   if(show)for(const id of earnedOf.get(u.id)||[]){
     const def=badgeDefById.get(id);
-    if(def)visibleStats[def.stat]=row?.stats[def.stat]||0;}
-   return{...(await pub(ctx,u)),
+    if(def)visibleStats[def.stat]=full[def.stat]||0;}
+   return{...(await pub(ctx,u)),reputation:full.reputation||0,
    premium:premiumIds.has(u.id),
    badgeStats:user&&u.id===user.id?fullBadgeStats(u.id):visibleStats,
    equippedBadges:equipped,showNameBadges:show,
+   earnedBadges:show?earnedOf.get(u.id)||[]:[],
+   badgeRarity:show?rarityOf.get(u.id)||{}:{},
    links:linksOf.get(u.id)||{},uploaderPoints:userPoints.get(u.id)||0};}));
-  const pubMeUser=user?{...(await pubMe(ctx,user)),premium:premiumIds.has(user.id),
+  const pubMeUser=user?{...(await pubMe(ctx,user)),reputation:badgeData.get(user.id)?.stats.reputation||0,premium:premiumIds.has(user.id),
    badgeStats:fullBadgeStats(user.id),equippedBadges:badgeData.get(user.id)?.equippedBadges||[],showNameBadges:badgeData.get(user.id)?.showNameBadges!==false,
+   earnedBadges:earnedOf.get(user.id)||[],badgeRarity:rarityOf.get(user.id)||{},
    savedMediaQuota:savedMediaQuotaFor(site.savedMediaQuota,viewerPremium),
    totpEnabled:user.totpEnabled,trustedUploader:!!user.trustedUploader,
    apiKeyPrefix:await getPref(ctx,user.id,"apiKeyPrefix"),
@@ -3493,7 +3543,9 @@ export const Actions={
       if(!g)return{ok:false,message:"That group no longer exists."};
       const [mem]=await db.select().from(s.groupMembers).where(and(eq(s.groupMembers.groupId,gid),eq(s.groupMembers.userId,uid)));
       if(!mem&&g.ownerId!==uid&&user.role!=="admin")return{ok:false,message:"Join "+g.name+" to chat with its members."};
-      if((user.exp||0)<=site.groupChatReputationGate&&user.role!=="admin")return{ok:false,message:"You need more than "+site.groupChatReputationGate+" reputation to chat here."};}
+      if(user.role!=="admin"){
+       const rep=(await loadBadgeData(ctx,[user],new Set())).get(uid)?.stats.reputation||0;
+       if(rep<=site.groupChatReputationGate)return{ok:false,message:"You need more than "+site.groupChatReputationGate+" reputation to chat here."};}}
      const body=String(p.body||"").trim().slice(0,1000);
      const pollParsed=parsePollInput(p.poll);
      if("error" in pollParsed)return{ok:false,message:pollParsed.error};

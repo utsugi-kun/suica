@@ -11,7 +11,7 @@ import { SynopsisText } from "./synopsis";
 import { isHttpsImageSrc, normalizeNovelContent, novelBlocks, novelContentToText, sanitizeNovelHtml } from "../../server/src/novel-html";
 import { AdBody, ReaderAdSlot } from "./ad-slot";
 import { BufferedPageImage } from "./reader-preload";
-import { AGE_ACK_KEY, ageGateDecision, normalizeCharacterRole, badgeCatalog, parseEquippedBadges, badgeSlotLimit } from "../../server/src/shared-rules";
+import { AGE_ACK_KEY, ageGateDecision, normalizeCharacterRole, badgeCatalog, badgeTierIcon, badgeTierColor, parseEquippedBadges, badgeSlotLimit } from "../../server/src/shared-rules";
 /* Dummy catalog covers: original anime-style illustrations generated for
    Suica's seeded series (no copyrighted manga art). Stored as owned build
    assets; a real uploaded cover (coverUrl) always takes precedence. */
@@ -271,7 +271,9 @@ const SORTS = ["Most Popular","Trending Now","Highest Rated","Most Followed","Mo
 const typeColor = (t:string)=> t==="Manga"?"var(--accent)":t==="Manhwa"?"#2f7de1":t==="Manhua"?"#e07b2a":"#14919b";
 const fmt=(n:number)=> n>=1e6?(n/1e6).toFixed(1)+"M":n>=1e3?(n/1e3).toFixed(1)+"K":String(n??0);
 const ago=(d:string|number)=>{const s=(Date.now()-new Date(d).getTime())/1000;if(s<3600)return Math.max(1,Math.floor(s/60))+"m ago";if(s<86400)return Math.floor(s/3600)+"h ago";if(s<86400*30)return Math.floor(s/86400)+"d ago";if(s<86400*365)return Math.floor(s/(86400*30))+"mo ago";return Math.floor(s/(86400*365))+"y ago";};
-const level=(exp:number)=>Math.floor(Math.sqrt((exp||0)/100))+1;
+// Level dari reputasi: L mulai di (L-1)^2*25 reputasi.
+const level=(rep:number)=>Math.floor(Math.sqrt((rep||0)/25))+1;
+const reputationOf=(u:D)=>Number(u?.reputation??u?.badgeStats?.reputation??0)||0;
 const initials=(t:string)=>t.split(/\s+/).filter(Boolean).slice(0,2).map(w=>w[0]).join("").toUpperCase();
 // Nama tampil: profile name bila ada, selain itu username (handle unik).
 const dname=(u:D)=>u?.profileName?.trim()||u?.username||"reader";
@@ -433,7 +435,7 @@ const EDITIONS=["Standard","Color","Volume","Uncensored"];
 const REQUEST_STATUSES=["Open","Looking into it","Queued","Added","Can't add","Duplicate"];
 const UPLOAD_STATUS_LABEL:Record<string,string>={draft:"Draft",ready:"Ready to publish",review:"In admin review",
  scheduled:"Scheduled",published:"Published",rejected:"Not approved"};
-const PATHS:Record<string,string>={menu:"M4 6h16M4 12h16M4 18h16",search:"M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14Zm10 17-4.3-4.3",bell:"M18 9a6 6 0 1 0-12 0c0 6-2 7-2 7h16s-2-1-2-7ZM10 20a2 2 0 0 0 4 0",bookmark:"M6 3h12v18l-6-4-6 4z",compass:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm3.5-12.5-2 5-5 2 2-5z",x:"M6 6l12 12M18 6L6 18",chev:"m9 6 6 6-6 6",star:"m12 3 2.7 5.6 6.1.8-4.5 4.2 1.1 6L12 16.7 6.6 19.6l1.1-6L3.2 9.4l6.1-.8z",heart:"M12 20.5S4 15.5 4 9.8A4.6 4.6 0 0 1 12 7a4.6 4.6 0 0 1 8 2.8c0 5.7-8 10.7-8 10.7Z",eye:"M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Zm10 3a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z",list:"M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01",users:"M16 19a4 4 0 0 0-8 0M12 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z",trophy:"M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0zM7 6H4a3 3 0 0 0 3 4M17 6h3a3 3 0 0 1-3 4",upload:"M12 16V4m0 0 4 4m-4-4L8 8M4 20h16",settings:"M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm7-3a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.3 1a7 7 0 0 0-2-1.2L14.2 3h-4l-.4 2.7a7 7 0 0 0-2 1.2l-2.3-1-2 3.4 2 1.5A7 7 0 0 0 5.4 12c0 .4 0 .8.1 1.2l-2 1.5 2 3.4 2.3-1a7 7 0 0 0 2 1.2l.4 2.7h4l.4-2.7a7 7 0 0 0 2-1.2l2.3 1 2-3.4-2-1.5c.1-.4.1-.8.1-1.2Z",msg:"M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5Z",home:"m3 11 9-8 9 8M5 10v10h14V10",clock:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-13v5l3 2",flame:"M12 22c4 0 7-2.7 7-6.5 0-3-2-5.5-3.5-7C14 6.7 13 5 13 2c-3 2-5 4.5-5 7-1-.5-1.7-1.3-2.2-2.5C5.3 8 5 10 5 12.5 5 18 8 22 12 22Z",crown:"m3 8 4 4 5-6 5 6 4-4v9H3z",book:"M4 19V5a2 2 0 0 1 2-2h14v16H6a2 2 0 0 0-2 2Zm0 0a2 2 0 0 0 2 2h14",play:"M6 4l14 8-14 8z",check:"m4 12 5 5L20 6",plus:"M12 5v14M5 12h14",filter:"M4 5h16l-6 7v5l-4 2v-7z",shield:"M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z",gift:"M4 11h16v9H4zM12 11v9M4 7h16v4H4zM12 7a3 3 0 1 1 3-3c0 2-3 3-3 3Zm0 0a3 3 0 1 0-3-3c0 2 3 3 3 3Z",code:"m8 8-4 4 4 4M16 8l4 4-4 4M13 4l-2 16",link:"M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1.5 1.5M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1.5-1.5",mail:"M3 6h18v12H3zM3 7l9 6 9-6",download:"M12 4v11m0 0 4-4m-4 4-4-4M4 20h16",headphones:"M4 15v-2a8 8 0 0 1 16 0v2M4 15h3v5H5a1 1 0 0 1-1-1zM20 15h-3v5h2a1 1 0 0 0 1-1z",pause:"M8 5v14M16 5v14",ban:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm-6.5-6.5 13-13",image:"M4 5h16v14H4zM4 16l5-5 3 3 3-3 5 5M9 9h.01",quote:"M7 7h4v4c0 3-2 5-4 6M15 7h4v4c0 3-2 5-4 6",sparkle:"M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 15l.9 2.6L22.5 18.5l-2.6.9L19 22l-.9-2.6-2.6-.9 2.6-.9z",zap:"M13 2 4 14h6l-1 8 9-12h-6z",moon:"M20 14A8 8 0 1 1 10 4a6.5 6.5 0 0 0 10 10Z",lock:"M6 11h12v10H6zM9 11V8a3 3 0 0 1 6 0v3",check2:"m4 12 5 5L20 6",thumb:"M7 11v9H4v-9h3Zm0 0 4.2-7.2c1.6 0 2.8 1.2 2.8 2.8L13.4 11H20a2 2 0 0 1 2 2.4l-1.2 5A2 2 0 0 1 18.8 20H7",thumbDown:"M7 13V4H4v9h3Zm0 0 4.2 7.2c1.6 0 2.8-1.2 2.8-2.8L13.4 13H20a2 2 0 0 0 2-2.4l-1.2-5A2 2 0 0 0 18.8 4H7",share:"M13 5.5 20 12l-7 6.5V15c-5 0-8 1.5-10 4.5C3.5 13 6.5 9 13 8.5z",fork:"M6 3v6a3 3 0 0 0 3 3h6a3 3 0 0 1 3 3v6M6 3a2 2 0 1 0 0 .01M18 3v6M18 3a2 2 0 1 0 0 .01M18 21a2 2 0 1 0 0 .01",sliders:"M5 7h9M18 7h1M5 17h3M12 17h7M16 4v6M10 14v6",crop:"M6 2v14a2 2 0 0 0 2 2h14M2 6h14a2 2 0 0 1 2 2v14",reload:"M20 12a8 8 0 1 1-2.3-5.6M20 3v4h-4",maximize:"M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5",battery:"M2 8h16v8H2zM20 11v2M5 11v2M9 11v2",gauge:"M5 19a9 9 0 1 1 14 0M12 14l4-4",contrast:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-18v18a9 9 0 0 0 0-18Z",hash:"M9 3 7 21M17 3l-2 18M4 8h17M3 16h17",tap:"M9 11V5a2 2 0 1 1 4 0v6l4 1c1 .3 1.6 1.2 1.4 2.3l-.7 4A3 3 0 0 1 14.7 21H11a5 5 0 0 1-4-2.2L4.6 15c-.5-.8-.2-1.8.6-2.2.7-.4 1.6-.1 2 .6L9 15",vibrate:"M8 4h8v16H8zM4 8v8M20 8v8",scrollbar:"M17 3v18M17 7h.01M17 17h.01M7 5h6M7 10h6M7 15h6",copy:"M9 9h11v11H9zM5 15H4V4h11v1",squareCheck:"M5 4h14v16H5zM9 12l2 2 4-4",palette:"M12 21a9 9 0 1 1 9-9c0 2-1.6 3-3.5 3H15a2.5 2.5 0 0 0-1.8 4c.4.5.3 2-1.2 2ZM7.5 10h.01M12 7h.01M16.5 10h.01",idcard:"M3 5h18v14H3zM8 10a2 2 0 1 0 0 .01M5.5 16c.7-1.4 4.3-1.4 5 0M14 9h4M14 13h4",history:"M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 8v4l3 2",user:"M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 10a7 7 0 0 1 14 0",android:"M7 10h10v7a2 2 0 0 1-2 2h-6a2 2 0 0 1-2-2zM7 10l-1.5-3M17 10l1.5-3M9.5 13h.01M14.5 13h.01M5 12v4M19 12v4",pencil:"M17 3a2.8 2.8 0 1 1 4 4L8 20l-5 1 1-5z",note:"M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6",trash:"M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6",calendar:"M5 5h14v16H5zM5 10h14M8 3v4M16 3v4",chart:"M4 20V10M10 20V4M16 20v-8M22 20H2",globe:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3Z",phone:"M7 2h10v20H7zM11 18h2",key:"M14 10a4 4 0 1 0 4 4c.7 0 1.3-.2 1.9-.5L22 15v-3h-3v-3h-3l-1.4 1.4c-.3-.1-.6-.1-1-.1A4 4 0 0 0 14 10Zm-4 0h.01",grip:"M9 5h.01M9 12h.01M9 19h.01M15 5h.01M15 12h.01M15 19h.01",pin:"M12 21s-6-5.3-6-10a6 6 0 0 1 12 0c0 4.7-6 10-6 10Zm0-8a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z",logout:"M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9",dots:"M12 5h.01M12 12h.01M12 19h.01",grid:"M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",rows:"M4 6h16M4 12h16M4 18h16",arrowUp:"M12 19V5m0 0-6 6m6-6 6 6",info:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM12 11v6M12 7h.01",camera:"M4 8h3l2-3h6l2 3h3v11H4zM12 16a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z",cloud:"M7 18.5a4.5 4.5 0 1 1 .6-8.96A6 6 0 0 1 19.3 11 3.6 3.6 0 0 1 18 18.5H7Zm5-7.5v6m0-6-2.2 2.2M12 11l2.2 2.2",tag:"M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9zM7.5 7.5h.01",send:"M22 2 11 13M22 2l-7 20-4-9-9-4z",thumbtack:"M9 4h6l-1 7 3 3H7l3-3zM12 14v7",arrowDown:"M12 5v14m0 0 6-6m-6 6-6-6",smile:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM8.5 14.5c1 1.2 2.2 1.8 3.5 1.8s2.5-.6 3.5-1.8M9 9.5h.01M15 9.5h.01",paperclip:"m21 12.5-8.5 8.5a5.5 5.5 0 0 1-7.8-7.8L13 5a3.7 3.7 0 0 1 5.2 5.2l-8.2 8.2a1.85 1.85 0 0 1-2.6-2.6L14 9.2",megaphone:"m3 11 14-5v12L3 13zM7 13v5a2 2 0 0 0 4 0v-3.5",discord:"M5 6c4-1.5 10-1.5 14 0l1.5 10c-2 1.5-4 2.3-6 2.7l-1-2c1.5-.4 2.6-1 3.5-1.7-3 1.4-7 1.4-10 0 .9.7 2 1.3 3.5 1.7l-1 2c-2-.4-4-1.2-6-2.7zM8.5 14h.01M15.5 14h.01",trending:"M3 17l6-6 4 4 8-8M15 7h6v6",rocket:"M12 15c5-3 7-8 7-12-4 0-9 2-12 7l-3 7 7-3zM9 12l-4-1 2.5-2.5M12 15l1 4 2.5-2.5M14.5 9.5h.01",coffee:"M4 10h12v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5zM16 11h1.5a3 3 0 0 1 0 6H16M7.5 3v3M11.5 3v3",gem:"M7 3h10l4 6-9 12L3 9zM3 9h18M12 21 8.5 9 12 3l3.5 6z",timer:"M10 2h4M12 6v3l2.5 2.5M12 21a8 8 0 1 0 0-16 8 8 0 0 0 0 16Z",sofa:"M5 11V8a3 3 0 0 1 3-3h8a3 3 0 0 1 3 3v3M3 13a2 2 0 0 1 4 0v1h10v-1a2 2 0 0 1 4 0v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM5 18v2M19 18v2",shuffle:"M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5",help:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm-1.5-12.5a1.8 1.8 0 1 1 2.6 1.6c-.7.3-1.1.8-1.1 1.9M12 17h.01",keyboard:"M3 6h18v12H3zM7 10h.01M11 10h.01M15 10h.01M17 10h.01M7 14h10",swords:"M4 4l11 11M20 4L9 15M14 4h6v6M4 14v6h6",feather:"M20 4c-6 0-12 6-13 13l-2 3 3-2C15 16 20 10 20 4ZM7 17C10 12 14 8 18 6",layers:"m12 3 9 5-9 5-9-5zM3 13l9 5 9-5",badgeCheck:"M12 3l2 2 3-.5 1 3 3 1-1.5 2.5L21 14l-3 1-1 3-3-.5-2 2-2-2-3 .5-1-3-3-1 1.5-3L3 8.5l3-1 1-3 3 .5zM9 12l2 2 4-4",ghost:"M5 21V11a7 7 0 0 1 14 0v10l-3.5-2.5L12 21l-3.5-2.5zM9.5 11h.01M14.5 11h.01"};
+const PATHS:Record<string,string>={menu:"M4 6h16M4 12h16M4 18h16",search:"M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14Zm10 17-4.3-4.3",bell:"M18 9a6 6 0 1 0-12 0c0 6-2 7-2 7h16s-2-1-2-7ZM10 20a2 2 0 0 0 4 0",bookmark:"M6 3h12v18l-6-4-6 4z",compass:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm3.5-12.5-2 5-5 2 2-5z",x:"M6 6l12 12M18 6L6 18",chev:"m9 6 6 6-6 6",star:"m12 3 2.7 5.6 6.1.8-4.5 4.2 1.1 6L12 16.7 6.6 19.6l1.1-6L3.2 9.4l6.1-.8z",heart:"M12 20.5S4 15.5 4 9.8A4.6 4.6 0 0 1 12 7a4.6 4.6 0 0 1 8 2.8c0 5.7-8 10.7-8 10.7Z",eye:"M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Zm10 3a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z",list:"M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01",users:"M16 19a4 4 0 0 0-8 0M12 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z",trophy:"M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0zM7 6H4a3 3 0 0 0 3 4M17 6h3a3 3 0 0 1-3 4",upload:"M12 16V4m0 0 4 4m-4-4L8 8M4 20h16",settings:"M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm7-3a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.3 1a7 7 0 0 0-2-1.2L14.2 3h-4l-.4 2.7a7 7 0 0 0-2 1.2l-2.3-1-2 3.4 2 1.5A7 7 0 0 0 5.4 12c0 .4 0 .8.1 1.2l-2 1.5 2 3.4 2.3-1a7 7 0 0 0 2 1.2l.4 2.7h4l.4-2.7a7 7 0 0 0 2-1.2l2.3 1 2-3.4-2-1.5c.1-.4.1-.8.1-1.2Z",msg:"M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5Z",home:"m3 11 9-8 9 8M5 10v10h14V10",clock:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-13v5l3 2",flame:"M12 22c4 0 7-2.7 7-6.5 0-3-2-5.5-3.5-7C14 6.7 13 5 13 2c-3 2-5 4.5-5 7-1-.5-1.7-1.3-2.2-2.5C5.3 8 5 10 5 12.5 5 18 8 22 12 22Z",crown:"m3 8 4 4 5-6 5 6 4-4v9H3z",book:"M4 19V5a2 2 0 0 1 2-2h14v16H6a2 2 0 0 0-2 2Zm0 0a2 2 0 0 0 2 2h14",play:"M6 4l14 8-14 8z",check:"m4 12 5 5L20 6",plus:"M12 5v14M5 12h14",filter:"M4 5h16l-6 7v5l-4 2v-7z",shield:"M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z",gift:"M4 11h16v9H4zM12 11v9M4 7h16v4H4zM12 7a3 3 0 1 1 3-3c0 2-3 3-3 3Zm0 0a3 3 0 1 0-3-3c0 2 3 3 3 3Z",code:"m8 8-4 4 4 4M16 8l4 4-4 4M13 4l-2 16",link:"M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1.5 1.5M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1.5-1.5",mail:"M3 6h18v12H3zM3 7l9 6 9-6",download:"M12 4v11m0 0 4-4m-4 4-4-4M4 20h16",headphones:"M4 15v-2a8 8 0 0 1 16 0v2M4 15h3v5H5a1 1 0 0 1-1-1zM20 15h-3v5h2a1 1 0 0 0 1-1z",pause:"M8 5v14M16 5v14",ban:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm-6.5-6.5 13-13",image:"M4 5h16v14H4zM4 16l5-5 3 3 3-3 5 5M9 9h.01",quote:"M7 7h4v4c0 3-2 5-4 6M15 7h4v4c0 3-2 5-4 6",sparkle:"M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 15l.9 2.6L22.5 18.5l-2.6.9L19 22l-.9-2.6-2.6-.9 2.6-.9z",zap:"M13 2 4 14h6l-1 8 9-12h-6z",moon:"M20 14A8 8 0 1 1 10 4a6.5 6.5 0 0 0 10 10Z",lock:"M6 11h12v10H6zM9 11V8a3 3 0 0 1 6 0v3",check2:"m4 12 5 5L20 6",thumb:"M7 11v9H4v-9h3Zm0 0 4.2-7.2c1.6 0 2.8 1.2 2.8 2.8L13.4 11H20a2 2 0 0 1 2 2.4l-1.2 5A2 2 0 0 1 18.8 20H7",thumbDown:"M7 13V4H4v9h3Zm0 0 4.2 7.2c1.6 0 2.8-1.2 2.8-2.8L13.4 13H20a2 2 0 0 0 2-2.4l-1.2-5A2 2 0 0 0 18.8 4H7",share:"M13 5.5 20 12l-7 6.5V15c-5 0-8 1.5-10 4.5C3.5 13 6.5 9 13 8.5z",fork:"M6 3v6a3 3 0 0 0 3 3h6a3 3 0 0 1 3 3v6M6 3a2 2 0 1 0 0 .01M18 3v6M18 3a2 2 0 1 0 0 .01M18 21a2 2 0 1 0 0 .01",sliders:"M5 7h9M18 7h1M5 17h3M12 17h7M16 4v6M10 14v6",crop:"M6 2v14a2 2 0 0 0 2 2h14M2 6h14a2 2 0 0 1 2 2v14",reload:"M20 12a8 8 0 1 1-2.3-5.6M20 3v4h-4",maximize:"M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5",battery:"M2 8h16v8H2zM20 11v2M5 11v2M9 11v2",gauge:"M5 19a9 9 0 1 1 14 0M12 14l4-4",contrast:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-18v18a9 9 0 0 0 0-18Z",hash:"M9 3 7 21M17 3l-2 18M4 8h17M3 16h17",tap:"M9 11V5a2 2 0 1 1 4 0v6l4 1c1 .3 1.6 1.2 1.4 2.3l-.7 4A3 3 0 0 1 14.7 21H11a5 5 0 0 1-4-2.2L4.6 15c-.5-.8-.2-1.8.6-2.2.7-.4 1.6-.1 2 .6L9 15",vibrate:"M8 4h8v16H8zM4 8v8M20 8v8",scrollbar:"M17 3v18M17 7h.01M17 17h.01M7 5h6M7 10h6M7 15h6",copy:"M9 9h11v11H9zM5 15H4V4h11v1",squareCheck:"M5 4h14v16H5zM9 12l2 2 4-4",palette:"M12 21a9 9 0 1 1 9-9c0 2-1.6 3-3.5 3H15a2.5 2.5 0 0 0-1.8 4c.4.5.3 2-1.2 2ZM7.5 10h.01M12 7h.01M16.5 10h.01",idcard:"M3 5h18v14H3zM8 10a2 2 0 1 0 0 .01M5.5 16c.7-1.4 4.3-1.4 5 0M14 9h4M14 13h4",history:"M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 8v4l3 2",user:"M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 10a7 7 0 0 1 14 0",android:"M7 10h10v7a2 2 0 0 1-2 2h-6a2 2 0 0 1-2-2zM7 10l-1.5-3M17 10l1.5-3M9.5 13h.01M14.5 13h.01M5 12v4M19 12v4",pencil:"M17 3a2.8 2.8 0 1 1 4 4L8 20l-5 1 1-5z",note:"M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6",trash:"M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6",calendar:"M5 5h14v16H5zM5 10h14M8 3v4M16 3v4",chart:"M4 20V10M10 20V4M16 20v-8M22 20H2",globe:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3Z",phone:"M7 2h10v20H7zM11 18h2",key:"M14 10a4 4 0 1 0 4 4c.7 0 1.3-.2 1.9-.5L22 15v-3h-3v-3h-3l-1.4 1.4c-.3-.1-.6-.1-1-.1A4 4 0 0 0 14 10Zm-4 0h.01",grip:"M9 5h.01M9 12h.01M9 19h.01M15 5h.01M15 12h.01M15 19h.01",pin:"M12 21s-6-5.3-6-10a6 6 0 0 1 12 0c0 4.7-6 10-6 10Zm0-8a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z",logout:"M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9",dots:"M12 5h.01M12 12h.01M12 19h.01",grid:"M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",rows:"M4 6h16M4 12h16M4 18h16",arrowUp:"M12 19V5m0 0-6 6m6-6 6 6",info:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM12 11v6M12 7h.01",camera:"M4 8h3l2-3h6l2 3h3v11H4zM12 16a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z",cloud:"M7 18.5a4.5 4.5 0 1 1 .6-8.96A6 6 0 0 1 19.3 11 3.6 3.6 0 0 1 18 18.5H7Zm5-7.5v6m0-6-2.2 2.2M12 11l2.2 2.2",tag:"M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9zM7.5 7.5h.01",send:"M22 2 11 13M22 2l-7 20-4-9-9-4z",thumbtack:"M9 4h6l-1 7 3 3H7l3-3zM12 14v7",arrowDown:"M12 5v14m0 0 6-6m-6 6-6-6",smile:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM8.5 14.5c1 1.2 2.2 1.8 3.5 1.8s2.5-.6 3.5-1.8M9 9.5h.01M15 9.5h.01",paperclip:"m21 12.5-8.5 8.5a5.5 5.5 0 0 1-7.8-7.8L13 5a3.7 3.7 0 0 1 5.2 5.2l-8.2 8.2a1.85 1.85 0 0 1-2.6-2.6L14 9.2",megaphone:"m3 11 14-5v12L3 13zM7 13v5a2 2 0 0 0 4 0v-3.5",discord:"M5 6c4-1.5 10-1.5 14 0l1.5 10c-2 1.5-4 2.3-6 2.7l-1-2c1.5-.4 2.6-1 3.5-1.7-3 1.4-7 1.4-10 0 .9.7 2 1.3 3.5 1.7l-1 2c-2-.4-4-1.2-6-2.7zM8.5 14h.01M15.5 14h.01",trending:"M3 17l6-6 4 4 8-8M15 7h6v6",rocket:"M12 15c5-3 7-8 7-12-4 0-9 2-12 7l-3 7 7-3zM9 12l-4-1 2.5-2.5M12 15l1 4 2.5-2.5M14.5 9.5h.01",coffee:"M4 10h12v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5zM16 11h1.5a3 3 0 0 1 0 6H16M7.5 3v3M11.5 3v3",gem:"M7 3h10l4 6-9 12L3 9zM3 9h18M12 21 8.5 9 12 3l3.5 6z",timer:"M10 2h4M12 6v3l2.5 2.5M12 21a8 8 0 1 0 0-16 8 8 0 0 0 0 16Z",sofa:"M5 11V8a3 3 0 0 1 3-3h8a3 3 0 0 1 3 3v3M3 13a2 2 0 0 1 4 0v1h10v-1a2 2 0 0 1 4 0v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM5 18v2M19 18v2",shuffle:"M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5",help:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm-1.5-12.5a1.8 1.8 0 1 1 2.6 1.6c-.7.3-1.1.8-1.1 1.9M12 17h.01",keyboard:"M3 6h18v12H3zM7 10h.01M11 10h.01M15 10h.01M17 10h.01M7 14h10",swords:"M4 4l11 11M20 4L9 15M14 4h6v6M4 14v6h6",feather:"M20 4c-6 0-12 6-13 13l-2 3 3-2C15 16 20 10 20 4ZM7 17C10 12 14 8 18 6",layers:"m12 3 9 5-9 5-9-5zM3 13l9 5 9-5",badgeCheck:"M12 3l2 2 3-.5 1 3 3 1-1.5 2.5L21 14l-3 1-1 3-3-.5-2 2-2-2-3 .5-1-3-3-1 1.5-3L3 8.5l3-1 1-3 3 .5zM9 12l2 2 4-4",ghost:"M5 21V11a7 7 0 0 1 14 0v10l-3.5-2.5L12 21l-3.5-2.5zM9.5 11h.01M14.5 11h.01",sprout:"M12 22v-8M12 14c0-4 3-7 8-7 0 5-3 8-8 7ZM12 14c0-4-3-7-8-7 0 5 3 8 8 7Z",leaf:"M5 19C5 10 12 4 20 4c0 8-6 15-15 15Zm0 0c3-6 7-10 12-12",sun:"M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10Zm0-14v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4",infinity:"M18.2 8.5a4 4 0 1 1 0 7c-5 0-7-7-12-7a4 4 0 1 0 0 7c5 0 7-7 12-7Z",flag:"M5 22V4c4-2 8 2 14 0v10c-6 2-10-2-14 0",laugh:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM8.5 10h.01M15.5 10h.01M7 13.5c1.5 2.8 8.5 2.8 10 0-1 3.2-3 5-5 5s-4-1.8-5-5Z",wand:"m5 19 8.5-8.5M15 3l.8 2.2L18 6l-2.2.8L15 9l-.8-2.2L12 6l2.2-.8zM19 11l.5 1.5L21 13l-1.5.5L19 15l-.5-1.5L17 13l1.5-.5z",skull:"M7 11a5 5 0 0 1 10 0v3h-2.5v4h-5v-4H7zM10 12.5h.01M14 12.5h.01",heartCrack:"M12 20.5S4 15.5 4 9.8A4.6 4.6 0 0 1 12 7a4.6 4.6 0 0 1 8 2.8c0 5.7-8 10.7-8 10.7ZM12.5 7 11 10l2.5 2L12 15",flower:"M12 9.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5ZM12 19.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5ZM9.5 12a2.5 2.5 0 1 0-5 0 2.5 2.5 0 0 0 5 0ZM19.5 12a2.5 2.5 0 1 0-5 0 2.5 2.5 0 0 0 5 0ZM12 12h.01",gradCap:"m12 5 10 4-10 4L2 9zM6 11v5c0 1.5 12 1.5 12 0v-5M22 9v6",award:"M12 15a6 6 0 1 0 0-12 6 6 0 0 0 0 12Zm-3.5 1L7 21l5-2.6L17 21l-1.5-5",radio:"M12 12h.01M8.6 8.6a4.8 4.8 0 0 0 0 6.8M15.4 8.6a4.8 4.8 0 0 1 0 6.8M6 6a8.5 8.5 0 0 0 0 12M18 6a8.5 8.5 0 0 1 0 12",candle:"M9 21h6M10 21v-7h4v7M12 14v-1.5M12 12.5c-1.6-1.6-1.6-3.8 0-5.5 1.6 1.7 1.6 3.9 0 5.5Z",glasses:"M2.5 10h19M5.5 10a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Zm13 0a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z",listOrdered:"M10 6h11M10 12h11M10 18h11M4 6h.01M4 12h.01M4 18h.01",scroll:"M8 4h11a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H8M8 4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2M8 4v16M12 9h5M12 13h5",map:"M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2Zm0 0v14M15 6v14",mountain:"m3 19 6-11 4 6 3-4 5 9z",owl:"M6 6 4.5 3.5M18 6l1.5-2.5M6 5.5A6 6 0 0 1 18 5.5V12a6 6 0 0 1-12 0zM9.5 10h.01M14.5 10h.01M12 12.5l-1 1.5h2z",tree:"M12 3 7 10h3l-4 6h5v5h2v-5h5l-4-6h3z",planet:"M12 16.5a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9ZM2.5 15c6 3.5 13 3.5 19-1.5",wind:"M3 8h9a3 3 0 1 0-3-3M2 12h14a3 3 0 1 1-3 3M4 16h6",hourglass:"M7 3h10M7 21h10M8 3c0 4 8 5 8 9s-8 5-8 9M16 3c0 4-8 5-8 9s8 5 8 9"};
 function Icon({n,size=20}:{n:string;size?:number}){return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={PATHS[n]||PATHS.book}/></svg>;}
 /* Official provider logos, redrawn as inline SVG in each service's own
    shape and brand colors (Discord Clyde on blurple, AniList blue A on
@@ -1060,6 +1062,12 @@ export function App(){
  const [toast,setToast]=useState("");
  const [avatarMenu,setAvatarMenu]=useState(false); const [bellMenu,setBellMenu]=useState(false);
  const [searchOpen,setSearchOpen]=useState(false); const [searchQ,setSearchQ]=useState(""); const [searchTab,setSearchTab]=useState("Series"); const [searchActive,setSearchActive]=useState(0);
+ // Popup username (klik username/avatar) + sheet detail badge (klik
+ // ikon badge di sebelah username), pola video referensi Aditya.
+ const [userSheetId,setUserSheetId]=useState<number|null>(null);
+ const [userSheetAllBadges,setUserSheetAllBadges]=useState(false);
+ const [badgeSheet,setBadgeSheet]=useState<{userId:number;badgeId:string}|null>(null);
+ const [badgeLevelsOpen,setBadgeLevelsOpen]=useState(false);
  const [authOpen,setAuthOpen]=useState(false); const [authMode,setAuthMode]=useState<"login"|"register"|"forgot"|"resetLink">("login");
  const [resetToken,setResetToken]=useState(""); const [authNotice,setAuthNotice]=useState("");
  // Login dari app Android: app membuka /?appLogin=<state acak>, user
@@ -1565,6 +1573,11 @@ export function App(){
  // sama, lalu disisipkan sebagai /blobs/ lokal atau URL CDN storage situs
  // sendiri. Saat mengedit chapter yang sudah ada, chapterId dikirim supaya
  // server mengecek izin edit chapter itu (leader/uploader/admin).
+ // crypto.randomUUID hanya ada di secure context; di http LAN/Termux
+ // upload gambar editor novel gagal sebelum mulai. Fallback ID acak
+ // biasa cukup (server membersihkan karakternya).
+ const uploadIdOf=()=>{try{return crypto.randomUUID();}
+  catch{return "up-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,12);}};
  const uploadNovelImage=async(file:File,groupId:number,chapterId?:number):Promise<string>=>{
   if(!token)throw new Error("Sign in to upload chapter images.");
   if(file.size>25*1024*1024)throw new Error("That image is over 25 MB. Pick a smaller one.");
@@ -1572,7 +1585,7 @@ export function App(){
   if(prepared.blob.size>chapterPageMaxMb*1000000)
    throw new Error("That image is still over "+chapterPageMaxMb+" MB after compression. Choose a smaller one.");
   const r=await api.act({token,kind:"chapterPageUpload",payload:JSON.stringify(
-   {uploadId:crypto.randomUUID(),index:0,dataBase64:await blobToBase64(prepared.blob),
+   {uploadId:uploadIdOf(),index:0,dataBase64:await blobToBase64(prepared.blob),
     mimeType:prepared.mime,groupId,...(chapterId?{chapterId}:{})})});
   if(!r.ok||!r.data)throw new Error(r.message||"Image upload failed. Try again.");
   return /^https?:\/\//.test(r.data)?r.data:"/blobs/"+r.data;};
@@ -1582,7 +1595,7 @@ export function App(){
  const uploadChapterEditPage=(chapterId:number)=>async(blob:Blob,mime:string,index:number):Promise<string>=>{
   if(!token)throw new Error("Sign in to upload chapter pages.");
   const r=await api.act({token,kind:"chapterPageUpload",payload:JSON.stringify(
-   {uploadId:crypto.randomUUID(),index,dataBase64:await blobToBase64(blob),
+   {uploadId:uploadIdOf(),index,dataBase64:await blobToBase64(blob),
     mimeType:mime,chapterId})});
   if(!r.ok||!r.data)throw new Error(r.message||"Page upload failed. Try again.");
   return r.data;};
@@ -1915,7 +1928,7 @@ export function App(){
   try{
    for(const batch of batches){
     if(!batch.pages.length)throw new Error("“"+batch.name+"” has no pages left. Remove it or add images.");
-    const uploadId=crypto.randomUUID();const keys:string[]=[];
+    const uploadId=uploadIdOf();const keys:string[]=[];
     for(let i=0;i<batch.pages.length;i++){
      const pg=batch.pages[i];
      setBatchPageStatus(batch.id,pg.id,"compressing");
@@ -2513,7 +2526,7 @@ export function App(){
 
  useEffect(()=>{const h=(e:D)=>{e.preventDefault();setInstallEvt(e);};window.addEventListener("beforeinstallprompt",h);return()=>window.removeEventListener("beforeinstallprompt",h);},[]);
  useEffect(()=>()=>{stopTts();},[view.chapterId]); // eslint-disable-line
- useEffect(()=>{const h=(e:KeyboardEvent)=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="k"){e.preventDefault();setSearchOpen(true);}if(e.key==="Escape"){setSearchOpen(false);setBurgerOpen(false);setNavMenuOpen(false);setContentOpen(false);setNotifOpen(false);setAuthOpen(false);setSeriesOverflowOpen(false);setAgeConfirmOpen(false);setListAddOpen(false);setConfirmBox(null);}};window.addEventListener("keydown",h);return()=>window.removeEventListener("keydown",h);},[]);
+ useEffect(()=>{const h=(e:KeyboardEvent)=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="k"){e.preventDefault();setSearchOpen(true);}if(e.key==="Escape"){setSearchOpen(false);setBurgerOpen(false);setNavMenuOpen(false);setContentOpen(false);setNotifOpen(false);setAuthOpen(false);setSeriesOverflowOpen(false);setAgeConfirmOpen(false);setListAddOpen(false);setConfirmBox(null);setUserSheetId(null);setBadgeSheet(null);}};window.addEventListener("keydown",h);return()=>window.removeEventListener("keydown",h);},[]);
  useEffect(()=>{if(!autoScroll)return;const t=window.setInterval(()=>{const el=scrollRef.current;if(el)el.scrollTop+=autoScroll;else window.scrollBy({top:autoScroll});},50);return()=>window.clearInterval(t);},[autoScroll]);
  useEffect(()=>{const onResize=()=>setViewportW(window.innerWidth);window.addEventListener("resize",onResize);return()=>window.removeEventListener("resize",onResize);},[]);
  // Dropdown desktop: klik di luar panel/tombolnya menutup; menyusut ke
@@ -2723,13 +2736,18 @@ export function App(){
   if(x?.id)return userById(x.id);
   if(x?.username)return data.users.find((u:D)=>u.username===x.username);
   return undefined;};
+ // Klik username/avatar membuka popup profil (banner, avatar, pill
+ // badge, statistik, View profile + DM) seperti video referensi;
+ // halaman profil penuh dibuka dari tombol View profile di popup.
  const openUserProfile=(x:D)=>{
   const u=resolvePublicUser(x);
   const id=u?.id??(typeof x==="number"?x:x?.id);
-  if(!id)return;
-  setSearchOpen(false);setNotifOpen(false);
+  if(!id||!u)return;
+  setSearchOpen(false);setNotifOpen(false);setBadgeSheet(null);
+  setUserSheetAllBadges(false);setUserSheetId(id);};
+ const goUserProfilePage=(id:number)=>{
+  setUserSheetId(null);setBadgeSheet(null);
   if(me&&id===me.id){setPubMode("Preview");go({name:"profile",section:"Public profile"});return;}
-  if(!u)return;
   go({name:"userProfile",id});};
  const userLink=(x:D,opts:{fallback?:string;className?:string;style?:D;suffix?:string;label?:string}={})=>{
   const u=resolvePublicUser(x);
@@ -3156,7 +3174,7 @@ export function App(){
        <button aria-label="Account menu" onClick={()=>{setAvatarMenu(!avatarMenu);setBellMenu(false);}}><Avatar u={me} size={36}/></button>
        {avatarMenu&&<div className="panel dropdown-pop absolute right-0 top-12 z-50 w-56 p-2 shadow-2xl">
         <div className="px-2 py-2"><div className="font-bold">{dname(me)} <span className="font-normal" style={{color:"var(--dim)"}}>@{me.username}</span> {me.role==="admin"&&<span className="ml-1 rounded bg-red-500/20 px-1.5 py-0.5 text-[10px] font-bold text-red-300">ADMIN</span>}</div>
-        <div className="text-xs" style={{color:"var(--dim)"}}>{fmt(me.exp)} EXP</div></div>
+        <div className="text-xs" style={{color:"var(--dim)"}}>{fmt(reputationOf(me))} Reputation</div></div>
         {[["Overview","home"],["Bookmarks","bookmark"],["My lists","list"],["History","clock"],["Notifications","bell"],["Settings","settings"],["Upload","upload"]].map(([label,icon])=>(
          <button key={label} className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm hover:bg-white/5" onClick={()=>label==="Upload"?go({name:"upload"}):go({name:"profile",section:label})}><Icon n={icon||"home"} size={16}/>{label}</button>))}
         {me.role==="admin"&&<button className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm font-semibold text-sky-300 hover:bg-sky-500/10" onClick={()=>go({name:"admin"})}><Icon n="shield" size={16}/>Admin Dashboard</button>}
@@ -3262,7 +3280,7 @@ export function App(){
    thumb:<span className="w-10 shrink-0"><Cover s={s} small/></span>,
    open:()=>{rememberSearch(searchQ||s.title);setSearchOpen(false);openSeries(s.id);}}))
   :searchTab==="Users"?searchResults.users.map((u:D)=>({key:"u"+u.id,title:dname(u),
-   meta:`@${u.username} · ${fmt(u.exp)} EXP`,
+   meta:`@${u.username} · ${fmt(reputationOf(u))} Reputation`,
    thumb:<Avatar u={u} size={40}/>,
    open:()=>{rememberSearch(searchQ||u.username);setSearchOpen(false);openUserProfile(u);}}))
   :searchTab==="Groups"?searchResults.groups.map((g:D)=>({key:"g"+g.id,title:g.name,
@@ -3576,7 +3594,7 @@ export function App(){
      {me?<>
        <button className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left text-[14.5px] hover:bg-white/5 sm:gap-3.5 sm:rounded-xl sm:py-2.5 sm:text-[16px]" onClick={()=>go({name:"profile",section:"Overview"})}>
         <Avatar u={me} size={30}/><span data-no-i18n className="min-w-0 flex-1 truncate font-medium">{dname(me)}</span>
-        <span className="text-xs" style={{color:"var(--dim)"}}>{fmt(me.exp)} EXP</span></button>
+        <span className="text-xs" style={{color:"var(--dim)"}}>{fmt(reputationOf(me))} Reputation</span></button>
        {burgerRow("Bookmarks","bookmark",()=>go({name:"profile",section:"Bookmarks"}))}
        {burgerRow("Saved lists","heart",()=>go({name:"profile",section:"Saved lists"}))}
        {burgerRow("My lists","list",()=>go({name:"profile",section:"My lists"}))}
@@ -4318,7 +4336,7 @@ export function App(){
    <div className="mt-3 flex items-center gap-2.5">
     {userAvatarLink(owner,34)}
     <span className="min-w-0">{userLink(owner,{className:"block truncate font-bold"})}
-     <span className="flex flex-wrap items-center gap-1.5 text-xs" style={{color:"var(--dim)"}}>{repPill(owner)}{userBadges(owner)}<span>{l.isPublic?"Public list":"Private list"}</span></span></span>
+     <span className="flex flex-wrap items-center gap-1.5 text-xs" style={{color:"var(--dim)"}}>{userBadges(owner)}<span>{l.isPublic?"Public list":"Private list"}</span></span></span>
     {mine&&<button className="ghost ml-auto shrink-0 text-sm text-red-300" onClick={()=>askConfirm("Delete list?","\u201c"+l.name+"\u201d will be deleted. The series in it stay in your library.",()=>{act("deleteList",{id});go({name:"lists"});})}>Delete list</button>}
    </div>
    <h1 data-no-i18n className="mt-3 text-3xl font-black leading-tight tracking-tight sm:text-4xl">{l.name}</h1>
@@ -4458,7 +4476,7 @@ export function App(){
    <div className="mx-4 mb-4 mt-2.5 flex items-center gap-2 text-sm">
      {leader?userAvatarLink(leader,22):<GroupIcon g={g} size={22} round/>}
      {userLink(leader,{fallback:"Suica",className:"truncate font-medium text-sky-300"})}
-     {leader&&<span className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-bold" style={{background:"color-mix(in srgb,var(--accent) 22%,transparent)",color:"var(--accent-soft)"}}>{fmt(leader.exp)} EXP</span>}
+     {leader&&<span className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-bold" style={{background:"color-mix(in srgb,var(--accent) 22%,transparent)",color:"var(--accent-soft)"}}>{fmt(reputationOf(leader))} Reputation</span>}
     </div>
    </div>);};
  const createGroupForm=(onDone?:()=>void)=>(
@@ -4551,10 +4569,11 @@ export function App(){
  const FORUM_CATS:[string,string][]=[["All",""],["Announcement","megaphone"],["Media","image"],["Question","info"],["Recommendations","star"],["Discussion","msg"],["Memes","sparkle"]];
  // Badge: katalog bersama client-server (shared-rules). Di samping
  // username hanya badge yang diaktifkan pemiliknya di setting Badges
- // dan sudah earned, tampil ikon saja sesudah EXP:
- // @username EXP [ikon badge...]. Level tidak tampil di sini lagi.
+ // dan sudah earned, tampil ikon saja:
+ // nama [ikon badge...] [pill reputasi]. Level/EXP tidak tampil lagi.
  const badgeStatsOf=(u:D)=>({...((u?.badgeStats)||{}),
-   exp:u?.exp||0,premium:u?.premium?1:(u?.badgeStats?.premium||0),
+   reputation:u?.reputation??u?.badgeStats?.reputation??0,
+   premium:u?.premium?1:(u?.badgeStats?.premium||0),
    admin:u?.role==="admin"?1:(u?.badgeStats?.admin||0)});
  const badgeDefsOf=(u:D)=>badgeCatalog(badgeStatsOf(u));
  const equippedBadgeDefs=(u:D)=>{
@@ -4569,20 +4588,210 @@ export function App(){
    return names.map(name=>defs.get(name))
     .filter((d):d is NonNullable<typeof d>=>!!d&&d.earned)
     .slice(0,badgeSlotLimit(!!st.premium||!!st.admin));};
- const userBadges=(u:D,force=false)=>{
-   if(!u||(!force&&data.prefs.commentBadges==="0"))return null;
-   const show=(me&&u.id===me.id)?data.prefs.showNameBadges!=="0":u.showNameBadges!==false;
-   if(!show)return null;
-   const defs=equippedBadgeDefs(u);
-   if(!defs.length)return null;
-   return <span className="inline-flex shrink-0 items-center gap-1">{defs.map(d=>
-    <span key={d.id} title={d.name+" · "+(d.steps[d.tierIdx]?.[1]||d.name)}
-     role="img" aria-label={d.name+" badge"} className="inline-flex shrink-0" style={{color:d.color}}>
-     <Icon n={d.icon} size={14}/></span>)}</span>;};
- const repPill=(u:D)=>u?<span className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-bold" title="EXP"
-   style={{background:"color-mix(in srgb,var(--accent) 20%,transparent)",color:"var(--accent-soft)"}}><Icon n="zap" size={11}/>{fmt(u.exp||0)} EXP</span>:null;
- const authorName=(u:D,colored=false)=>(<span className="inline-flex min-w-0 flex-wrap items-center gap-1.5">
-   {userLink(u,{className:"truncate text-sm font-bold",style:colored&&u?{color:`hsl(${u.hue??212} 85% 74%)`}:{}})}{repPill(u)}{userBadges(u)}</span>);
+ // Tampilan username seperti referensi/hosted: nama, lalu ikon badge
+ // yang di-equip (outline berwarna, ikon sesuai tier user), lalu pill
+ // reputation (feather ungu + angka) di latar lavender redup.
+ // Pill reputation selalu tampil menggantikan pill EXP lama; ikon badge
+ // hanya yang sudah dibuka dan di-equip. Tap ikon membuka kartu badge,
+ // tap pill membuka kartu badge Reputation.
+ const repPill=(u:D)=>u?<button type="button" title="Reputation"
+   aria-label={"Reputation "+fmt(reputationOf(u))}
+   className="inline-flex !min-h-6 shrink-0 items-center gap-1 rounded-lg px-2 py-[3px] text-[12px] font-semibold leading-none transition hover:brightness-125"
+   style={{background:"color-mix(in srgb,#a78bfa 26%,var(--surface-alt))",color:"var(--text-soft)"}}
+   onClick={e=>{e.stopPropagation();setBadgeLevelsOpen(false);setBadgeSheet({userId:u.id,badgeId:"reputation"});}}>
+   <span className="inline-flex" style={{color:"#c4b5fd"}}><Icon n="feather" size={13}/></span>
+   {fmt(reputationOf(u))}</button>:null;
+ const userBadges=(u:D,force=false,hidePill=false)=>{
+  if(!u)return null;
+  const show=(me&&u.id===me.id)?data.prefs.showNameBadges!=="0":u.showNameBadges!==false;
+  if(!show)return null;
+  if(!force&&data.prefs.commentBadges==="0")return null;
+  const defs=equippedBadgeDefs(u);
+  // Kerapatan seperti referensi: ikon 18px dalam tombol 20px,
+  // jarak antar-ikon 4px, lalu pill reputasi 8px sesudahnya.
+  return <span className="inline-flex shrink-0 items-center gap-2">
+   {!!defs.length&&<span className="inline-flex shrink-0 items-center gap-1">{defs.map(d=>{
+   const tier=d.steps[d.tierIdx]?.[1]||d.name;
+   return <button key={d.id} type="button" title={d.name+" · "+tier}
+    aria-label={d.name+" badge, "+tier}
+    className="inline-flex !min-h-6 h-6 w-5 shrink-0 items-center justify-center rounded-full transition hover:bg-white/10"
+    style={{color:badgeTierColor(d,d.tierIdx)}}
+    onClick={e=>{e.stopPropagation();setBadgeLevelsOpen(false);setBadgeSheet({userId:u.id,badgeId:d.id});}}>
+    <Icon n={d.icon} size={18}/></button>;})}</span>}
+   {!hidePill&&repPill(u)}
+  </span>;};
+ const authorName=(u:D,colored=false)=>(<span className="inline-flex min-w-0 flex-wrap items-center gap-2">
+   {userLink(u,{className:"truncate text-sm font-bold",style:colored&&u?{color:`hsl(${u.hue??212} 85% 74%)`}:{}})}{userBadges(u)}</span>);
+ // Badge yang sudah dibuka user ini saja (bootstrap earnedBadges:
+ // daftar id; nilai stat badge earned ikut di badgeStats). Equip
+ // tampil duluan, sisanya tier tertinggi dulu. Badge terkunci tidak
+ // pernah muncul di popup. Sama dengan hosted.
+ const earnedBadgeDefsOf=(u:D)=>{
+  if(!u)return[];
+  const show=(me&&u.id===me.id)?data.prefs.showNameBadges!=="0":u.showNameBadges!==false;
+  if(!show)return[];
+  const equippedIds=equippedBadgeDefs(u).map(d=>d.id);
+  const defs=new Map(badgeDefsOf(u).map(d=>[d.id,d]));
+  return [...new Set([...(Array.isArray(u.earnedBadges)?u.earnedBadges:[]),...equippedIds])]
+   .map(id=>defs.get(id))
+   .filter((d):d is NonNullable<typeof d>=>!!d&&d.earned)
+   .sort((a,b)=>{
+    const ea=equippedIds.indexOf(a.id),eb=equippedIds.indexOf(b.id);
+    if(ea>=0||eb>=0)return(ea<0?99:ea)-(eb<0?99:eb);
+    return b.tierIdx-a.tierIdx;});};
+ const badgePillBtn=(u:D,d:D)=>(
+  <button key={d.id} type="button" aria-label={d.name+" badge, "+(d.steps[d.tierIdx]?.[1]||"")}
+   title={d.name+" · "+(d.steps[d.tierIdx]?.[1]||d.name)}
+   className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] font-semibold transition hover:brightness-125"
+   style={{background:d.color+"2e",color:"color-mix(in srgb,"+d.color+" 72%,var(--text))"}}
+   onClick={e=>{e.stopPropagation();setBadgeLevelsOpen(false);setBadgeSheet({userId:u.id,badgeId:d.id});}}>
+   <span className="inline-flex" style={{color:badgeTierColor(d,d.tierIdx)}}>
+    <Icon n={d.icon} size={14}/></span>{d.steps[d.tierIdx]?.[1]||d.name}
+   <span className="h-2 w-2 rounded-full border-2" style={{borderColor:d.color}} aria-hidden="true"/>
+  </button>);
+ const sheetBackdrop=(label:string,close:()=>void,children:ReactNode)=>(
+  <div className="modal-backdrop fixed inset-0 z-[70] flex items-end justify-center bg-black/70 sm:items-center sm:p-4" onClick={close}>
+   <div className="sheet-pop max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-[26px] border shadow-2xl sm:rounded-[26px]"
+    style={{background:"var(--surface-deep)",borderColor:"var(--border)"}}
+    onClick={e=>e.stopPropagation()} role="dialog" aria-modal="true" aria-label={label}>
+    {children}
+   </div></div>);
+ const sheetHandle=(close:()=>void,label:string)=>(<>
+  <span className="absolute left-1/2 top-2.5 z-10 h-1 w-12 -translate-x-1/2 rounded-full sm:hidden"
+   style={{background:"var(--border-strong)"}} aria-hidden="true"/>
+  <button type="button" aria-label={label} onClick={close}
+   className="absolute right-3 top-3 z-10 flex h-9 w-9 items-center justify-center rounded-full border"
+   style={{background:"var(--input)",borderColor:"var(--border-strong)",color:"var(--dim)"}}>
+   <Icon n="x" size={16}/></button></>);
+ // Kartu profil: muncul saat username/avatar dipencet. Banner di atas,
+ // avatar menimpa banner, chip HANYA badge yang sudah dibuka user itu
+ // (equip tampil duluan; badge terkunci tidak pernah muncul di popup),
+ // statistik reputasi/komentar/bab dibaca, View profile + pesan.
+ // Sama dengan hosted.
+ const userSheet=()=>{
+  if(userSheetId===null)return null;
+  const u=userById(userSheetId);
+  if(!u)return null;
+  const close=()=>setUserSheetId(null);
+  const earned=earnedBadgeDefsOf(u);
+  const shown=userSheetAllBadges?earned:earned.slice(0,6);
+  const moreCount=earned.length-shown.length;
+  const isSelf=!!me&&me.id===u.id;
+  return sheetBackdrop(`${dname(u)} profile`,close,<div className="relative">
+   {sheetHandle(close,"Close profile popup")}
+   <div className="h-28 w-full" role="img" aria-label={`${dname(u)} profile banner`}
+    style={u.bannerUrl?{backgroundImage:`url(${u.bannerUrl})`,backgroundSize:"cover",backgroundPosition:"center"}
+     :{background:`linear-gradient(110deg,hsl(${u.hue??212} 65% 34%),hsl(${((u.hue??212)+70)%360} 70% 16%))`}}/>
+   <div className="px-5 pb-5">
+    <div className="flex items-start gap-3.5">
+     <span className="relative z-10 -mt-10 shrink-0 rounded-full" style={{boxShadow:"0 0 0 4px var(--surface-deep)"}}>
+      <Avatar u={u} size={76}/></span>
+     <div className="min-w-0 flex-1 pt-2.5">
+      <h3 data-no-i18n className="break-words text-xl font-extrabold leading-tight">{dname(u)}</h3>
+      <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-sm" style={{color:"var(--dim)"}}>
+       <span data-no-i18n>@{u.username}</span>{repPill(u)}
+       <span>· Lv {level(reputationOf(u))}</span></p>
+     </div>
+    </div>
+    {earned.length?<div className="mt-3.5 flex flex-wrap gap-1.5">
+     {shown.map(d=>badgePillBtn(u,d))}
+     {moreCount>0&&<button type="button"
+      className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] font-semibold transition hover:brightness-125"
+      style={{background:"var(--input)",color:"var(--text-soft)"}}
+      aria-label={"Show "+moreCount+" more badges"}
+      onClick={()=>setUserSheetAllBadges(true)}>
+      <Icon n="award" size={13}/>+{moreCount} more</button>}
+     {userSheetAllBadges&&earned.length>6&&<button type="button"
+      className="inline-flex items-center rounded-full px-2.5 py-1 text-[12px] font-semibold transition hover:brightness-125"
+      style={{background:"var(--input)",color:"var(--text-soft)"}}
+      onClick={()=>setUserSheetAllBadges(false)}>Show less</button>}
+    </div>
+    :<p className="mt-3.5 text-sm" style={{color:"var(--dim)"}}>No badges unlocked yet.</p>}
+    <div className="mt-5 grid grid-cols-3 gap-2 text-center">
+     {[[fmt(reputationOf(u)),"Reputation"],
+       [fmt(Number(u.badgeStats?.comments||0)),"Comments"],
+       [fmt(Number(u.badgeStats?.chaptersRead||0)),"Chapters read"]]
+      .map(([v,l])=><div key={l} className="min-w-0">
+       <b className="block text-lg leading-none">{v}</b>
+       <span className="mt-1 block text-[11px] font-medium" style={{color:"var(--dim)"}}>{l}</span></div>)}
+    </div>
+    <div className="mt-5 flex items-stretch gap-2">
+     <button type="button" className="btn flex flex-1 items-center justify-center gap-1.5 !rounded-full !py-2.5"
+      onClick={()=>goUserProfilePage(u.id)}>View profile<Icon n="chev" size={15}/></button>
+     {!isSelf&&(site.dmEnabled||me?.role==="admin"||!me)&&<button type="button"
+      className="ghost flex w-12 items-center justify-center !rounded-full" aria-label={`Message ${dname(u)}`}
+      onClick={()=>{close();if(me)startDm(u.username);else setAuthOpen(true);}}>
+      <Icon n="msg" size={18}/></button>}
+    </div>
+   </div>
+  </div>);};
+ // Sheet detail badge seperti video: ikon besar, kategori, nama tier,
+ // nilai stat, rarity Top %, deskripsi, progress level berikutnya, dan
+ // View/Hide all levels (grid tier earned berwarna, terkunci redup).
+ const badgeDetailSheet=()=>{
+  if(!badgeSheet)return null;
+  const u=userById(badgeSheet.userId);
+  if(!u)return null;
+  const d=earnedBadgeDefsOf(u).find(x=>x.id===badgeSheet.badgeId)
+   ||badgeDefsOf(u).find(x=>x.id===badgeSheet.badgeId);
+  if(!d)return null;
+  const close=()=>setBadgeSheet(null);
+  const tierName=d.steps[d.tierIdx]?.[1]||d.name;
+  const next=d.steps[d.tierIdx+1];
+  const curNeed=d.steps[d.tierIdx]?.[0]??0;
+  const pct=next?Math.min(100,Math.max(0,(d.value-curNeed)/Math.max(1,next[0]-curNeed)*100)):100;
+  const rarity=Number(u.badgeRarity?.[d.id]||0);
+  const unit=d.unit||"";
+  return sheetBackdrop(`${d.name} badge`,close,<div className="relative px-5 pb-5 pt-8">
+   {sheetHandle(close,"Close badge details")}
+   <div className="text-center">
+    <span className="inline-flex" style={{color:badgeTierColor(d,d.tierIdx)}}><Icon n={d.icon} size={58}/></span>
+    <p className="mt-3 text-sm" style={{color:"var(--dim)"}}>{d.name}</p>
+    <h3 className="mt-0.5 text-[26px] font-bold leading-tight" style={{color:badgeTierColor(d,d.tierIdx)}}>{tierName}</h3>
+    <p className="mt-1 text-sm" style={{color:"var(--dim)"}}>
+     {unit?`${fmt(d.value)} ${unit}`:d.criteria||tierName}</p>
+   </div>
+   {rarity>0&&<div className="mt-4">
+     <b className="block text-base leading-none">Top {rarity.toLocaleString(document.documentElement.lang==="id"?"id-ID":"en-US",{maximumFractionDigits:1})}%</b>
+     <span className="mt-1 block text-[11px] font-medium" style={{color:"var(--dim)"}}>Rarity</span>
+    </div>}
+   <p className="mt-5 text-sm leading-relaxed" style={{color:"var(--text-soft)"}}>{d.desc}</p>
+   <div className="mt-4 border-t pt-4" style={{borderColor:"var(--border-soft)"}}>
+    {next?<>
+     <p className="text-sm font-semibold">Next Level: {next[1]}</p>
+     <div className="mt-2.5 flex items-center gap-2.5">
+      <span className="shrink-0" style={{color:badgeTierColor(d,d.tierIdx)}}><Icon n={d.icon} size={22}/></span>
+      <span className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full" style={{background:"var(--input)"}}
+       role="progressbar" aria-label={`Progress to ${next[1]}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)}>
+       <span className="progress-fill block h-full rounded-full"
+        style={{transform:`scaleX(${pct/100})`,background:d.color}}/></span>
+      <span className="shrink-0 opacity-60" style={{color:badgeTierColor(d,d.tierIdx+1)}}><Icon n={badgeTierIcon(d,d.tierIdx+1)} size={22}/></span>
+     </div>
+     <p className="mt-2 text-sm" style={{color:"var(--dim)"}}>
+      {fmt(Math.max(0,next[0]-d.value))} more {unit||"to go"}</p>
+    </>:<p className="text-sm font-semibold">Max tier reached</p>}
+   </div>
+   {d.steps.length>1&&<>
+    <button type="button" className="ghost mt-4 flex w-full items-center justify-center gap-1.5 !rounded-[10px] !py-2 text-sm"
+     aria-expanded={badgeLevelsOpen} onClick={()=>setBadgeLevelsOpen(!badgeLevelsOpen)}>
+     {badgeLevelsOpen?"Hide levels":"View all levels"}
+     <span className="inline-block transition-transform" style={{transform:badgeLevelsOpen?"rotate(-90deg)":"rotate(90deg)"}}>
+      <Icon n="chev" size={13}/></span></button>
+    {badgeLevelsOpen&&<div className="mt-4 grid grid-cols-3 gap-x-2 gap-y-5 text-center">
+     {d.steps.map(([need,label],i)=>{
+      const earned=i<=d.tierIdx;
+      return <div key={label} className="min-w-0 px-1">
+       <span className="relative inline-flex" style={{color:earned?badgeTierColor(d,i):"var(--faint)"}}>
+        <Icon n={badgeTierIcon(d,i)} size={30}/>
+        {!earned&&<span className="absolute -bottom-1 -right-2" style={{color:"var(--faint)"}}><Icon n="lock" size={11}/></span>}
+       </span>
+       <p className="mt-1.5 break-words text-[13px] font-semibold leading-tight"
+        style={{color:earned?badgeTierColor(d,i):"var(--dim)"}}>{label}</p>
+       <p className="mt-0.5 text-xs" style={{color:"var(--dim)"}}>{fmt(need)} {unit}</p>
+      </div>;})}
+    </div>}
+   </>}
+  </div>);};
  // Emoji situs (admin) + emoji grup konteks untuk render :name: dan picker.
  const siteEmojis:D[]=data.siteEmojis||[];
  const groupEmojiSections=(groupId?:number):{label:string;rows:D[]}[]=>{
@@ -4761,7 +4970,7 @@ export function App(){
    .map((m:D)=>({...m,user:userById(m.userId)}))
    .filter((m:D)=>m.user&&(memberRole==="All roles"||m.role===memberRole)
     &&(!q||(m.user.username+" "+(m.user.profileName||"")+" "+m.role).toLowerCase().includes(q)))
-   .sort((a:D,b:D)=>roleRank(a.role)-roleRank(b.role)||b.user.exp-a.user.exp);
+   .sort((a:D,b:D)=>roleRank(a.role)-roleRank(b.role)||reputationOf(b.user)-reputationOf(a.user));
   const createdLabel=new Date(g.createdAt).toLocaleDateString(undefined,{month:"long",day:"numeric",year:"numeric"});
   const linkHost=(()=>{try{return g.link?new URL(g.link).hostname.replace(/^www\./,""):"";}catch{return "";}})();
   const linkLabel=linkHost.includes("discord")?"Discord":linkHost||"Website";
@@ -5194,7 +5403,7 @@ export function App(){
       onClick={()=>{const el=chatScrollRef.current;if(el){el.scrollTo({top:el.scrollHeight,behavior:"smooth"});setChatAtBottom(true);}}}>
       Jump to present</button>}
     </div>
-    {!me||((me.exp||0)<=site.groupChatReputationGate&&me.role!=="admin")
+    {!me||(reputationOf(me)<=site.groupChatReputationGate&&me.role!=="admin")
      ?<div className="panel mt-3 flex flex-wrap items-center justify-center gap-2 rounded-2xl px-4 py-3.5 text-center text-sm" style={{color:"var(--text-soft)"}}>
        <span>You need more than {site.groupChatReputationGate} reputation to chat here</span>
        {!me&&<button className="font-semibold text-sky-300" onClick={()=>setAuthOpen(true)}>Sign in</button>}</div>
@@ -5260,7 +5469,7 @@ export function App(){
        <span className="min-w-0 flex-1">
         <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
          {userLink(m.user,{className:"truncate font-bold",style:{color:`hsl(${m.user.hue??212} 85% 74%)`},suffix:me&&m.user.id===me.id?" (you)":""})}
-         {repPill(m.user)}{userBadges(m.user)}
+         {userBadges(m.user)}
         </span>
         <span className="mt-0.5 block text-[13px]" style={{color:"var(--dim)"}}>{normGroupRole(m.role)}
          {isUploadGroup&&normGroupRole(m.role)!=="Member"?" · can publish under this group":""}
@@ -5399,14 +5608,15 @@ export function App(){
    <button className="btn mt-6" onClick={()=>go({name:"home"})}>Back home</button></main>;
   const factor:Record<string,number>={"This Week":0.06,"This Month":0.24,"All Time":1,"Uploaders":0.5,"Commenters":0.35};
   const ranked=[...data.users].map((u:D)=>({...u,score:lbTab==="Uploaders"?(u.uploaderPoints||0)
-   :Math.round(u.exp*(factor[lbTab]||1))+(lbTab==="Commenters"?data.comments.filter((c:D)=>c.userId===u.id).length*300:0)}))
+   :lbTab==="Commenters"?data.comments.filter((c:D)=>c.userId===u.id).length
+   :Math.round(reputationOf(u)*(factor[lbTab]||1))}))
    .sort((a:D,b:D)=>b.score-a.score);
   const myRank=me?ranked.findIndex((u:D)=>u.id===me.id):-1;
   const row=(u:D,i:number,sticky=false)=>(
    <div key={u.id} className="flex items-center gap-3 rounded-xl px-3 py-2.5" style={{background:me&&u.id===me.id?"color-mix(in srgb,var(--accent) 18%,transparent)":"transparent",border:sticky?"1px solid var(--accent)":"1px solid transparent"}}>
     <span className="w-8 text-center font-black" style={{color:i===0?"#fbbf24":i===1?"var(--text-soft)":i===2?"#d97706":"var(--dim)"}}>{i+1}</span>
-    {userAvatarLink(u,36)}<span className="min-w-0 flex-1"><span className="flex flex-wrap items-center gap-1.5">{userLink(u,{className:"truncate font-bold",suffix:me&&u.id===me.id?" (you)":""})}{repPill(u)}{userBadges(u)}</span></span>
-    <b className="shrink-0 font-mono">{fmt(u.score)} <span className="text-xs font-normal" style={{color:"var(--dim)"}}>{lbTab==="Uploaders"?"pts":"EXP"}</span></b></div>);
+    {userAvatarLink(u,36)}<span className="min-w-0 flex-1"><span className="flex flex-wrap items-center gap-2">{userLink(u,{className:"truncate font-bold",suffix:me&&u.id===me.id?" (you)":""})}{userBadges(u,true,true)}</span></span>
+    <b className="shrink-0 font-mono">{fmt(u.score)} <span className="text-xs font-normal" style={{color:"var(--dim)"}}>{lbTab==="Uploaders"?"pts":lbTab==="Commenters"?"comments":"Reputation"}</span></b></div>);
   return <main className="mx-auto max-w-[1170px] px-4 pb-4 sm:px-4">
    <h1 className="mt-6 flex items-center gap-2 text-2xl font-black"><span className="text-sky-400"><Icon n="trophy"/></span>Leaderboard</h1>
    <div className="mt-4 grid min-w-0 gap-4 md:grid-cols-[200px_minmax(0,1fr)]">
@@ -7637,7 +7847,7 @@ export function App(){
       onClick={()=>openDm(u.username)}>
       <Avatar u={u} size={32}/>
       <span className="min-w-0 flex-1"><span data-no-i18n className="block truncate font-semibold">{dname(u)}</span>
-       <span className="block truncate text-xs" style={{color:"var(--dim)"}}>@{u.username} · {fmt(u.exp||0)} EXP</span></span>
+       <span className="block truncate text-xs" style={{color:"var(--dim)"}}>@{u.username} · {fmt(reputationOf(u))} Reputation</span></span>
       {dmRequests.includes(u.username)&&purpleBadge(1)}</button>))}
    </div></div>;
   const dmBody2=!me?needLogin("use direct messages")
@@ -8987,7 +9197,7 @@ export function App(){
 
  const DOCS:Record<string,[string,string][]>={
   Rules:[["Be kind","Be decent to each other — readers, uploaders, and translators alike. Harassment, hate speech, and picking on someone gets removed, and repeat offenders can be banned."],["No spam","Posting the same thing over and over, dropping scam links, or promoting yourself outside the places meant for it gets removed."],["Spoilers","Keep big reveals in the #spoilers channel, or mark them clearly. Unmarked major spoilers in general areas will be taken down."],["Uploads","Uploading is only for admins and for members with the Uploader role or higher in a verified uploader/scanlator group. Only share series and chapters you actually have the right to share. And before you publish, check the duplicate warning — duplicate series should be merged into one."],["Adult content","If a series is 18+, tag it that way. Unmarked adult content gets hidden, and doing it repeatedly costs you your upload access."],["Enforcement","Depending on how serious it is and whether it's happened before, that can mean a warning, having content removed, a temporary restriction, or a permanent ban. You can check where you stand under Account standing in your profile."]],
-  Guide:[["Finding something to read","Head to Explore to filter by genre, type, tag, and status, or hit Ctrl+K and search across series, users, groups, lists, and characters."],["Tracking your library","On any series page, set where you are with it — Reading, Plan to Read, Completed, On Hold, Dropped, or Favorite — and it'll show up under Your Bookmarks."],["The reader","Open a chapter and the floating toolbar has the rest: settings for width, gap, mode, and auto-scroll, plus the chapter list, comments, likes, bookmarks, and your saved moments."],["Lists and groups","Make public or private lists from any series page, browse what other readers have put together, and join a group to find people with taste like yours."],["Uploading","Uploading is for admins and for members with the Uploader role or higher in a verified uploader or scanlator group. Every chapter is tied to a translation source — your uploader group, or Official / a translator credit if you're an admin — and the same chapter number can exist once per source. Adding a new series starts with a duplicate check (the Suica catalog, plus outside candidates); if it's already here, add your chapters to the existing series instead. A new series opens in Edit Series first, where you can finish its details and add its characters (name, role, and an optional image) before uploading chapters; characters show on the series page, and the section stays hidden while there are none. Chapters can be dropped in as .cbz/.zip archives or folders, with numbers picked up from the file names, then saved as drafts, queued as Ready, scheduled, or published with one button. New uploaders go through admin review and have a daily cap; trusted uploaders publish straight away. Not in a group yet? You can request a series or start an uploader group from Upload."],["Scanlator groups & sources","Scanlator groups are verified teams an admin has approved, based on their name, external link, and what they translate. Inside a group the roles are Leader, Administrator, Uploader, and Member, and only Uploader and above can publish under the group's name. Follow a group to hear about new releases; joining is by invite, and you can switch invites off in Profile → Preferences. On a series page you can filter chapters by source, see how complete each source is in the Uploaders tab, vote for the translation you prefer, and switch source mid-read without losing your chapter. Uploader points grow as readers finish chapters."],["Leveling up","Reading, rating, commenting, and uploading all earn EXP, and your level and rank show up on the Leaderboard."]],
+  Guide:[["Finding something to read","Head to Explore to filter by genre, type, tag, and status, or hit Ctrl+K and search across series, users, groups, lists, and characters."],["Tracking your library","On any series page, set where you are with it — Reading, Plan to Read, Completed, On Hold, Dropped, or Favorite — and it'll show up under Your Bookmarks."],["The reader","Open a chapter and the floating toolbar has the rest: settings for width, gap, mode, and auto-scroll, plus the chapter list, comments, likes, bookmarks, and your saved moments."],["Lists and groups","Make public or private lists from any series page, browse what other readers have put together, and join a group to find people with taste like yours."],["Uploading","Uploading is for admins and for members with the Uploader role or higher in a verified uploader or scanlator group. Every chapter is tied to a translation source — your uploader group, or Official / a translator credit if you're an admin — and the same chapter number can exist once per source. Adding a new series starts with a duplicate check (the Suica catalog, plus outside candidates); if it's already here, add your chapters to the existing series instead. A new series opens in Edit Series first, where you can finish its details and add its characters (name, role, and an optional image) before uploading chapters; characters show on the series page, and the section stays hidden while there are none. Chapters can be dropped in as .cbz/.zip archives or folders, with numbers picked up from the file names, then saved as drafts, queued as Ready, scheduled, or published with one button. New uploaders go through admin review and have a daily cap; trusted uploaders publish straight away. Not in a group yet? You can request a series or start an uploader group from Upload."],["Scanlator groups & sources","Scanlator groups are verified teams an admin has approved, based on their name, external link, and what they translate. Inside a group the roles are Leader, Administrator, Uploader, and Member, and only Uploader and above can publish under the group's name. Follow a group to hear about new releases; joining is by invite, and you can switch invites off in Profile → Preferences. On a series page you can filter chapters by source, see how complete each source is in the Uploaders tab, vote for the translation you prefer, and switch source mid-read without losing your chapter. Uploader points grow as readers finish chapters."],["Leveling up","Reputation grows from likes on your comments and posts, commenting, posting, chatting, forum threads, and groups, up to 10,000. Your level and rank live on the Leaderboard."]],
   Privacy:[["What we store","The basics the site needs to work: your username, email, profile, bookmarks, ratings, lists, comments, posts, reading history, and preferences."],["What we never do","We don't sell your data, and your email is never shown to other readers."],["Safe mode","Safe mode only shows series that aren't 18+. 18+ mode only shows series tagged 18+, and only after you've confirmed your age. Your choice is saved on your account and your device."],["Direct messages","Only you and the person you're talking to can see your messages."],["Deleting data","You can delete your own comments, lists, and bookmarks from your profile whenever you like. To remove your account altogether, ask an admin."]],
   Changelog:[["December 18, 2026 — Scanlator groups & translation sources","Verified scanlator/uploader groups with Leader, Administrator, Uploader, and Member roles; invite-only membership with an Allow group invites toggle and a 50-group cap; per-chapter sources (group, individual, Official, translator credit) with multi-source chapter numbers, source filtering, coverage, translation votes, and a reader source switcher; group Releases tabs, leader pings, thread pin/tag/close moderation, role-labeled profile chips, and uploader points from finished reads."],["December 18, 2026 — Reader & home refresh","The novel reader gained serif columns, themes, font choices, paragraph comments, listen mode, find-in-chapter, and saved passages. Home became customizable: reorder or hide any rail, and dismiss the announcement banner for good. Premium was rebuilt with gifting, and direct messages gained requests with a safety attestation."],["December 17, 2026 — Blue tone & motion","Suica's accent moved to blue across sliders, toggles, progress bars, and charts. Rails gained hover arrows, the hero became a swipeable carousel, modals and drawers animate in, and the reader chrome auto-hides while you scroll."],["December 16, 2026 — Community update","Browse Lists arrived with cover collages, alongside Groups, the Leaderboard, and a three-column Community with channels and direct messages. Uploads gained duplicate detection and follower notifications."],["December 15, 2026 — Account update","The full profile shell landed: statistics with charts and a reading heatmap, a notification preferences matrix, badges, moments, history, liked chapters, favorite characters, and blocked users."],["December 13, 2026 — Suica 1.0 launch","Home with Continue Reading, bookmarks, and trending; Explore with full filters and 18 sort orders; series pages with chapters, reviews, characters, and similar titles; and a black reader with settings, chapters, and comments drawers."]],
   Install:[["Add to home screen","Open Suica in your phone's browser, open the browser menu, and choose Add to Home Screen / Install app. After that it opens full-screen, like any other app."],["Desktop","In Chrome or Edge, click the install icon in the address bar, or use menu → Install Suica."],["Offline reading","Premium members can download chapters from the reader toolbar and read them offline."],["Trouble installing?","Make sure your browser is up to date and JavaScript is on, then reload the page and give it another go."]]};
@@ -9323,7 +9533,7 @@ export function App(){
      <section className="panel p-4"><h3 className="mb-3 font-bold">Community</h3>
       <div className="grid gap-3 sm:grid-cols-2">
        {numField("Group cap per user","groupCapPerUser",50,1,500,"Most groups one account may join, create, or accept invites into.")}
-       {numField("Group chat reputation gate","groupChatReputationGate",10,0,100000,"Readers need more than this reputation (EXP) to chat in a group.")}
+       {numField("Group chat reputation gate","groupChatReputationGate",10,0,100000,"Readers need more than this reputation to chat in a group.")}
        {numField("Comment max length (characters)","commentMaxLength",2000,50,10000,"Longest comment, review, wall post, or forum reply. Longer posts are rejected, not trimmed.")}
        {numField("Saved media quota","savedMediaQuota",2000,1,100000,"Moments/passages kept per free reader (Premium gets 5x); saving past it drops the oldest.")}
       </div>
@@ -9650,7 +9860,7 @@ export function App(){
           {u.banned===1&&<span className="ml-1.5 rounded bg-red-600 px-1.5 py-0.5 text-[10px] font-bold text-white">BANNED</span>}
           {u.premium&&<span className="ml-1.5 rounded bg-sky-500/25 px-1.5 py-0.5 text-[10px] font-bold text-sky-200">PREMIUM</span>}
           {u.seeded&&<span className="ml-1.5 rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-bold" style={{color:"var(--dim)"}}>SEEDED</span>}</span>
-         <span className="block truncate text-xs" style={{color:"var(--dim)"}}>{u.email} · {fmt(u.exp||0)} EXP · {u.seriesCount} series · {u.commentCount} comments
+         <span className="block truncate text-xs" style={{color:"var(--dim)"}}>{u.email} · {fmt(reputationOf(u))} Reputation · {u.seriesCount} series · {u.commentCount} comments
           {u.totpEnabled?" · 2FA on":""}{u.premium?" · "+u.premium:""} · joined {new Date(u.createdAt).toLocaleDateString()}</span>
         </span>
         <button type="button" className="shrink-0 rounded-lg p-1" aria-expanded={open}
@@ -10399,9 +10609,9 @@ export function App(){
      <h1 className="break-words text-2xl font-black leading-tight">
       <span data-no-i18n className="min-w-0 break-words">{dname(u)}</span>
      </h1>
-     {/* Urutan sama di semua permukaan: @username EXP ikon badge. */}
-     <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-sm" style={{color:"var(--dim)"}}>
-      <span data-no-i18n>@{u.username}</span>{repPill(u)}{userBadges(u,true)}</p>
+     {/* Urutan sama di semua permukaan: @username ikon badge pill reputasi. */}
+     <p className="mt-0.5 flex flex-wrap items-center gap-2 text-sm" style={{color:"var(--dim)"}}>
+      <span data-no-i18n>@{u.username}</span>{userBadges(u,true)}</p>
      {((u.uploaderPoints||0)>0||memberSince)&&<p className="mt-1 text-sm" style={{color:"var(--dim)"}}>
       {(u.uploaderPoints||0)>0?`${fmt(u.uploaderPoints)} uploader pts`:""}
       {memberSince?`${(u.uploaderPoints||0)>0?" · ":""}Member since ${memberSince}`:""}</p>}
@@ -10559,14 +10769,16 @@ export function App(){
     <span className="transition-transform group-hover:translate-x-0.5" style={{color:"var(--dim)"}}><Icon n="chev" size={15}/></span></button>);
   // Badge profil berbentuk pill border + tint lembut, hanya yang
   // diaktifkan di setting Badges dan sudah earned. Tanpa Lv: di
-  // samping username urutannya @username EXP ikon badge.
+  // samping username urutannya nama ikon badge pill reputasi.
   const badgeChips=(u:D=me)=>(
    <span className="flex flex-wrap items-center gap-1.5">
     {((me&&u.id===me.id)?data.prefs.showNameBadges!=="0":u.showNameBadges!==false)
-     &&equippedBadgeDefs(u).map(d=><span key={d.id} title={d.name+" · "+(d.steps[d.tierIdx]?.[1]||"")}
-      className="inline-flex items-center gap-1 rounded-[7px] border px-2.5 py-1 text-xs font-semibold"
-      style={{background:d.color+"21",borderColor:d.color+"8c",color:d.color}}>
-      <Icon n={d.icon} size={13}/>{d.name}</span>)}
+     &&equippedBadgeDefs(u).map(d=><button key={d.id} type="button" title={d.name+" · "+(d.steps[d.tierIdx]?.[1]||"")}
+      aria-label={`${d.name} badge details`}
+      className="inline-flex cursor-pointer items-center gap-1 rounded-[7px] border px-2.5 py-1 text-xs font-semibold transition hover:brightness-125"
+      style={{background:d.color+"21",borderColor:d.color+"8c",color:d.color}}
+      onClick={e=>{e.stopPropagation();setBadgeLevelsOpen(false);setBadgeSheet({userId:u.id,badgeId:d.id});}}>
+      <Icon n={d.icon} size={13}/>{d.name}</button>)}
    </span>);
   let content:D=null;
   let hideMobileTitle=false;
@@ -10574,10 +10786,11 @@ export function App(){
   if(section==="Overview"){
    hideMobileTitle=true;
    const contSeries=data.history.map((h:D)=>seriesById(h.seriesId)).filter(Boolean);
-   // Progres level: level L mulai di (L-1)^2*100 EXP, berikutnya di L^2*100.
-   const myLevel=level(me.exp);
-   const expFloor=(myLevel-1)*(myLevel-1)*100, expCeil=myLevel*myLevel*100;
-   const expPct=Math.min(100,Math.round(((me.exp||0)-expFloor)/Math.max(1,expCeil-expFloor)*100));
+   // Progres level dari reputasi: L mulai di (L-1)^2*25, berikutnya L^2*25.
+   const myRep=reputationOf(me);
+   const myLevel=level(myRep);
+   const expFloor=(myLevel-1)*(myLevel-1)*25, expCeil=myLevel*myLevel*25;
+   const expPct=Math.min(100,Math.round((myRep-expFloor)/Math.max(1,expCeil-expFloor)*100));
    // Aktivitas terakhir dari data nyata: baca, komentar, bookmark.
    const recentActivity=[
     ...data.history.map((h:D)=>{const ser=seriesById(h.seriesId);
@@ -10604,8 +10817,8 @@ export function App(){
      <div className="min-w-0 flex-1">
       <h2 className="truncate text-[26px] font-semibold leading-tight">{dname(me)}</h2>
       {/* @username + tanggal bergabung, lalu badge pill di bawahnya. */}
-      <p className="mt-1 flex flex-wrap items-center gap-1.5 text-[15px] leading-snug" style={{color:"var(--dim)"}}>
-       <span data-no-i18n className="break-all">@{me.username}</span>{repPill(me)}{userBadges(me,true)}
+      <p className="mt-1 flex flex-wrap items-center gap-2 text-[15px] leading-snug" style={{color:"var(--dim)"}}>
+       <span data-no-i18n className="break-all">@{me.username}</span>{userBadges(me,true)}
        <span>{`· Member since ${memberSince}`}</span></p>
      </div>
     </div>
@@ -10625,15 +10838,15 @@ export function App(){
       <button className="inline-flex items-center gap-0.5 text-sm" style={{color:"var(--dim)"}} onClick={()=>go({name:"profile",section:"Statistics"})}>See more <Icon n="chev" size={14}/></button></div>
      {statsBox()}
     </section>
-    <div className="panel p-4" aria-label="Level and EXP">
+    <div className="panel p-4" aria-label="Level and reputation">
      {me.bio&&<p className="mb-2 text-sm leading-relaxed" style={{color:"var(--text-soft)"}}>{me.bio}</p>}
      <div className="mb-3">{userGroupChips(me.id)}</div>
      <div className="flex items-baseline justify-between gap-2">
       <b className="text-sm">Level {myLevel}</b>
-      <span className="text-xs" style={{color:"var(--dim)"}}>{`${fmt(me.exp||0)} EXP · ${fmt(Math.max(0,expCeil-(me.exp||0)))} to level ${myLevel+1}`}</span>
+      <span className="text-xs" style={{color:"var(--dim)"}}>{`${fmt(myRep)} Reputation · ${fmt(Math.max(0,expCeil-myRep))} to level ${myLevel+1}`}</span>
      </div>
      <div className="mt-2 h-2 overflow-hidden rounded-full" style={{background:"var(--border)"}}
-      role="progressbar" aria-label="EXP progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={expPct}>
+      role="progressbar" aria-label="Reputation progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={expPct}>
       <div className="progress-fill h-full rounded-full" style={{transform:`scaleX(${Math.min(100,Math.max(0,expPct))/100})`,background:"linear-gradient(90deg,var(--accent-deep),var(--accent2))"}}/>
      </div>
     </div>
@@ -10872,8 +11085,8 @@ export function App(){
      <div className="min-w-0">
       <div className="flex items-center gap-2"><h2 className="truncate text-xl font-bold">{dname(me)}</h2>
        <span style={{color:"var(--dim)"}}><Icon n="eye" size={16}/></span></div>
-      <p className="flex flex-wrap items-center gap-1.5 text-[13px]" style={{color:"var(--dim)"}}>
-       <span>@{me.username}</span>{repPill(me)}{userBadges(me,true)}
+      <p className="flex flex-wrap items-center gap-2 text-[13px]" style={{color:"var(--dim)"}}>
+       <span>@{me.username}</span>{userBadges(me,true)}
        {editing&&<button className="inline-flex items-center gap-1 rounded-[7px] border px-2 py-0.5 text-[11px] font-medium"
         style={{borderColor:"var(--border-strong)",color:"var(--text-soft)"}} onClick={()=>go({name:"profile",section:"Badges"})}><Icon n="trophy" size={11}/>All badges</button>}</p>
      </div></div>
@@ -10889,7 +11102,7 @@ export function App(){
        <div key={d.id} className="flex items-center justify-between gap-3 py-2.5">
         <span className="flex min-w-0 items-center gap-2.5">
          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full"
-          style={{background:d.color+"21",color:d.color}}><Icon n={d.icon} size={17}/></span>
+          style={{background:d.color+"21",color:badgeTierColor(d,d.tierIdx)}}><Icon n={d.icon} size={17}/></span>
          <span className="min-w-0"><b className="block truncate text-sm">{d.name}</b>
          <span className="block text-xs leading-snug line-clamp-2" style={{color:"var(--dim)"}}>{d.desc}</span></span></span>
         {switchBtn(equippedBadges.includes(d.id),`Show ${d.name} on profile`,()=>toggleShowcase(d.id))}
@@ -10977,7 +11190,7 @@ export function App(){
     {pubTab==="Badges"&&(earnedBadges.length?<div className="grid gap-3 sm:grid-cols-2">{earnedBadges.map(d=>(
       <div key={d.name} className="panel flex items-center gap-3 p-4">
        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full"
-        style={{background:d.color+"21",color:d.color}}><Icon n={d.icon} size={20}/></span>
+        style={{background:d.color+"21",color:badgeTierColor(d,d.tierIdx)}}><Icon n={d.icon} size={20}/></span>
        <span><b className="text-sm">{d.name}</b><span className="block text-xs" style={{color:"var(--dim)"}}>{d.desc}</span></span></div>))}</div>
      :emptyCard("trophy","No badges yet","Read, bookmark, and join in — your first badge won't take long.","See all badges",()=>go({name:"profile",section:"Badges"})))}
    </div>;
@@ -11376,7 +11589,7 @@ export function App(){
        <span className="flex-1">{label}</span>
        <span className="text-xs font-semibold" style={{color:ok?"#34d399":"#fbbf24"}}>{ok?"Available":"Needs verification"}</span></div>))}
      {!verified&&<button className="btn mt-3" onClick={()=>go({name:"profile",section:"Developers"})}>Verify my email</button>}
-     <p className="mt-3 text-xs" style={{color:"var(--faint)"}}>Trust level {level(me.exp)>=10?3:level(me.exp)>=5?2:1} · Member since {memberSince}</p>
+     <p className="mt-3 text-xs" style={{color:"var(--faint)"}}>Trust level {level(reputationOf(me))>=10?3:level(reputationOf(me))>=5?2:1} · Member since {memberSince}</p>
     </div>
     <div className="panel p-4">
      <h3 className="mb-1 text-[15px] font-bold">Account details</h3>
@@ -11387,7 +11600,7 @@ export function App(){
         ["Email verified",verified?"Yes":"Not yet"],
         ["Premium",premium?`Active (${data.prefs.premium})`:"Free plan"],
         ["Warnings","None on record"],
-        ["Level / EXP",`Level ${level(me.exp)} · ${fmt(me.exp||0)} EXP`]].map(([l,v])=>(
+        ["Level / Reputation",`Level ${level(reputationOf(me))} · ${fmt(reputationOf(me))} Reputation`]].map(([l,v])=>(
        <div key={l} className="flex items-center justify-between gap-3 border-b py-2.5 last:border-0"
         style={{borderColor:"var(--border-soft)"}}>
         <dt style={{color:"var(--dim)"}}>{l}</dt>
@@ -11606,7 +11819,7 @@ export function App(){
    </div>;
   }
   else if(section==="Badges"){
-   const likesReceived=badgeStatsOf(me).reputation||0;
+   const likesReceived=reputationOf(me);
    const allDefs=badgeDefsOf(me);
    const equipped=equippedBadgeDefs(me).map(d=>d.id);
    const defs:[string,typeof allDefs][]=[];
@@ -11622,19 +11835,19 @@ export function App(){
      showToast(badgePremium?"You can show up to 5 badges."
       :"Free accounts can show 2 badges. Premium opens 5 slots.");return;}
     act("pref",{key:"equippedBadges",value:(has?equipped.filter((x:string)=>x!==name):[...equipped,name]).join(",")});};
-   const rank=data.users.findIndex((u:D)=>u.id===me.id);
+   const rank=[...data.users].sort((a:D,b:D)=>reputationOf(b)-reputationOf(a)).findIndex((u:D)=>u.id===me.id);
    const topPct=data.users.length?Math.max(0.1,(rank+1)/data.users.length*100):100;
    content=<div className="space-y-6">
     <section className="panel p-4" aria-label="Points summary">
      <div className="grid grid-cols-3 gap-x-2">
-      {[[fmt(me.exp||0),"EXP"],[String(likesReceived),"Reputation"],
+      {[[String(level(reputationOf(me))),"Level"],[String(likesReceived),"Reputation"],
         [fmt(me.uploaderPoints||userById(me.id)?.uploaderPoints||0),"Uploader points"]]
        .map(([v,l])=><div key={l} className="text-center">
         <div className="text-[22px] font-bold leading-tight">{v}</div>
         <div className="text-xs" style={{color:"var(--dim)"}}>{l}</div></div>)}
      </div>
      <p className="mt-3 text-center text-xs" style={{color:"var(--faint)"}}>
-      Switch a badge on and its icon shows next to your username, after your EXP. Locked badges cannot be switched on.</p>
+      Switch a badge on and its icon shows next to your username, before your reputation pill. Locked badges cannot be switched on.</p>
     </section>
     <div className="panel p-3">
      <div className="flex items-center justify-between gap-3 px-1 py-1">
@@ -11642,8 +11855,8 @@ export function App(){
       <span className="block text-xs" style={{color:"var(--dim)"}}>{equipped.length}/{badgeSlotLimit(badgePremium)} slots used</span></span>
       {switchBtn(data.prefs.showNameBadges!=="0","Show badges next to my username",()=>act("pref",{key:"showNameBadges",value:data.prefs.showNameBadges==="0"?"1":"0"}))}
      </div>
-     <div className="flex flex-wrap items-center gap-1.5 px-1 py-1"><Avatar u={me} size={26}/>
-      <b className="text-sm">@{me.username}</b>{repPill(me)}{userBadges(me,true)}</div>
+     <div className="flex flex-wrap items-center gap-2 px-1 py-1"><Avatar u={me} size={26}/>
+      <b className="text-sm">@{me.username}</b>{userBadges(me,true)}</div>
      {equipped.length?equipped.map((name:string,idx:number)=>{const d=allDefs.find(x=>x.id===name);return(
       <div key={name} className="mt-2 flex items-center gap-2.5 rounded-[10px] px-2.5 py-2" style={{background:"var(--surface-alt)"}}>
        <span style={{color:"var(--faint)"}}><Icon n="grip" size={15}/></span>
@@ -11670,7 +11883,7 @@ export function App(){
         <div className="flex items-start justify-between gap-3">
          <span>
           <span className="inline-flex items-center gap-1.5 rounded px-2 py-0.5 text-xs font-semibold"
-           style={{background:d.color+"2e",color:d.color}}><Icon n={d.icon} size={13}/>{d.name}</span>
+           style={{background:d.color+"2e",color:badgeTierColor(d,curIdx)}}><Icon n={d.icon} size={13}/>{d.name}</span>
           {!earned&&<span className="ml-1.5 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider"
            style={{background:"var(--input)",color:"var(--dim)"}}><Icon n="lock" size={10}/>Locked</span>}
           <span className="mt-1.5 block text-sm" style={{color:"var(--dim)"}}>{d.desc}</span>
@@ -12667,7 +12880,7 @@ export function App(){
     <aside className="hidden lg:sticky lg:top-20 lg:block lg:self-start">
      <div className="panel mb-3 flex items-center gap-3 p-3"><Avatar u={me} size={44}/>
       <span className="min-w-0"><b className="block truncate">{dname(me)}</b>
-      <span className="text-xs" style={{color:"var(--dim)"}}>{fmt(me.exp)} EXP</span></span></div>
+      <span className="text-xs" style={{color:"var(--dim)"}}>{fmt(reputationOf(me))} Reputation</span></span></div>
      <nav className="panel flex max-h-[70vh] flex-col gap-0.5 overflow-y-auto p-2" aria-label="Profile sections">
       {PROFILE_SECTIONS.map(([label,icon])=>(
        <button key={label} aria-current={section===label?"page":undefined}
@@ -12781,5 +12994,7 @@ export function App(){
       </>;})()}
     </div></nav></>}
   {modals}
+  {userSheet()}
+  {badgeDetailSheet()}
  </div>;
 }
