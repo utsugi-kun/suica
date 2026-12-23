@@ -12,58 +12,7 @@ import { AdBody, ReaderAdSlot } from "./ad-slot";
 import { Icon } from "./icons";
 import { BufferedPageImage } from "./reader-preload";
 import { AGE_ACK_KEY, ageGateDecision, normalizeCharacterRole, badgeCatalog, badgeTierIcon, badgeTierColor, parseEquippedBadges, badgeSlotLimit, isAnimatedImage } from "../../server/src/shared-rules";
-/* Dummy catalog covers: original anime-style illustrations generated for
-   Suica's seeded series (no copyrighted manga art). Stored as owned build
-   assets; a real uploaded cover (coverUrl) always takes precedence. */
-import coverLastCartographer from "./assets/covers/last-cartographer.jpg";
-import coverCrimsonHarbor from "./assets/covers/crimson-harbor-nights.jpg";
-import coverVillainsButler from "./assets/covers/villains-butler.jpg";
-import coverStarfallDelivery from "./assets/covers/starfall-delivery.jpg";
-import coverSilentAlchemist from "./assets/covers/silent-alchemist.jpg";
-import coverDragonChef from "./assets/covers/dragon-chef.jpg";
-import coverLevelZeroHero from "./assets/covers/level-zero-hero.jpg";
-import coverPaperCranes from "./assets/covers/paper-cranes-kyoto.jpg";
-import coverIronBloom from "./assets/covers/iron-bloom-rebellion.jpg";
-import coverRoommateGhost from "./assets/covers/roommate-ghost.jpg";
-import coverNinthSea from "./assets/covers/ninth-sea.jpg";
-import coverDukesGarden from "./assets/covers/dukes-secret-garden.jpg";
-import coverNeonRonin from "./assets/covers/neon-ronin-2099.jpg";
-import coverLittleWitch from "./assets/covers/little-witch-bakery.jpg";
-import coverThroneAsh from "./assets/covers/throne-ash-thorns.jpg";
-import coverGatekeeper from "./assets/covers/gatekeeper-hollow.jpg";
-import coverPianist from "./assets/covers/pianist-who-forgot.jpg";
-import coverCultivation from "./assets/covers/cultivation-is-hard.jpg";
-import coverSwordSaint from "./assets/covers/sword-saint-second-life.jpg";
-import coverAuroraLibrary from "./assets/covers/aurora-library.jpg";
-import coverMechaHeart from "./assets/covers/mecha-heart-academy.jpg";
-import coverFoxBride from "./assets/covers/fox-brides-promise.jpg";
-import coverDungeonRealEstate from "./assets/covers/dungeon-real-estate.jpg";
-const DUMMY_COVERS:Record<string,string>={
- "The Last Cartographer":coverLastCartographer,
- "Crimson Harbor Nights":coverCrimsonHarbor,
- "Reborn as the Villain's Butler":coverVillainsButler,
- "Starfall Delivery Service":coverStarfallDelivery,
- "The Silent Alchemist":coverSilentAlchemist,
- "Dragon Chef of Ember Street":coverDragonChef,
- "Level Zero Hero":coverLevelZeroHero,
- "Paper Cranes Over Kyoto":coverPaperCranes,
- "Iron Bloom Rebellion":coverIronBloom,
- "My Roommate Is a Ghost":coverRoommateGhost,
- "Chronicles of the Ninth Sea":coverNinthSea,
- "The Duke's Secret Garden":coverDukesGarden,
- "Neon Ronin 2099":coverNeonRonin,
- "Little Witch's Bakery":coverLittleWitch,
- "Throne of Ash and Thorns":coverThroneAsh,
- "Gatekeeper of the Hollow":coverGatekeeper,
- "The Pianist Who Forgot":coverPianist,
- "Cultivation Is Hard, Okay?":coverCultivation,
- "Sword Saint's Second Life":coverSwordSaint,
- "Aurora Library":coverAuroraLibrary,
- "Mecha Heart Academy":coverMechaHeart,
- "The Fox Bride's Promise":coverFoxBride,
- "Dungeon Real Estate Agent":coverDungeonRealEstate};
-const coverSrc=(s:any):string|undefined=>{const src=s?.coverUrl||(s?.title?DUMMY_COVERS[s.title]:undefined);
- return src?.startsWith("./")?src.slice(1):src;};
+const coverSrc=(s:any):string|undefined=>s?.coverUrl?.startsWith("./")?s.coverUrl.slice(1):s?.coverUrl;
 /* Di dalam app Android (Capacitor) tombol download/install tidak perlu
    tampil lagi. Bridge Capacitor diinjeksi ke origin suica.web.id; UA
    SuicaApp jadi cadangan untuk build app berikutnya. */
@@ -81,122 +30,8 @@ const coverSrcSet=(src:string|undefined):string|undefined=>{
  if(/covers\.openlibrary\.org\/b\/id\/\d+-L\.jpg$/.test(src))
   return src.replace(/-L\.jpg$/,"-S.jpg")+" 90w, "+src.replace(/-L\.jpg$/,"-M.jpg")+" 180w, "+src+" 360w";
  return undefined;};
-/* Dummy avatars, group icons/banners, and character portraits: original
-   anime-style illustrations generated for Suica's seeded users, groups,
-   and characters (no copyrighted art, no text). Owned build assets; an
-   uploaded avatar/banner always takes precedence over the dummy art. */
-import avSakura from "./assets/avatars/sakura_reads.jpg";
-import avMoonpage from "./assets/avatars/moonpage.jpg";
-import avKaito from "./assets/avatars/kaito_ink.jpg";
-import avNomad from "./assets/avatars/novel_nomad.jpg";
-import avPirate from "./assets/avatars/panelpirate.jpg";
-import avYuna from "./assets/avatars/yuna.moe.jpg";
-import avFox from "./assets/avatars/chapterfox.jpg";
-import avInkStars from "./assets/avatars/inkandstars.jpg";
-const DUMMY_AVATARS:Record<string,string>={"sakura_reads":avSakura,"moonpage":avMoonpage,"kaito_ink":avKaito,"novel_nomad":avNomad,"panelpirate":avPirate,"yuna.moe":avYuna,"chapterfox":avFox,"inkandstars":avInkStars};
-import gMidnightIcon from "./assets/groups/midnight-readers-icon.jpg";
-import gMidnightBanner from "./assets/groups/midnight-readers-banner.jpg";
-import gCafeIcon from "./assets/groups/manhwa-cafe-icon.jpg";
-import gCafeBanner from "./assets/groups/manhwa-cafe-banner.jpg";
-import gNovelIcon from "./assets/groups/novel-corner-icon.jpg";
-import gNovelBanner from "./assets/groups/novel-corner-banner.jpg";
-import gScanIcon from "./assets/groups/scanlation-watch-icon.jpg";
-import gScanBanner from "./assets/groups/scanlation-watch-banner.jpg";
-import gGalleryIcon from "./assets/groups/cover-art-gallery-icon.jpg";
-import gGalleryBanner from "./assets/groups/cover-art-gallery-banner.jpg";
-import gWelcomeIcon from "./assets/groups/new-readers-welcome-icon.jpg";
-import gWelcomeBanner from "./assets/groups/new-readers-welcome-banner.jpg";
-import gMoonlightIcon from "./assets/groups/moonlight-scans-icon.jpg";
-import gOfficialIcon from "./assets/groups/official-icon.jpg";
-const DUMMY_GROUP_ART:Record<string,{icon:string;banner?:string}>={"Midnight Readers":{icon:gMidnightIcon,banner:gMidnightBanner},"Manhwa Café":{icon:gCafeIcon,banner:gCafeBanner},"Novel Corner":{icon:gNovelIcon,banner:gNovelBanner},"Scanlation Watch":{icon:gScanIcon,banner:gScanBanner},"Cover Art Gallery":{icon:gGalleryIcon,banner:gGalleryBanner},"New Readers Welcome":{icon:gWelcomeIcon,banner:gWelcomeBanner},"Moonlight Scans":{icon:gMoonlightIcon},"Official":{icon:gOfficialIcon}};
-const groupArt=(g:any)=>{const dummy=g?.name?DUMMY_GROUP_ART[g.name]:undefined;
- if(g?.iconUrl||g?.bannerUrl)return{icon:g.iconUrl||dummy?.icon,banner:g.bannerUrl||dummy?.banner};
- return dummy;};
-import chMoonlit1 from "./assets/characters/moonlit-blade-academy-1.jpg";
-import chMoonlit2 from "./assets/characters/moonlit-blade-academy-2.jpg";
-import chMoonlit3 from "./assets/characters/moonlit-blade-academy-3.jpg";
-import chCartographer1 from "./assets/characters/last-cartographer-1.jpg";
-import chCartographer2 from "./assets/characters/last-cartographer-2.jpg";
-import chCartographer3 from "./assets/characters/last-cartographer-3.jpg";
-import chCrimson1 from "./assets/characters/crimson-harbor-nights-1.jpg";
-import chCrimson2 from "./assets/characters/crimson-harbor-nights-2.jpg";
-import chCrimson3 from "./assets/characters/crimson-harbor-nights-3.jpg";
-import chButler1 from "./assets/characters/villains-butler-1.jpg";
-import chButler2 from "./assets/characters/villains-butler-2.jpg";
-import chButler3 from "./assets/characters/villains-butler-3.jpg";
-import chStarfall1 from "./assets/characters/starfall-delivery-1.jpg";
-import chStarfall2 from "./assets/characters/starfall-delivery-2.jpg";
-import chStarfall3 from "./assets/characters/starfall-delivery-3.jpg";
-import chAlchemist1 from "./assets/characters/silent-alchemist-1.jpg";
-import chAlchemist2 from "./assets/characters/silent-alchemist-2.jpg";
-import chAlchemist3 from "./assets/characters/silent-alchemist-3.jpg";
-import chDragonChef1 from "./assets/characters/dragon-chef-1.jpg";
-import chDragonChef2 from "./assets/characters/dragon-chef-2.jpg";
-import chDragonChef3 from "./assets/characters/dragon-chef-3.jpg";
-import chLevelZero1 from "./assets/characters/level-zero-hero-1.jpg";
-import chLevelZero2 from "./assets/characters/level-zero-hero-2.jpg";
-import chLevelZero3 from "./assets/characters/level-zero-hero-3.jpg";
-import chCranes1 from "./assets/characters/paper-cranes-kyoto-1.jpg";
-import chCranes2 from "./assets/characters/paper-cranes-kyoto-2.jpg";
-import chCranes3 from "./assets/characters/paper-cranes-kyoto-3.jpg";
-import chIronBloom1 from "./assets/characters/iron-bloom-rebellion-1.jpg";
-import chIronBloom2 from "./assets/characters/iron-bloom-rebellion-2.jpg";
-import chIronBloom3 from "./assets/characters/iron-bloom-rebellion-3.jpg";
-import chGhost1 from "./assets/characters/roommate-ghost-1.jpg";
-import chGhost2 from "./assets/characters/roommate-ghost-2.jpg";
-import chGhost3 from "./assets/characters/roommate-ghost-3.jpg";
-import chNinthSea1 from "./assets/characters/ninth-sea-1.jpg";
-import chNinthSea2 from "./assets/characters/ninth-sea-2.jpg";
-import chNinthSea3 from "./assets/characters/ninth-sea-3.jpg";
-import chDuke1 from "./assets/characters/dukes-secret-garden-1.jpg";
-import chDuke2 from "./assets/characters/dukes-secret-garden-2.jpg";
-import chDuke3 from "./assets/characters/dukes-secret-garden-3.jpg";
-import chRonin1 from "./assets/characters/neon-ronin-2099-1.jpg";
-import chRonin2 from "./assets/characters/neon-ronin-2099-2.jpg";
-import chRonin3 from "./assets/characters/neon-ronin-2099-3.jpg";
-import chWitch1 from "./assets/characters/little-witch-bakery-1.jpg";
-import chWitch2 from "./assets/characters/little-witch-bakery-2.jpg";
-import chWitch3 from "./assets/characters/little-witch-bakery-3.jpg";
-import chThrone1 from "./assets/characters/throne-ash-thorns-1.jpg";
-import chThrone2 from "./assets/characters/throne-ash-thorns-2.jpg";
-import chThrone3 from "./assets/characters/throne-ash-thorns-3.jpg";
-import chGatekeeper1 from "./assets/characters/gatekeeper-hollow-1.jpg";
-import chGatekeeper2 from "./assets/characters/gatekeeper-hollow-2.jpg";
-import chGatekeeper3 from "./assets/characters/gatekeeper-hollow-3.jpg";
-import chPianist1 from "./assets/characters/pianist-who-forgot-1.jpg";
-import chPianist2 from "./assets/characters/pianist-who-forgot-2.jpg";
-import chPianist3 from "./assets/characters/pianist-who-forgot-3.jpg";
-import chCultivation1 from "./assets/characters/cultivation-is-hard-1.jpg";
-import chCultivation2 from "./assets/characters/cultivation-is-hard-2.jpg";
-import chCultivation3 from "./assets/characters/cultivation-is-hard-3.jpg";
-import chSwordSaint1 from "./assets/characters/sword-saint-second-life-1.jpg";
-import chSwordSaint2 from "./assets/characters/sword-saint-second-life-2.jpg";
-import chSwordSaint3 from "./assets/characters/sword-saint-second-life-3.jpg";
-import chAurora1 from "./assets/characters/aurora-library-1.jpg";
-import chAurora2 from "./assets/characters/aurora-library-2.jpg";
-import chAurora3 from "./assets/characters/aurora-library-3.jpg";
-import chMecha1 from "./assets/characters/mecha-heart-academy-1.jpg";
-import chMecha2 from "./assets/characters/mecha-heart-academy-2.jpg";
-import chMecha3 from "./assets/characters/mecha-heart-academy-3.jpg";
-import chFoxBride1 from "./assets/characters/fox-brides-promise-1.jpg";
-import chFoxBride2 from "./assets/characters/fox-brides-promise-2.jpg";
-import chFoxBride3 from "./assets/characters/fox-brides-promise-3.jpg";
-import chDungeon1 from "./assets/characters/dungeon-real-estate-1.jpg";
-import chDungeon2 from "./assets/characters/dungeon-real-estate-2.jpg";
-import chDungeon3 from "./assets/characters/dungeon-real-estate-3.jpg";
-const DUMMY_CHARACTERS:Record<string,string>={"Moonlit Blade Academy|Protagonist":chMoonlit1,"Moonlit Blade Academy|Deuteragonist":chMoonlit2,"Moonlit Blade Academy|Supporting":chMoonlit3,"The Last Cartographer|Protagonist":chCartographer1,"The Last Cartographer|Deuteragonist":chCartographer2,"The Last Cartographer|Supporting":chCartographer3,"Crimson Harbor Nights|Protagonist":chCrimson1,"Crimson Harbor Nights|Deuteragonist":chCrimson2,"Crimson Harbor Nights|Supporting":chCrimson3,"Reborn as the Villain's Butler|Protagonist":chButler1,"Reborn as the Villain's Butler|Deuteragonist":chButler2,"Reborn as the Villain's Butler|Supporting":chButler3,"Starfall Delivery Service|Protagonist":chStarfall1,"Starfall Delivery Service|Deuteragonist":chStarfall2,"Starfall Delivery Service|Supporting":chStarfall3,"The Silent Alchemist|Protagonist":chAlchemist1,"The Silent Alchemist|Deuteragonist":chAlchemist2,"The Silent Alchemist|Supporting":chAlchemist3,"Dragon Chef of Ember Street|Protagonist":chDragonChef1,"Dragon Chef of Ember Street|Deuteragonist":chDragonChef2,"Dragon Chef of Ember Street|Supporting":chDragonChef3,"Level Zero Hero|Protagonist":chLevelZero1,"Level Zero Hero|Deuteragonist":chLevelZero2,"Level Zero Hero|Supporting":chLevelZero3,"Paper Cranes Over Kyoto|Protagonist":chCranes1,"Paper Cranes Over Kyoto|Deuteragonist":chCranes2,"Paper Cranes Over Kyoto|Supporting":chCranes3,"Iron Bloom Rebellion|Protagonist":chIronBloom1,"Iron Bloom Rebellion|Deuteragonist":chIronBloom2,"Iron Bloom Rebellion|Supporting":chIronBloom3,"My Roommate Is a Ghost|Protagonist":chGhost1,"My Roommate Is a Ghost|Deuteragonist":chGhost2,"My Roommate Is a Ghost|Supporting":chGhost3,"Chronicles of the Ninth Sea|Protagonist":chNinthSea1,"Chronicles of the Ninth Sea|Deuteragonist":chNinthSea2,"Chronicles of the Ninth Sea|Supporting":chNinthSea3,"The Duke's Secret Garden|Protagonist":chDuke1,"The Duke's Secret Garden|Deuteragonist":chDuke2,"The Duke's Secret Garden|Supporting":chDuke3,"Neon Ronin 2099|Protagonist":chRonin1,"Neon Ronin 2099|Deuteragonist":chRonin2,"Neon Ronin 2099|Supporting":chRonin3,"Little Witch's Bakery|Protagonist":chWitch1,"Little Witch's Bakery|Deuteragonist":chWitch2,"Little Witch's Bakery|Supporting":chWitch3,"Throne of Ash and Thorns|Protagonist":chThrone1,"Throne of Ash and Thorns|Deuteragonist":chThrone2,"Throne of Ash and Thorns|Supporting":chThrone3,"Gatekeeper of the Hollow|Protagonist":chGatekeeper1,"Gatekeeper of the Hollow|Deuteragonist":chGatekeeper2,"Gatekeeper of the Hollow|Supporting":chGatekeeper3,"The Pianist Who Forgot|Protagonist":chPianist1,"The Pianist Who Forgot|Deuteragonist":chPianist2,"The Pianist Who Forgot|Supporting":chPianist3,"Cultivation Is Hard, Okay?|Protagonist":chCultivation1,"Cultivation Is Hard, Okay?|Deuteragonist":chCultivation2,"Cultivation Is Hard, Okay?|Supporting":chCultivation3,"Sword Saint's Second Life|Protagonist":chSwordSaint1,"Sword Saint's Second Life|Deuteragonist":chSwordSaint2,"Sword Saint's Second Life|Supporting":chSwordSaint3,"Aurora Library|Protagonist":chAurora1,"Aurora Library|Deuteragonist":chAurora2,"Aurora Library|Supporting":chAurora3,"Mecha Heart Academy|Protagonist":chMecha1,"Mecha Heart Academy|Deuteragonist":chMecha2,"Mecha Heart Academy|Supporting":chMecha3,"The Fox Bride's Promise|Protagonist":chFoxBride1,"The Fox Bride's Promise|Deuteragonist":chFoxBride2,"The Fox Bride's Promise|Supporting":chFoxBride3,"Dungeon Real Estate Agent|Protagonist":chDungeon1,"Dungeon Real Estate Agent|Deuteragonist":chDungeon2,"Dungeon Real Estate Agent|Supporting":chDungeon3};
-// Potret dummy lama terkunci per role lama; setelah role jadi
-// Main/Supporting, Main memakai potret Protagonist dan Supporting
-// potret Supporting (gambar upload selalu menang).
-const charPortrait=(c:any,seriesTitle?:string,idx=0)=>{const candidates=
-  normalizeCharacterRole(c?.role)==="Main"
-   ?["Protagonist","Deuteragonist","Supporting"]
-   :["Supporting","Deuteragonist","Protagonist"];
- const src=c?.imageUrl||(seriesTitle
-  ?DUMMY_CHARACTERS[seriesTitle+"|"+candidates[Math.min(Math.max(idx,0),2)]]
-   ||DUMMY_CHARACTERS[seriesTitle+"|"+c?.role]
-  :undefined);
- return src?.startsWith("./")?src.slice(1):src;};
+const groupArt=(g:any)=>g?.iconUrl||g?.bannerUrl?{icon:g.iconUrl,banner:g.bannerUrl}:undefined;
+const charPortrait=(c:any)=>c?.imageUrl?.startsWith("./")?c.imageUrl.slice(1):c?.imageUrl;
 const FIELDS: any = new Proxy({}, { get: () => new Proxy({}, { get: () => ({}) }) });
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -668,9 +503,7 @@ function Cover({s,small}:{s:D;small?:boolean}){
  </div>;
 }
 function Avatar({u,size=36,img}:{u:D;size?:number;img?:string}){
- // Uploaded avatar wins; then an explicit image (character portrait / source
- // emblem); then the seeded dummy portrait for that username.
- const rawSrc=u?.avatarUrl||img||(u?.username?DUMMY_AVATARS[u.username]:undefined);
+ const rawSrc=u?.avatarUrl||img;
  // Aset bundle path-nya relatif ("./x.jpg"); di route dalam (/user/...)
  // itu pecah, jadi normalisasi ke root (dist memang diserve dari root).
  const src=rawSrc?.startsWith("./")?rawSrc.slice(1):rawSrc;
@@ -3287,7 +3120,7 @@ export function App(){
    open:()=>{rememberSearch(searchQ||l.name);setSearchOpen(false);openListPage(l.id);}}))
   :searchResults.characters.map((c:D)=>({key:"c"+c.id,title:c.name,
    meta:`${normalizeCharacterRole(c.role)} · ${seriesById(c.seriesId)?.title||""}`,
-   thumb:<Avatar u={{username:c.name,hue:c.hue}} size={40} img={charPortrait(c,seriesById(c.seriesId)?.title)}/>,
+   thumb:<Avatar u={{username:c.name,hue:c.hue}} size={40} img={charPortrait(c)}/>,
    open:()=>{rememberSearch(searchQ||c.name);setSearchOpen(false);openSeries(c.seriesId);}}));
  const searchEmptyText=searchQ.trim()
   ?`No ${searchTab.toLowerCase()} match “${searchQ.trim()}”${searchTab==="Series"?" in "+(safeMode?"Safe":"18+")+" mode":""}.`
@@ -5494,7 +5327,7 @@ export function App(){
        act("groupInvite",{groupId:g.id,username:groupMemberName.trim(),role:groupInviteRole});setGroupMemberName("");}}}>
       <div className="flex flex-col gap-2 sm:flex-row">
        <label className="min-w-0 flex-1 text-sm font-medium">Invite by username
-        <input className="inp mt-1 !rounded-xl" placeholder="e.g. sakura_reads" aria-label="Username to invite"
+        <input className="inp mt-1 !rounded-xl" placeholder="e.g. username" aria-label="Username to invite"
          value={groupMemberName} onChange={e=>setGroupMemberName(e.target.value)}/></label>
        <label className="text-sm font-medium">Role
         <Select className="inp mt-1 !rounded-xl" aria-label="Invite role" value={groupInviteRole}
@@ -6035,7 +5868,7 @@ export function App(){
         {featuredIn.map((l:D,i:number)=>listCard(l,i))}
        </div></>}
   </>);
-  // Karakter seri: nama + gambar upload (atau potret dummy/inisial).
+  // Karakter seri: nama + gambar upload (atau inisial).
   // Tanpa karakter section ini tidak dirender sama sekali.
   // Role karakter hanya Main dan Supporting: daftar dikelompokkan
   // Main dulu, lalu Supporting (label lama dipetakan server/client).
@@ -6050,8 +5883,8 @@ export function App(){
          <span className="rounded-[7px] px-1.5 py-px text-[11px] font-bold normal-case tracking-normal"
           style={{background:"var(--input)",color:"var(--dim)"}}>{group.length}</span></h3>
         <div className="grid grid-cols-3 gap-3 sm:grid-cols-4">
-       {group.map((c:D,gi:number)=>{const fav=data.favCharIds.includes(c.id);
-        const art=charPortrait(c,s.title,gi);return(
+       {group.map((c:D)=>{const fav=data.favCharIds.includes(c.id);
+        const art=charPortrait(c);return(
         <div key={c.id} className="min-w-0">
          <div className="relative flex w-full items-center justify-center overflow-hidden rounded-xl"
           style={{aspectRatio:"3/4",
@@ -8241,7 +8074,7 @@ export function App(){
   const field=(label:string,node:ReactNode)=>(
    <label className="block text-sm"><span className="mb-1 block font-medium">{label}</span>{node}</label>);
   const charThumb=(c:D,size=52)=>{
-   const art=charPortrait(c,s.title);
+   const art=charPortrait(c);
    return <span className="relative flex shrink-0 items-center justify-center overflow-hidden rounded-xl"
     style={{width:size,height:size,
      background:`linear-gradient(165deg,hsl(${c.hue} 62% 44%),hsl(${(c.hue+70)%360} 68% 18%) 72%)`}}
@@ -8253,7 +8086,7 @@ export function App(){
    </span>;};
   const editingChar=chars.find((c:D)=>c.id===charForm.id);
   const charPreview=charForm.image?.url
-   ||(!charForm.removeImage&&editingChar?charPortrait(editingChar,s.title):undefined);
+   ||(!charForm.removeImage&&editingChar?charPortrait(editingChar):undefined);
   return <main className="mx-auto max-w-[900px] px-4 pb-10 pt-6">
    <button className="mb-4 inline-flex items-center gap-1 text-sm font-medium text-sky-300"
     onClick={()=>go({name:"upload"})}>
@@ -12831,7 +12664,7 @@ export function App(){
       <Icon n="calendar" size={13}/>Date favorited <Icon n="arrowDown" size={13}/></button>
     </div>
     <div className="mt-4">{favs.length?<div className="grid gap-3 sm:grid-cols-2">{favs.map((c:D)=>(
-      <div key={c.id} className="panel flex items-center gap-3 p-3"><Avatar u={{username:c.name,hue:c.hue}} img={charPortrait(c,seriesById(c.seriesId)?.title)} size={48}/>
+      <div key={c.id} className="panel flex items-center gap-3 p-3"><Avatar u={{username:c.name,hue:c.hue}} img={charPortrait(c)} size={48}/>
        <span className="min-w-0 flex-1"><b className="block truncate">{c.name}</b>
        <button className="text-xs text-sky-300 hover:underline" onClick={()=>openSeries(c.seriesId)}>{seriesById(c.seriesId)?.title}</button></span>
        <button className="ghost shrink-0 text-sm" onClick={()=>askConfirm("Remove favorite?","This character will be removed from your favorites.",()=>act("favChar",{id:c.id}))}>Remove</button></div>))}</div>
