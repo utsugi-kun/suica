@@ -1362,6 +1362,31 @@ const kitsu = parseKitsuNovelCandidates({ data: [{
     && !(await act(aliceTok, "followUser", { id: aliceId })).ok
     && (await act(aliceTok, "followUser", { id: bobId })).ok
     && !(await boot(aliceTok)).followingUserIds.includes(bobId));
+  // angka + daftar followers/following di bootstrap publik
+  check("follow counts + userFollows in bootstrap",
+    (await act(aliceTok, "followUser", { id: bobId })).ok
+    && (await act(bobTok, "followUser", { id: aliceId })).ok
+    && await (async () => { const b = await boot();
+      const bob = b.users.find((u: any) => u.id === bobId);
+      const alice = b.users.find((u: any) => u.id === aliceId);
+      return bob?.followerCount >= 1 && bob?.followingCount >= 1
+        && alice?.followerCount >= 1 && alice?.followingCount >= 1
+        && b.userFollows.some((f: any) => f.userId === aliceId && f.targetUserId === bobId)
+        && b.userFollows.some((f: any) => f.userId === bobId && f.targetUserId === aliceId); })()
+    && (await boot(aliceTok)).me.followerCount >= 1);
+  // block memutus follow dua arah; follow saat block ditolak dua arah
+  check("block severs follows both ways, follow rejected while blocked",
+    (await act(aliceTok, "block", { name: "bob" })).ok
+    && await (async () => { const b = await boot(aliceTok);
+      return !b.followingUserIds.includes(bobId)
+        && !b.userFollows.some((f: any) =>
+          (f.userId === aliceId && f.targetUserId === bobId)
+          || (f.userId === bobId && f.targetUserId === aliceId)); })()
+    && !(await act(aliceTok, "followUser", { id: bobId })).ok
+    && !(await act(bobTok, "followUser", { id: aliceId })).ok
+    && (await act(aliceTok, "block", { name: "bob" })).ok // unblock
+    && (await act(aliceTok, "followUser", { id: bobId })).ok
+    && (await act(aliceTok, "followUser", { id: bobId })).ok); // unfollow bersih
   // room baru + pin pesan chat (admin saja)
   check("new chat rooms accepted, unknown channel rejected",
     (await act(bobTok, "post", { channel: "manga", body: "manga room hi" })).ok
@@ -1422,7 +1447,7 @@ const kitsu = parseKitsuNovelCandidates({ data: [{
     && ["Forum Poster","Moment Maker","Daily Streak","Night Owl","Early Adopter",
       "Trusted Uploader","Manhwa Specialist","Action","Genre Explorer","Admin"]
       .every(name => badgeCatalog({}).some(d => d.name === name)));
-  check("reputation matches hosted formula: 5x points, daily caps, chat per 5, max 10000",
+  check("reputation matches hosted formula: scaled points, daily caps, chat per 5, max 10000",
     (() => { const day = new Date("2026-12-23T10:00:00Z");
       const rows = emptyRepRows();
       // 15 komentar hari sama (2 review): like 15, talk cap 10, review cap 3.
@@ -1439,17 +1464,17 @@ const kitsu = parseKitsuNovelCandidates({ data: [{
       rows.momentLikes = 4; rows.groupsJoined = 20; rows.groupsLed = 9;
       const capped = emptyRepRows();
       capped.comments.push({ kind: "comment", likes: 99999, createdAt: day });
-      // Rumus dasar 69 poin (like 15 + talk 10 + review 2 + thread 6 +
-      // wall 3 + chat 4 + momen 4 + grup 10 + leader 15), skala 5x = 345.
-      return reputationScore(rows) === 345
+      // Like 75 + talk 50 + review ekstra 20 + thread 45 + wall 15 +
+      // chat 20 + momen 20 + gabung grup cap 100 + leader cap 250 = 595.
+      return reputationScore(rows) === 595
         && reputationScore(capped) === 10000
         && reputationScore(emptyRepRows()) === 0; })());
   check("badge icon changes significantly every tier",
     badgeCatalog({}).every(d => !d.icons
       || (d.icons.length === d.steps.length
         && new Set(d.icons).size === d.icons.length))
-    && badgeCatalog({ reputation: 5 }).find(d => d.id === "reputation")?.icon === "sprout"
-    && badgeCatalog({ reputation: 100 }).find(d => d.id === "reputation")?.icon === "wind"
+    && badgeCatalog({ reputation: 25 }).find(d => d.id === "reputation")?.icon === "sprout"
+    && badgeCatalog({ reputation: 300 }).find(d => d.id === "reputation")?.icon === "wind"
     && badgeTierIcon(badgeCatalog({})[0], 99) === "infinity");
   check("username popup data: earned badge ids only, badgeStats counters, rarity",
     (() => { const bob = guestBoot.users.find((u: any) => u.id === bobId);
@@ -1462,7 +1487,7 @@ const kitsu = parseKitsuNovelCandidates({ data: [{
     !validateEquippedBadges("Admin", {}, false).ok
     && !validateEquippedBadges("Nope Badge", {}, false).ok
     && !validateEquippedBadges("Reputation", {}, false).ok
-    && validateEquippedBadges("Reputation", { reputation: 10 }, false).ok
+    && validateEquippedBadges("Reputation", { reputation: 25 }, false).ok
     && !(await act(carolTok, "pref", { key: "equippedBadges", value: "Admin" })).ok
     && !(await act(carolTok, "pref", { key: "equippedBadges", value: "Superstar" })).ok
     && (await act(carolTok, "pref", { key: "equippedBadges", value: "Early Adopter" })).ok
@@ -1473,26 +1498,26 @@ const kitsu = parseKitsuNovelCandidates({ data: [{
     && (await act(bobTok, "pref",
       { key: "equippedBadges", value: "Premium Member,Early Adopter" })).ok
     && validateEquippedBadges("Reputation,Keyboard Warrior",
-      { comments: 5, reputation: 10 }, false).ok
+      { comments: 5, reputation: 25 }, false).ok
     && !validateEquippedBadges("Reputation,Keyboard Warrior,Power Reader",
-      { comments: 5, bookmarks: 9, reputation: 10 }, false).ok
+      { comments: 5, bookmarks: 9, reputation: 25 }, false).ok
     && validateEquippedBadges(
       "Reputation,Early Adopter,Keyboard Warrior,Power Reader,List Curator",
-      { comments: 5, bookmarks: 9, lists: 2, reputation: 10, early: 1 }, true).ok
+      { comments: 5, bookmarks: 9, lists: 2, reputation: 25, early: 1 }, true).ok
     && !validateEquippedBadges(
       "Reputation,Early Adopter,Keyboard Warrior,Power Reader,List Curator,Forum Poster",
-      { comments: 5, bookmarks: 9, lists: 2, forumPosts: 2, reputation: 10, early: 1 }, true).ok);
+      { comments: 5, bookmarks: 9, lists: 2, forumPosts: 2, reputation: 25, early: 1 }, true).ok);
   sqlite.query("INSERT INTO prefs (user_id,key,value) VALUES (?,?,?)")
     .run(carolId, "equippedBadges", "Admin,Reading Streak,Early Adopter");
   check("badge overlimit copy matches plan (free 2 / premium 5)",
     (() => { const free = validateEquippedBadges(
         "Reputation,Keyboard Warrior,Power Reader",
-        { comments: 5, bookmarks: 9, reputation: 10 }, false);
+        { comments: 5, bookmarks: 9, reputation: 25 }, false);
       const prem = validateEquippedBadges(
         "Reputation,Early Adopter,Keyboard Warrior,Power Reader,List Curator,Forum Poster",
-        { comments: 5, bookmarks: 9, lists: 2, forumPosts: 2, reputation: 10, early: 1 }, true);
-      return !free.ok && free.message.includes("Free accounts can show 2")
-        && !prem.ok && prem.message.includes("up to 5")
+        { comments: 5, bookmarks: 9, lists: 2, forumPosts: 2, reputation: 25, early: 1 }, true);
+      return !free.ok && free.message.includes("Free accounts get 2 badge slots. Premium opens 5.")
+        && !prem.ok && prem.message.includes("You have 5 badge slots. Unequip one first.")
         && !prem.message.includes("Premium opens"); })());
   check("rating score validated 1-10 integer, exp only first rating",
     !(await act(carolTok, "rate", { seriesId: 2, score: 9999 })).ok

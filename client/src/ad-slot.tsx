@@ -4,6 +4,7 @@
 // Slot reader (sela halaman/paragraf) bisa ditutup pembaca setelah
 // hitung mundur yang diatur admin; slot bawah konten tidak.
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Icon } from "./icons";
 import {
   buildAdSrcDoc, cleanAdJsCode, safeAdHttpsUrl, sanitizeAdHtml,
 } from "../../server/src/ad-html";
@@ -149,9 +150,7 @@ export function ReaderAdSlot({ label, cfg, closeSeconds, onPremium }: {
       style={{ borderColor: "var(--border-strong)", background: "var(--surface)",
         color: canClose ? "var(--text)" : "var(--dim)" }}>
       {canClose
-        ? <><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-            <path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" strokeWidth="1.8"
-              strokeLinecap="round" fill="none" /></svg><span>Close</span></>
+        ? <><Icon n="x" size={13} strokeWidth={2}/><span>Close</span></>
         : <span>Close in {remaining}s</span>}
     </button>
     {total > 0 && !canClose && <span className="sr-only">

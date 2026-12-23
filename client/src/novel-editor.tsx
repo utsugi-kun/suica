@@ -1,7 +1,26 @@
 // Editor rich text chapter novel: toolbar format, paste cleanup, hitung
 // kata, dan preview. Isi disimpan sebagai HTML allowlist; server tetap
 // menyaring ulang saat chapter disimpan (lihat server/src/novel-html.ts).
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+// Toolbar editor memakai Heroicons (Tailwind), sama seperti ikon lain.
+import ArrowUturnLeftIcon from "@heroicons/react/24/outline/ArrowUturnLeftIcon";
+import ArrowUturnRightIcon from "@heroicons/react/24/outline/ArrowUturnRightIcon";
+import BackspaceIcon from "@heroicons/react/24/outline/BackspaceIcon";
+import Bars3BottomLeftIcon from "@heroicons/react/24/outline/Bars3BottomLeftIcon";
+import Bars3BottomRightIcon from "@heroicons/react/24/outline/Bars3BottomRightIcon";
+import Bars3CenterLeftIcon from "@heroicons/react/24/outline/Bars3CenterLeftIcon";
+import Bars4Icon from "@heroicons/react/24/outline/Bars4Icon";
+import BoldIcon from "@heroicons/react/24/outline/BoldIcon";
+import ChatBubbleBottomCenterTextIcon from "@heroicons/react/24/outline/ChatBubbleBottomCenterTextIcon";
+import H2Icon from "@heroicons/react/24/outline/H2Icon";
+import H3Icon from "@heroicons/react/24/outline/H3Icon";
+import ItalicIcon from "@heroicons/react/24/outline/ItalicIcon";
+import LinkIcon from "@heroicons/react/24/outline/LinkIcon";
+import ListBulletIcon from "@heroicons/react/24/outline/ListBulletIcon";
+import NumberedListIcon from "@heroicons/react/24/outline/NumberedListIcon";
+import PhotoIcon from "@heroicons/react/24/outline/PhotoIcon";
+import StrikethroughIcon from "@heroicons/react/24/outline/StrikethroughIcon";
+import UnderlineIcon from "@heroicons/react/24/outline/UnderlineIcon";
 import {
   countWords, escapeHtml, isHttpsImageSrc, isSafeBlobImageSrc, normalizeNovelContent,
   plainToNovelHtml, safeNovelHref, sanitizeNovelHtml,
@@ -21,11 +40,11 @@ type Props = {
   placeholder?: string;
 };
 
-const ALIGN_ICONS: Record<string, string[]> = {
-  left: ["M4 6h16", "M4 12h10", "M4 18h13"],
-  center: ["M4 6h16", "M7 12h10", "M5.5 18h13"],
-  right: ["M4 6h16", "M10 12h10", "M7 18h13"],
-  justify: ["M4 6h16", "M4 12h16", "M4 18h16"],
+const ALIGN_ICONS = {
+  left: Bars3BottomLeftIcon,
+  center: Bars3CenterLeftIcon,
+  right: Bars3BottomRightIcon,
+  justify: Bars4Icon,
 };
 
 export function NovelRichTextEditor({ value, onChange, disabled, ariaLabel = "Chapter content", onUploadImage, compact = false, placeholder = "The door creaked open…" }: Props) {
@@ -259,7 +278,7 @@ export function NovelRichTextEditor({ value, onChange, disabled, ariaLabel = "Ch
     }
   };
 
-  const btn = (label: string, title: string, onClick: () => void, opts?: {
+  const btn = (label: ReactNode, title: string, onClick: () => void, opts?: {
     active?: boolean; className?: string; pressed?: boolean;
   }) => (
     <button type="button" title={title} aria-label={title} disabled={disabled || busy}
@@ -276,10 +295,8 @@ export function NovelRichTextEditor({ value, onChange, disabled, ariaLabel = "Ch
       className={`novel-tool-btn ${active[command] ? "on" : ""}`}
       onMouseDown={(e) => e.preventDefault()}
       onClick={() => { saveSelection(); exec(command); }}>
-      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-        strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-        {ALIGN_ICONS[align]!.map((d) => <path key={d} d={d} />)}
-      </svg>
+      {(() => { const AlignIcon = ALIGN_ICONS[align]; return (
+        <AlignIcon width={17} height={17} aria-hidden="true" />); })()}
     </button>
   );
   const sep = <span className="novel-tool-sep" aria-hidden="true" />;
@@ -291,31 +308,31 @@ export function NovelRichTextEditor({ value, onChange, disabled, ariaLabel = "Ch
         style={{ borderColor: "var(--border-soft)", background: "var(--surface-alt)" }}>
         <div className="novel-toolbar flex min-w-0 flex-1 flex-wrap items-center gap-1"
           role="toolbar" aria-label="Chapter formatting">
-          {btn("B", "Bold", () => exec("bold"), { active: active.bold, className: "font-black" })}
-          {btn("I", "Italic", () => exec("italic"), { active: active.italic, className: "font-serif italic" })}
-          {!compact && btn("U", "Underline", () => exec("underline"), { active: active.underline, className: "underline underline-offset-2" })}
-          {!compact && btn("S", "Strikethrough", () => exec("strikeThrough"), { active: active.strikeThrough, className: "line-through" })}
+          {btn(<BoldIcon width={16} height={16} aria-hidden="true" />, "Bold", () => exec("bold"), { active: active.bold })}
+          {btn(<ItalicIcon width={16} height={16} aria-hidden="true" />, "Italic", () => exec("italic"), { active: active.italic })}
+          {!compact && btn(<UnderlineIcon width={16} height={16} aria-hidden="true" />, "Underline", () => exec("underline"), { active: active.underline })}
+          {!compact && btn(<StrikethroughIcon width={16} height={16} aria-hidden="true" />, "Strikethrough", () => exec("strikeThrough"), { active: active.strikeThrough })}
           {sep}
-          {btn("H2", "Heading 2", () => toggleBlock("h2"), { active: active.h2, className: "text-[13px] font-black" })}
-          {!compact && btn("H3", "Heading 3", () => toggleBlock("h3"), { active: active.h3, className: "text-[13px] font-bold" })}
-          {btn("❝", "Quote", () => toggleBlock("blockquote"), { active: active.blockquote })}
+          {btn(<H2Icon width={17} height={17} aria-hidden="true" />, "Heading 2", () => toggleBlock("h2"), { active: active.h2 })}
+          {!compact && btn(<H3Icon width={17} height={17} aria-hidden="true" />, "Heading 3", () => toggleBlock("h3"), { active: active.h3 })}
+          {btn(<ChatBubbleBottomCenterTextIcon width={16} height={16} aria-hidden="true" />, "Quote", () => toggleBlock("blockquote"), { active: active.blockquote })}
           {sep}
-          {btn("•≡", "Bullet list", () => exec("insertUnorderedList"), { active: active.insertUnorderedList })}
-          {btn("1≡", "Numbered list", () => exec("insertOrderedList"), { active: active.insertOrderedList, className: "text-[13px]" })}
+          {btn(<ListBulletIcon width={17} height={17} aria-hidden="true" />, "Bullet list", () => exec("insertUnorderedList"), { active: active.insertUnorderedList })}
+          {btn(<NumberedListIcon width={17} height={17} aria-hidden="true" />, "Numbered list", () => exec("insertOrderedList"), { active: active.insertOrderedList })}
           {!compact && sep}
           {!compact && alignBtn("left", "justifyLeft")}
           {!compact && alignBtn("center", "justifyCenter")}
           {!compact && alignBtn("right", "justifyRight")}
           {!compact && alignBtn("justify", "justifyFull")}
           {sep}
-          {btn("Link", "Insert link", () => { setPanel(panel === "link" ? null : "link"); setError(""); },
+          {btn(<span className="inline-flex items-center gap-1"><LinkIcon width={15} height={15} aria-hidden="true" />Link</span>, "Insert link", () => { setPanel(panel === "link" ? null : "link"); setError(""); },
             { active: panel === "link", className: "px-2 text-[13px] font-semibold" })}
-          {btn("Image", "Insert image", () => { setPanel(panel === "image" ? null : "image"); setError(""); },
+          {btn(<span className="inline-flex items-center gap-1"><PhotoIcon width={15} height={15} aria-hidden="true" />Image</span>, "Insert image", () => { setPanel(panel === "image" ? null : "image"); setError(""); },
             { active: panel === "image", className: "px-2 text-[13px] font-semibold" })}
           {!compact && sep}
-          {!compact && btn("Tx", "Clear formatting", () => exec("removeFormat"), { className: "text-[13px]" })}
-          {!compact && btn("↶", "Undo", () => exec("undo"))}
-          {!compact && btn("↷", "Redo", () => exec("redo"))}
+          {!compact && btn(<BackspaceIcon width={16} height={16} aria-hidden="true" />, "Clear formatting", () => exec("removeFormat"))}
+          {!compact && btn(<ArrowUturnLeftIcon width={16} height={16} aria-hidden="true" />, "Undo", () => exec("undo"))}
+          {!compact && btn(<ArrowUturnRightIcon width={16} height={16} aria-hidden="true" />, "Redo", () => exec("redo"))}
         </div>
         {!compact && <div className="ml-auto flex shrink-0 rounded-lg p-0.5" style={{ background: "var(--input)" }}
           role="tablist" aria-label="Editor mode">

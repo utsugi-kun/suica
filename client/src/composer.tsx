@@ -3,6 +3,7 @@
 // polling. Data (user, emoji, GIF) diteruskan dari App lewat props;
 // komponen ini tidak tahu soal API selain callback gifSearch.
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Icon } from "./icons";
 
 export type PollDraft = {
   question: string; options: string[]; multiple: boolean;
@@ -27,21 +28,7 @@ export type GifResult = {
   width?: number; height?: number;
 };
 
-// Ikon outline kecil khusus composer (pola sama dengan Icon di App).
-const PATHS: Record<string, string> = {
-  smile: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM8.5 14.5c1 1.2 2.2 1.8 3.5 1.8s2.5-.6 3.5-1.8M9 9.5h.01M15 9.5h.01",
-  chart: "M4 20V10M10 20V4M16 20v-8M22 20H2",
-  arrowUp: "M12 19V5m0 0-6 6m6-6 6 6",
-  x: "M6 6l12 12M18 6L6 18",
-  plus: "M12 5v14M5 12h14",
-  search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14Zm10 17-4.3-4.3",
-  check: "m4 12 5 5L20 6",
-};
-function CIcon({ n, size = 18 }: { n: string; size?: number }) {
-  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none"
-    stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"
-    strokeLinejoin="round" aria-hidden="true"><path d={PATHS[n]} /></svg>;
-}
+// Ikon composer: Heroicons lewat ./icons (sama dengan App).
 
 const fmtNum = (n: number) => n >= 1e6 ? (n / 1e6).toFixed(1) + "M"
   : n >= 1e3 ? (n / 1e3).toFixed(1) + "K" : String(n ?? 0);
@@ -252,7 +239,7 @@ export function PollView({ poll, onVote }: {
             <span data-no-i18n className="min-w-0 flex-1 break-words font-medium">
               {o.text}</span>
             {mine && <span style={{ color: "var(--accent-soft)" }}>
-              <CIcon n="check" size={15} /></span>}
+              <Icon n="check" size={15} /></span>}
             {showResults && <span className="shrink-0 text-xs font-bold"
               style={{ color: "var(--dim)" }}>{pct}% · {fmtNum(o.votes || 0)}</span>}
           </span>
@@ -538,7 +525,7 @@ export function Composer(props: ComposerProps) {
     {poll && <div className="mt-2 flex items-center gap-2 rounded-[10px] border px-3 py-2 text-sm"
       style={{ borderColor: "var(--accent)",
         background: "color-mix(in srgb,var(--accent) 12%,transparent)" }}>
-      <span style={{ color: "var(--accent-soft)" }}><CIcon n="chart" size={16} /></span>
+      <span style={{ color: "var(--accent-soft)" }}><Icon n="chart" size={16} /></span>
       <button type="button" className="min-w-0 flex-1 truncate text-left"
         aria-label="Edit attached poll" onClick={() => togglePanel("poll")}>
         <b data-no-i18n>{poll.question}</b>
@@ -547,7 +534,7 @@ export function Composer(props: ComposerProps) {
       </button>
       <button type="button" aria-label="Remove attached poll"
         className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg hover:bg-white/10"
-        onClick={() => props.onPollChange?.(null)}><CIcon n="x" size={15} /></button>
+        onClick={() => props.onPollChange?.(null)}><Icon n="x" size={15} /></button>
     </div>}
     <div className="mt-1 flex items-center gap-0.5">
       <button type="button" className={toolBtn} style={toolStyle(panel === "md")}
@@ -559,7 +546,7 @@ export function Composer(props: ComposerProps) {
           (cursor > 0 && !/\s/.test(value[cursor - 1]!) ? " @" : "@"))}>@</button>
       <button type="button" className={toolBtn} style={toolStyle(panel === "emoji")}
         aria-label="Emoji" title="Emoji" aria-expanded={panel === "emoji"}
-        onClick={() => togglePanel("emoji")}><CIcon n="smile" /></button>
+        onClick={() => togglePanel("emoji")}><Icon n="smile" /></button>
       <button type="button" className={toolBtn + " text-[11px] tracking-wide"}
         style={toolStyle(panel === "gif")}
         aria-label="GIF" title="GIF" aria-expanded={panel === "gif"}
@@ -568,7 +555,7 @@ export function Composer(props: ComposerProps) {
         style={toolStyle(panel === "poll" || !!poll)}
         aria-label="Create poll" title="Create poll"
         aria-expanded={panel === "poll"}
-        onClick={() => togglePanel("poll")}><CIcon n="chart" /></button>}
+        onClick={() => togglePanel("poll")}><Icon n="chart" /></button>}
       {props.attach}
       <span className="min-w-0 flex-1" />
       <button type="button" disabled={!canSend}
@@ -578,7 +565,7 @@ export function Composer(props: ComposerProps) {
         style={{ background: "linear-gradient(135deg,var(--accent-deep),var(--accent2))",
           color: "var(--on-accent)" }}
         onClick={() => { if (canSend) props.onSubmit(); }}>
-        <CIcon n="arrowUp" size={19} /></button>
+        <Icon n="arrowUp" size={19} /></button>
     </div>
     {panel === "md" && <div ref={panelRef} className={panelBox} style={panelStyle}
       role="group" aria-label="Markdown guide">
@@ -597,7 +584,7 @@ export function Composer(props: ComposerProps) {
       role="group" aria-label="Insert emoji">
       <span className="relative mb-2 block">
         <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2"
-          style={{ color: "var(--dim)" }}><CIcon n="search" size={15} /></span>
+          style={{ color: "var(--dim)" }}><Icon n="search" size={15} /></span>
         <input className="inp !rounded-[10px] !py-2 !pl-9 text-sm"
           placeholder="Search emoji…" aria-label="Search emoji"
           value={emojiQ} onChange={e => setEmojiQ(e.target.value)} /></span>
@@ -642,7 +629,7 @@ export function Composer(props: ComposerProps) {
         : <>
           <span className="relative mb-2 block">
             <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2"
-              style={{ color: "var(--dim)" }}><CIcon n="search" size={15} /></span>
+              style={{ color: "var(--dim)" }}><Icon n="search" size={15} /></span>
             <input className="inp !rounded-[10px] !py-2 !pl-9 text-sm"
               placeholder="Search GIFs…" aria-label="Search GIFs"
               value={gifQ} onChange={e => setGifQ(e.target.value)} /></span>
@@ -702,13 +689,13 @@ export function Composer(props: ComposerProps) {
             aria-label={"Remove option " + (idx + 1)}
             onClick={() => setDraft({ ...draft,
               options: draft.options.filter((_, i) => i !== idx) })}>
-            <CIcon n="x" size={15} /></button>}
+            <Icon n="x" size={15} /></button>}
         </div>)}
       </div>
       {draft.options.length < 6 && <button type="button"
         className="ghost mt-2 inline-flex min-h-10 items-center gap-1.5 !rounded-[10px] text-sm"
         onClick={() => setDraft({ ...draft, options: [...draft.options, ""] })}>
-        <CIcon n="plus" size={15} />Add option</button>}
+        <Icon n="plus" size={15} />Add option</button>}
       <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2">
         <label className="flex min-h-10 cursor-pointer items-center gap-2 text-sm font-medium">
           <input type="checkbox" className="h-5 w-5" checked={draft.multiple}

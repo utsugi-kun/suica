@@ -48,14 +48,15 @@ export type BadgeDef={id:string;cat:string;name:string;desc:string;icon:string;c
 // Sama persis dengan hosted: satu-satunya poin user, dihitung turunan
 // dari aktivitas sosial yang masih ada (hapus/unlike ikut mengurangi,
 // tidak bisa di-farm dari bookmark/rating/baca/upload seperti EXP dulu).
-// Skala poinnya 5x dari rumus awal supaya angkanya terasa, dengan cap
-// harian per aktivitas yang sama:
+// Skala poinnya diperbesar dari rumus awal supaya angkanya terasa,
+// dengan cap harian per aktivitas yang sama (persis hosted):
 // - like diterima di komentar/post/forum/grup/momen: +5 per like
-// - komentar & balasan forum: +5 (maks +50/hari), review +5 ekstra (maks +15/hari)
-// - thread forum & post forum grup: +10 (maks +30/hari), post wall: +5 (maks +15/hari)
+// - komentar & balasan forum: +5 (maks +50/hari), review +10 ekstra (maks +30/hari)
+// - thread forum & post forum grup: +15 (maks +45/hari), post wall: +5 (maks +15/hari)
 // - chat komunitas & chat grup: +5 per 5 pesan (maks +20/hari)
-// - gabung grup: +5 per grup (maks +50), memimpin grup: +15 per grup (maks +75)
-// Total reputation dibatasi maks 10000.
+// - gabung grup: +10 per grup (maks +100), memimpin grup: +50 per grup (maks +250)
+// Total reputation dibatasi maks 10000. Ambang badge Reputation dan
+// Superstar ikut skala baru ini (Transcended di 300, sama hosted).
 export type RepRows={comments:{kind:string;likes:number;createdAt:Date}[];
  posts:{channel:string;parentId:number|null;likes:number;createdAt:Date}[];
  groupPosts:{likes:number;createdAt:Date}[];
@@ -70,28 +71,27 @@ export function reputationScore(r:RepRows):number{
   const key=bucket+"|"+at.toISOString().slice(0,10);
   const n=perDay.get(key)||0;perDay.set(key,n+1);return n<cap;};
  for(const c of r.comments){
-  score+=Math.max(0,c.likes||0);
-  if(capped("talk",c.createdAt,10))score+=1;
-  if(c.kind==="review"&&capped("review",c.createdAt,3))score+=1;}
+  score+=Math.max(0,c.likes||0)*5;
+  if(capped("talk",c.createdAt,10))score+=5;
+  if(c.kind==="review"&&capped("review",c.createdAt,3))score+=10;}
  for(const x of r.posts){
   if(x.channel.startsWith("dm:"))continue;
-  score+=Math.max(0,x.likes||0);
-  if(x.channel==="forum"&&!x.parentId){if(capped("thread",x.createdAt,3))score+=2;}
-  else if(x.channel==="forum"){if(capped("talk",x.createdAt,10))score+=1;}
-  else if(x.channel.startsWith("wall:")){if(capped("wall",x.createdAt,3))score+=1;}
+  score+=Math.max(0,x.likes||0)*5;
+  if(x.channel==="forum"&&!x.parentId){if(capped("thread",x.createdAt,3))score+=15;}
+  else if(x.channel==="forum"){if(capped("talk",x.createdAt,10))score+=5;}
+  else if(x.channel.startsWith("wall:")){if(capped("wall",x.createdAt,3))score+=5;}
   else capped("chat",x.createdAt,Number.MAX_SAFE_INTEGER);}
  for(const x of r.groupPosts){
-  score+=Math.max(0,x.likes||0);
-  if(capped("thread",x.createdAt,3))score+=2;}
- // Chat dihitung per hari: 1 poin per 5 pesan, paling banyak +4 sehari.
+  score+=Math.max(0,x.likes||0)*5;
+  if(capped("thread",x.createdAt,3))score+=15;}
+ // Chat dihitung per hari: +5 per 5 pesan, paling banyak +20 sehari.
  for(const [key,n] of perDay)if(key.startsWith("chat|"))
-  score+=Math.floor(Math.min(n,20)/5);
- score+=r.momentLikes;
- score+=Math.min(r.groupsJoined,10);
- score+=Math.min(r.groupsLed,5)*3;
- // Skala 5x diterapkan sekali di akhir; cap aktivitas di atas tetap
- // membatasi farming, total akhir tidak pernah lewat 10000.
- return Math.min(10000,score*5);}
+  score+=Math.floor(Math.min(n,20)/5)*5;
+ score+=Math.max(0,r.momentLikes||0)*5;
+ score+=Math.min(r.groupsJoined,10)*10;
+ score+=Math.min(r.groupsLed,5)*50;
+ // Total akhir tidak pernah lewat 10000.
+ return Math.min(10000,score);}
 export const BADGE_GENRE_DEFS:[string,string,string,string[]][]=[
  ["Action","swords","#ef4444",["swords","shield","flame","crown"]],
  ["Comedy","smile","#facc15",["smile","laugh","sparkle","sun"]],
@@ -104,10 +104,10 @@ export const BADGE_GENRE_DEFS:[string,string,string,string[]][]=[
  ["Slice of Life","coffee","#34d399",["coffee","sofa","sun","heart"]],
  ["Supernatural","eye","#c084fc",["eye","moon","ghost","sparkle"]]];
 export const BADGE_CATALOG:BadgeDef[]=[
- {id:"reputation",cat:"REPUTATION",name:"Reputation",desc:"Earned, never given. Likes, comments, posts, chat, forum, and groups add up.",
+ {id:"reputation",cat:"REPUTATION",name:"Reputation",desc:"Earned, never given. Likes, comments, posts, chat, forum, and groups add up to 10,000 at most.",
   icon:"feather",color:"#a78bfa",stat:"reputation",unit:"reputation",
   icons:["sprout","feather","wind","gem","planet","infinity"],
-  steps:[[5,"Awakened"],[25,"Ascended"],[75,"Transcended"],[200,"Mythic"],[500,"Celestial"],[1000,"Eternal"]]},
+  steps:[[25,"Awakened"],[100,"Ascended"],[300,"Transcended"],[1000,"Mythic"],[2500,"Celestial"],[5000,"Eternal"]]},
  {id:"keyboard-warrior",cat:"ACTIVITY",name:"Keyboard Warrior",desc:"Always has something to say.",
   icon:"keyboard",color:"#f59e0b",stat:"comments",unit:"comments",
   icons:["pencil","msg","megaphone","users","keyboard"],
@@ -139,7 +139,7 @@ export const BADGE_CATALOG:BadgeDef[]=[
  {id:"superstar",cat:"ACTIVITY",name:"Superstar",desc:"A name people know.",
   icon:"star",color:"#facc15",stat:"reputation",unit:"reputation",
   icons:["star","sparkle","sun","crown"],
-  steps:[[150,"Popular"],[400,"Famous"],[1000,"Celebrity"],[2500,"Superstar"]]},
+  steps:[[500,"Popular"],[1500,"Famous"],[4000,"Celebrity"],[8000,"Superstar"]]},
  {id:"uploader",cat:"ACTIVITY",name:"Uploader",desc:"Chapters you published for everyone else.",
   icon:"upload",color:"#22c55e",stat:"uploads",unit:"chapters uploaded",
   icons:["upload","layers","rocket","shield","crown"],
@@ -256,8 +256,8 @@ export function validateEquippedBadges(
   const slots = badgeSlotLimit(premium);
   if (badges.length > slots)
     return { ok: false, message: premium
-      ? "You can show up to 5 badges. Unequip one first."
-      : "Free accounts can show 2 badges. Premium opens 5 slots." };
+      ? "You have 5 badge slots. Unequip one first."
+      : "Free accounts get 2 badge slots. Premium opens 5." };
   for (const id of badges) {
     const def = badgeDefById.get(id);
     if (!def || !badgeEarned(stats, def))

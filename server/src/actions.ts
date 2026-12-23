@@ -686,7 +686,7 @@ const SITE_DEFAULTS:SiteSettings={
  chapterMaxPages:200,chapterPageMaxMb:4,chapterMaxTotalMb:300,
  newUploaderDailyCap:5,trustedAutoApprovedChapters:0,
  scheduledReleasesEnabled:true,seriesRequestsEnabled:true,groupCreationEnabled:true,
- groupCapPerUser:50,groupChatReputationGate:10,dmEnabled:true,communityPostingEnabled:true,
+ groupCapPerUser:50,groupChatReputationGate:50,dmEnabled:true,communityPostingEnabled:true,
  leaderboardEnabled:true,commentMaxLength:2000,autoHideReportThreshold:0,
  notificationsEnabled:true,notifNewChaptersEnabled:true,notifUploadReviewsEnabled:true,
  notifGroupsEnabled:true,notifSocialEnabled:true,notifAccountEnabled:true,
@@ -753,7 +753,7 @@ async function getSite(ctx:Ctx):Promise<SiteSettings>{
   seriesRequestsEnabled:bool("seriesRequestsEnabled",true),
   groupCreationEnabled:bool("groupCreationEnabled",true),
   groupCapPerUser:num("groupCapPerUser",50,1,500),
-  groupChatReputationGate:num("groupChatReputationGate",10,0,100000),
+  groupChatReputationGate:num("groupChatReputationGate",50,0,100000),
   dmEnabled:bool("dmEnabled",true),
   communityPostingEnabled:bool("communityPostingEnabled",true),
   leaderboardEnabled:bool("leaderboardEnabled",true),
@@ -1874,9 +1874,10 @@ export const Actions={
    db.select().from(s.groupPosts).orderBy(desc(s.groupPosts.createdAt)),db.select().from(s.groupMembers),
    db.select().from(s.groupEmojis).orderBy(asc(s.groupEmojis.name)),
    db.select().from(s.communityPosts).orderBy(desc(s.communityPosts.createdAt)).limit(300)]);
-  const [allInvites,allVotes,allReads]=await Promise.all([
+  const [allInvites,allVotes,allReads,allUserFollows]=await Promise.all([
    db.select().from(s.groupInvites).orderBy(desc(s.groupInvites.createdAt)),
-   db.select().from(s.sourceVotes),db.select().from(s.chapterReads)]);
+   db.select().from(s.sourceVotes),db.select().from(s.chapterReads),
+   db.select().from(s.userFollows).orderBy(desc(s.userFollows.createdAt))]);
   await migrateLegacyDms(ctx,allPosts,allUsers);
   // Uploader points: one per chapter a reader finished (90%+), credited to
   // the chapter's uploader and its group. Derived live, never double-counted
@@ -2020,6 +2021,18 @@ export const Actions={
     rarity[id]=activeUsers.length
      ?Math.round(holders/activeUsers.length*1000)/10:100;}
    return[u.id,rarity] as const;}));
+  // Follow antar-user: grafnya publik (tombol Follow di profil/popup,
+  // angka followers/following, daftar pengikut). Hanya relasi antar
+  // user aktif yang dikirim; user banned tidak dihitung.
+  const activeIds=new Set(activeUsers.map(u=>u.id));
+  const userFollowsOut=allUserFollows
+   .filter(f=>activeIds.has(f.userId)&&activeIds.has(f.targetUserId))
+   .map(f=>({userId:f.userId,targetUserId:f.targetUserId}));
+  const followerCountOf=new Map<number,number>();
+  const followingCountOf=new Map<number,number>();
+  for(const f of userFollowsOut){
+   followerCountOf.set(f.targetUserId,(followerCountOf.get(f.targetUserId)||0)+1);
+   followingCountOf.set(f.userId,(followingCountOf.get(f.userId)||0)+1);}
   const pubUsers=await Promise.all(activeUsers.map(async u=>{
    const row=badgeData.get(u.id);
    const equipped=row?.equippedBadges||[];
@@ -2037,10 +2050,14 @@ export const Actions={
    equippedBadges:equipped,showNameBadges:show,
    earnedBadges:show?earnedOf.get(u.id)||[]:[],
    badgeRarity:show?rarityOf.get(u.id)||{}:{},
-   links:linksOf.get(u.id)||{},uploaderPoints:userPoints.get(u.id)||0};}));
+   links:linksOf.get(u.id)||{},uploaderPoints:userPoints.get(u.id)||0,
+   followerCount:followerCountOf.get(u.id)||0,
+   followingCount:followingCountOf.get(u.id)||0};}));
   const pubMeUser=user?{...(await pubMe(ctx,user)),reputation:badgeData.get(user.id)?.stats.reputation||0,premium:premiumIds.has(user.id),
    badgeStats:fullBadgeStats(user.id),equippedBadges:badgeData.get(user.id)?.equippedBadges||[],showNameBadges:badgeData.get(user.id)?.showNameBadges!==false,
    earnedBadges:earnedOf.get(user.id)||[],badgeRarity:rarityOf.get(user.id)||{},
+   followerCount:followerCountOf.get(user.id)||0,
+   followingCount:followingCountOf.get(user.id)||0,
    savedMediaQuota:savedMediaQuotaFor(site.savedMediaQuota,viewerPremium),
    totpEnabled:user.totpEnabled,trustedUploader:!!user.trustedUploader,
    apiKeyPrefix:await getPref(ctx,user.id,"apiKeyPrefix"),
@@ -2118,7 +2135,7 @@ export const Actions={
     // pageIdxs sejajar pageUrls: idx baris halaman untuk editor chapter
     // (existingIdx), tanpa mengekspos blobKey ke client.
     pageUrls:(pageMap.get(c.id)||[]).map(x=>x.url),
-    pageIdxs:(pageMap.get(c.id)||[]).map(x=>x.idx)})),users:pubUsers,
+    pageIdxs:(pageMap.get(c.id)||[]).map(x=>x.idx)})),users:pubUsers,userFollows:userFollowsOut,
    comments:commentsOut,
    lists:visibleLists.filter(l=>!bannedIds.has(l.userId)),listItems:allItems.filter(i=>visibleListIds.has(i.listId)&&visibleSeriesIds.has(i.seriesId)),
    groups:groupsOut,groupEmojis:groupEmojisOut,siteEmojis:siteEmojisOut,polls:pollsOut,groupPosts:allGroupPosts.filter(x=>!bannedIds.has(x.userId)&&groupVisible(x.groupId)),groupMembers:allGroupMembers.filter(m=>!bannedIds.has(m.userId)).map(m=>({...m,role:normRole(m.role)})),characters:await Promise.all(allChars.filter(c=>visibleSeriesIds.has(c.seriesId))
@@ -2610,8 +2627,9 @@ export const Actions={
       const detail=c.detailUrl?await fetchText(c.detailUrl):"";
       out.push(detail?enrichWebtoonEnCandidate(c,detail)
        :(()=>{const{detailUrl,...rest}=c;return rest;})());}
-     // Novel: AniList + Kitsu (light novel) + Syosetu (web novel
-     // Jepang) + Google Books + Open Library, diambil bareng supaya tidak saling
+     // Novel: AniList + Syosetu (web novel Jepang) + Google Books +
+     // Kitsu (light novel) + Open Library, urutan sama persis hosted
+     // (prioritas dedupe judul), diambil bareng supaya tidak saling
      // menunggu; metadata saja, gagal di satu sumber tidak menggagalkan lain.
      const fetchJsonPost=async(url:string,body:any):Promise<any>=>{
       const ctl=new AbortController();const timer=setTimeout(()=>ctl.abort(),9000);
@@ -2635,9 +2653,9 @@ export const Actions={
       fetchJson("https://openlibrary.org/search.json?limit=5&title="+encodeURIComponent(q)
        +"&fields=key,title,author_name,first_publish_year,cover_i,subject")]);
      out.push(...parseAniListNovelCandidates(anilist));
-     out.push(...parseKitsuNovelCandidates(kitsu));
      out.push(...parseSyosetuCandidates(syosetu));
      out.push(...parseGoogleBooksCandidates(googleBooks));
+     out.push(...parseKitsuNovelCandidates(kitsu));
      for(const d of (ol?.docs||[])){
       if(!d.title)continue;
       const known=["Action","Adventure","Comedy","Drama","Fantasy","Historical","Horror","Martial Arts","Music","Mystery","Romance","School","Sci-Fi","Slice of Life","Supernatural"];
@@ -3431,11 +3449,19 @@ export const Actions={
      if("error" in img)return{ok:false,message:img.error};
      return{ok:true,message:"Image uploaded."+img.note,
       data:/^https?:\/\//.test(img.key||"")?img.key!:"/blobs/"+img.key};}
-   // Follow user untuk feed Following forum.
+   // Follow user: tombol Follow di profil publik + popup username,
+   // angka followers/following, daftar pengikut, notifikasi Social,
+   // dan feed Following forum memakai relasi yang sama. Block dua
+   // arah menutup follow (dan memutus relasi lama, lihat case block).
    case "followUser":{const [target]=await db.select().from(s.users)
       .where(eq(s.users.id,Number(p.id)));
      if(!target||target.banned||target.id===uid)
       return{ok:false,message:"That reader is not available."};
+     const blockRows=await db.select().from(s.blocked).where(or(
+      and(eq(s.blocked.userId,uid),eq(s.blocked.name,target.username)),
+      and(eq(s.blocked.userId,target.id),eq(s.blocked.name,user.username))));
+     if(blockRows.length)
+      return{ok:false,message:"You cannot follow "+displayName(target)+"."};
      const [ex]=await db.select().from(s.userFollows).where(and(
       eq(s.userFollows.userId,uid),eq(s.userFollows.targetUserId,target.id)));
      if(ex){await db.delete(s.userFollows).where(eq(s.userFollows.id,ex.id));
@@ -3716,7 +3742,14 @@ export const Actions={
      await db.update(s.moments).set({likes:Math.max(0,(m.likes||0)+(on?1:-1))})
       .where(eq(s.moments.id,m.id));
      message=on?"Moment liked.":"Moment unliked.";break;}
-   case "block":{const [ex]=await db.select().from(s.blocked).where(and(eq(s.blocked.userId,uid),eq(s.blocked.name,String(p.name))));if(ex){await db.delete(s.blocked).where(eq(s.blocked.id,ex.id));message="Unblocked "+p.name+".";}else{await db.insert(s.blocked).values({userId:uid,name:String(p.name).slice(0,60)});message="Blocked "+p.name+".";}break;}
+   case "block":{const [ex]=await db.select().from(s.blocked).where(and(eq(s.blocked.userId,uid),eq(s.blocked.name,String(p.name))));if(ex){await db.delete(s.blocked).where(eq(s.blocked.id,ex.id));message="Unblocked "+p.name+".";}else{await db.insert(s.blocked).values({userId:uid,name:String(p.name).slice(0,60)});
+     // Block memutus follow dua arah supaya feed Following dan angka
+     // followers langsung bersih.
+     const [blockedUser]=await db.select().from(s.users).where(eq(s.users.username,String(p.name)));
+     if(blockedUser){await db.delete(s.userFollows).where(or(
+      and(eq(s.userFollows.userId,uid),eq(s.userFollows.targetUserId,blockedUser.id)),
+      and(eq(s.userFollows.userId,blockedUser.id),eq(s.userFollows.targetUserId,uid))));}
+     message="Blocked "+p.name+".";}break;}
    case "profile":{
      const patch:{bio:string;hue:number;profileName?:string}={bio:String(p.bio??user.bio).slice(0,500),hue:Number(p.hue??user.hue)};
      if(p.profileName!==undefined){
@@ -4227,7 +4260,7 @@ export const Actions={
     const numKeys:Record<string,[number,number,number]>={chapterMaxPages:[200,1,1000],
      chapterPageMaxMb:[4,1,25],chapterMaxTotalMb:[300,1,2000],
      newUploaderDailyCap:[5,0,100],trustedAutoApprovedChapters:[0,0,1000],
-     groupCapPerUser:[50,1,500],groupChatReputationGate:[10,0,100000],
+     groupCapPerUser:[50,1,500],groupChatReputationGate:[50,0,100000],
      savedMediaQuota:[2000,1,100000],commentMaxLength:[2000,50,10000],
      adReaderEveryPages:[5,1,50],adReaderEveryParagraphs:[8,1,50],
      adReaderCloseSeconds:[5,0,60],

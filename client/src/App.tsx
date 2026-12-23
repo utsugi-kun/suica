@@ -10,6 +10,7 @@ import { LANG_KEY, applyLanguage, initialLang, isLang, type Lang } from "./i18n"
 import { SynopsisText } from "./synopsis";
 import { isHttpsImageSrc, normalizeNovelContent, novelBlocks, novelContentToText, sanitizeNovelHtml } from "../../server/src/novel-html";
 import { AdBody, ReaderAdSlot } from "./ad-slot";
+import { Icon } from "./icons";
 import { BufferedPageImage } from "./reader-preload";
 import { AGE_ACK_KEY, ageGateDecision, normalizeCharacterRole, badgeCatalog, badgeTierIcon, badgeTierColor, parseEquippedBadges, badgeSlotLimit } from "../../server/src/shared-rules";
 /* Dummy catalog covers: original anime-style illustrations generated for
@@ -299,7 +300,7 @@ function PasswordMeter({password}:{password:string}){
   </div>
   <ul className="mt-2 grid grid-cols-1 gap-0.5 text-xs min-[420px]:grid-cols-2">
    {checks.map(c=><li key={c.label} className="flex items-center gap-1.5" style={{color:c.ok?"#34d399":"var(--dim)"}}>
-    <span aria-hidden="true">{c.ok?"✓":"○"}</span>{c.label}</li>)}
+    <span aria-hidden="true" className="inline-flex">{c.ok?<Icon n="check" size={13} strokeWidth={2.4}/>:<Icon n="check2" size={13}/>}</span>{c.label}</li>)}
   </ul>
  </div>;}
 // Angka statistik: pop-in (CSS) + hitung naik dari 0 saat pertama tampil.
@@ -435,8 +436,7 @@ const EDITIONS=["Standard","Color","Volume","Uncensored"];
 const REQUEST_STATUSES=["Open","Looking into it","Queued","Added","Can't add","Duplicate"];
 const UPLOAD_STATUS_LABEL:Record<string,string>={draft:"Draft",ready:"Ready to publish",review:"In admin review",
  scheduled:"Scheduled",published:"Published",rejected:"Not approved"};
-const PATHS:Record<string,string>={menu:"M4 6h16M4 12h16M4 18h16",search:"M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14Zm10 17-4.3-4.3",bell:"M18 9a6 6 0 1 0-12 0c0 6-2 7-2 7h16s-2-1-2-7ZM10 20a2 2 0 0 0 4 0",bookmark:"M6 3h12v18l-6-4-6 4z",compass:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm3.5-12.5-2 5-5 2 2-5z",x:"M6 6l12 12M18 6L6 18",chev:"m9 6 6 6-6 6",star:"m12 3 2.7 5.6 6.1.8-4.5 4.2 1.1 6L12 16.7 6.6 19.6l1.1-6L3.2 9.4l6.1-.8z",heart:"M12 20.5S4 15.5 4 9.8A4.6 4.6 0 0 1 12 7a4.6 4.6 0 0 1 8 2.8c0 5.7-8 10.7-8 10.7Z",eye:"M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Zm10 3a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z",list:"M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01",users:"M16 19a4 4 0 0 0-8 0M12 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z",trophy:"M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0zM7 6H4a3 3 0 0 0 3 4M17 6h3a3 3 0 0 1-3 4",upload:"M12 16V4m0 0 4 4m-4-4L8 8M4 20h16",settings:"M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm7-3a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.3 1a7 7 0 0 0-2-1.2L14.2 3h-4l-.4 2.7a7 7 0 0 0-2 1.2l-2.3-1-2 3.4 2 1.5A7 7 0 0 0 5.4 12c0 .4 0 .8.1 1.2l-2 1.5 2 3.4 2.3-1a7 7 0 0 0 2 1.2l.4 2.7h4l.4-2.7a7 7 0 0 0 2-1.2l2.3 1 2-3.4-2-1.5c.1-.4.1-.8.1-1.2Z",msg:"M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5Z",home:"m3 11 9-8 9 8M5 10v10h14V10",clock:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-13v5l3 2",flame:"M12 22c4 0 7-2.7 7-6.5 0-3-2-5.5-3.5-7C14 6.7 13 5 13 2c-3 2-5 4.5-5 7-1-.5-1.7-1.3-2.2-2.5C5.3 8 5 10 5 12.5 5 18 8 22 12 22Z",crown:"m3 8 4 4 5-6 5 6 4-4v9H3z",book:"M4 19V5a2 2 0 0 1 2-2h14v16H6a2 2 0 0 0-2 2Zm0 0a2 2 0 0 0 2 2h14",play:"M6 4l14 8-14 8z",check:"m4 12 5 5L20 6",plus:"M12 5v14M5 12h14",filter:"M4 5h16l-6 7v5l-4 2v-7z",shield:"M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z",gift:"M4 11h16v9H4zM12 11v9M4 7h16v4H4zM12 7a3 3 0 1 1 3-3c0 2-3 3-3 3Zm0 0a3 3 0 1 0-3-3c0 2 3 3 3 3Z",code:"m8 8-4 4 4 4M16 8l4 4-4 4M13 4l-2 16",link:"M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1.5 1.5M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1.5-1.5",mail:"M3 6h18v12H3zM3 7l9 6 9-6",download:"M12 4v11m0 0 4-4m-4 4-4-4M4 20h16",headphones:"M4 15v-2a8 8 0 0 1 16 0v2M4 15h3v5H5a1 1 0 0 1-1-1zM20 15h-3v5h2a1 1 0 0 0 1-1z",pause:"M8 5v14M16 5v14",ban:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm-6.5-6.5 13-13",image:"M4 5h16v14H4zM4 16l5-5 3 3 3-3 5 5M9 9h.01",quote:"M7 7h4v4c0 3-2 5-4 6M15 7h4v4c0 3-2 5-4 6",sparkle:"M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 15l.9 2.6L22.5 18.5l-2.6.9L19 22l-.9-2.6-2.6-.9 2.6-.9z",zap:"M13 2 4 14h6l-1 8 9-12h-6z",moon:"M20 14A8 8 0 1 1 10 4a6.5 6.5 0 0 0 10 10Z",lock:"M6 11h12v10H6zM9 11V8a3 3 0 0 1 6 0v3",check2:"m4 12 5 5L20 6",thumb:"M7 11v9H4v-9h3Zm0 0 4.2-7.2c1.6 0 2.8 1.2 2.8 2.8L13.4 11H20a2 2 0 0 1 2 2.4l-1.2 5A2 2 0 0 1 18.8 20H7",thumbDown:"M7 13V4H4v9h3Zm0 0 4.2 7.2c1.6 0 2.8-1.2 2.8-2.8L13.4 13H20a2 2 0 0 0 2-2.4l-1.2-5A2 2 0 0 0 18.8 4H7",share:"M13 5.5 20 12l-7 6.5V15c-5 0-8 1.5-10 4.5C3.5 13 6.5 9 13 8.5z",fork:"M6 3v6a3 3 0 0 0 3 3h6a3 3 0 0 1 3 3v6M6 3a2 2 0 1 0 0 .01M18 3v6M18 3a2 2 0 1 0 0 .01M18 21a2 2 0 1 0 0 .01",sliders:"M5 7h9M18 7h1M5 17h3M12 17h7M16 4v6M10 14v6",crop:"M6 2v14a2 2 0 0 0 2 2h14M2 6h14a2 2 0 0 1 2 2v14",reload:"M20 12a8 8 0 1 1-2.3-5.6M20 3v4h-4",maximize:"M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5",battery:"M2 8h16v8H2zM20 11v2M5 11v2M9 11v2",gauge:"M5 19a9 9 0 1 1 14 0M12 14l4-4",contrast:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-18v18a9 9 0 0 0 0-18Z",hash:"M9 3 7 21M17 3l-2 18M4 8h17M3 16h17",tap:"M9 11V5a2 2 0 1 1 4 0v6l4 1c1 .3 1.6 1.2 1.4 2.3l-.7 4A3 3 0 0 1 14.7 21H11a5 5 0 0 1-4-2.2L4.6 15c-.5-.8-.2-1.8.6-2.2.7-.4 1.6-.1 2 .6L9 15",vibrate:"M8 4h8v16H8zM4 8v8M20 8v8",scrollbar:"M17 3v18M17 7h.01M17 17h.01M7 5h6M7 10h6M7 15h6",copy:"M9 9h11v11H9zM5 15H4V4h11v1",squareCheck:"M5 4h14v16H5zM9 12l2 2 4-4",palette:"M12 21a9 9 0 1 1 9-9c0 2-1.6 3-3.5 3H15a2.5 2.5 0 0 0-1.8 4c.4.5.3 2-1.2 2ZM7.5 10h.01M12 7h.01M16.5 10h.01",idcard:"M3 5h18v14H3zM8 10a2 2 0 1 0 0 .01M5.5 16c.7-1.4 4.3-1.4 5 0M14 9h4M14 13h4",history:"M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 8v4l3 2",user:"M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 10a7 7 0 0 1 14 0",android:"M7 10h10v7a2 2 0 0 1-2 2h-6a2 2 0 0 1-2-2zM7 10l-1.5-3M17 10l1.5-3M9.5 13h.01M14.5 13h.01M5 12v4M19 12v4",pencil:"M17 3a2.8 2.8 0 1 1 4 4L8 20l-5 1 1-5z",note:"M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6",trash:"M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6",calendar:"M5 5h14v16H5zM5 10h14M8 3v4M16 3v4",chart:"M4 20V10M10 20V4M16 20v-8M22 20H2",globe:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3Z",phone:"M7 2h10v20H7zM11 18h2",key:"M14 10a4 4 0 1 0 4 4c.7 0 1.3-.2 1.9-.5L22 15v-3h-3v-3h-3l-1.4 1.4c-.3-.1-.6-.1-1-.1A4 4 0 0 0 14 10Zm-4 0h.01",grip:"M9 5h.01M9 12h.01M9 19h.01M15 5h.01M15 12h.01M15 19h.01",pin:"M12 21s-6-5.3-6-10a6 6 0 0 1 12 0c0 4.7-6 10-6 10Zm0-8a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z",logout:"M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9",dots:"M12 5h.01M12 12h.01M12 19h.01",grid:"M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",rows:"M4 6h16M4 12h16M4 18h16",arrowUp:"M12 19V5m0 0-6 6m6-6 6 6",info:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM12 11v6M12 7h.01",camera:"M4 8h3l2-3h6l2 3h3v11H4zM12 16a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z",cloud:"M7 18.5a4.5 4.5 0 1 1 .6-8.96A6 6 0 0 1 19.3 11 3.6 3.6 0 0 1 18 18.5H7Zm5-7.5v6m0-6-2.2 2.2M12 11l2.2 2.2",tag:"M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9zM7.5 7.5h.01",send:"M22 2 11 13M22 2l-7 20-4-9-9-4z",thumbtack:"M9 4h6l-1 7 3 3H7l3-3zM12 14v7",arrowDown:"M12 5v14m0 0 6-6m-6 6-6-6",smile:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM8.5 14.5c1 1.2 2.2 1.8 3.5 1.8s2.5-.6 3.5-1.8M9 9.5h.01M15 9.5h.01",paperclip:"m21 12.5-8.5 8.5a5.5 5.5 0 0 1-7.8-7.8L13 5a3.7 3.7 0 0 1 5.2 5.2l-8.2 8.2a1.85 1.85 0 0 1-2.6-2.6L14 9.2",megaphone:"m3 11 14-5v12L3 13zM7 13v5a2 2 0 0 0 4 0v-3.5",discord:"M5 6c4-1.5 10-1.5 14 0l1.5 10c-2 1.5-4 2.3-6 2.7l-1-2c1.5-.4 2.6-1 3.5-1.7-3 1.4-7 1.4-10 0 .9.7 2 1.3 3.5 1.7l-1 2c-2-.4-4-1.2-6-2.7zM8.5 14h.01M15.5 14h.01",trending:"M3 17l6-6 4 4 8-8M15 7h6v6",rocket:"M12 15c5-3 7-8 7-12-4 0-9 2-12 7l-3 7 7-3zM9 12l-4-1 2.5-2.5M12 15l1 4 2.5-2.5M14.5 9.5h.01",coffee:"M4 10h12v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5zM16 11h1.5a3 3 0 0 1 0 6H16M7.5 3v3M11.5 3v3",gem:"M7 3h10l4 6-9 12L3 9zM3 9h18M12 21 8.5 9 12 3l3.5 6z",timer:"M10 2h4M12 6v3l2.5 2.5M12 21a8 8 0 1 0 0-16 8 8 0 0 0 0 16Z",sofa:"M5 11V8a3 3 0 0 1 3-3h8a3 3 0 0 1 3 3v3M3 13a2 2 0 0 1 4 0v1h10v-1a2 2 0 0 1 4 0v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM5 18v2M19 18v2",shuffle:"M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5",help:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm-1.5-12.5a1.8 1.8 0 1 1 2.6 1.6c-.7.3-1.1.8-1.1 1.9M12 17h.01",keyboard:"M3 6h18v12H3zM7 10h.01M11 10h.01M15 10h.01M17 10h.01M7 14h10",swords:"M4 4l11 11M20 4L9 15M14 4h6v6M4 14v6h6",feather:"M20 4c-6 0-12 6-13 13l-2 3 3-2C15 16 20 10 20 4ZM7 17C10 12 14 8 18 6",layers:"m12 3 9 5-9 5-9-5zM3 13l9 5 9-5",badgeCheck:"M12 3l2 2 3-.5 1 3 3 1-1.5 2.5L21 14l-3 1-1 3-3-.5-2 2-2-2-3 .5-1-3-3-1 1.5-3L3 8.5l3-1 1-3 3 .5zM9 12l2 2 4-4",ghost:"M5 21V11a7 7 0 0 1 14 0v10l-3.5-2.5L12 21l-3.5-2.5zM9.5 11h.01M14.5 11h.01",sprout:"M12 22v-8M12 14c0-4 3-7 8-7 0 5-3 8-8 7ZM12 14c0-4-3-7-8-7 0 5 3 8 8 7Z",leaf:"M5 19C5 10 12 4 20 4c0 8-6 15-15 15Zm0 0c3-6 7-10 12-12",sun:"M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10Zm0-14v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4",infinity:"M18.2 8.5a4 4 0 1 1 0 7c-5 0-7-7-12-7a4 4 0 1 0 0 7c5 0 7-7 12-7Z",flag:"M5 22V4c4-2 8 2 14 0v10c-6 2-10-2-14 0",laugh:"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM8.5 10h.01M15.5 10h.01M7 13.5c1.5 2.8 8.5 2.8 10 0-1 3.2-3 5-5 5s-4-1.8-5-5Z",wand:"m5 19 8.5-8.5M15 3l.8 2.2L18 6l-2.2.8L15 9l-.8-2.2L12 6l2.2-.8zM19 11l.5 1.5L21 13l-1.5.5L19 15l-.5-1.5L17 13l1.5-.5z",skull:"M7 11a5 5 0 0 1 10 0v3h-2.5v4h-5v-4H7zM10 12.5h.01M14 12.5h.01",heartCrack:"M12 20.5S4 15.5 4 9.8A4.6 4.6 0 0 1 12 7a4.6 4.6 0 0 1 8 2.8c0 5.7-8 10.7-8 10.7ZM12.5 7 11 10l2.5 2L12 15",flower:"M12 9.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5ZM12 19.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5ZM9.5 12a2.5 2.5 0 1 0-5 0 2.5 2.5 0 0 0 5 0ZM19.5 12a2.5 2.5 0 1 0-5 0 2.5 2.5 0 0 0 5 0ZM12 12h.01",gradCap:"m12 5 10 4-10 4L2 9zM6 11v5c0 1.5 12 1.5 12 0v-5M22 9v6",award:"M12 15a6 6 0 1 0 0-12 6 6 0 0 0 0 12Zm-3.5 1L7 21l5-2.6L17 21l-1.5-5",radio:"M12 12h.01M8.6 8.6a4.8 4.8 0 0 0 0 6.8M15.4 8.6a4.8 4.8 0 0 1 0 6.8M6 6a8.5 8.5 0 0 0 0 12M18 6a8.5 8.5 0 0 1 0 12",candle:"M9 21h6M10 21v-7h4v7M12 14v-1.5M12 12.5c-1.6-1.6-1.6-3.8 0-5.5 1.6 1.7 1.6 3.9 0 5.5Z",glasses:"M2.5 10h19M5.5 10a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Zm13 0a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z",listOrdered:"M10 6h11M10 12h11M10 18h11M4 6h.01M4 12h.01M4 18h.01",scroll:"M8 4h11a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H8M8 4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2M8 4v16M12 9h5M12 13h5",map:"M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2Zm0 0v14M15 6v14",mountain:"m3 19 6-11 4 6 3-4 5 9z",owl:"M6 6 4.5 3.5M18 6l1.5-2.5M6 5.5A6 6 0 0 1 18 5.5V12a6 6 0 0 1-12 0zM9.5 10h.01M14.5 10h.01M12 12.5l-1 1.5h2z",tree:"M12 3 7 10h3l-4 6h5v5h2v-5h5l-4-6h3z",planet:"M12 16.5a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9ZM2.5 15c6 3.5 13 3.5 19-1.5",wind:"M3 8h9a3 3 0 1 0-3-3M2 12h14a3 3 0 1 1-3 3M4 16h6",hourglass:"M7 3h10M7 21h10M8 3c0 4 8 5 8 9s-8 5-8 9M16 3c0 4-8 5-8 9s8 5 8 9"};
-function Icon({n,size=20}:{n:string;size?:number}){return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={PATHS[n]||PATHS.book}/></svg>;}
+// Ikon: Heroicons (Tailwind) lewat ./icons, satu sumber untuk semua.
 /* Official provider logos, redrawn as inline SVG in each service's own
    shape and brand colors (Discord Clyde on blurple, AniList blue A on
    navy, Comick unicorn, MyAnimeList MAL, MangaBaka mascot, Toraka
@@ -573,7 +573,7 @@ function Select({id,className="",style,value,defaultValue,disabled,required,onCh
    onClick={()=>{if(!disabled)setOpen(o=>!o);}} onKeyDown={onKeyDown}>
    <span className="min-w-0 flex-1 truncate text-left">{selected?selected.label:current}</span>
    <span className={`custom-select-chev ${open?"open":""}`} aria-hidden="true">
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+    <Icon n="chevDown" size={16} strokeWidth={2}/>
    </span>
   </button>
   {open&&<span ref={listRef} role="listbox" aria-label={ariaLabel} className="custom-select-panel"
@@ -595,7 +595,7 @@ function Checkbox({className="",checked,disabled,onChange,"aria-label":ariaLabel
  return <button type="button" role="checkbox" aria-checked={on} aria-label={ariaLabel} disabled={disabled}
   className={`custom-check ${on?"on":""} ${className}`}
   onClick={()=>{if(!disabled)onChange?.({target:{checked:!on}});}}>
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m4.5 12.5 5 5L19.5 7"/></svg>
+  <Icon n="check" size={14} strokeWidth={3}/>
  </button>;
 }
 type SliderProps={className?:string;min?:number;max?:number;step?:number;value?:number;
@@ -733,8 +733,8 @@ function Rail({children,ariaLabel,mandatory}:{children:ReactNode;ariaLabel:strin
  const slide=(dir:number)=>{const el=ref.current;if(el)el.scrollBy({left:dir*Math.max(280,el.clientWidth*0.8),behavior:"smooth"});};
  return <div className="group/rail relative">
   <div ref={ref} className="rail flex gap-3 overflow-x-auto pb-2 no-scrollbar" style={mandatory?{scrollSnapType:"x mandatory"}:undefined} aria-label={ariaLabel}>{children}</div>
-  <button className="rail-btn absolute -left-2 top-[38%] z-10 hidden h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border text-lg opacity-0 shadow-xl md:flex md:group-hover/rail:opacity-100" style={{background:"color-mix(in srgb,var(--surface) 94%,transparent)",borderColor:"var(--border-strong)"}} aria-label={`Scroll ${ariaLabel} left`} onClick={()=>slide(-1)}>‹</button>
-  <button className="rail-btn absolute -right-2 top-[38%] z-10 hidden h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border text-lg opacity-0 shadow-xl md:flex md:group-hover/rail:opacity-100" style={{background:"color-mix(in srgb,var(--surface) 94%,transparent)",borderColor:"var(--border-strong)"}} aria-label={`Scroll ${ariaLabel} right`} onClick={()=>slide(1)}>›</button>
+  <button className="rail-btn absolute -left-2 top-[38%] z-10 hidden h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border text-lg opacity-0 shadow-xl md:flex md:group-hover/rail:opacity-100" style={{background:"color-mix(in srgb,var(--surface) 94%,transparent)",borderColor:"var(--border-strong)"}} aria-label={`Scroll ${ariaLabel} left`} onClick={()=>slide(-1)}><Icon n="chevLeft" size={20}/></button>
+  <button className="rail-btn absolute -right-2 top-[38%] z-10 hidden h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border text-lg opacity-0 shadow-xl md:flex md:group-hover/rail:opacity-100" style={{background:"color-mix(in srgb,var(--surface) 94%,transparent)",borderColor:"var(--border-strong)"}} aria-label={`Scroll ${ariaLabel} right`} onClick={()=>slide(1)}><Icon n="chev" size={20}/></button>
  </div>;
 }
 /* Section home di bawah layar tidak di-mount sama sekali sampai mendekati
@@ -804,7 +804,7 @@ function HeroSlider({items,onOpen,onExplore}:{items:D[];onOpen:(id:number)=>void
      <div className="relative flex items-center gap-5 p-5 pb-9 sm:p-7 sm:pb-10">
       <button className="group w-24 shrink-0 sm:w-32" onClick={()=>onOpen(hero.id)} aria-label={`Open ${hero.title}`} tabIndex={i===idx?0:-1}><Cover s={hero}/></button>
       <div className="min-w-0">
-       <span className="chip on !py-1 text-xs font-bold">{hero.featured?"★ Featured":hero.trendingPin?"📌 Pinned trending":"Trending #"+(i+1)}</span>
+       <span className="chip on inline-flex items-center gap-1 !py-1 text-xs font-bold">{hero.featured?<><Icon n="star" size={13}/>Featured</>:hero.trendingPin?<><Icon n="thumbtack" size={13}/>Pinned trending</>:"Trending #"+(i+1)}</span>
        <h1 data-no-i18n className="mt-2 line-clamp-2 text-2xl font-black leading-tight sm:text-4xl">{hero.title}</h1>
        <p data-no-i18n className="mt-2 hidden max-w-xl text-sm line-clamp-2 sm:block" style={{color:"#cfcfcf"}}>{hero.synopsis}</p>
        <div className="mt-3 flex flex-wrap gap-2">
@@ -812,8 +812,8 @@ function HeroSlider({items,onOpen,onExplore}:{items:D[];onOpen:(id:number)=>void
         <button className="ghost" onClick={onExplore} tabIndex={i===idx?0:-1}>Explore all</button></div>
       </div></div></div>))}
   </div>
-  <button className="rail-btn absolute left-2 top-1/2 z-10 hidden h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border text-lg shadow-xl sm:flex" style={{background:"rgba(20,20,20,.72)",borderColor:"var(--border-strong)"}} aria-label="Previous trending series" onClick={()=>goTo(idx-1)}>‹</button>
-  <button className="rail-btn absolute right-2 top-1/2 z-10 hidden h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border text-lg shadow-xl sm:flex" style={{background:"rgba(20,20,20,.72)",borderColor:"var(--border-strong)"}} aria-label="Next trending series" onClick={()=>goTo(idx+1)}>›</button>
+  <button className="rail-btn absolute left-2 top-1/2 z-10 hidden h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border text-lg shadow-xl sm:flex" style={{background:"rgba(20,20,20,.72)",borderColor:"var(--border-strong)"}} aria-label="Previous trending series" onClick={()=>goTo(idx-1)}><Icon n="chevLeft" size={20}/></button>
+  <button className="rail-btn absolute right-2 top-1/2 z-10 hidden h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border text-lg shadow-xl sm:flex" style={{background:"rgba(20,20,20,.72)",borderColor:"var(--border-strong)"}} aria-label="Next trending series" onClick={()=>goTo(idx+1)}><Icon n="chev" size={20}/></button>
   <div className="absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 gap-1.5">
    {items.map((hero:D,i:number)=><button key={hero.id} aria-label={`Go to trending ${i+1}: ${hero.title}`} aria-current={i===idx}
     className="hero-dot h-2 w-2 rounded-full" style={{transform:i===idx?"scaleX(3.25)":"scaleX(1)",background:i===idx?"linear-gradient(90deg,var(--accent-deep),var(--accent2))":"rgba(255,255,255,.4)"}} onClick={()=>goTo(i)}/>)}
@@ -1025,9 +1025,9 @@ function ChapterEditForm({chapter,isNovel,maxPages,pageMaxMb,maxTotalMb,
            onClick={()=>{replaceTarget.current=pg.id;replaceRef.current?.click();}}>Replace</button>
           <div className="mt-1 flex gap-1">
            <button type="button" className="ghost flex-1 !px-1 !py-0.5 text-[11px]" disabled={busy||i===0}
-            aria-label={"Move page "+(i+1)+" earlier"} onClick={()=>movePage(pg.id,-1)}>◀</button>
+            aria-label={"Move page "+(i+1)+" earlier"} onClick={()=>movePage(pg.id,-1)}><Icon n="chevLeft" size={15}/></button>
            <button type="button" className="ghost flex-1 !px-1 !py-0.5 text-[11px]" disabled={busy||i===pages.length-1}
-            aria-label={"Move page "+(i+1)+" later"} onClick={()=>movePage(pg.id,1)}>▶</button>
+            aria-label={"Move page "+(i+1)+" later"} onClick={()=>movePage(pg.id,1)}><Icon n="chev" size={15}/></button>
           </div>
          </div>
         </li>))}
@@ -1050,7 +1050,7 @@ export function App(){
  const qc=useQueryClient();
  const [token,setToken]=useState(()=>localStorage.getItem("suica-token")||"");
  const q=useQuery({queryKey:["suica",token],queryFn:()=>api.bootstrap({token})});
- const data:D=useMemo(()=>{const empty={me:null,site:null,series:[],chapters:[],users:[],comments:[],lists:[],listItems:[],groups:[],groupEmojis:[],groupPosts:[],groupMembers:[],groupFollowIds:[],characters:[],posts:[],communityPosts:[],followingUserIds:[],allMoments:[],bookmarks:[],ratings:[],notifications:[],history:[],groupIds:[],favCharIds:[],likedChapterIds:[],prefs:{},moments:[],blocked:[],uploaderApplications:[],seriesRequests:[],uploadGroupIds:[],canUpload:false,groupInvites:[],sourceVotes:[],siteEmojis:[],polls:[]};try{return q.data?{...empty,...JSON.parse(q.data.data)}:empty;}catch{return empty;}},[q.data]);
+ const data:D=useMemo(()=>{const empty={me:null,site:null,series:[],chapters:[],users:[],comments:[],lists:[],listItems:[],groups:[],groupEmojis:[],groupPosts:[],groupMembers:[],groupFollowIds:[],characters:[],posts:[],communityPosts:[],followingUserIds:[],userFollows:[],allMoments:[],bookmarks:[],ratings:[],notifications:[],history:[],groupIds:[],favCharIds:[],likedChapterIds:[],prefs:{},moments:[],blocked:[],uploaderApplications:[],seriesRequests:[],uploadGroupIds:[],canUpload:false,groupInvites:[],sourceVotes:[],siteEmojis:[],polls:[]};try{return q.data?{...empty,...JSON.parse(q.data.data)}:empty;}catch{return empty;}},[q.data]);
  const chapterMaxPages=Math.min(1000,Math.max(1,Math.floor(Number(data.site?.chapterMaxPages))||200));
  const chapterPageMaxMb=Math.min(25,Math.max(1,Math.floor(Number(data.site?.chapterPageMaxMb))||4));
  const chapterMaxTotalMb=Math.min(2000,Math.max(1,Math.floor(Number(data.site?.chapterMaxTotalMb))||300));
@@ -1068,6 +1068,7 @@ export function App(){
  const [userSheetAllBadges,setUserSheetAllBadges]=useState(false);
  const [badgeSheet,setBadgeSheet]=useState<{userId:number;badgeId:string}|null>(null);
  const [badgeLevelsOpen,setBadgeLevelsOpen]=useState(false);
+ const [followList,setFollowList]=useState<{userId:number;tab:string}|null>(null);
  const [authOpen,setAuthOpen]=useState(false); const [authMode,setAuthMode]=useState<"login"|"register"|"forgot"|"resetLink">("login");
  const [resetToken,setResetToken]=useState(""); const [authNotice,setAuthNotice]=useState("");
  // Login dari app Android: app membuka /?appLogin=<state acak>, user
@@ -2640,7 +2641,7 @@ export function App(){
     {adBody(data.site)}
     <button className="mt-2 text-xs font-semibold text-sky-300 hover:underline" onClick={()=>go({name:"premium"})}>Remove ads with Premium</button>
    </aside>;};
- const site=data.site||{siteName:"Suica",tagline:"Manga, manhwa, manhua, and novels, all in one place — keep your library tidy, make lists you'll actually come back to, and hang out with other readers.",announcement:"",announcementOn:false,maintenance:false,maintenanceMessage:"",registrationOpen:true,uploadApproval:false,commentsOpen:true,defaultContent:"safe",customGenres:[],customTags:[],seoDescription:"",seoKeywords:"",footerText:"",rulesText:"",defaultTheme:"Classic",chapterMaxPages:200,newUploaderDailyCap:5,groupCapPerUser:50,groupChatReputationGate:10,dmEnabled:true,communityPostingEnabled:true,leaderboardEnabled:true,publicApiKeysEnabled:true,premiumPageEnabled:true,premiumPriceText:"",adsEnabled:false,adText:"",adLink:"",adMode:"text",adImageUrl:"",adCode:"",adJsEnabled:false,adJsCode:"",adsReaderEnabled:true,adsBelowEnabled:true,adReaderEveryPages:5,adReaderEveryParagraphs:8,adReaderCloseSeconds:5,savedMediaQuota:2000,commentImageAttachmentsEnabled:true,adminTwoFactorRequired:false,logoUrl:"",faviconUrl:"",footerLinks:"",guideText:"",homeRailsDefault:[],chapterPageMaxMb:4,chapterMaxTotalMb:300,trustedAutoApprovedChapters:0,scheduledReleasesEnabled:true,seriesRequestsEnabled:true,groupCreationEnabled:true,commentMaxLength:2000,autoHideReportThreshold:0,notificationsEnabled:true,notifNewChaptersEnabled:true,notifUploadReviewsEnabled:true,notifGroupsEnabled:true,notifSocialEnabled:true,notifAccountEnabled:true,premiumPerksText:"",emailVerificationRequired:false,sessionLifetimeDays:30,emailConfigured:false,paymentConfigured:false,captchaMode:"slider",turnstileSiteKey:""};
+ const site=data.site||{siteName:"Suica",tagline:"Manga, manhwa, manhua, and novels, all in one place — keep your library tidy, make lists you'll actually come back to, and hang out with other readers.",announcement:"",announcementOn:false,maintenance:false,maintenanceMessage:"",registrationOpen:true,uploadApproval:false,commentsOpen:true,defaultContent:"safe",customGenres:[],customTags:[],seoDescription:"",seoKeywords:"",footerText:"",rulesText:"",defaultTheme:"Classic",chapterMaxPages:200,newUploaderDailyCap:5,groupCapPerUser:50,groupChatReputationGate:50,dmEnabled:true,communityPostingEnabled:true,leaderboardEnabled:true,publicApiKeysEnabled:true,premiumPageEnabled:true,premiumPriceText:"",adsEnabled:false,adText:"",adLink:"",adMode:"text",adImageUrl:"",adCode:"",adJsEnabled:false,adJsCode:"",adsReaderEnabled:true,adsBelowEnabled:true,adReaderEveryPages:5,adReaderEveryParagraphs:8,adReaderCloseSeconds:5,savedMediaQuota:2000,commentImageAttachmentsEnabled:true,adminTwoFactorRequired:false,logoUrl:"",faviconUrl:"",footerLinks:"",guideText:"",homeRailsDefault:[],chapterPageMaxMb:4,chapterMaxTotalMb:300,trustedAutoApprovedChapters:0,scheduledReleasesEnabled:true,seriesRequestsEnabled:true,groupCreationEnabled:true,commentMaxLength:2000,autoHideReportThreshold:0,notificationsEnabled:true,notifNewChaptersEnabled:true,notifUploadReviewsEnabled:true,notifGroupsEnabled:true,notifSocialEnabled:true,notifAccountEnabled:true,premiumPerksText:"",emailVerificationRequired:false,sessionLifetimeDays:30,emailConfigured:false,paymentConfigured:false,captchaMode:"slider",turnstileSiteKey:""};
  const siteName=site.siteName||"Suica";
  const allGenres:string[]=[...GENRES,...(site.customGenres||[]).filter((g:string)=>!GENRES.includes(g))];
  const adminQy=useQuery({queryKey:["suica-admin",token],queryFn:()=>api.adminData({token}),
@@ -3276,11 +3277,11 @@ export function App(){
   Lists:searchResults.lists.length,Characters:searchResults.characters.length};
  const searchItems:D[]=
   searchTab==="Series"?searchResults.series.map((s:D)=>({key:"s"+s.id,title:s.title,
-   meta:`${s.type} · ${s.status} · ★ ${Number(s.rating||0).toFixed(1)} · ${chaptersOf(s.id).length} chapters`,
+   meta:`${s.type} · ${s.status} · ${Number(s.rating||0).toFixed(1)}/10 · ${chaptersOf(s.id).length} chapters`,
    thumb:<span className="w-10 shrink-0"><Cover s={s} small/></span>,
    open:()=>{rememberSearch(searchQ||s.title);setSearchOpen(false);openSeries(s.id);}}))
   :searchTab==="Users"?searchResults.users.map((u:D)=>({key:"u"+u.id,title:dname(u),
-   meta:`@${u.username} · ${fmt(reputationOf(u))} Reputation`,
+   meta:`@${u.username} · ${fmt(reputationOf(u))} Reputation · ${fmt(u.followerCount||0)} followers`,
    thumb:<Avatar u={u} size={40}/>,
    open:()=>{rememberSearch(searchQ||u.username);setSearchOpen(false);openUserProfile(u);}}))
   :searchTab==="Groups"?searchResults.groups.map((g:D)=>({key:"g"+g.id,title:g.name,
@@ -3464,10 +3465,10 @@ export function App(){
          style={{width:sliderValue+"%",background:captcha.done?"rgba(52,211,153,.35)":"color-mix(in srgb,var(--accent) 35%,transparent)"}}/>
         <span className="absolute inset-0 flex items-center justify-center text-sm font-semibold"
          style={{color:captcha.done?"#34d399":"var(--dim)"}}>
-         {captcha.done?"Verified ✓":"Slide to verify →"}</span>
+         {captcha.done?<span className="inline-flex items-center gap-1.5">Verified<Icon n="check" size={15} strokeWidth={2.4}/></span>:<span className="inline-flex items-center gap-1.5">Slide to verify<Icon n="arrowRight" size={15}/></span>}</span>
         <span className="absolute top-1 flex h-10 w-10 items-center justify-center rounded-full text-white shadow"
          style={{left:`calc(${sliderValue}% - ${sliderValue*0.4}px + 2px)`,background:captcha.done?"#059669":"var(--accent)"}}
-         aria-hidden="true">{captcha.done?"✓":"›"}</span>
+         aria-hidden="true">{captcha.done?<Icon n="check" size={18} strokeWidth={2.4}/>:<Icon n="chev" size={18}/>}</span>
        </div>
        {!captcha.done&&<button type="button" className="relative mt-2 w-full overflow-hidden rounded-full border py-2 text-sm font-medium"
         style={{borderColor:"var(--border-strong)",color:"var(--dim)"}}
@@ -3752,10 +3753,10 @@ export function App(){
        <span className="min-w-0 flex-1 truncate text-sm font-medium"
         style={{textDecoration:item.on?"none":"line-through"}}>{label}</span>
        <button className="ghost shrink-0 !px-2 !py-1 text-xs" aria-label={`Move ${label} up`}
-        disabled={i===0} style={{opacity:i===0?.35:1}} onClick={()=>moveSection(i,i-1)}>↑</button>
+        disabled={i===0} style={{opacity:i===0?.35:1}} onClick={()=>moveSection(i,i-1)}><Icon n="arrowUp" size={15}/></button>
        <button className="ghost shrink-0 !px-2 !py-1 text-xs" aria-label={`Move ${label} down`}
         disabled={i===sections.length-1} style={{opacity:i===sections.length-1?.35:1}}
-        onClick={()=>moveSection(i,i+1)}>↓</button>
+        onClick={()=>moveSection(i,i+1)}><Icon n="arrowDown" size={15}/></button>
        <button className="shrink-0 rounded-lg p-1.5" aria-pressed={item.on}
         aria-label={`${item.on?"Hide":"Show"} ${label}`}
         style={{color:item.on?"var(--text-soft)":"var(--faint)"}}
@@ -4102,9 +4103,9 @@ export function App(){
       <div key={item.id} className="flex items-center gap-2 rounded-xl border px-3 py-2" style={{borderColor:"var(--border)",background:"var(--surface-alt)",opacity:item.on?1:.55}}>
        <span className="min-w-0 flex-1 truncate text-sm font-medium">{label}</span>
        <button className="ghost !px-2 !py-1 text-xs" aria-label={`Move ${label} up`} disabled={i===0} style={{opacity:i===0?.35:1}}
-        onClick={()=>{const next=[...layout];const t=next[i-1]!;next[i-1]=next[i]!;next[i]=t;saveHomeLayout(next);}}>↑</button>
+        onClick={()=>{const next=[...layout];const t=next[i-1]!;next[i-1]=next[i]!;next[i]=t;saveHomeLayout(next);}}><Icon n="arrowUp" size={15}/></button>
        <button className="ghost !px-2 !py-1 text-xs" aria-label={`Move ${label} down`} disabled={i===layout.length-1} style={{opacity:i===layout.length-1?.35:1}}
-        onClick={()=>{const next=[...layout];const t=next[i+1]!;next[i+1]=next[i]!;next[i]=t;saveHomeLayout(next);}}>↓</button>
+        onClick={()=>{const next=[...layout];const t=next[i+1]!;next[i+1]=next[i]!;next[i]=t;saveHomeLayout(next);}}><Icon n="arrowDown" size={15}/></button>
        <button role="switch" aria-checked={item.on} aria-label={`Show ${label}`} className="suica-switch"
         onClick={()=>saveHomeLayout(layout.map(x=>x.id===item.id?{...x,on:!x.on}:x))}>
         <span className="toggle-knob"/></button>
@@ -4336,7 +4337,7 @@ export function App(){
    <div className="mt-3 flex items-center gap-2.5">
     {userAvatarLink(owner,34)}
     <span className="min-w-0">{userLink(owner,{className:"block truncate font-bold"})}
-     <span className="flex flex-wrap items-center gap-1.5 text-xs" style={{color:"var(--dim)"}}>{userBadges(owner)}<span>{l.isPublic?"Public list":"Private list"}</span></span></span>
+     <span className="flex flex-wrap items-center gap-x-[3px] gap-y-0.5 text-xs" style={{color:"var(--dim)"}}>{userBadges(owner)}<span>{l.isPublic?"Public list":"Private list"}</span></span></span>
     {mine&&<button className="ghost ml-auto shrink-0 text-sm text-red-300" onClick={()=>askConfirm("Delete list?","\u201c"+l.name+"\u201d will be deleted. The series in it stay in your library.",()=>{act("deleteList",{id});go({name:"lists"});})}>Delete list</button>}
    </div>
    <h1 data-no-i18n className="mt-3 text-3xl font-black leading-tight tracking-tight sm:text-4xl">{l.name}</h1>
@@ -4427,7 +4428,7 @@ export function App(){
       aria-label={`Add ${s.title} to this list`} onClick={()=>act("toggleListItem",{listId:id,seriesId:s.id})}>
       <span className="w-10 shrink-0"><Cover s={s} small/></span>
       <span className="min-w-0 flex-1"><b data-no-i18n className="block truncate">{s.title}</b>
-       <span className="block truncate text-xs" style={{color:"var(--dim)"}}>{s.type} · {s.status} · ★ {Number(s.rating||0).toFixed(1)} · {chaptersOf(s.id).length} chapters</span></span>
+       <span className="flex items-center gap-1 truncate text-xs" style={{color:"var(--dim)"}}>{s.type} · {s.status} · <Icon n="star" size={11}/>{Number(s.rating||0).toFixed(1)} · {chaptersOf(s.id).length} chapters</span></span>
       <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white" style={{background:"var(--accent)"}}><Icon n="plus" size={16}/></span>
      </button>))
      :<p className="py-6 text-center text-sm" style={{color:"var(--dim)"}}>{addQ?`No series match “${listAddQ.trim()}” that aren't already in this list.`:`Every ${safeMode?"non-18+":"18+"} series is already in this list, or the catalog is empty in ${safeMode?"Safe":"18+"} mode.`}</p>}
@@ -4476,7 +4477,7 @@ export function App(){
    <div className="mx-4 mb-4 mt-2.5 flex items-center gap-2 text-sm">
      {leader?userAvatarLink(leader,22):<GroupIcon g={g} size={22} round/>}
      {userLink(leader,{fallback:"Suica",className:"truncate font-medium text-sky-300"})}
-     {leader&&<span className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-bold" style={{background:"color-mix(in srgb,var(--accent) 22%,transparent)",color:"var(--accent-soft)"}}>{fmt(reputationOf(leader))} Reputation</span>}
+     {leader&&repPill(leader)}
     </div>
    </div>);};
  const createGroupForm=(onDone?:()=>void)=>(
@@ -4596,7 +4597,7 @@ export function App(){
  // tap pill membuka kartu badge Reputation.
  const repPill=(u:D)=>u?<button type="button" title="Reputation"
    aria-label={"Reputation "+fmt(reputationOf(u))}
-   className="inline-flex !min-h-6 shrink-0 items-center gap-1 rounded-lg px-2 py-[3px] text-[12px] font-semibold leading-none transition hover:brightness-125"
+   className="inline-flex h-[21px] !min-h-[21px] shrink-0 items-center gap-[3px] rounded-[7px] px-[6px] text-[12.5px] font-semibold leading-none transition hover:brightness-125"
    style={{background:"color-mix(in srgb,#a78bfa 26%,var(--surface-alt))",color:"var(--text-soft)"}}
    onClick={e=>{e.stopPropagation();setBadgeLevelsOpen(false);setBadgeSheet({userId:u.id,badgeId:"reputation"});}}>
    <span className="inline-flex" style={{color:"#c4b5fd"}}><Icon n="feather" size={13}/></span>
@@ -4607,20 +4608,21 @@ export function App(){
   if(!show)return null;
   if(!force&&data.prefs.commentBadges==="0")return null;
   const defs=equippedBadgeDefs(u);
-  // Kerapatan seperti referensi: ikon 18px dalam tombol 20px,
-  // jarak antar-ikon 4px, lalu pill reputasi 8px sesudahnya.
-  return <span className="inline-flex shrink-0 items-center gap-2">
-   {!!defs.length&&<span className="inline-flex shrink-0 items-center gap-1">{defs.map(d=>{
+  // Kerapatan persis hosted/referensi: ikon 16px dalam tombol
+  // 15x21px + gap 2px (pusat-ke-pusat 17px), nama ke ikon pertama
+  // ~3px, pill reputasi ringkas 21px berjarak ~4px sesudah ikon.
+  return <span className="inline-flex shrink-0 items-center gap-[4px]">
+   {!!defs.length&&<span className="inline-flex shrink-0 items-center gap-[2px]">{defs.map(d=>{
    const tier=d.steps[d.tierIdx]?.[1]||d.name;
    return <button key={d.id} type="button" title={d.name+" · "+tier}
     aria-label={d.name+" badge, "+tier}
-    className="inline-flex !min-h-6 h-6 w-5 shrink-0 items-center justify-center rounded-full transition hover:bg-white/10"
+    className="inline-flex !min-h-[21px] h-[21px] w-[15px] shrink-0 items-center justify-center rounded-full transition hover:bg-white/10"
     style={{color:badgeTierColor(d,d.tierIdx)}}
     onClick={e=>{e.stopPropagation();setBadgeLevelsOpen(false);setBadgeSheet({userId:u.id,badgeId:d.id});}}>
-    <Icon n={d.icon} size={18}/></button>;})}</span>}
+    <Icon n={d.icon} size={16}/></button>;})}</span>}
    {!hidePill&&repPill(u)}
   </span>;};
- const authorName=(u:D,colored=false)=>(<span className="inline-flex min-w-0 flex-wrap items-center gap-2">
+ const authorName=(u:D,colored=false)=>(<span className="inline-flex min-w-0 flex-wrap items-center gap-x-[3px] gap-y-0.5">
    {userLink(u,{className:"truncate text-sm font-bold",style:colored&&u?{color:`hsl(${u.hue??212} 85% 74%)`}:{}})}{userBadges(u)}</span>);
  // Badge yang sudah dibuka user ini saja (bootstrap earnedBadges:
  // daftar id; nilai stat badge earned ikut di badgeStats). Equip
@@ -4663,6 +4665,66 @@ export function App(){
    className="absolute right-3 top-3 z-10 flex h-9 w-9 items-center justify-center rounded-full border"
    style={{background:"var(--input)",borderColor:"var(--border-strong)",color:"var(--dim)"}}>
    <Icon n="x" size={16}/></button></>);
+ // Follow antar-user: satu tombol dipakai popup username, profil
+ // publik, dan daftar pengikut. Tamu diarahkan login; user yang
+ // diblokir tidak bisa di-follow (server juga menolak). Relasi yang
+ // sama mengisi feed Following forum + notifikasi Social.
+ const isFollowingUser=(id:number)=>(data.followingUserIds||[]).includes(id);
+ const followBtn=(u:D,cls="")=>{
+  if(!u||(me&&me.id===u.id))return null;
+  const following=isFollowingUser(u.id);
+  const blocked=!!me&&data.blocked.includes(u.username);
+  return <button type="button" aria-pressed={following} disabled={blocked}
+   aria-label={(following?"Unfollow ":"Follow ")+dname(u)}
+   className={(following?"ghost":"btn")+" inline-flex items-center justify-center gap-1.5 text-sm "+cls}
+   style={following?{borderColor:"var(--accent)",color:"var(--accent-soft)"}:undefined}
+   onClick={e=>{e.stopPropagation();if(!me){setAuthOpen(true);return;}
+    act("followUser",{id:u.id});}}>
+   <Icon n={following?"check":"userPlus"} size={15}/>{following?"Following":"Follow"}</button>;};
+ // Angka followers/following yang bisa dipencet membuka daftarnya.
+ const followCounts=(u:D,cls="")=>u?<p className={"flex flex-wrap items-center gap-x-4 gap-y-1 text-sm "+cls}
+   style={{color:"var(--dim)"}}>
+  <button type="button" className="hover:underline"
+   aria-label={fmt(u.followerCount||0)+" followers"}
+   onClick={e=>{e.stopPropagation();setFollowList({userId:u.id,tab:"Followers"});}}>
+   <b style={{color:"var(--text)"}}>{fmt(u.followerCount||0)}</b> followers</button>
+  <button type="button" className="hover:underline"
+   aria-label={fmt(u.followingCount||0)+" following"}
+   onClick={e=>{e.stopPropagation();setFollowList({userId:u.id,tab:"Following"});}}>
+   <b style={{color:"var(--text)"}}>{fmt(u.followingCount||0)}</b> following</button>
+ </p>:null;
+ // Daftar followers/following: baris user + tombol follow masing-masing.
+ const followListSheet=()=>{
+  if(!followList)return null;
+  const owner=userById(followList.userId);
+  if(!owner)return null;
+  const close=()=>setFollowList(null);
+  const rels:D[]=data.userFollows||[];
+  const ids=followList.tab==="Followers"
+   ?rels.filter(f=>f.targetUserId===owner.id).map(f=>f.userId)
+   :rels.filter(f=>f.userId===owner.id).map(f=>f.targetUserId);
+  const rows=ids.map(id=>userById(id)).filter(Boolean);
+  return sheetBackdrop(dname(owner)+" "+followList.tab.toLowerCase(),close,
+   <div className="relative px-5 pb-5 pt-8">
+    {sheetHandle(close,"Close follow list")}
+    <h3 data-no-i18n className="pr-10 text-lg font-extrabold leading-tight">{dname(owner)}</h3>
+    <div className="mt-3">
+     <Segmented ariaLabel="Followers or following" options={["Followers","Following"]}
+      value={followList.tab}
+      onChange={tab=>setFollowList({userId:owner.id,tab})}/></div>
+    {rows.length?<div className="mt-3 divide-y" style={{borderColor:"var(--border-soft)"}}>
+     {rows.map((u:D)=><div key={u.id} className="flex items-center gap-3 py-2.5">
+      {userAvatarLink(u,40)}
+      <span className="min-w-0 flex-1">
+       <span className="block min-w-0">{authorName(u)}</span>
+       <span data-no-i18n className="block truncate text-xs" style={{color:"var(--dim)"}}>@{u.username}</span>
+      </span>
+      {followBtn(u,"shrink-0 !rounded-full !px-3.5 !py-1.5")}
+     </div>)}
+    </div>
+    :<p className="mt-4 text-sm" style={{color:"var(--dim)"}}>
+      {followList.tab==="Followers"?"No followers yet.":"Not following anyone yet."}</p>}
+   </div>);};
  // Kartu profil: muncul saat username/avatar dipencet. Banner di atas,
  // avatar menimpa banner, chip HANYA badge yang sudah dibuka user itu
  // (equip tampil duluan; badge terkunci tidak pernah muncul di popup),
@@ -4688,7 +4750,7 @@ export function App(){
       <Avatar u={u} size={76}/></span>
      <div className="min-w-0 flex-1 pt-2.5">
       <h3 data-no-i18n className="break-words text-xl font-extrabold leading-tight">{dname(u)}</h3>
-      <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-sm" style={{color:"var(--dim)"}}>
+      <p className="mt-0.5 flex flex-wrap items-center gap-x-[3px] gap-y-0.5 text-sm" style={{color:"var(--dim)"}}>
        <span data-no-i18n>@{u.username}</span>{repPill(u)}
        <span>· Lv {level(reputationOf(u))}</span></p>
      </div>
@@ -4715,9 +4777,11 @@ export function App(){
        <b className="block text-lg leading-none">{v}</b>
        <span className="mt-1 block text-[11px] font-medium" style={{color:"var(--dim)"}}>{l}</span></div>)}
     </div>
-    <div className="mt-5 flex items-stretch gap-2">
+    {followCounts(u,"mt-4 justify-center")}
+    <div className="mt-4 flex items-stretch gap-2">
      <button type="button" className="btn flex flex-1 items-center justify-center gap-1.5 !rounded-full !py-2.5"
       onClick={()=>goUserProfilePage(u.id)}>View profile<Icon n="chev" size={15}/></button>
+     {followBtn(u,"!rounded-full !px-4 !py-2.5")}
      {!isSelf&&(site.dmEnabled||me?.role==="admin"||!me)&&<button type="button"
       className="ghost flex w-12 items-center justify-center !rounded-full" aria-label={`Message ${dname(u)}`}
       onClick={()=>{close();if(me)startDm(u.username);else setAuthOpen(true);}}>
@@ -5467,7 +5531,7 @@ export function App(){
       <div key={m.id} className="panel flex items-center gap-3 rounded-2xl px-4 py-3.5">
        {userAvatarLink(m.user,46)}
        <span className="min-w-0 flex-1">
-        <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+        <span className="flex flex-wrap items-center gap-x-[3px] gap-y-0.5">
          {userLink(m.user,{className:"truncate font-bold",style:{color:`hsl(${m.user.hue??212} 85% 74%)`},suffix:me&&m.user.id===me.id?" (you)":""})}
          {userBadges(m.user)}
         </span>
@@ -5615,8 +5679,9 @@ export function App(){
   const row=(u:D,i:number,sticky=false)=>(
    <div key={u.id} className="flex items-center gap-3 rounded-xl px-3 py-2.5" style={{background:me&&u.id===me.id?"color-mix(in srgb,var(--accent) 18%,transparent)":"transparent",border:sticky?"1px solid var(--accent)":"1px solid transparent"}}>
     <span className="w-8 text-center font-black" style={{color:i===0?"#fbbf24":i===1?"var(--text-soft)":i===2?"#d97706":"var(--dim)"}}>{i+1}</span>
-    {userAvatarLink(u,36)}<span className="min-w-0 flex-1"><span className="flex flex-wrap items-center gap-2">{userLink(u,{className:"truncate font-bold",suffix:me&&u.id===me.id?" (you)":""})}{userBadges(u,true,true)}</span></span>
-    <b className="shrink-0 font-mono">{fmt(u.score)} <span className="text-xs font-normal" style={{color:"var(--dim)"}}>{lbTab==="Uploaders"?"pts":lbTab==="Commenters"?"comments":"Reputation"}</span></b></div>);
+    {userAvatarLink(u,36)}<span className="min-w-0 flex-1"><span className="flex flex-wrap items-center gap-x-[3px] gap-y-0.5">{userLink(u,{className:"truncate font-bold",suffix:me&&u.id===me.id?" (you)":""})}{userBadges(u,true,true)}</span>
+    <span className="text-xs" style={{color:"var(--dim)"}}>@{u.username}</span></span>
+    <b className="shrink-0 font-mono">{fmt(u.score)} <span className="text-xs font-normal" style={{color:"var(--dim)"}}>{lbTab==="Uploaders"?"pts":lbTab==="Commenters"?"comments":"reputation"}</span></b></div>);
   return <main className="mx-auto max-w-[1170px] px-4 pb-4 sm:px-4">
    <h1 className="mt-6 flex items-center gap-2 text-2xl font-black"><span className="text-sky-400"><Icon n="trophy"/></span>Leaderboard</h1>
    <div className="mt-4 grid min-w-0 gap-4 md:grid-cols-[200px_minmax(0,1fr)]">
@@ -5640,7 +5705,7 @@ export function App(){
    {c.imageUrl&&<img src={c.imageUrl} alt={`Image attached to ${dname(u)}'s comment`} loading="lazy"
      className="mt-2.5 block max-h-[420px] w-auto max-w-full rounded-xl border object-contain" style={{borderColor:"var(--border)"}}/>}
    <div className="mt-2 flex gap-3 text-xs" style={{color:"var(--dim)"}}>
-    <button className="hover:text-sky-300" onClick={()=>act("likeComment",{id:c.id})}>♥ {c.likes}</button>
+    <button className="inline-flex items-center gap-1 hover:text-sky-300" onClick={()=>act("likeComment",{id:c.id})}><Icon n="heart" size={13}/>{c.likes}</button>
     <button className="hover:text-sky-300" aria-pressed={(data.prefs.savedComments||"").split(",").includes(String(c.id))}
      onClick={()=>{const cur=(data.prefs.savedComments||"").split(",").filter(Boolean);const has=cur.includes(String(c.id));
       act("pref",{key:"savedComments",value:(has?cur.filter((x:string)=>x!==String(c.id)):[...cur,String(c.id)]).join(",")});}}>
@@ -5801,7 +5866,7 @@ export function App(){
      <button key={n} role="radio" aria-checked={myRating===n}
       aria-label={`Rate ${n} out of 10`} className="flex h-9 w-7 min-w-0 shrink-0 items-center justify-center px-0 text-xl leading-none transition-transform hover:scale-125"
       style={{color:myRating&&n<=myRating?"#fbbf24":"var(--muted)"}}
-      onClick={()=>act("rate",{seriesId:id,score:n})}>★</button>))}
+      onClick={()=>act("rate",{seriesId:id,score:n})}><Icon n="star" size={20}/></button>))}
     {myRating
      ?<span className="ml-1.5 text-xs" style={{color:"var(--dim)"}}>You rated {myRating}/10</span>
      :<span className="ml-1.5 text-xs" style={{color:"var(--dim)"}}>Tap a star</span>}
@@ -5854,11 +5919,11 @@ export function App(){
         <button className="rounded-lg px-2.5 py-1.5 text-sm font-bold" aria-label="Oldest chapters first"
          aria-pressed={chSortAsc}
          style={chSortAsc?{background:"var(--surface-deep)",color:"var(--text)"}:{color:"var(--dim)"}}
-         onClick={()=>setChSortAsc(true)}>↑</button>
+         onClick={()=>setChSortAsc(true)}><Icon n="arrowUp" size={15}/></button>
         <button className="rounded-lg px-2.5 py-1.5 text-sm font-bold" aria-label="Newest chapters first"
          aria-pressed={!chSortAsc}
          style={!chSortAsc?{background:"var(--surface-deep)",color:"var(--text)"}:{color:"var(--dim)"}}
-         onClick={()=>setChSortAsc(false)}>↓</button>
+         onClick={()=>setChSortAsc(false)}><Icon n="arrowDown" size={15}/></button>
        </div>
        <span className="ml-auto whitespace-nowrap text-xs" style={{color:"var(--dim)"}}>
         {readCount}/{chs.length} read</span>
@@ -5927,7 +5992,7 @@ export function App(){
           onClick={()=>scrollToDiscussion("Reviews")}
           aria-label={`Review by ${dname(u)}: ${String(r.body).slice(0,60)}`}>
           <span className="flex items-baseline gap-2">
-           <b className="text-sky-300">♥ {r.likes}</b>
+           <b className="inline-flex items-center gap-1 text-sky-300"><Icon n="heart" size={13}/>{r.likes}</b>
            <b className="min-w-0 flex-1 truncate">{String(r.body).split(".")[0]||"Review"}</b></span>
           <span className="mt-1.5 block text-sm leading-relaxed line-clamp-3" style={{color:"var(--dim)"}}>{r.body}</span>
           {r.imageUrl&&<img src={r.imageUrl} alt="" loading="lazy"
@@ -6945,9 +7010,9 @@ export function App(){
        <div className="mb-2 flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.14em]" style={{color:"var(--dim)"}}>
         Tap Layout <span className="flex gap-1" aria-hidden="true">{[0,1,2,3,4,5].map(i=><span key={i} className="h-1.5 w-1.5 rounded-full" style={{background:i===0?"var(--accent2)":"var(--border-strong)"}}/>)}</span></div>
        <div className="flex overflow-hidden rounded-xl border text-sm font-semibold" style={{borderColor:"var(--border)",background:"var(--surface-alt)"}} aria-label="Tap zones: left previous, center menu, right next">
-        <span className="flex-1 py-3 text-center">←&nbsp; PREV</span>
-        <span className="flex-1 border-x py-3 text-center" style={{borderColor:"var(--border)"}}>▤&nbsp; MENU</span>
-        <span className="flex-1 py-3 text-center">NEXT&nbsp; →</span>
+        <span className="flex flex-1 items-center justify-center gap-1.5 py-3"><Icon n="arrowLeft" size={15}/>PREV</span>
+        <span className="flex flex-1 items-center justify-center gap-1.5 border-x py-3" style={{borderColor:"var(--border)"}}><Icon n="rows" size={15}/>MENU</span>
+        <span className="flex flex-1 items-center justify-center gap-1.5 py-3">NEXT<Icon n="arrowRight" size={15}/></span>
        </div>
        <p className="mt-1.5 text-xs" style={{color:"var(--faint)"}}>{rtl?"Right-to-left: the left zone goes to the next page.":"Tap the sides to turn pages, the center to show or hide controls. Double-tap or pinch to zoom."}</p>
       </div>
@@ -7373,7 +7438,7 @@ export function App(){
    try{await navigator.clipboard.writeText(absoluteUrl({name:"communityPost",id:x.id}));
     showToast("Link copied — paste it anywhere to share.");}
    catch{void shareLink({name:"communityPost",id:x.id},x.title);}};
-  const chip=(label:string,adult=false)=>(<span className="shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-bold"
+  const chip=(label:ReactNode,adult=false)=>(<span className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-bold"
    style={adult?{background:"#dc2626",color:"#fff"}:{background:"var(--input)",color:"var(--dim)"}}>{label}</span>);
   const openRoom=(id:string)=>{setChannel(id);setCommMode("chats");setCommReplyTo(null);
    setCommChatSearchOpen(false);setCommChatQ("");setCommChatPinOpen(false);markSeen("room:"+id);
@@ -7505,7 +7570,7 @@ export function App(){
         <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
          {authorName(u)}
          <span className="text-xs" style={{color:"var(--dim)"}}>{timeOf(p.createdAt)}</span>
-         {!!p.pinned&&chip("📌 Pinned")}{!!p.hidden&&chip("HIDDEN")}</span></div>}
+         {!!p.pinned&&chip(<><Icon n="thumbtack" size={11}/>Pinned</>)}{!!p.hidden&&chip("HIDDEN")}</span></div>}
        <div style={{marginLeft:44}} className="min-w-0">
         {parent&&<div className="mb-1 max-w-full truncate rounded-lg border-l-2 px-2 py-1 text-xs"
          style={{borderColor:"#7c3aed",background:"var(--input)",color:"var(--dim)"}}>
@@ -7623,8 +7688,8 @@ export function App(){
        <button className="font-semibold hover:underline" style={{color:"var(--accent-soft)"}}
         onClick={e=>{e.stopPropagation();openCategory(x.category);}}>#{x.category}</button>
        <span>· {ago(x.createdAt)}</span>
-       {x.adult?chip("18+",true):null}{x.pinned&&chip("📌 Pinned")}
-       {x.closed&&chip("🔒 Closed")}{x.hidden&&chip("HIDDEN")}</span>
+       {x.adult?chip("18+",true):null}{x.pinned&&chip(<><Icon n="thumbtack" size={11}/>Pinned</>)}
+       {x.closed&&chip(<><Icon n="lock" size={11}/>Closed</>)}{x.hidden&&chip("HIDDEN")}</span>
      </span>
      <span className="relative shrink-0" onClick={e=>e.stopPropagation()}>
       <button className="icon-btn flex h-11 w-11 items-center justify-center rounded-lg hover:bg-white/5"
@@ -7891,7 +7956,7 @@ export function App(){
       <div className="mt-1 flex flex-wrap gap-3 text-[13px]" style={{color:"var(--dim)"}}>
        <button aria-pressed={likedCommentIds.includes(String(c.id))}
         style={likedCommentIds.includes(String(c.id))?{color:"var(--accent-soft)"}:{}}
-        onClick={()=>me?act("likeComment",{id:c.id}):setAuthOpen(true)}>▲ {fmt(c.likes||0)}</button>
+        onClick={()=>me?act("likeComment",{id:c.id}):setAuthOpen(true)}><span className="inline-flex items-center gap-1"><Icon n="arrowUp" size={13}/>{fmt(c.likes||0)}</span></button>
        {me&&(!detail.closed||me.role==="admin")&&<button className="font-medium hover:text-sky-300"
         onClick={()=>{setCommCommentReplyTo(commCommentReplyTo===c.id?null:c.id);setCommCommentReplyBody("");}}>Reply</button>}
        {me&&(c.userId===me.id||me.role==="admin")&&<button className="text-red-300"
@@ -7922,7 +7987,7 @@ export function App(){
       <span className="min-w-0 flex-1">
        <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">{authorName(u)}
         {detail.adult?chip("18+",true):chip("Safe")}
-        {detail.pinned&&chip("📌 Pinned")}{detail.closed&&chip("🔒 Closed")}{detail.hidden&&chip("HIDDEN")}</span>
+        {detail.pinned&&chip(<><Icon n="thumbtack" size={11}/>Pinned</>)}{detail.closed&&chip(<><Icon n="lock" size={11}/>Closed</>)}{detail.hidden&&chip("HIDDEN")}</span>
        <span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs" style={{color:"var(--dim)"}}>
         <span>{fmt(detail.views||0)} views</span>
         <button className="font-semibold hover:underline" style={{color:"var(--accent-soft)"}}
@@ -8890,9 +8955,9 @@ export function App(){
                :pg.status==="done"?" · uploaded ✓":pg.status==="error"?" · failed":""}</p>
              <div className="mt-1 flex gap-1">
               <button type="button" className="ghost flex-1 !px-1 !py-0.5 text-[11px]" disabled={chapterBusy||i===0}
-               aria-label={"Move page "+(i+1)+" earlier"} onClick={()=>moveBatchPage(b.id,pg.id,-1)}>◀</button>
+               aria-label={"Move page "+(i+1)+" earlier"} onClick={()=>moveBatchPage(b.id,pg.id,-1)}><Icon n="chevLeft" size={15}/></button>
               <button type="button" className="ghost flex-1 !px-1 !py-0.5 text-[11px]" disabled={chapterBusy||i===b.pages.length-1}
-               aria-label={"Move page "+(i+1)+" later"} onClick={()=>moveBatchPage(b.id,pg.id,1)}>▶</button>
+               aria-label={"Move page "+(i+1)+" later"} onClick={()=>moveBatchPage(b.id,pg.id,1)}><Icon n="chev" size={15}/></button>
              </div>
             </div>
            </li>))}
@@ -9155,7 +9220,7 @@ export function App(){
   const faqs:[string,string][]=[["Can I cancel anytime?","Yep, whenever you like. Premium runs until the end of the period you've paid for, and your library stays yours either way."],["Does Premium unlock 18+ content?","No — that's separate. Adult content is handled by the Safe / 18+ toggle in the menu."],["Is my library kept if I cancel?","Of course. Your bookmarks, lists, history, moments, and ratings all stay on your account."],["Can I gift Premium?","Not yet — checkout and gifting open once a payment gateway is connected. Until then only an admin can grant Premium."],["Which devices are supported?","Wherever you read. Premium follows your account across phone, tablet, and desktop, including the installed app (PWA)."]];
   return <main className="min-h-screen" style={{background:"radial-gradient(1000px 560px at 50% -12%,color-mix(in srgb,var(--accent2) 40%,transparent),transparent),radial-gradient(700px 420px at 85% 30%,color-mix(in srgb,var(--accent-deep) 18%,transparent),transparent),#101418"}}>
    <div className="mx-auto max-w-[900px] px-4 pb-16 pt-safe">
-    <button className="ghost mt-4 text-sm" onClick={()=>go({name:"home"})}>← Back to Suica</button>
+    <button className="ghost mt-4 text-sm" onClick={()=>go({name:"home"})}><span className="inline-flex items-center gap-1.5"><Icon n="arrowLeft" size={15}/>Back to Suica</span></button>
     <div className="py-14 text-center">
      <span className="chip on font-bold">{siteName.toUpperCase()} PREMIUM</span>
      <h1 className="mx-auto mt-5 max-w-2xl text-4xl font-black leading-[1.08] sm:text-6xl">Read without limits.<br/><span style={{background:"linear-gradient(90deg,var(--accent2),var(--accent))",WebkitBackgroundClip:"text",color:"transparent"}}>Support the stories you love.</span></h1>
@@ -9210,7 +9275,7 @@ export function App(){
     {site.rulesText.trim().split(/\n\s*\n/).map((para:string,i:number)=>(
      <p key={i} className="whitespace-pre-wrap leading-7" style={{color:"var(--text-soft)",marginTop:i?14:0}}>{para}</p>))}
    </article>
-   <button className="ghost mt-4" onClick={()=>go({name:"home"})}>← Back home</button></main>;
+   <button className="ghost mt-4" onClick={()=>go({name:"home"})}><span className="inline-flex items-center gap-1.5"><Icon n="arrowLeft" size={15}/>Back home</span></button></main>;
   const sections=DOCS[id]!;
   if(id==="Privacy")return <main className="mx-auto max-w-[720px] px-4 pb-4">
    <p className="mt-8 text-xs font-bold uppercase tracking-[0.2em] text-sky-300">Suica</p>
@@ -9220,7 +9285,7 @@ export function App(){
     <section key={h} className="border-t py-5" style={{borderColor:"var(--border-soft)"}}>
      <h2 className="mb-1.5 text-lg font-bold">{h}</h2>
      <p className="leading-7" style={{color:"var(--text-soft)"}}>{body}</p></section>))}</article>
-   <button className="ghost mt-2" onClick={()=>go({name:"home"})}>← Back home</button></main>;
+   <button className="ghost mt-2" onClick={()=>go({name:"home"})}><span className="inline-flex items-center gap-1.5"><Icon n="arrowLeft" size={15}/>Back home</span></button></main>;
   if(id==="Install"){
    const steps:Record<string,string[]>={
     Android:["Open Suica in Chrome on your phone.","Tap the ⋮ menu in the top-right corner.","Choose “Install app” or “Add to Home screen”.","Confirm — Suica now opens full-screen from your home screen."],
@@ -9250,7 +9315,7 @@ export function App(){
     {site.guideText.trim().split(/\n\s*\n/).map((para:string,i:number)=>(
      <p key={i} className="whitespace-pre-wrap leading-7" style={{color:"var(--text-soft)",marginTop:i?14:0}}>{para}</p>))}
    </article>
-   <button className="ghost mt-4" onClick={()=>go({name:"home"})}>← Back home</button></main>;
+   <button className="ghost mt-4" onClick={()=>go({name:"home"})}><span className="inline-flex items-center gap-1.5"><Icon n="arrowLeft" size={15}/>Back home</span></button></main>;
   if(id==="Guide"){
    const dir=data.prefs.readingDirection||"LTR";
    return <main className="mx-auto max-w-[1170px] px-4 pb-4 sm:px-4">
@@ -9386,7 +9451,7 @@ export function App(){
        {st.topSeries.map((x:D,i:number)=>(<button key={x.id} className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left hover:bg-white/5" onClick={()=>openSeries(x.id)}>
         <span className="w-6 shrink-0 text-center font-black text-sky-300">{i+1}</span>
         <span className="min-w-0 flex-1 truncate text-sm font-medium">{x.title}</span>
-        <span className="text-xs" style={{color:"var(--dim)"}}>★ {Number(x.rating||0).toFixed(1)} · {fmt(x.views)} views</span></button>))}
+        <span className="inline-flex items-center gap-1 text-xs" style={{color:"var(--dim)"}}><Icon n="star" size={12}/>{Number(x.rating||0).toFixed(1)} · {fmt(x.views)} views</span></button>))}
       </section>
       <section className="panel p-4"><h3 className="mb-3 font-bold">Catalog by type</h3>
        {st.byType.map((x:D)=>{const pct=st.series?Math.round(x.count/st.series*100):0;return(
@@ -9434,7 +9499,7 @@ export function App(){
        scheduledReleasesEnabled:f.scheduledReleasesEnabled!==false,
        seriesRequestsEnabled:f.seriesRequestsEnabled!==false,
        groupCreationEnabled:f.groupCreationEnabled!==false,
-       groupCapPerUser:f.groupCapPerUser??50,groupChatReputationGate:f.groupChatReputationGate??10,
+       groupCapPerUser:f.groupCapPerUser??50,groupChatReputationGate:f.groupChatReputationGate??50,
        dmEnabled:f.dmEnabled!==false,communityPostingEnabled:f.communityPostingEnabled!==false,
        leaderboardEnabled:f.leaderboardEnabled!==false,
        commentMaxLength:f.commentMaxLength??2000,
@@ -9498,9 +9563,9 @@ export function App(){
        <div key={item.id} className="flex items-center gap-2 rounded-xl border px-3 py-2" style={{borderColor:"var(--border)",background:"var(--surface-alt)",opacity:item.on?1:.55}}>
         <span className="min-w-0 flex-1 truncate text-sm font-medium">{label}</span>
         <button type="button" className="ghost !px-2 !py-1 text-xs" aria-label={`Move ${label} up`} disabled={i===0} style={{opacity:i===0?.35:1}}
-         onClick={()=>{const next=[...railsDefault];const tmp=next[i-1]!;next[i-1]=next[i]!;next[i]=tmp;upd({homeRailsDefault:next});}}>↑</button>
+         onClick={()=>{const next=[...railsDefault];const tmp=next[i-1]!;next[i-1]=next[i]!;next[i]=tmp;upd({homeRailsDefault:next});}}><Icon n="arrowUp" size={15}/></button>
         <button type="button" className="ghost !px-2 !py-1 text-xs" aria-label={`Move ${label} down`} disabled={i===railsDefault.length-1} style={{opacity:i===railsDefault.length-1?.35:1}}
-         onClick={()=>{const next=[...railsDefault];const tmp=next[i+1]!;next[i+1]=next[i]!;next[i]=tmp;upd({homeRailsDefault:next});}}>↓</button>
+         onClick={()=>{const next=[...railsDefault];const tmp=next[i+1]!;next[i+1]=next[i]!;next[i]=tmp;upd({homeRailsDefault:next});}}><Icon n="arrowDown" size={15}/></button>
         <button type="button" role="switch" aria-checked={item.on} aria-label={`Show ${label} by default`} className="suica-switch"
          onClick={()=>upd({homeRailsDefault:railsDefault.map((x:{id:string;on:boolean})=>x.id===item.id?{...x,on:!x.on}:x)})}>
          <span className="toggle-knob"/></button>
@@ -9533,7 +9598,7 @@ export function App(){
      <section className="panel p-4"><h3 className="mb-3 font-bold">Community</h3>
       <div className="grid gap-3 sm:grid-cols-2">
        {numField("Group cap per user","groupCapPerUser",50,1,500,"Most groups one account may join, create, or accept invites into.")}
-       {numField("Group chat reputation gate","groupChatReputationGate",10,0,100000,"Readers need more than this reputation to chat in a group.")}
+       {numField("Group chat reputation gate","groupChatReputationGate",50,0,100000,"Readers need more than this reputation to chat in a group.")}
        {numField("Comment max length (characters)","commentMaxLength",2000,50,10000,"Longest comment, review, wall post, or forum reply. Longer posts are rejected, not trimmed.")}
        {numField("Saved media quota","savedMediaQuota",2000,1,100000,"Moments/passages kept per free reader (Premium gets 5x); saving past it drops the oldest.")}
       </div>
@@ -9739,7 +9804,7 @@ export function App(){
     const rows=adminData.series.filter((x:D)=>!q||(x.title+" "+x.author+" "+x.uploader+" "+x.type+" "+x.status+" "+(x.demographic||"")+" "+(x.genres||"")+" "+(x.tags||"")).toLowerCase().includes(q));
     content=<div>
      <input className="inp mb-3" placeholder="Search series, author, uploader…" aria-label="Search series" value={adminQ} onChange={e=>setAdminQ(e.target.value)}/>
-     <p className="mb-3 text-sm" style={{color:"var(--dim)"}}>{rows.length} series · ★ featured and 📌 pinned appear first in the home hero; pinned also leads Popular.</p>
+     <p className="mb-3 flex flex-wrap items-center gap-1 text-sm" style={{color:"var(--dim)"}}>{rows.length} series · <Icon n="star" size={13}/> featured and <Icon n="thumbtack" size={13}/> pinned appear first in the home hero; pinned also leads Popular.</p>
      <div className="space-y-2">{rows.map((x:D)=>{const ser=seriesById(x.id);return(
       <div key={x.id} className="panel p-3">
        <div className="flex items-center gap-3">
@@ -9749,8 +9814,8 @@ export function App(){
          <span className="block truncate text-xs" style={{color:"var(--dim)"}}>{x.type}{x.demographic?" · "+x.demographic:""} · {x.status} · {x.chapterCount} ch · {fmt(x.views)} views · by {userLink(x.uploader)}
           {!x.approved&&<span className="ml-1.5 rounded bg-amber-500 px-1.5 py-0.5 font-bold text-black">Pending</span>}
           {x.hidden===1&&<span className="ml-1.5 rounded bg-red-500/20 px-1.5 py-0.5 font-bold text-red-300">Hidden (reports)</span>}
-          {x.featured===1&&<span className="ml-1.5 text-sky-300">★ Featured</span>}
-          {x.trendingPin===1&&<span className="ml-1.5 text-sky-300">📌 Pinned</span>}</span>
+          {x.featured===1&&<span className="ml-1.5 inline-flex items-center gap-1 text-sky-300"><Icon n="star" size={12}/>Featured</span>}
+          {x.trendingPin===1&&<span className="ml-1.5 inline-flex items-center gap-1 text-sky-300"><Icon n="thumbtack" size={12}/>Pinned</span>}</span>
         </div>
        </div>
        <div className="relative mt-2.5 flex justify-end">
@@ -9759,8 +9824,8 @@ export function App(){
          {!x.approved&&<button className="flex w-full rounded-lg px-2.5 py-2 text-left text-sm hover:bg-white/5" role="menuitem" onClick={()=>{setAdminSeriesMenuId(null);adminAct("seriesUpdate",{id:x.id,fields:{approved:true}});}}>Approve</button>}
          {x.approved===1&&<button className="flex w-full rounded-lg px-2.5 py-2 text-left text-sm hover:bg-white/5" role="menuitem" onClick={()=>{setAdminSeriesMenuId(null);adminAct("seriesUpdate",{id:x.id,fields:{approved:false}});}}>Hide (unapprove)</button>}
          {x.hidden===1&&<button className="flex w-full rounded-lg px-2.5 py-2 text-left text-sm hover:bg-white/5" role="menuitem" onClick={()=>{setAdminSeriesMenuId(null);adminAct("seriesUpdate",{id:x.id,fields:{hidden:false}});}}>Unhide series</button>}
-         <button className="flex w-full rounded-lg px-2.5 py-2 text-left text-sm hover:bg-white/5" role="menuitem" aria-pressed={x.featured===1} onClick={()=>{setAdminSeriesMenuId(null);adminAct("seriesUpdate",{id:x.id,fields:{featured:x.featured!==1}});}}>{x.featured?"★ Featured":"☆ Feature"}</button>
-         <button className="flex w-full rounded-lg px-2.5 py-2 text-left text-sm hover:bg-white/5" role="menuitem" aria-pressed={x.trendingPin===1} onClick={()=>{setAdminSeriesMenuId(null);adminAct("seriesUpdate",{id:x.id,fields:{trendingPin:x.trendingPin!==1}});}}>{x.trendingPin?"📌 Pinned":"Pin trending"}</button>
+         <button className="flex w-full rounded-lg px-2.5 py-2 text-left text-sm hover:bg-white/5" role="menuitem" aria-pressed={x.featured===1} onClick={()=>{setAdminSeriesMenuId(null);adminAct("seriesUpdate",{id:x.id,fields:{featured:x.featured!==1}});}}><span className="inline-flex items-center gap-1.5"><Icon n="star" size={14}/>{x.featured?"Featured":"Feature"}</span></button>
+         <button className="flex w-full rounded-lg px-2.5 py-2 text-left text-sm hover:bg-white/5" role="menuitem" aria-pressed={x.trendingPin===1} onClick={()=>{setAdminSeriesMenuId(null);adminAct("seriesUpdate",{id:x.id,fields:{trendingPin:x.trendingPin!==1}});}}><span className="inline-flex items-center gap-1.5"><Icon n="thumbtack" size={14}/>{x.trendingPin?"Pinned":"Pin trending"}</span></button>
          <label className="block px-2.5 py-1.5 text-sm">Status<Select className="inp mt-1 !py-1.5 text-sm" aria-label={`Status of ${x.title}`} value={x.status} onChange={e=>{setAdminSeriesMenuId(null);adminAct("seriesUpdate",{id:x.id,fields:{status:e.target.value}});}}>{STATUSES.map(s2=><option key={s2}>{s2}</option>)}</Select></label>
          <button className="flex w-full rounded-lg px-2.5 py-2 text-left text-sm hover:bg-white/5" role="menuitem" onClick={()=>{setAdminSeriesMenuId(null);pickArt(x.id,"cover");}}>Cover</button>
          <button className="flex w-full rounded-lg px-2.5 py-2 text-left text-sm hover:bg-white/5" role="menuitem" onClick={()=>{setAdminSeriesMenuId(null);pickArt(x.id,"banner");}}>Banner</button>
@@ -9930,7 +9995,7 @@ export function App(){
        <div key={c.id} className="panel flex items-start gap-3 p-3">
         <div className="min-w-0 flex-1">
          {userLink(c.username,{className:"text-sm font-bold"})}
-         <span className="text-xs" style={{color:"var(--dim)"}}> · {c.kind}{c.seriesTitle?" · "+c.seriesTitle:""} · {ago(c.createdAt)} · ♥ {c.likes}</span>
+         <span className="text-xs" style={{color:"var(--dim)"}}> · {c.kind}{c.seriesTitle?" · "+c.seriesTitle:""} · {ago(c.createdAt)} · <span className="inline-flex items-center gap-0.5"><Icon n="heart" size={11}/>{c.likes}</span></span>
          {c.hidden?<span className="ml-1.5 rounded bg-red-500/20 px-1.5 py-0.5 text-[10px] font-bold text-red-300">HIDDEN</span>:null}
          <p className="mt-1 line-clamp-3 text-sm">{c.body}</p></div>
         <button className="ghost shrink-0 !py-1.5 text-sm text-red-300" onClick={()=>askConfirm("Delete comment?","This comment and its replies will be deleted.",()=>adminAct("commentDelete",{id:c.id}))}>Delete</button>
@@ -9942,7 +10007,7 @@ export function App(){
        <div key={post.id} className="panel flex items-start gap-3 p-3">
         <div className="min-w-0 flex-1">
          {userLink(post.username,{className:"text-sm font-bold"})}
-         <span className="text-xs" style={{color:"var(--dim)"}}> · #{post.channel} · {ago(post.createdAt)} · ♥ {post.likes}</span>
+         <span className="text-xs" style={{color:"var(--dim)"}}> · #{post.channel} · {ago(post.createdAt)} · <span className="inline-flex items-center gap-0.5"><Icon n="heart" size={11}/>{post.likes}</span></span>
          {post.hidden?<span className="ml-1.5 rounded bg-red-500/20 px-1.5 py-0.5 text-[10px] font-bold text-red-300">HIDDEN</span>:null}
          <p className="mt-1 line-clamp-3 text-sm">{post.body}</p></div>
         <button className="ghost shrink-0 !py-1.5 text-sm text-red-300" onClick={()=>askConfirm("Delete post?","This community post will be deleted.",()=>adminAct("postDelete",{id:post.id}))}>Delete</button>
@@ -10610,11 +10675,12 @@ export function App(){
       <span data-no-i18n className="min-w-0 break-words">{dname(u)}</span>
      </h1>
      {/* Urutan sama di semua permukaan: @username ikon badge pill reputasi. */}
-     <p className="mt-0.5 flex flex-wrap items-center gap-2 text-sm" style={{color:"var(--dim)"}}>
+     <p className="mt-0.5 flex flex-wrap items-center gap-x-[3px] gap-y-0.5 text-sm" style={{color:"var(--dim)"}}>
       <span data-no-i18n>@{u.username}</span>{userBadges(u,true)}</p>
      {((u.uploaderPoints||0)>0||memberSince)&&<p className="mt-1 text-sm" style={{color:"var(--dim)"}}>
       {(u.uploaderPoints||0)>0?`${fmt(u.uploaderPoints)} uploader pts`:""}
       {memberSince?`${(u.uploaderPoints||0)>0?" · ":""}Member since ${memberSince}`:""}</p>}
+     {followCounts(u,"mt-1.5")}
     </div>
     <div className="flex w-full shrink-0 sm:w-auto flex-wrap gap-1.5">
      <button className="ghost inline-flex items-center gap-1.5 !rounded-[7px] text-sm"
@@ -10625,11 +10691,13 @@ export function App(){
         onClick={()=>{setPubMode("Edit");go({name:"profile",section:"Public profile"});}}>
         <Icon n="pencil" size={14}/>Edit profile</button>
       :me?<>
+        {followBtn(u,"!rounded-[7px]")}
         {(site.dmEnabled||me.role==="admin")&&<button className="btn inline-flex items-center gap-1.5 !rounded-[7px] text-sm"
          onClick={()=>startDm(u.username)}><Icon n="msg" size={15}/>Message</button>}
         <button className="ghost !rounded-[7px] text-sm text-red-300"
          onClick={()=>act("block",{name:u.username})}>{blocked?"Unblock":"Block"}</button></>
-      :<button className="btn !rounded-[7px] text-sm" onClick={()=>setAuthOpen(true)}>Sign in to message</button>}
+      :<>{followBtn(u,"!rounded-[7px]")}
+        <button className="ghost !rounded-[7px] text-sm" onClick={()=>setAuthOpen(true)}>Sign in to message</button></>}
     </div>
    </div>
    <div className="profile-box mt-4 p-4 sm:p-5">
@@ -10680,7 +10748,7 @@ export function App(){
        {pollView("comment",c.id)}
        <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs"
         style={{color:"var(--dim)"}}>
-        <span>{ago(c.createdAt)} · ♥ {c.likes||0}{c.kind==="review"?" · Review":""}</span>
+        <span>{ago(c.createdAt)} · <span className="inline-flex items-center gap-0.5"><Icon n="heart" size={11}/>{c.likes||0}</span>{c.kind==="review"?" · Review":""}</span>
         {ser&&<button className="min-w-0 truncate font-semibold text-sky-300 hover:underline"
          onClick={()=>openSeries(ser.id)}>{ser.title}</button>}
        </p></article>;})}</div>
@@ -10817,9 +10885,10 @@ export function App(){
      <div className="min-w-0 flex-1">
       <h2 className="truncate text-[26px] font-semibold leading-tight">{dname(me)}</h2>
       {/* @username + tanggal bergabung, lalu badge pill di bawahnya. */}
-      <p className="mt-1 flex flex-wrap items-center gap-2 text-[15px] leading-snug" style={{color:"var(--dim)"}}>
+      <p className="mt-1 flex flex-wrap items-center gap-x-[3px] gap-y-0.5 text-[15px] leading-snug" style={{color:"var(--dim)"}}>
        <span data-no-i18n className="break-all">@{me.username}</span>{userBadges(me,true)}
        <span>{`· Member since ${memberSince}`}</span></p>
+      {followCounts(userById(me.id)||me,"mt-1.5")}
      </div>
     </div>
     {!(userById(me.id)?.links?.discord)&&data.prefs.discordCardDismissed!=="1"&&<div className="panel relative rounded-2xl p-5">
@@ -11085,12 +11154,12 @@ export function App(){
      <div className="min-w-0">
       <div className="flex items-center gap-2"><h2 className="truncate text-xl font-bold">{dname(me)}</h2>
        <span style={{color:"var(--dim)"}}><Icon n="eye" size={16}/></span></div>
-      <p className="flex flex-wrap items-center gap-2 text-[13px]" style={{color:"var(--dim)"}}>
+      <p className="flex flex-wrap items-center gap-x-[3px] gap-y-0.5 text-[13px]" style={{color:"var(--dim)"}}>
        <span>@{me.username}</span>{userBadges(me,true)}
        {editing&&<button className="inline-flex items-center gap-1 rounded-[7px] border px-2 py-0.5 text-[11px] font-medium"
         style={{borderColor:"var(--border-strong)",color:"var(--text-soft)"}} onClick={()=>go({name:"profile",section:"Badges"})}><Icon n="trophy" size={11}/>All badges</button>}</p>
      </div></div>
-    <p className="mt-3 text-sm" style={{color:"var(--dim)"}}><b className="text-white">0</b> followers&nbsp;&nbsp;<b className="text-white">0</b> following</p>
+    {followCounts(userById(me.id)||me,"mt-3")}
     {!editing&&equippedBadges.length>0&&<div className="mt-2.5" aria-label="Showcased badges">{badgeChips()}</div>}
     </div>
     {editing&&<section className="panel p-4" aria-label="Showcased badges">
@@ -11177,13 +11246,13 @@ export function App(){
      {wallPosts.length?wallPosts.map((p:D)=>{const u=userById(p.userId);return(
       <article key={p.id} className="panel p-4"><div className="flex items-center gap-2">{userAvatarLink(u,32)}
        <span>{authorName(u)}
-       <span className="block text-xs" style={{color:"var(--dim)"}}>{ago(p.createdAt)} · ♥ {p.likes}</span></span></div>
+       <span className="block text-xs" style={{color:"var(--dim)"}}>{ago(p.createdAt)} · <span className="inline-flex items-center gap-0.5"><Icon n="heart" size={11}/>{p.likes}</span></span></span></div>
        {p.body&&<p data-no-i18n className="mt-2 whitespace-pre-wrap break-words text-sm">{richText(p.body)}</p>}
        {pollView("post",p.id)}</article>);})
       :emptyCard("msg","Your wall is quiet","Posts visitors leave here will collect on your wall.")}
     </div>}
     {pubTab==="Posts"&&(myPosts.length?<div className="space-y-3">{myPosts.map((p:D)=>(
-      <article key={p.id} className="panel p-4"><span className="text-xs" style={{color:"var(--dim)"}}>#{p.channel} · {ago(p.createdAt)} · ♥ {p.likes}</span>
+      <article key={p.id} className="panel p-4"><span className="text-xs" style={{color:"var(--dim)"}}>#{p.channel} · {ago(p.createdAt)} · <span className="inline-flex items-center gap-0.5"><Icon n="heart" size={11}/>{p.likes}</span></span>
        {p.body&&<p data-no-i18n className="mt-1 whitespace-pre-wrap break-words text-sm">{richText(p.body)}</p>}
        {pollView("post",p.id)}</article>))}</div>
      :emptyCard("msg","No posts yet","Posts and reviews you write in the forums will collect here."))}
@@ -11657,7 +11726,7 @@ export function App(){
       :"Offline library is a Premium perk. Download chapters from the reader or a series page once Premium is active."}</p>
     {offlineOpen
      ?<div className="panel mt-4 p-4">
-       <button className="ghost !py-1.5 text-sm" onClick={()=>setOfflineOpen(null)}>← Offline library</button>
+       <button className="ghost !py-1.5 text-sm" onClick={()=>setOfflineOpen(null)}><span className="inline-flex items-center gap-1.5"><Icon n="arrowLeft" size={15}/>Offline library</span></button>
        <h3 className="mt-3 text-lg font-black">{offlineOpen.seriesTitle} — Chapter {offlineOpen.number}{offlineOpen.title?" · "+offlineOpen.title:""}</h3>
        <p className="text-xs" style={{color:"var(--dim)"}}>Downloaded {new Date(offlineOpen.downloadedAt).toLocaleString()} · reading offline copy</p>
        {offlineOpen.seriesType==="Novel"
@@ -11819,28 +11888,37 @@ export function App(){
    </div>;
   }
   else if(section==="Badges"){
-   const likesReceived=reputationOf(me);
+   // Setting badge, layout + copy persis hosted: badge hanya tampil di
+   // sebelah username kalau diaktifkan di sini (equip) dan tier
+   // pertamanya sudah terpenuhi. Yang belum memenuhi kriteria
+   // terkunci: switch mati, tidak bisa di-equip, server menolak juga.
    const allDefs=badgeDefsOf(me);
-   const equipped=equippedBadgeDefs(me).map(d=>d.id);
-   const defs:[string,typeof allDefs][]=[];
-   for(const d of allDefs){
-    const row=defs.find(([cat])=>cat===d.cat);
-    if(row)row[1].push(d);else defs.push([d.cat,[d]]);}
-   const toggleEquip=(name:string)=>{
-    const def=allDefs.find(d=>d.id===name);
-    // Terkunci = tidak bisa diaktifkan (switch juga disabled).
-    if(!def?.earned){showToast((def?.name||name)+" is still locked and cannot be shown yet.");return;}
-    const has=equipped.includes(name);
-    if(!has&&equipped.length>=badgeSlotLimit(badgePremium)){
-     showToast(badgePremium?"You can show up to 5 badges."
-      :"Free accounts can show 2 badges. Premium opens 5 slots.");return;}
-    act("pref",{key:"equippedBadges",value:(has?equipped.filter((x:string)=>x!==name):[...equipped,name]).join(",")});};
+   const slots=badgeSlotLimit(badgePremium); // limit display badge: gratis 2, Premium 5
+   // Equip lama over-limit dipotong: counter tidak pernah lewat slot,
+   // dan simpan berikutnya membersihkan sisa kelebihan di server.
+   const equipped:string[]=[...new Set(parseEquippedBadges(
+    data.prefs.equippedBadges??me.equippedBadges))].slice(0,slots);
+   const showOn=data.prefs.showNameBadges!=="0";
+   const saveEquipped=(ids:string[])=>act("pref",{key:"equippedBadges",value:ids.join(",")});
+   const toggleEquip=(d:typeof allDefs[number])=>{
+    if(equipped.includes(d.id)){saveEquipped(equipped.filter(x=>x!==d.id));return;}
+    if(!d.earned){
+     showToast("Locked. "+(d.criteria||("Reach "+d.steps[0]![0]+" "+d.unit))+" to unlock "+d.name+".");return;}
+    if(equipped.length>=slots){
+     showToast(badgePremium?"All 5 badge slots are full. Unequip one first."
+      :"Free accounts get 2 badge slots. Premium opens 5.");return;}
+    saveEquipped([...equipped,d.id]);};
+   const moveEquipped=(id:string,dir:number)=>{
+    const i=equipped.indexOf(id);const j=i+dir;
+    if(i<0||j<0||j>=equipped.length)return;
+    const next=[...equipped];next[i]=equipped[j]!;next[j]=id;saveEquipped(next);};
    const rank=[...data.users].sort((a:D,b:D)=>reputationOf(b)-reputationOf(a)).findIndex((u:D)=>u.id===me.id);
    const topPct=data.users.length?Math.max(0.1,(rank+1)/data.users.length*100):100;
+   const cats=[...new Set(allDefs.map(d=>d.cat))];
    content=<div className="space-y-6">
     <section className="panel p-4" aria-label="Points summary">
      <div className="grid grid-cols-3 gap-x-2">
-      {[[String(level(reputationOf(me))),"Level"],[String(likesReceived),"Reputation"],
+      {[[fmt(reputationOf(me)),"Reputation"],["Lv "+level(reputationOf(me)),"Level"],
         [fmt(me.uploaderPoints||userById(me.id)?.uploaderPoints||0),"Uploader points"]]
        .map(([v,l])=><div key={l} className="text-center">
         <div className="text-[22px] font-bold leading-tight">{v}</div>
@@ -11849,64 +11927,89 @@ export function App(){
      <p className="mt-3 text-center text-xs" style={{color:"var(--faint)"}}>
       Switch a badge on and its icon shows next to your username, before your reputation pill. Locked badges cannot be switched on.</p>
     </section>
-    <div className="panel p-3">
-     <div className="flex items-center justify-between gap-3 px-1 py-1">
-      <span><b className="text-sm">Show badges next to my username</b>
-      <span className="block text-xs" style={{color:"var(--dim)"}}>{equipped.length}/{badgeSlotLimit(badgePremium)} slots used</span></span>
-      {switchBtn(data.prefs.showNameBadges!=="0","Show badges next to my username",()=>act("pref",{key:"showNameBadges",value:data.prefs.showNameBadges==="0"?"1":"0"}))}
-     </div>
+    <div className="panel p-4">
      <div className="flex flex-wrap items-center gap-2 px-1 py-1"><Avatar u={me} size={26}/>
-      <b className="text-sm">@{me.username}</b>{userBadges(me,true)}</div>
-     {equipped.length?equipped.map((name:string,idx:number)=>{const d=allDefs.find(x=>x.id===name);return(
-      <div key={name} className="mt-2 flex items-center gap-2.5 rounded-[10px] px-2.5 py-2" style={{background:"var(--surface-alt)"}}>
+      <b className="text-sm">{dname(me)}</b>
+      <span className="text-xs" style={{color:"var(--faint)"}}>@{me.username}</span>
+      <span className="-ml-[5px] inline-flex">{userBadges(me,true)}</span></div>
+     <div className="mt-3 flex items-start justify-between gap-3 border-t pt-3" style={{borderColor:"var(--border-soft)"}}>
+      <span><b className="text-sm">Show badges next to my username</b>
+       <span className="mt-0.5 block text-sm" style={{color:"var(--dim)"}}>Only badges you switch on below appear, as icons before your reputation pill. Locked badges stay hidden until you reach their first tier.</span></span>
+      {switchBtn(showOn,"Show badges next to my username",
+       ()=>act("pref",{key:"showNameBadges",value:showOn?"0":"1"}))}
+     </div>
+     <p className="mt-3 px-1 text-xs font-semibold" style={{color:"var(--dim)"}}>
+      {equipped.length} / {slots} badge slots</p>
+     {equipped.length?equipped.map((id,i)=>{const d=allDefs.find(x=>x.id===id);if(!d)return null;
+      return <div key={id} className="mt-2 flex items-center gap-2.5 rounded-[10px] px-2.5 py-2" style={{background:"var(--surface-alt)"}}>
        <span style={{color:"var(--faint)"}}><Icon n="grip" size={15}/></span>
        <span className="inline-flex items-center gap-1.5 rounded px-2 py-0.5 text-xs font-semibold"
-        style={{background:(d?.color||"#2b7de9")+"2e",color:d?.color||"#7dd3fc"}}><Icon n={d?.icon||"trophy"} size={12}/>{d?.name||name}</span>
-       <button className="!p-1" aria-label={`Move ${d?.name||name} up`} disabled={idx===0} style={{color:"var(--dim)"}} onClick={()=>{const next=[...equipped];[next[idx-1],next[idx]]=[next[idx]!,next[idx-1]!];act("pref",{key:"equippedBadges",value:next.join(",")});}}><Icon n="arrowUp" size={14}/></button>
-       <button className="!p-1" aria-label={`Move ${d?.name||name} down`} disabled={idx===equipped.length-1} style={{color:"var(--dim)"}} onClick={()=>{const next=[...equipped];[next[idx+1],next[idx]]=[next[idx]!,next[idx+1]!];act("pref",{key:"equippedBadges",value:next.join(",")});}}><Icon n="arrowDown" size={14}/></button>
-       <button className="ml-auto !p-1" aria-label={`Unequip ${d?.name||name}`} style={{color:"var(--dim)"}} onClick={()=>toggleEquip(name)}><Icon n="x" size={15}/></button>
-      </div>);})
-      :<p className="px-1 py-2 text-sm" style={{color:"var(--dim)"}}>No badges on show yet. Switch one on below and it'll appear on your profile.</p>}
-     {!badgePremium&&<div className="mt-2 flex items-center gap-2 rounded-[10px] px-2.5 py-2 text-sm" style={{background:"#222",color:"var(--dim)"}}>
-      <Icon n="lock" size={14}/>3 more with Premium
+        style={{background:d.color+"2e",color:"color-mix(in srgb,"+d.color+" 72%,var(--text))"}}>
+        <Icon n={badgeTierIcon(d,d.tierIdx)} size={12}/>{d.name}</span>
+       {!d.earned&&<span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-300">
+        <Icon n="lock" size={11}/>Locked, not shown</span>}
+       <span className="ml-auto flex items-center gap-0.5">
+        <button className="!p-1 disabled:opacity-30" aria-label={`Move ${d.name} earlier`} disabled={i===0}
+         style={{color:"var(--dim)"}} onClick={()=>moveEquipped(id,-1)}><Icon n="arrowUp" size={14}/></button>
+        <button className="!p-1 disabled:opacity-30" aria-label={`Move ${d.name} later`} disabled={i===equipped.length-1}
+         style={{color:"var(--dim)"}} onClick={()=>moveEquipped(id,1)}><Icon n="arrowDown" size={14}/></button>
+        <button className="!p-1" aria-label={`Unequip ${d.name}`} style={{color:"var(--dim)"}}
+         onClick={()=>toggleEquip(d)}><Icon n="x" size={15}/></button>
+       </span>
+      </div>;})
+      :<p className="px-1 py-2 text-sm" style={{color:"var(--dim)"}}>Nothing on yet. Switch an unlocked badge on below and its icon shows next to your username.</p>}
+     {!badgePremium&&<div className="mt-2 flex items-center gap-2 rounded-[10px] px-2.5 py-2 text-sm" style={{background:"var(--surface-alt)",color:"var(--dim)"}}>
+      <Icon n="crown" size={14}/>Premium opens 5 badge slots
       <button className="ml-auto text-sm font-semibold text-sky-300 hover:underline" onClick={()=>go({name:"profile",section:"Premium"})}>Upgrade</button></div>}
     </div>
-    {defs.map(([cat,list])=>(
-     <section key={cat} className="profile-box p-4 sm:p-5" aria-label={`${cat} badges`}>
-      <h3 className="mb-3 text-xs font-bold tracking-[0.14em]" style={{color:"var(--dim)"}}>{cat}</h3>
-      <div className="space-y-3">{list.map(d=>{
-       const curIdx=d.steps.reduce((acc,[need],i)=>d.value>=need?i:acc,-1);
+    {cats.map(cat=>(
+     <section key={cat} aria-label={`${cat} badges`}>
+      <h3 className="mb-2 text-xs font-bold tracking-[0.14em]" style={{color:"var(--dim)"}}>{cat}</h3>
+      <div className="space-y-3">{allDefs.filter(d=>d.cat===cat).map(d=>{
+       const curIdx=d.tierIdx;
        const next=d.steps[curIdx+1];
-       const earned=curIdx>=0;
+       const earned=d.earned;
        const on=equipped.includes(d.id);
-       return <div key={d.id} className="rounded-xl border p-4" style={{borderColor:"var(--border-soft)",background:"var(--surface-alt)"}}>
+       return <div key={d.id} className="panel p-4" style={{opacity:earned?1:0.82}}>
         <div className="flex items-start justify-between gap-3">
-         <span>
-          <span className="inline-flex items-center gap-1.5 rounded px-2 py-0.5 text-xs font-semibold"
-           style={{background:d.color+"2e",color:badgeTierColor(d,curIdx)}}><Icon n={d.icon} size={13}/>{d.name}</span>
-          {!earned&&<span className="ml-1.5 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider"
-           style={{background:"var(--input)",color:"var(--dim)"}}><Icon n="lock" size={10}/>Locked</span>}
-          <span className="mt-1.5 block text-sm" style={{color:"var(--dim)"}}>{d.desc}</span>
+         <span className="flex min-w-0 items-start gap-3">
+          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl"
+           style={{background:(earned?d.color:"#64748b")+"26",color:earned?badgeTierColor(d,curIdx):"var(--faint)"}}>
+           <Icon n={badgeTierIcon(d,curIdx)} size={20}/></span>
+          <span className="min-w-0">
+           <span className="flex flex-wrap items-center gap-1.5">
+            <b className="text-sm">{d.name}</b>
+            {!earned&&<span className="inline-flex items-center gap-1 rounded px-1.5 py-px text-[10px] font-bold uppercase tracking-wide"
+             style={{background:"var(--surface-alt)",color:"var(--dim)"}}><Icon n="lock" size={10}/>Locked</span>}
+            {earned&&<span className="rounded px-1.5 py-px text-[10px] font-bold uppercase tracking-wide"
+             style={{background:d.color+"2e",color:"color-mix(in srgb,"+d.color+" 72%,var(--text))"}}>
+             {d.steps[curIdx]![1]}</span>}
+           </span>
+           <span className="mt-0.5 block text-sm" style={{color:"var(--dim)"}}>{d.desc}</span>
+          </span>
          </span>
-         {switchBtn(on,earned?`Show ${d.name} next to username`:`${d.name} is locked`,()=>toggleEquip(d.id),!earned)}
+         {switchBtn(on,`Show ${d.name} next to my username`,()=>toggleEquip(d),!earned&&!on)}
         </div>
-        {d.steps.length>1&&<><div className="relative mx-1 mt-5" aria-hidden="true">
-         <span className="absolute inset-x-0 top-1/2 h-px -translate-y-1/2" style={{background:"var(--border-strong)"}}/>
-         <span className="progress-fill absolute left-0 top-1/2 h-[3px] rounded-full"
-          style={{transform:`translateY(-50%) scaleX(${curIdx<0?0:d.steps.length>1?curIdx/(d.steps.length-1):1})`,background:"var(--accent)"}}/>
-         <span className="relative flex justify-between">{d.steps.map(([need],i)=>(
-          <span key={need} className="h-2.5 w-2.5 rounded-full border-2"
-           style={{background:i<=curIdx?"var(--accent)":"var(--surface-alt)",borderColor:i<=curIdx?"var(--accent2)":"#4a4a4a"}}/>))}</span>
+        <div className="mt-3 flex flex-wrap gap-1.5">
+         {d.steps.map(([need,label],i)=>(
+          <span key={label} className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold"
+           style={i<=curIdx
+            ?{borderColor:d.color+"66",background:d.color+"26",color:"color-mix(in srgb,"+d.color+" 72%,var(--text))"}
+            :{borderColor:"var(--border-soft)",color:"var(--faint)"}}>
+           <Icon n={badgeTierIcon(d,i)} size={12}/>{label}{d.unit?" · "+fmt(need):""}
+           {i>curIdx&&<Icon n="lock" size={9}/>}
+          </span>))}
         </div>
-        <div className="mt-1.5 grid text-[10px] leading-tight" lang={lang} style={{color:"var(--faint)",
-         gridTemplateColumns:`repeat(${d.steps.length},minmax(0,1fr))`}}>
-         {d.steps.map(([,label],i)=><span key={label} className={`min-w-0 break-words px-0.5 hyphens-auto ${i===0?"text-left":i===d.steps.length-1?"text-right":"text-center"}`}
-          style={{color:i<=curIdx?"var(--dim)":"#666"}}>{label}</span>)}
-        </div></>}
-        <div className="mt-2.5 flex items-center justify-between text-xs" style={{color:"var(--dim)"}}>
-         <span>{d.steps.length===1?(d.criteria||d.steps[0]![1]):next?`${fmt(d.value)} / ${fmt(next[0])} to ${next[1]}`:`${fmt(d.value)} · Max tier reached`}</span>
-         {d.name==="Reputation"&&<span>Top {topPct.toFixed(topPct<1?2:1)}%</span>}
-        </div>
+        <p className="mt-2.5 text-xs" style={{color:"var(--dim)"}}>
+         {d.criteria
+          ?(earned?d.criteria+" · unlocked":"Locked. "+d.criteria+".")
+          :!earned
+           ?"Locked. "+fmt(d.value)+" / "+fmt(d.steps[0]![0])+" "+d.unit+" to unlock "+d.steps[0]![1]+"."
+           :next
+            ?fmt(d.value)+" "+d.unit+" · "+fmt(next[0]-d.value)+" more to "+next[1]
+            :fmt(d.value)+" "+d.unit+" · Max tier reached"}
+         {d.id==="reputation"&&<span> · Top {topPct.toFixed(topPct<1?2:1)}%</span>}
+        </p>
        </div>;})}
       </div>
      </section>))}
@@ -12147,7 +12250,7 @@ export function App(){
       aria-label={`Rate ${b.s.title}`} value={b.myRating||""}
       onChange={e=>{if(e.target.value)act("rate",{seriesId:b.seriesId,score:Number(e.target.value)});}}>
       <option value="">Rate</option>
-      {[1,2,3,4,5,6,7,8,9,10].map(n=><option key={n} value={n}>{n} ★</option>)}
+      {[1,2,3,4,5,6,7,8,9,10].map(n=><option key={n} value={n}>{n}/10</option>)}
      </Select></label>);
    const bmNoteBtn=(b:D,cls="")=>(
     <button type="button" className={`shrink-0 rounded-lg border p-1.5 ${cls}`}
@@ -12550,7 +12653,7 @@ export function App(){
      {savedTab==="Posts"&&(savedPosts.length&&savedKind!=="Reviews"?<div className="space-y-3">{savedPosts.map((x:D)=>{const u=userById(x.userId);return(
        <article key={x.id} className="panel p-4"><div className="flex items-center gap-2">{userAvatarLink(u,32)}
         <span className="min-w-0 flex-1">{authorName(u)}
-        <span className="block text-xs" style={{color:"var(--dim)"}}>#{x.channel} · {ago(x.createdAt)} · ♥ {x.likes}</span></span>
+        <span className="block text-xs" style={{color:"var(--dim)"}}>#{x.channel} · {ago(x.createdAt)} · <span className="inline-flex items-center gap-0.5"><Icon n="heart" size={11}/>{x.likes}</span></span></span>
         <button className="ghost text-xs" onClick={()=>act("pref",{key:"savedPosts",value:savedPostIds.filter((id:string)=>id!==String(x.id)).join(",")})}>Unsave</button></div>
         {x.body&&<p data-no-i18n className="mt-2 whitespace-pre-wrap break-words text-sm leading-relaxed">{richText(x.body)}</p>}
         {pollView("post",x.id)}</article>);})}</div>
@@ -12732,7 +12835,7 @@ export function App(){
     <div className="flex justify-end">
      <button className="chip inline-flex items-center gap-1.5" aria-label="Sort favorite characters"
       onClick={()=>showToast("Sorted by date favorited.")}>
-      <Icon n="calendar" size={13}/>Date favorited <span aria-hidden="true">↓</span></button>
+      <Icon n="calendar" size={13}/>Date favorited <Icon n="arrowDown" size={13}/></button>
     </div>
     <div className="mt-4">{favs.length?<div className="grid gap-3 sm:grid-cols-2">{favs.map((c:D)=>(
       <div key={c.id} className="panel flex items-center gap-3 p-3"><Avatar u={{username:c.name,hue:c.hue}} img={charPortrait(c,seriesById(c.seriesId)?.title)} size={48}/>
@@ -12836,7 +12939,7 @@ export function App(){
       .map(([t="",icon=""])=>({value:t,icon}))}/>
     <div className="mt-4 space-y-3">
      {posts.map((p:D)=>(
-      <article key={"p"+p.id} className="panel p-4"><span className="text-xs" style={{color:"var(--dim)"}}>#{p.channel} · {ago(p.createdAt)} · ♥ {p.likes}</span>
+      <article key={"p"+p.id} className="panel p-4"><span className="text-xs" style={{color:"var(--dim)"}}>#{p.channel} · {ago(p.createdAt)} · <span className="inline-flex items-center gap-0.5"><Icon n="heart" size={11}/>{p.likes}</span></span>
        {p.body&&<p data-no-i18n className="mt-1 whitespace-pre-wrap break-words text-sm">{richText(p.body)}</p>}
        {pollView("post",p.id)}</article>))}
      {revs.map((c:D)=>commentBlock(c,true))}
@@ -12994,6 +13097,7 @@ export function App(){
       </>;})()}
     </div></nav></>}
   {modals}
+  {followListSheet()}
   {userSheet()}
   {badgeDetailSheet()}
  </div>;
