@@ -7,7 +7,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  Actions, allowedCandidateCoverUrl, parseNaverCandidates,
+  Actions, SERIES_TYPES, normalizeSeriesType, allowedCandidateCoverUrl, parseNaverCandidates,
   parseWebtoonEnCandidates, enrichWebtoonEnCandidate,
   parseAniListNovelCandidates, parseKitsuNovelCandidates,
   parseSyosetuCandidates,
@@ -313,6 +313,34 @@ const longPrefs = JSON.stringify({
   rating: { Safe: true, Suggestive: true, Erotica: true, Pornographic: true },
   excluded: Array.from({ length: 40 }, (_, i) => "Genre Number " + i),
 });
+check("OEL/Other removed from preferences, publish/search TYPES, bookmark/donut buckets",
+  (() => { const app = readFileSync(join(ROOT, "client/src/App.tsx"), "utf8");
+    const ct = app.match(/const CONTENT_TYPES[^;]+;/)?.[0] || "";
+    return ct.includes('"Manga"') && !ct.includes('"OEL"') && !ct.includes('"Other"')
+      && app.includes('const TYPES = ["Manga","Manhwa","Manhua","Novel"]')
+      && !app.includes('[...TYPES,"Other"]') && !app.includes('typeLabel:TYPES.includes')
+      && SERIES_TYPES.join(",") === "Manga,Manhwa,Manhua,Novel"
+      && normalizeSeriesType("OEL") === "Manga" && normalizeSeriesType("Other") === "Manga"
+      && normalizeSeriesType("whatever") === "Manga" && normalizeSeriesType("Novel") === "Novel"; })());
+check("login/register inline validation (blur/touched/submit, aria, server mapping, no error toast)",
+  (() => { const app = readFileSync(join(ROOT, "client/src/App.tsx"), "utf8");
+    return app.includes("const validateAuthField=") && app.includes("const authInlineError=")
+      && app.includes('onBlur={()=>authFieldBlur("username")}')
+      && app.includes('onBlur={()=>authFieldBlur("email")}')
+      && app.includes('onBlur={()=>authFieldBlur("password")}')
+      && app.includes('onBlur={()=>authFieldBlur("confirmPassword")}')
+      && app.includes('aria-describedby={authFieldErrors.username?"auth-username-error":undefined}')
+      && app.includes('aria-describedby={authFieldErrors.email?"auth-email-error":undefined}')
+      && app.includes("for(const f of authFieldsForMode())")
+      && app.includes('if(m.includes("wrong username or password"))return["password","username"];')
+      && app.includes('if(r.ok)showToast(r.message,"success");')
+      && !app.includes('showToast(r.message,r.ok?"success":"error");\n   if(!r.ok&&r.data==="totp-required")'); })());
+check("toast carries status icon (success check, error x, warn, info) + explicit r.ok kind",
+  (() => { const app = readFileSync(join(ROOT, "client/src/App.tsx"), "utf8");
+    return app.includes('success:"check2",error:"xCircle",warn:"warn",info:"info"')
+      && app.includes('role={toast.kind==="error"?"alert":"status"}')
+      && (app.match(/showToast\(r\.message,r\.ok\?"success":"error"\)/g) || []).length >= 20
+      && !app.includes("showToast(r.message)"); })());
 check("contentPrefs fixture exceeds old 500-char pref cap", longPrefs.length > 500);
 check("long contentPrefs pref saves",
   (await act(bobTok, "pref", { key: "contentPrefs", value: longPrefs })).ok);
@@ -347,7 +375,8 @@ const created = await act(aliceTok, "createSeries",
   { title: "Forced Adult", type: "Manga", genres: "18+,Action", tags: "", adult: false, groupId: 1 });
 check("createSeries with 18+ genre forced adult",
   created.ok && (sqlite.query("SELECT adult FROM series WHERE title='Forced Adult'").get() as any).adult === 1);
-// Parity hosted new-series: content rating tersimpan, tipe OEL, tahun
+// Parity hosted new-series: content rating tersimpan, tipe lama OEL
+// dinormalisasi ke Manga, tahun
 // kandidat tidak diketahui = 0, credit non-admin tetap butuh grup tapi
 // boleh dipakai anggota grup (groupId series null seperti hosted).
 const creditCreated = await act(aliceTok, "createSeries",
@@ -356,10 +385,38 @@ const creditCreated = await act(aliceTok, "createSeries",
     sourceType: "credit", sourceName: "Moonlight Scans" });
 const creditRow = sqlite.query(
   "SELECT type,year,adult,content_rating,group_id FROM series WHERE title='Credit OEL'").get() as any;
-check("createSeries OEL + explicit token + rating + year 0 + credit group null",
-  creditCreated.ok && creditRow.type === "OEL" && creditRow.year === 0
+check("createSeries legacy OEL normalized to Manga + explicit token + rating + year 0 + credit group null",
+  creditCreated.ok && creditRow.type === "Manga" && creditRow.year === 0
   && creditRow.adult === 1 && creditRow.content_rating === "Suggestive"
   && creditRow.group_id === null);
+{
+  const creditId = Number(creditCreated.data);
+  check("updateSeries legacy Other normalized to Manga",
+    (await act(aliceTok, "updateSeries", { id: creditId, type: "Other" })).ok
+    && (sqlite.query("SELECT type FROM series WHERE id=?").get(creditId) as any).type === "Manga");
+  sqlite.exec(`INSERT INTO series (title,type,status,genres,tags,synopsis,author,artist,year,hue,adult,approved,created_at,updated_at)
+    VALUES ('Legacy Other Tale','Other','Ongoing','Action','','old','A','B',2020,1,0,1,${Date.now()},${Date.now()})`);
+  const legacyId = (sqlite.query("SELECT id FROM series WHERE title='Legacy Other Tale'").get() as any).id;
+  const guestLegacy = (await boot()).series.find((x: any) => x.id === legacyId);
+  const adminLegacyData = JSON.parse((await call("adminData", { token: adminTok })).data);
+  check("legacy Other series stays visible as Manga in bootstrap + admin, no OEL/Other byType",
+    guestLegacy?.type === "Manga"
+    && adminLegacyData.series.find((x: any) => x.id === legacyId)?.type === "Manga"
+    && adminLegacyData.stats.byType.every((x: any) => SERIES_TYPES.includes(x.type)));
+  const apiKey = "sk-suica-legacy-type-test";
+  const hash = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(apiKey)))]
+    .map((b) => b.toString(16).padStart(2, "0")).join("");
+  sqlite.query("INSERT OR REPLACE INTO prefs (user_id,key,value) VALUES (?,'apiKeyHash',?)").run(carolId, hash);
+  const apiSearch = JSON.parse((await call("publicApi",
+    { apiKey, resource: "search", query: "Legacy Other", id: 0 })).data);
+  check("public API search exposes legacy Other series as Manga",
+    apiSearch.series?.[0]?.title === "Legacy Other Tale" && apiSearch.series[0].type === "Manga");
+  sqlite.query("DELETE FROM prefs WHERE user_id=? AND key='apiKeyHash'").run(carolId);
+  check("admin seriesUpdate legacy OEL normalized to Manga",
+    (await call("admin", { token: adminTok, kind: "seriesUpdate",
+      payload: JSON.stringify({ id: legacyId, fields: { type: "OEL" } }) })).ok
+    && (sqlite.query("SELECT type FROM series WHERE id=?").get(legacyId) as any).type === "Manga");
+}
 check("credit without uploader group rejected",
   !(await act(carolTok, "createSeries",
     { title: "No Group Credit", sourceType: "credit", sourceName: "Moonlight Scans" })).ok);
@@ -924,6 +981,13 @@ check("register invalid profile name rejected", !(await call("auth",
   { mode: "register", username: "badname", profileName: "<script>alert(1)</script>",
     email: "b@example.com", password: STRONG, confirmPassword: STRONG, code: "" })).ok);
 const daveTok = await register("dave", "Dave Reads");
+{
+  const dupUser = await call("auth", { mode: "register", username: "DAVE", profileName: "",
+    email: "dave-other@example.com", password: STRONG, confirmPassword: STRONG, code: "",
+    ...(await solveCaptcha()) });
+  check("register duplicate username rejected (inline-mappable message)",
+    !dupUser.ok && dupUser.message === "That username is taken.");
+}
 const daveId = userId("dave");
 check("profile name stored + shown in bootstrap (me + users, username kept)",
   (sqlite.query("SELECT profile_name FROM users WHERE id=?").get(daveId) as any).profile_name === "Dave Reads"
@@ -1643,6 +1707,33 @@ const kitsu = parseKitsuNovelCandidates({ data: [{
   check("adminData keeps stored ad code for the Ads form",
     adminSettings.adCode.includes("https://example.com/landing")
     && adminSettings.adReaderEveryPages === 5);
+  // disable premium feature: perks pause, status kept, early chapter
+  // becomes normal content, grants/activation blocked; re-enable restores.
+  await call("admin", { token: adminTok, kind: "saveSettings",
+    payload: JSON.stringify({ patch: { premiumEnabled: false } }) });
+  const offGuest = await boot(), offBob = await boot(bobTok), offFree = await boot(carolTok);
+  check("premium disabled: flag off, status kept, perks paused, early chapter open to all",
+    offGuest.site.premiumEnabled === false
+    && !!offBob.prefs.premium
+    && offBob.users.find((u: any) => u.id === bobId)?.premium === false
+    && offGuest.chapters.some((c: any) => c.id === 901 && c.earlyAccess === false)
+    && offFree.chapters.some((c: any) => c.id === 901)
+    && offBob.me.savedMediaQuota === 2000
+    && offBob.site.adCode.includes("https://example.com/landing"));
+  check("premium disabled: offline/listen/grant/activation blocked",
+    !(await act(bobTok, "offlineDownload", { chapterId: 900 })).ok
+    && !(await act(bobTok, "listen", { chapterId: 900 })).ok
+    && !(await call("admin", { token: adminTok, kind: "premiumGrant",
+      payload: JSON.stringify({ id: carolId, plan: "Monthly" }) })).ok
+    && /disabled/.test((await act(carolTok, "premium", { plan: "Monthly" })).message));
+  await call("admin", { token: adminTok, kind: "saveSettings",
+    payload: JSON.stringify({ patch: { premiumEnabled: true } }) });
+  const onGuest = await boot(), onBob = await boot(bobTok);
+  check("premium re-enabled: status applies again, early chapter gated again",
+    onGuest.site.premiumEnabled === true
+    && onBob.users.find((u: any) => u.id === bobId)?.premium === true
+    && !onGuest.chapters.some((c: any) => c.id === 901)
+    && (await act(bobTok, "listen", { chapterId: 900 })).ok);
   // ads: JavaScript mode needs explicit opt-in; tag stored raw for free
   // readers only, never sent to premium/admin bootstrap payloads
   const jsTag = '<script async src="https://ads.example.com/tag.js"></script>'

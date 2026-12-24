@@ -37,15 +37,18 @@ const FIELDS: any = new Proxy({}, { get: () => new Proxy({}, { get: () => ({}) }
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type D = any;
 const GENRES = ["Action","Adventure","Comedy","Drama","Fantasy","Historical","Horror","Martial Arts","Music","Mystery","Romance","School","Sci-Fi","Slice of Life","Supernatural","Cyberpunk"];
-const TYPES = ["Manga","Manhwa","Manhua","OEL","Other","Novel"];
+const TYPES = ["Manga","Manhwa","Manhua","Novel"];
+// OEL/Other sudah dihapus: data lama/unknown tampil sebagai Manga
+// (fallback lama), sama dengan normalisasi server.
+const seriesType=(t:D)=>TYPES.includes(t)?t:"Manga";
 // Content preferences (bottom sheet): type toggles carry a flag chip, format
 // splits comics from novels, and the rating toggles only bite inside their
 // own mode — Erotica/Pornographic in 18+ mode, Safe/Suggestive in Safe mode.
 // The server adult gate stays the authority; these prefs never grant 18+.
-const CONTENT_TYPES:[string,string][]=[["Manga","🇯🇵"],["Manhwa","🇰🇷"],["Manhua","🇨🇳"],["OEL","🇺🇸"],["Other","🌍"]];
+const CONTENT_TYPES:[string,string][]=[["Manga","🇯🇵"],["Manhwa","🇰🇷"],["Manhua","🇨🇳"]];
 const CONTENT_RATINGS=["Safe","Suggestive","Erotica","Pornographic"];
 const DEMOGRAPHICS=["Shounen","Shoujo","Seinen","Josei"];
-const CONTENT_PREFS_DEFAULT={types:{Manga:true,Manhwa:true,Manhua:true,OEL:true,Other:true},
+const CONTENT_PREFS_DEFAULT={types:{Manga:true,Manhwa:true,Manhua:true},
  format:{Comics:true,Novels:true},
  rating:{Safe:true,Suggestive:true,Erotica:true,Pornographic:true},excluded:[] as string[]};
 const normalizeContentPrefs=(raw:D)=>{
@@ -887,7 +890,10 @@ export function App(){
  const qc=useQueryClient();
  const [token,setToken]=useState(()=>localStorage.getItem("suica-token")||"");
  const q=useQuery({queryKey:["suica",token],queryFn:()=>api.bootstrap({token})});
- const data:D=useMemo(()=>{const empty={me:null,site:null,series:[],chapters:[],users:[],comments:[],lists:[],listItems:[],groups:[],groupEmojis:[],groupPosts:[],groupMembers:[],groupFollowIds:[],characters:[],posts:[],communityPosts:[],followingUserIds:[],userFollows:[],allMoments:[],bookmarks:[],ratings:[],notifications:[],history:[],groupIds:[],favCharIds:[],likedChapterIds:[],prefs:{},moments:[],blocked:[],uploaderApplications:[],seriesRequests:[],uploadGroupIds:[],canUpload:false,groupInvites:[],sourceVotes:[],siteEmojis:[],polls:[]};try{return q.data?{...empty,...JSON.parse(q.data.data)}:empty;}catch{return empty;}},[q.data]);
+ const data:D=useMemo(()=>{const empty={me:null,site:null,series:[],chapters:[],users:[],comments:[],lists:[],listItems:[],groups:[],groupEmojis:[],groupPosts:[],groupMembers:[],groupFollowIds:[],characters:[],posts:[],communityPosts:[],followingUserIds:[],userFollows:[],allMoments:[],bookmarks:[],ratings:[],notifications:[],history:[],groupIds:[],favCharIds:[],likedChapterIds:[],prefs:{},moments:[],blocked:[],uploaderApplications:[],seriesRequests:[],uploadGroupIds:[],canUpload:false,groupInvites:[],sourceVotes:[],siteEmojis:[],polls:[]};try{if(!q.data)return empty;const parsed={...empty,...JSON.parse(q.data.data)};
+   parsed.series=(parsed.series||[]).map((x:D)=>({...x,type:seriesType(x.type)}));
+   parsed.seriesRequests=(parsed.seriesRequests||[]).map((x:D)=>({...x,type:seriesType(x.type)}));
+   return parsed;}catch{return empty;}},[q.data]);
  const chapterMaxPages=Math.min(1000,Math.max(1,Math.floor(Number(data.site?.chapterMaxPages))||200));
  const chapterPageMaxMb=Math.min(25,Math.max(1,Math.floor(Number(data.site?.chapterPageMaxMb))||4));
  const chapterMaxTotalMb=Math.min(2000,Math.max(1,Math.floor(Number(data.site?.chapterMaxTotalMb))||300));
@@ -896,7 +902,8 @@ export function App(){
  const [view,setView]=useState<D>(()=>viewFromLocation());
  const [pendingView,setPendingView]=useState<D>(null);
  const navTimerRef=useRef<number|null>(null); const navApplyRef=useRef<(()=>void)|null>(null);
- const [toast,setToast]=useState("");
+ const [toast,setToast]=useState<{msg:string;kind:"success"|"error"|"warn"|"info"}|null>(null);
+ const toastTimerRef=useRef<number|null>(null);
  const [avatarMenu,setAvatarMenu]=useState(false); const [bellMenu,setBellMenu]=useState(false);
  const [searchOpen,setSearchOpen]=useState(false); const [searchQ,setSearchQ]=useState(""); const [searchTab,setSearchTab]=useState("Series"); const [searchActive,setSearchActive]=useState(0);
  // Popup username (klik username/avatar) + sheet detail badge (klik
@@ -920,45 +927,95 @@ export function App(){
  const [appReturnUrl,setAppReturnUrl]=useState("");
  const appReturnTriedRef=useRef(false);
  const [authForm,setAuthForm]=useState({username:"",profileName:"",email:"",password:"",confirmPassword:"",code:"",honeypot:""}); const [totpNeeded,setTotpNeeded]=useState(false);
+ const [captcha,setCaptcha]=useState<D>({mode:"",id:"",siteKey:"",token:"",done:false,holdMs:0,nonce:0});
  const [authError,setAuthError]=useState("");
- // Field auth yang error (border merah + shake) saat login/register gagal.
- const [authFieldErrors,setAuthFieldErrors]=useState<string[]>([]);
- // Petakan pesan error server ke field yang salah supaya shake-nya tepat.
+ // Inline validation login/register: pesan error per field tampil di
+ // bawah field-nya (blur, ketik setelah touched, submit, error server).
+ const [authFieldErrors,setAuthFieldErrors]=useState<Record<string,string>>({});
+ const [authTouched,setAuthTouched]=useState<Record<string,boolean>>({});
+ const hasAuthError=(field:string)=>Object.prototype.hasOwnProperty.call(authFieldErrors,field);
+ const validateAuthField=(field:string,form=authForm,mode=authMode):string=>{
+  const username=form.username.trim(),email=form.email.trim();
+  if(field==="username"){
+   if(!username)return "Enter your username.";
+   if(mode==="register"&&!/^[A-Za-z0-9_.-]{3,30}$/.test(username))
+    return "Username must be 3-30 characters: letters, numbers, dot, dash, or underscore.";}
+  if(field==="profileName"&&mode==="register"&&form.profileName.trim()
+   &&!/^[\p{L}\p{N}][\p{L}\p{N} ._'’-]{0,39}$/u.test(form.profileName.trim()))
+   return "Profile name must be 1-40 characters: letters, numbers, spaces, dot, dash, underscore, or apostrophe.";
+  if(field==="email"&&(mode==="register"||mode==="forgot")){
+   if(!email)return "Enter your email address.";
+   if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return "Enter a valid email address.";}
+  if(field==="password"&&mode!=="forgot"){
+   if(!form.password)return "Enter your password.";
+   if((mode==="register"||mode==="resetLink")&&!passwordStrong(form.password))
+    return "Your password doesn't tick every box below yet.";}
+  if(field==="confirmPassword"&&(mode==="register"||mode==="resetLink")){
+   if(!form.confirmPassword)return "Confirm your password.";
+   if(form.confirmPassword!==form.password)return "Those passwords don't match.";}
+  if(field==="code"&&mode==="login"&&totpNeeded&&form.code.trim().length<6)
+   return "Enter the 6-digit code from your authenticator app.";
+  if(field==="captcha"&&mode!=="resetLink"&&!captcha.done)
+   return "Complete the verification first.";
+  return "";};
+ const authFieldsForMode=(mode=authMode):string[]=>mode==="forgot"?["email","captcha"]
+  :mode==="resetLink"?["password","confirmPassword"]
+  :mode==="register"?["username","profileName","email","password","confirmPassword","captcha"]
+  :["username","password",...(totpNeeded?["code"]:[]),"captcha"];
+ const focusAuthField=(field?:string)=>{
+  const ids:Record<string,string>={username:"auth-user",profileName:"auth-profile-name",
+   email:"auth-email",password:"auth-pass",confirmPassword:"auth-pass-confirm",
+   code:"auth-code",captcha:"auth-captcha"};
+  if(field)document.getElementById(ids[field]||"")?.focus({preventScroll:true});};
+ // Tampilkan sekumpulan error inline; class dilepas satu frame lalu
+ // dipasang lagi supaya shake jalan lagi tanpa remount input.
+ const showAuthErrors=(errors:Record<string,string>,focus=true)=>{
+  setAuthError("");
+  setAuthTouched(prev=>({...prev,...Object.fromEntries(Object.keys(errors).map(f=>[f,true]))}));
+  setAuthFieldErrors({});
+  requestAnimationFrame(()=>{setAuthFieldErrors(errors);
+   if(focus)focusAuthField(Object.keys(errors)[0]);});};
+ // Petakan pesan error server ke field yang salah. Login salah tetap
+ // generik (border username+password, pesan di bawah password).
  const authFieldsForMessage=(msg:string):string[]=>{
   const m=msg.toLowerCase();
-  if(m.includes("wrong username or password"))return["username","password"];
+  if(m.includes("wrong username or password"))return["password","username"];
   if(m.includes("profile name"))return["profileName"];
   if(m.includes("username"))return["username"];
+  if(m.includes("email is not connected"))return[];
   if(m.includes("email"))return["email"];
-  if(m.includes("passwords don't match"))return["confirmPassword"];
+  if(m.includes("passwords don't match")||m.includes("confirm your password"))return["confirmPassword"];
   if(m.includes("password"))return["password"];
   if(m.includes("authenticator code"))return["code"];
   if(m.includes("captcha")||m.includes("verification")||m.includes("slide"))return["captcha"];
   return[];};
- // Tampilkan error auth + tandai field-nya. Class error dilepas satu
- // frame lalu dipasang lagi, jadi shake jalan lagi di submit berikutnya
- // walau field-nya sama, tanpa remount input (fokus tidak hilang).
  const failAuth=(msg:string,fields?:string[])=>{
-  setAuthError(msg);
+  const display=msg.startsWith("Password must contain")
+   ?"Your password doesn't tick every box below yet.":msg;
+  if(msg==="Enter your username and password."){
+   showAuthErrors({username:"Enter your username.",password:"Enter your password."});return;}
   const next=fields??authFieldsForMessage(msg);
-  setAuthFieldErrors([]);
-  requestAnimationFrame(()=>{
-   setAuthFieldErrors(next);
-   // Fokus ke field pertama yang salah biar langsung bisa diperbaiki.
-   const ids:Record<string,string>={username:"auth-user",profileName:"auth-profile-name",
-    email:"auth-email",password:"auth-pass",confirmPassword:"auth-pass-confirm",
-    code:"auth-code",captcha:"auth-captcha"};
-   const target=next[0]?document.getElementById(ids[next[0]]||""):null;
-   target?.focus({preventScroll:true});});};
- // Kelas error+shake untuk satu field auth.
+  if(!next.length){setAuthFieldErrors({});setAuthError(display);return;}
+  showAuthErrors(Object.fromEntries(next.map((f,i)=>[f,i===0?display:""])));};
  const authFieldClass=(field:string,base:string)=>
-  base+(authFieldErrors.includes(field)?" field-error field-shake":"");
- // User memperbaiki field itu: tanda errornya hilang.
- const clearAuthFieldError=(field:string)=>
-  setAuthFieldErrors(prev=>prev.filter(f=>f!==field));
+  base+(hasAuthError(field)?" field-error field-shake":"");
+ const authInlineError=(field:string,cls="-mt-2 mb-3")=>authFieldErrors[field]
+  ?<p id={`auth-${field}-error`} className={`${cls} text-sm text-red-300`} role="alert">{authFieldErrors[field]}</p>:null;
+ const setOneAuthError=(field:string,msg:string)=>setAuthFieldErrors(prev=>{
+  const next={...prev};if(msg)next[field]=msg;else delete next[field];return next;});
+ const clearAuthFieldError=(field:string)=>setOneAuthError(field,"");
+ const resetAuthErrors=()=>{setAuthError("");setAuthNotice("");setAuthFieldErrors({});setAuthTouched({});};
+ // Ketik: hanya field yang sudah touched / sedang error yang divalidasi
+ // ulang, jadi form bersih tidak langsung merah saat mulai mengetik.
+ const authFieldChange=(field:string,value:string)=>{
+  const form={...authForm,[field]:value};setAuthForm(form);
+  for(const f of[field,...(field==="password"?["confirmPassword"]:[])])
+   if(authTouched[f]||hasAuthError(f))setOneAuthError(f,validateAuthField(f,form));};
+ const authFieldBlur=(field:string)=>{
+  setAuthTouched(prev=>({...prev,[field]:true}));
+  setOneAuthError(field,validateAuthField(field));};
  // Captcha login/register: Turnstile bila admin mengisi keys, selain itu
  // slider/press-and-hold dengan challenge token dari server.
- const [captcha,setCaptcha]=useState<D>({mode:"",id:"",siteKey:"",token:"",done:false,holdMs:0,nonce:0});
  const [sliderValue,setSliderValue]=useState(0); const [holdProgress,setHoldProgress]=useState(0);
  const turnstileBoxRef=useRef<HTMLDivElement|null>(null);
  const turnstileWidgetRef=useRef<D>(null);
@@ -1194,7 +1251,17 @@ export function App(){
  const lastScrollY=useRef(0);
  const loadMoreRef=useRef<HTMLDivElement|null>(null);
 
- const showToast=(m:string)=>{setToast(m);window.setTimeout(()=>setToast(""),3200);};
+ // Toast selalu berikon sesuai jenis: sukses centang, gagal silang,
+ // peringatan segitiga, info lingkaran i. Pemanggil hasil server
+ // mengirim kind eksplisit dari r.ok; literal diklasifikasi dari teksnya.
+ const showToast=(m:string,kind?:"success"|"error"|"warn"|"info")=>{
+  const k=kind||(/could not|cannot|failed|invalid|rejected|too (big|large)|over \d+ ?mb|must be|didn't|don't match|not available|nothing to|\berror\b|expired|blocked/i.test(m)?"error"
+   :/sign in|premium perk|are off|is off|keep at least|choose|locked|invite-only|join .* to |still unverified|already belong|last page|stopped|dismissed|slots are full|up to 5 badges|free accounts|premium opens|first\./i.test(m)?"warn"
+   :/^(theme:|viewing your|sorted by|push notifications off|signed out|room muted|room notifications on)/i.test(m)?"info"
+   :"success");
+  setToast({msg:m,kind:k});
+  if(toastTimerRef.current)window.clearTimeout(toastTimerRef.current);
+  toastTimerRef.current=window.setTimeout(()=>setToast(null),3200);};
  const refreshCaptcha=async()=>{
   setSliderValue(0);setHoldProgress(0);
   setCaptcha((c:D)=>({...c,token:"",done:false,holdMs:0,id:""}));
@@ -1212,7 +1279,7 @@ export function App(){
   try{const tok=new URLSearchParams(window.location.search).get("token")||"";
    if(tok)setResetToken(tok);
    window.history.replaceState(null,"","/reset-password");}catch{/* abaikan */}
-  setAuthMode("resetLink");setAuthError("");setAuthNotice("");setAuthOpen(true);
+  setAuthMode("resetLink");resetAuthErrors();setAuthOpen(true);
  },[view.name]); // eslint-disable-line // eslint-disable-line
  // Link verifikasi email (/verify-email?token=...): token dibersihkan
  // dari URL lalu ditukar sekali ke server; halaman menampilkan hasil
@@ -1244,7 +1311,7 @@ export function App(){
    if(turnstileWidgetRef.current!==null){try{ts.remove(turnstileWidgetRef.current);}catch{/* gone */}turnstileWidgetRef.current=null;}
    box.innerHTML="";
    turnstileWidgetRef.current=ts.render(box,{sitekey:captcha.siteKey,theme:"auto",
-    callback:(token:string)=>setCaptcha((c:D)=>({...c,token,done:!!token})),
+    callback:(token:string)=>{clearAuthFieldError("captcha");setCaptcha((c:D)=>({...c,token,done:!!token}));},
     "expired-callback":()=>setCaptcha((c:D)=>({...c,token:"",done:false})),
     "error-callback":()=>setCaptcha((c:D)=>({...c,token:"",done:false}))});};
   if((window as D).turnstile)render();
@@ -1286,15 +1353,15 @@ export function App(){
   if(captchaHoldRef.current){window.clearInterval(captchaHoldRef.current.timer);
    captchaHoldRef.current=null;if(!captcha.done)setHoldProgress(0);}};
  const actMut=useMutation({mutationFn:(a:{kind:string;payload:D})=>api.act({token,kind:a.kind,payload:JSON.stringify(a.payload)}),
-  onSuccess:(r)=>{showToast(r.message);qc.invalidateQueries({queryKey:["suica"]});},onError:(e)=>showToast(String(e))});
+  onSuccess:(r)=>{showToast(r.message,r.ok?"success":"error");qc.invalidateQueries({queryKey:["suica"]});},onError:(e)=>showToast(String(e),"error")});
  const act=(kind:string,payload:D)=>{if(!token){setAuthOpen(true);showToast("Sign in to use this feature.");return;}
   if(kind==="comment"&&data.site&&!data.site.commentsOpen&&data.me?.role!=="admin"){showToast("Comments are off for now.");return;}
   actMut.mutate({kind,payload});};
  const adminMut=useMutation({mutationFn:(a:{kind:string;payload:D})=>api.admin({token,kind:a.kind,payload:JSON.stringify(a.payload)}),
-  onSuccess:(r,a)=>{showToast(r.message);
+  onSuccess:(r,a)=>{showToast(r.message,r.ok?"success":"error");
    if(a.kind==="storageTest"&&r.data){try{setStorageTestResult(JSON.parse(r.data));}catch{/* ignore */}}
    qc.invalidateQueries({queryKey:["suica"]});qc.invalidateQueries({queryKey:["suica-admin"]});},
-  onError:(e)=>showToast(String(e))});
+  onError:(e)=>showToast(String(e),"error")});
  const adminAct=(kind:string,payload:D)=>adminMut.mutate({kind,payload});
  const askConfirm=(title:string,body:string,run:()=>void)=>setConfirmBox({title,body,run});
  // Upload gate mirrors the server: admin, or Uploader role and above in a
@@ -1396,7 +1463,7 @@ export function App(){
    const r=await api.act({token,kind:"requestUploaderGroup",payload:JSON.stringify(
     {name,link:startGroupForm.link.trim(),description})});
    if(!r.ok){setStartGroupError(r.message);setStartGroupBusy(false);return;}
-   showToast(r.message);qc.invalidateQueries({queryKey:["suica"]});
+   showToast(r.message,r.ok?"success":"error");qc.invalidateQueries({queryKey:["suica"]});
    setStartGroupOpen(false);setStartGroupForm({name:"",link:"",description:""});
   }catch{setStartGroupError("That didn't send. Check your connection and try again.");}
   setStartGroupBusy(false);};
@@ -1408,12 +1475,12 @@ export function App(){
   setSeriesRequestBusy(true);setSeriesRequestError("");
   try{
    const r=await api.act({token,kind:"requestSeries",payload:JSON.stringify(
-    {title,type:seriesRequestForm.format==="Novel"?"Novel":seriesRequestForm.type,
+    {title,type:seriesRequestForm.format==="Novel"?"Novel":seriesType(seriesRequestForm.type),
     link:seriesRequestForm.link.trim(),note:seriesRequestForm.note.trim(),
     altTitles:seriesRequestForm.altTitles.trim(),author:seriesRequestForm.author.trim(),
     year:seriesRequestForm.year?Number(seriesRequestForm.year):null,genres:seriesRequestForm.genres.trim()})});
    if(!r.ok){setSeriesRequestError(r.message);setSeriesRequestBusy(false);return;}
-   showToast(r.message);qc.invalidateQueries({queryKey:["suica"]});
+   showToast(r.message,r.ok?"success":"error");qc.invalidateQueries({queryKey:["suica"]});
    setSeriesRequestForm({format:"Comic",type:"Manga",link:"",note:"",altTitles:"",author:"",year:"",genres:""});
   }catch{setSeriesRequestError("That didn't send. Check your connection and try again.");}
   setSeriesRequestBusy(false);};
@@ -1467,7 +1534,7 @@ export function App(){
     ?await api.admin({token,kind:"chapterUpdate",payload:JSON.stringify(payload)})
     :await api.act({token,kind:"updateUploadChapter",payload:JSON.stringify(payload)});
    if(!r.ok)return r.message||"Saving failed. Try again.";
-   showToast(r.message);
+   showToast(r.message,r.ok?"success":"error");
    qc.invalidateQueries({queryKey:["suica"]});
    if(kind==="admin")qc.invalidateQueries({queryKey:["suica-admin"]});
    return null;
@@ -1648,13 +1715,13 @@ export function App(){
   setCandidateBusy(c.source+"-"+c.externalId);setDupError("");
   try{
    const r=await api.act({token,kind:"createSeries",payload:JSON.stringify({
-    title:c.title,altTitles:c.altTitles||"",type:c.type||"Manga",status:c.status||"Ongoing",
+    title:c.title,altTitles:c.altTitles||"",type:seriesType(c.type),status:c.status||"Ongoing",
     genres:c.genres||"Fantasy",tags:c.tags||"",synopsis:c.synopsis||"",author:c.author||"",
     artist:c.artist||"",year:c.year||0,adult:!!c.adult,contentRating:c.contentRating||(c.adult?"Erotica":"Safe"),demographic:c.demographic||"",aiAssistance:"",
     groupId:source.groupId,sourceType:source.sourceType,sourceName:uploadForm.sourceName,candidateCoverUrl:c.coverUrl||"",
     externalSource:c.source||"",externalId:c.externalId||"",coverDataBase64:"",coverMimeType:""})});
    if(!r.ok){setDupError(r.message);setCandidateBusy("");return;}
-   showToast(r.message);qc.invalidateQueries({queryKey:["suica"]});
+   showToast(r.message,r.ok?"success":"error");qc.invalidateQueries({queryKey:["suica"]});
    const seriesId=Number(r.data)||0;
    setDupQ("");setDupSearchedFor("");setCandidates([]);
    setUploadStep("hub");
@@ -1766,7 +1833,7 @@ export function App(){
       sourceType:source.sourceType,sourceName:chapterForm.sourceName,
       edition:chapterForm.edition,volume:chapterForm.volume,intent,scheduledAt})});
     if(!r.ok)throw new Error(r.message);
-    setChapterProgress({percent:100,status:r.message});showToast(r.message);
+    setChapterProgress({percent:100,status:r.message});showToast(r.message,r.ok?"success":"error");
     qc.invalidateQueries({queryKey:["suica"]});
     try{localStorage.removeItem("suica-chapter-draft-"+chapterForm.seriesId);}catch{/* noop */}
     setChapterForm(f=>({...f,number:f.number+1,title:"",content:"",scheduledAt:""}));
@@ -1830,11 +1897,11 @@ export function App(){
    const r=await api.act({token,kind,payload:JSON.stringify(payload)});
    window.clearInterval(timer);
    if(!r.ok)throw new Error(r.message);
-   setQueuePub({key,pct:100,done:true});showToast(r.message);
+   setQueuePub({key,pct:100,done:true});showToast(r.message,r.ok?"success":"error");
    qc.invalidateQueries({queryKey:["suica"]});
    window.setTimeout(()=>setQueuePub(null),1800);
   }catch(e){window.clearInterval(timer);setQueuePub(null);
-   showToast(e instanceof Error?e.message:"Publishing failed. Try again.");}};
+   showToast(e instanceof Error?e.message:"Publishing failed. Try again.","error");}};
  // Isi tombol progress: isian + label tahap/persen, atau centang selesai.
  const progressBtnInner=(pct:number,done:boolean,label:string)=>(
   <><span className="progress-btn-fill" style={{["--p" as string]:Math.min(100,Math.max(0,pct))/100}} aria-hidden="true"/>
@@ -1843,7 +1910,7 @@ export function App(){
  const uploadAvatar=async(dataBase64:string,mimeType:string)=>{
   setAvatarBusy(true);setAvatarError("");
   try{const r=await api.act({token,kind:"avatarUpload",payload:JSON.stringify({dataBase64,mimeType})});
-   if(r.ok){showToast(r.message);closeAvatarCrop();qc.invalidateQueries({queryKey:["suica"]});}
+   if(r.ok){showToast(r.message,r.ok?"success":"error");closeAvatarCrop();qc.invalidateQueries({queryKey:["suica"]});}
    else setAvatarError(r.message);
   }catch{setAvatarError("The upload didn't go through. Check your connection and try again.");}
   setAvatarBusy(false);};
@@ -1877,7 +1944,7 @@ export function App(){
  const removeAvatar=async()=>{
   if(avatarBusy)return;setAvatarBusy(true);setAvatarError("");
   try{const r=await api.act({token,kind:"avatarRemove",payload:"{}"});
-   if(r.ok){showToast(r.message);qc.invalidateQueries({queryKey:["suica"]});}else setAvatarError(r.message);
+   if(r.ok){showToast(r.message,r.ok?"success":"error");qc.invalidateQueries({queryKey:["suica"]});}else setAvatarError(r.message);
   }catch{setAvatarError("Could not remove the avatar. Try again.");}
   setAvatarBusy(false);};
  // ----- profile banner upload: choose -> crop wide (3:1) -> compress -> save -----
@@ -1889,7 +1956,7 @@ export function App(){
  const uploadBanner=async(dataBase64:string,mimeType:string)=>{
   setBannerBusy(true);setBannerError("");
   try{const r=await api.act({token,kind:"profileBannerUpload",payload:JSON.stringify({dataBase64,mimeType})});
-   if(r.ok){showToast(r.message);closeBannerCrop();qc.invalidateQueries({queryKey:["suica"]});}
+   if(r.ok){showToast(r.message,r.ok?"success":"error");closeBannerCrop();qc.invalidateQueries({queryKey:["suica"]});}
    else setBannerError(r.message);
   }catch{setBannerError("The upload didn't go through. Check your connection and try again.");}
   setBannerBusy(false);};
@@ -1923,7 +1990,7 @@ export function App(){
  const removeBanner=async()=>{
   if(bannerBusy)return;setBannerBusy(true);setBannerError("");
   try{const r=await api.act({token,kind:"profileBannerRemove",payload:"{}"});
-   if(r.ok){showToast(r.message);qc.invalidateQueries({queryKey:["suica"]});}else setBannerError(r.message);
+   if(r.ok){showToast(r.message,r.ok?"success":"error");qc.invalidateQueries({queryKey:["suica"]});}else setBannerError(r.message);
   }catch{setBannerError("Could not remove the banner. Try again.");}
   setBannerBusy(false);};
  // ----- series cover/banner upload: choose -> crop -> compress -> save -----
@@ -1966,7 +2033,7 @@ export function App(){
     setArtBusy(false);return;}
    const r=await api.act({token,kind:artCrop.kind==="cover"?"coverUpload":"bannerUpload",
     payload:JSON.stringify({seriesId:artCrop.seriesId,dataBase64:await blobToBase64(blob),mimeType:"image/jpeg"})});
-   if(r.ok){showToast(r.message);closeArtCrop();qc.invalidateQueries({queryKey:["suica"]});qc.invalidateQueries({queryKey:["suica-admin"]});}
+   if(r.ok){showToast(r.message,r.ok?"success":"error");closeArtCrop();qc.invalidateQueries({queryKey:["suica"]});qc.invalidateQueries({queryKey:["suica-admin"]});}
    else setArtError(r.message);
   }catch{setArtError("We couldn't process that image. Try a different file.");}
   setArtBusy(false);};
@@ -1980,11 +2047,11 @@ export function App(){
   setNewSeriesBusy(true);setNewSeriesError("");
   try{
    const r=await api.act({token,kind:"createSeries",payload:JSON.stringify(
-    {...uploadForm,type:uploadForm.format==="Novel"?"Novel":uploadForm.type,
+    {...uploadForm,type:uploadForm.format==="Novel"?"Novel":seriesType(uploadForm.type),
      groupId:source.groupId,sourceType:source.sourceType,
      coverDataBase64:newCover?.dataBase64||"",coverMimeType:newCover?.mimeType||""})});
    if(!r.ok){setNewSeriesError(r.message);setNewSeriesBusy(false);return;}
-   showToast(r.message);qc.invalidateQueries({queryKey:["suica"]});
+   showToast(r.message,r.ok?"success":"error");qc.invalidateQueries({queryKey:["suica"]});
    clearNewCover();
    setUploadForm({title:"",altTitles:"",format:"Comic",type:"Manga",status:"Ongoing",genres:"Fantasy",tags:"",synopsis:"",author:"",artist:"",year:new Date().getFullYear(),adult:false,contentRating:"Safe",demographic:"",aiAssistance:"",groupId:source.groupId,sourceType:source.sourceType,sourceName:uploadForm.sourceName,candidateCoverUrl:"",externalSource:"Manual",externalId:""});
    setDupQ("");setDupSearchedFor("");setCandidates([]);
@@ -2008,7 +2075,7 @@ export function App(){
    const r=await api.act({token,kind:"updateSeries",payload:JSON.stringify(
     {id:seriesId,...editForm,year:Number(editForm.year)||0,adult:!!editForm.adult})});
    if(!r.ok){setEditError(r.message);setEditBusy(false);return;}
-   showToast(r.message);qc.invalidateQueries({queryKey:["suica"]});
+   showToast(r.message,r.ok?"success":"error");qc.invalidateQueries({queryKey:["suica"]});
   }catch{setEditError("That didn't save. Check your connection and try again.");}
   setEditBusy(false);};
  // Gambar karakter: potong tengah 3:4 + kompres di browser (pola
@@ -2055,7 +2122,7 @@ export function App(){
      imageDataBase64:charForm.image?.dataBase64||"",imageMimeType:charForm.image?.mimeType||"",
      removeImage:!!charForm.removeImage&&!charForm.image})});
    if(!r.ok){setCharError(r.message);setCharBusy(false);return;}
-   showToast(r.message);qc.invalidateQueries({queryKey:["suica"]});resetCharacterForm();
+   showToast(r.message,r.ok?"success":"error");qc.invalidateQueries({queryKey:["suica"]});resetCharacterForm();
   }catch{setCharError("Saving the character failed. Check your connection and try again.");}
   setCharBusy(false);};
  const deleteCharacter=async(seriesId:number,c:D)=>{
@@ -2065,7 +2132,7 @@ export function App(){
    const r=await api.act({token,kind:"seriesCharacterDelete",payload:JSON.stringify(
     {seriesId,characterId:c.id})});
    if(!r.ok){setCharError(r.message);setCharBusy(false);return;}
-   showToast(r.message);qc.invalidateQueries({queryKey:["suica"]});
+   showToast(r.message,r.ok?"success":"error");qc.invalidateQueries({queryKey:["suica"]});
    if(charForm.id===c.id)resetCharacterForm();
   }catch{setCharError("Removing the character failed. Check your connection and try again.");}
   setCharBusy(false);};
@@ -2076,16 +2143,16 @@ export function App(){
    code:authForm.code.trim(),token:authMode==="resetLink"?resetToken:"",
    captchaId:captcha.id||"",captchaHoneypot:authForm.honeypot,
    captchaHoldMs:captcha.holdMs||0,turnstileToken:captcha.token||""}),
-  onSuccess:(r)=>{showToast(r.message);
-   if(!r.ok){failAuth(r.message,r.data==="totp-required"?(authForm.code.trim()?["code"]:[]):undefined);
-    if(authMode!=="resetLink")void refreshCaptcha();}
+  onSuccess:(r)=>{if(r.ok)showToast(r.message,"success");
    if(!r.ok&&r.data==="totp-required")setTotpNeeded(true);
+   if(!r.ok){failAuth(r.message,r.data==="totp-required"?["code"]:undefined);
+    if(authMode!=="resetLink")void refreshCaptcha();}
    // Link reset terkirim: tampilkan pemberitahuannya di form.
    if(r.ok&&authMode==="forgot"){setAuthNotice(r.message);setAuthError("");}
-   if(r.ok&&r.token){localStorage.setItem("suica-token",r.token);setToken(r.token);setAuthOpen(false);setTotpNeeded(false);setAuthError("");setAuthNotice("");setAuthFieldErrors([]);setResetToken("");
+   if(r.ok&&r.token){localStorage.setItem("suica-token",r.token);setToken(r.token);setAuthOpen(false);setTotpNeeded(false);resetAuthErrors();setResetToken("");
     setAuthForm({username:"",profileName:"",email:"",password:"",confirmPassword:"",code:"",honeypot:""});
     if(view.name==="resetPassword")go({name:"home"});}},
-  onError:(e)=>{showToast(String(e));failAuth("Could not reach the server. Check your connection and try again.",[]);
+  onError:()=>{failAuth("Could not reach the server. Check your connection and try again.",[]);
    if(authMode!=="resetLink")void refreshCaptcha();}});
  const ttsTimerRef=useRef(0);
  const ttsGenRef=useRef(0);
@@ -2112,7 +2179,7 @@ export function App(){
    window.speechSynthesis.speak(unlock);}catch{/* gate below still runs */}
   try{const r=await api.act({token,kind:"listen",payload:JSON.stringify({chapterId})});
    if(!alive())return;
-   if(!r.ok){stopTts();showToast(r.message);return;}}
+   if(!r.ok){stopTts();showToast(r.message,r.ok?"success":"error");return;}}
   catch{if(alive()){stopTts();showToast("Could not check Premium status. Try again.");}return;}
   // Voices often arrive asynchronously; wait briefly for voiceschanged
   // instead of forcing a language with no installed voice.
@@ -2178,11 +2245,11 @@ export function App(){
   if(!token){setAuthOpen(true);showToast("Offline library is a Premium perk. Sign in first.");return;}
   if(offlineBusy)return;setOfflineBusy(chapterId);
   try{const r=await api.act({token,kind:"offlineDownload",payload:JSON.stringify({chapterId})});
-   if(!r.ok){showToast(r.message);return;}
+   if(!r.ok){showToast(r.message,r.ok?"success":"error");return;}
    const entry=JSON.parse(r.data||"{}");
    await saveOfflineChapter(entry);
    setOfflineChapters(await loadOfflineChapters());
-   showToast(r.message);}
+   showToast(r.message,r.ok?"success":"error");}
   catch{showToast("Download failed. Check your connection and storage, then try again.");}
   finally{setOfflineBusy(0);}};
  useEffect(()=>{void loadOfflineChapters().then(setOfflineChapters);},[]);
@@ -2431,7 +2498,7 @@ export function App(){
  useEffect(()=>{
   if(view.name!=="seriesEdit"||!view.id||editFormForId===view.id)return;
   const s=data.series.find((x:D)=>x.id===view.id);if(!s)return;
-  setEditForm({title:s.title,altTitles:s.altTitles||"",type:s.type,status:s.status,
+  setEditForm({title:s.title,altTitles:s.altTitles||"",type:seriesType(s.type),status:s.status,
    genres:s.genres||"",tags:s.tags||"",synopsis:s.synopsis||"",author:s.author||"",
    artist:s.artist||"",year:s.year||"",adult:!!s.adult,contentRating:s.contentRating||(s.adult?"Erotica":"Safe"),demographic:s.demographic||"",aiAssistance:s.aiAssistance||"",
    externalSource:String(s.externalSource||"").trim()||"Manual"});
@@ -2469,7 +2536,7 @@ export function App(){
 
 
  const me=data.me;
- const isPremium=!!data.prefs?.premium||me?.role==="admin";
+ const isPremium=data.site?.premiumEnabled!==false&&(!!data.prefs?.premium||me?.role==="admin");
  const showAds=!!siteAdsEnabled(data)&&!isPremium;
  function siteAdsEnabled(d:D){return d.site?.adsEnabled;}
  // Isi slot iklan menurut mode admin (lihat ad-slot.tsx): teks+link,
@@ -2486,20 +2553,24 @@ export function App(){
   if(!showAds||!placed)return null;
   if(placement==="reader")return <ReaderAdSlot label={label} cfg={data.site}
    closeSeconds={data.site?.adReaderCloseSeconds??5}
-   onPremium={()=>go({name:"premium"})}/>;
+   onPremium={site.premiumEnabled!==false?()=>go({name:"premium"}):undefined}/>;
   // Tinggi dicadangkan sebelum kreatif iklan (gambar/iframe) selesai
   // dimuat, supaya konten di bawahnya tidak melompat (CLS).
   return <aside aria-label="Advertisement" className="mx-auto my-4 flex w-full max-w-[720px] flex-col items-center justify-center rounded-xl border border-dashed px-4 py-5 text-center" style={{borderColor:"var(--border-strong)",background:"var(--surface-alt)",minHeight:168}}>
     <span className="block text-[10px] font-bold uppercase tracking-[0.2em]" style={{color:"var(--faint)"}}>Ad · {label}</span>
     {adBody(data.site)}
-    <button className="mt-2 text-xs font-semibold text-sky-300 hover:underline" onClick={()=>go({name:"premium"})}>Remove ads with Premium</button>
+    {site.premiumEnabled!==false&&<button className="mt-2 text-xs font-semibold text-sky-300 hover:underline" onClick={()=>go({name:"premium"})}>Remove ads with Premium</button>}
    </aside>;};
- const site=data.site||{siteName:"Suica",tagline:"Manga, manhwa, manhua, and novels, all in one place — keep your library tidy, make lists you'll actually come back to, and hang out with other readers.",announcement:"",announcementOn:false,maintenance:false,maintenanceMessage:"",registrationOpen:true,uploadApproval:false,commentsOpen:true,defaultContent:"safe",customGenres:[],customTags:[],seoDescription:"",seoKeywords:"",footerText:"",rulesText:"",defaultTheme:"Classic",chapterMaxPages:200,newUploaderDailyCap:5,groupCapPerUser:50,groupChatReputationGate:50,dmEnabled:true,communityPostingEnabled:true,leaderboardEnabled:true,publicApiKeysEnabled:true,premiumPageEnabled:true,premiumPriceText:"",adsEnabled:false,adText:"",adLink:"",adMode:"text",adImageUrl:"",adCode:"",adJsEnabled:false,adJsCode:"",adsReaderEnabled:true,adsBelowEnabled:true,adReaderEveryPages:5,adReaderEveryParagraphs:8,adReaderCloseSeconds:5,savedMediaQuota:2000,commentImageAttachmentsEnabled:true,adminTwoFactorRequired:false,logoUrl:"",faviconUrl:"",footerLinks:"",guideText:"",homeRailsDefault:[],chapterPageMaxMb:4,chapterMaxTotalMb:300,trustedAutoApprovedChapters:0,scheduledReleasesEnabled:true,seriesRequestsEnabled:true,groupCreationEnabled:true,commentMaxLength:2000,autoHideReportThreshold:0,notificationsEnabled:true,notifNewChaptersEnabled:true,notifUploadReviewsEnabled:true,notifGroupsEnabled:true,notifSocialEnabled:true,notifAccountEnabled:true,premiumPerksText:"",emailVerificationRequired:false,sessionLifetimeDays:30,emailConfigured:false,paymentConfigured:false,captchaMode:"slider",turnstileSiteKey:""};
+ const site=data.site||{siteName:"Suica",tagline:"Manga, manhwa, manhua, and novels, all in one place — keep your library tidy, make lists you'll actually come back to, and hang out with other readers.",announcement:"",announcementOn:false,maintenance:false,maintenanceMessage:"",registrationOpen:true,uploadApproval:false,commentsOpen:true,defaultContent:"safe",customGenres:[],customTags:[],seoDescription:"",seoKeywords:"",footerText:"",rulesText:"",defaultTheme:"Classic",chapterMaxPages:200,newUploaderDailyCap:5,groupCapPerUser:50,groupChatReputationGate:50,dmEnabled:true,communityPostingEnabled:true,leaderboardEnabled:true,publicApiKeysEnabled:true,premiumEnabled:true,premiumPageEnabled:true,premiumPriceText:"",adsEnabled:false,adText:"",adLink:"",adMode:"text",adImageUrl:"",adCode:"",adJsEnabled:false,adJsCode:"",adsReaderEnabled:true,adsBelowEnabled:true,adReaderEveryPages:5,adReaderEveryParagraphs:8,adReaderCloseSeconds:5,savedMediaQuota:2000,commentImageAttachmentsEnabled:true,adminTwoFactorRequired:false,logoUrl:"",faviconUrl:"",footerLinks:"",guideText:"",homeRailsDefault:[],chapterPageMaxMb:4,chapterMaxTotalMb:300,trustedAutoApprovedChapters:0,scheduledReleasesEnabled:true,seriesRequestsEnabled:true,groupCreationEnabled:true,commentMaxLength:2000,autoHideReportThreshold:0,notificationsEnabled:true,notifNewChaptersEnabled:true,notifUploadReviewsEnabled:true,notifGroupsEnabled:true,notifSocialEnabled:true,notifAccountEnabled:true,premiumPerksText:"",emailVerificationRequired:false,sessionLifetimeDays:30,emailConfigured:false,paymentConfigured:false,captchaMode:"slider",turnstileSiteKey:""};
  const siteName=site.siteName||"Suica";
  const allGenres:string[]=[...GENRES,...(site.customGenres||[]).filter((g:string)=>!GENRES.includes(g))];
  const adminQy=useQuery({queryKey:["suica-admin",token],queryFn:()=>api.adminData({token}),
   enabled:view.name==="admin"&&me?.role==="admin"});
- const adminData:D=useMemo(()=>{try{return adminQy.data?.ok?JSON.parse(adminQy.data.data):null;}catch{return null;}},[adminQy.data]);
+ const adminData:D=useMemo(()=>{try{if(!adminQy.data?.ok)return null;const parsed=JSON.parse(adminQy.data.data);
+  if(Array.isArray(parsed.series))parsed.series=parsed.series.map((x:D)=>({...x,type:seriesType(x.type)}));
+  if(Array.isArray(parsed.seriesRequests))parsed.seriesRequests=parsed.seriesRequests.map((x:D)=>({...x,type:seriesType(x.type)}));
+  if(parsed.stats?.byType)parsed.stats.byType=TYPES.map(t=>({type:t,count:parsed.stats.byType.filter((x:D)=>seriesType(x.type)===t).reduce((n:number,x:D)=>n+(x.count||0),0)}));
+  return parsed;}catch{return null;}},[adminQy.data]);
  useEffect(()=>{if(adminData&&!siteForm)setSiteForm({...adminData.settings,
    emailApiKey:"",smtpPass:"",paymentSecretKey:"",turnstileSecretKey:"",giphyApiKey:"",
    storageS3AccessKey:"",storageS3SecretKey:"",storageBunnyZonePassword:""});},[adminData]); // eslint-disable-line
@@ -2570,8 +2641,9 @@ export function App(){
   if(isAdultSeries(s))return "Erotica";
   if(t.includes("suggestive")||t.includes("ecchi")||t.includes("romance"))return "Suggestive";
   return "Safe";};
- // Novels are gated by Format, not Types; unknown comic types fall to Other.
- const contentTypeOf=(s:D)=>CONTENT_TYPES.some(([t])=>t===s.type)?s.type:s.type==="Novel"?null:"Other";
+ // Novels are gated by Format, not Types. Legacy OEL/Other/unknown
+ // already normalized to Manga above, so the Manga toggle gates them.
+ const contentTypeOf=(s:D)=>CONTENT_TYPES.some(([t])=>t===s.type)?s.type:null;
  const excludedLower=new Set((contentPrefs.excluded||[]).map((g:string)=>g.toLowerCase()));
  const allSeries:D[]=data.series.filter((s:D)=>{const tk=contentTypeOf(s);return isAdultSeries(s)!==safeMode
   &&contentPrefs.rating?.[seriesRating(s)]!==false
@@ -3071,7 +3143,7 @@ export function App(){
 
  const footerGroups:[string,[string,string,()=>void][]][]=[
   ["Browse",[["Home","home",()=>go({name:"home"})],["Explore","compass",()=>go({name:"explore"})],["For You","flame",()=>go({name:"foryou"})],["Browse Lists","list",()=>go({name:"lists"})],["Popular Manga","book",()=>preset({type:"Manga",sort:"Most Popular"})],["Popular Manhwa","book",()=>preset({type:"Manhwa",sort:"Most Popular"})],["Popular Manhua","book",()=>preset({type:"Manhua",sort:"Most Popular"})],["Popular Novels","book",()=>preset({type:"Novel",sort:"Most Popular"})]]],
-  ["Community",[["Community feed","msg",()=>{setCommMobileView("list");go({name:"community"});}],["Groups","users",()=>go({name:"groups"})],...(site.leaderboardEnabled?[["Leaderboard","trophy",()=>go({name:"leaderboard"})] as [string,string,()=>void]]:[]),["Upload a series","upload",()=>go({name:"upload"})],...(site.premiumPageEnabled?[["Premium","crown",()=>go({name:"premium"})] as [string,string,()=>void]]:[])]],
+  ["Community",[["Community feed","msg",()=>{setCommMobileView("list");go({name:"community"});}],["Groups","users",()=>go({name:"groups"})],...(site.leaderboardEnabled?[["Leaderboard","trophy",()=>go({name:"leaderboard"})] as [string,string,()=>void]]:[]),["Upload a series","upload",()=>go({name:"upload"})],...(site.premiumEnabled!==false&&site.premiumPageEnabled?[["Premium","crown",()=>go({name:"premium"})] as [string,string,()=>void]]:[])]],
   ["Account",[["Bookmarks","bookmark",()=>me?go({name:"profile",section:"Bookmarks"}):setAuthOpen(true)],["My lists","list",()=>me?go({name:"profile",section:"My lists"}):setAuthOpen(true)],["History","clock",()=>me?go({name:"profile",section:"History"}):setAuthOpen(true)],["Notifications","bell",()=>me?go({name:"profile",section:"Notifications"}):setAuthOpen(true)],["Settings","settings",()=>me?go({name:"profile",section:"Settings"}):setAuthOpen(true)]]],
   ["Help",[["Rules","shield",()=>go({name:"doc",id:"Rules"})],["Guide","book",()=>go({name:"doc",id:"Guide"})],["Privacy","lock",()=>go({name:"doc",id:"Privacy"})],["Changelog","list",()=>go({name:"doc",id:"Changelog"})],["Send feedback","send",()=>go({name:"feedback"})],...(IS_SUICA_APP?[]:[["Install the app","download",()=>go({name:"doc",id:"Install"})] as [string,string,()=>void]])]]];
  const footer=view.name!=="premium"&&view.name!=="reader"&&(
@@ -3253,38 +3325,13 @@ export function App(){
    </div></div>}
   {authOpen&&<div className="modal-backdrop fixed inset-0 z-50 flex items-end justify-center bg-black/70 sm:items-center sm:p-3" onClick={()=>setAuthOpen(false)}>
    <form noValidate className="panel modal-panel max-h-[94dvh] w-full max-w-sm overflow-x-clip overflow-y-auto !rounded-b-none !rounded-t-[26px] p-5 pb-safe shadow-2xl sm:!rounded-[14px] sm:p-6" onClick={e=>e.stopPropagation()}
-    onSubmit={e=>{e.preventDefault();setAuthError("");setAuthNotice("");setAuthFieldErrors([]);
-     // Validasi klien per field: yang salah kena border merah + shake.
-     if(authMode==="forgot"){
-      if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(authForm.email.trim())){
-       failAuth("Enter a valid email address.",["email"]);return;}
-      if(!captcha.done){failAuth("Complete the verification first.",["captcha"]);return;}
-      authMut.mutate();return;}
-     if(authMode==="resetLink"){
-      if(!resetToken){failAuth("That reset link is invalid or has expired. Request a new one from Sign in → Forgot password.",[]);return;}
-      if(!authForm.password){failAuth("Enter your password.",["password"]);return;}
-      if(!passwordStrong(authForm.password)){
-       failAuth("Your password doesn't tick every box below yet.",["password"]);return;}
-      if(authForm.confirmPassword!==authForm.password){
-       failAuth("Those passwords don't match.",["confirmPassword"]);return;}
-      authMut.mutate();return;}
-     if(!authForm.username.trim()){failAuth("Enter your username.",["username"]);return;}
-     if(authMode==="register"&&!/^[A-Za-z0-9_.-]{3,30}$/.test(authForm.username.trim())){
-      failAuth("Username must be 3-30 characters: letters, numbers, dot, dash, or underscore.",["username"]);return;}
-     if(authMode==="register"&&authForm.profileName.trim()
-      &&!/^[\p{L}\p{N}][\p{L}\p{N} ._'’-]{0,39}$/u.test(authForm.profileName.trim())){
-      failAuth("Profile name must be 1-40 characters: letters, numbers, spaces, dot, dash, underscore, or apostrophe.",["profileName"]);return;}
-     if(authMode==="register"&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(authForm.email.trim())){
-      failAuth("Enter a valid email address.",["email"]);return;}
-     if(!authForm.password){failAuth("Enter your password.",["password"]);return;}
-     if(authMode==="register"&&!passwordStrong(authForm.password)){
-      failAuth("Your password doesn't tick every box below yet.",["password"]);return;}
-     if(authMode==="register"&&authForm.confirmPassword!==authForm.password){
-      failAuth("Those passwords don't match.",["confirmPassword"]);return;}
-     if(authMode==="login"&&totpNeeded&&authForm.code.trim().length<6){
-      failAuth("Enter the 6-digit code from your authenticator app.",["code"]);return;}
-     if(!captcha.done){failAuth("Complete the verification first.",["captcha"]);return;}
-     authMut.mutate();}} role="dialog" aria-label="Account">
+    onSubmit={e=>{e.preventDefault();setAuthNotice("");
+     if(authMode==="resetLink"&&!resetToken){
+      failAuth("That reset link is invalid or has expired. Request a new one from Sign in → Forgot password.",[]);return;}
+     const errors:Record<string,string>={};
+     for(const f of authFieldsForMode()){const msg=validateAuthField(f);if(msg)errors[f]=msg;}
+     if(Object.keys(errors).length){showAuthErrors(errors);return;}
+     resetAuthErrors();authMut.mutate();}} role="dialog" aria-label="Account">
     <div className="mb-1 text-center text-2xl font-black tracking-[0.18em]">{siteName.toUpperCase()}</div>
     {authMode==="register"
      ?<h2 data-no-i18n className="mb-5 text-center text-xl font-bold">Create your account</h2>
@@ -3292,36 +3339,40 @@ export function App(){
        ?"Enter your account email and we will send you a password reset link."
        :authMode==="resetLink"?"Choose a new password for your account."
        :"Welcome back, reader."}</p>}
-    {(authMode==="login"||authMode==="register")&&<Segmented className="mb-4" ariaLabel="Account mode" options={["Sign in","Register"]} value={authMode==="login"?"Sign in":"Register"} onChange={v=>{setAuthMode(v==="Sign in"?"login":"register");setTotpNeeded(false);setAuthError("");setAuthNotice("");setAuthFieldErrors([]);}}/>}
+    {(authMode==="login"||authMode==="register")&&<Segmented className="mb-4" ariaLabel="Account mode" options={["Sign in","Register"]} value={authMode==="login"?"Sign in":"Register"} onChange={v=>{setAuthMode(v==="Sign in"?"login":"register");setTotpNeeded(false);resetAuthErrors();}}/>}
     {authMode==="register"&&!site.registrationOpen&&<p className="mb-4 rounded-xl border border-amber-500/50 bg-amber-500/10 p-3 text-sm text-amber-200">Sign-ups are closed for now. If you already have an account, you can still sign in.</p>}
     {/* Field tanpa label di atas: placeholder jadi petunjuknya,
         aria-label tetap ada untuk pembaca layar. */}
-    {(authMode==="login"||authMode==="register")&&
-     <input id="auth-user" aria-label="Username" placeholder="Username" aria-invalid={authFieldErrors.includes("username")} className={authFieldClass("username","inp mb-3")} autoComplete="username" {...FIELDS.auth.username} value={authForm.username} onChange={e=>{clearAuthFieldError("username");setAuthForm({...authForm,username:e.target.value});}} required/>}
+    {(authMode==="login"||authMode==="register")&&<>
+     <input id="auth-user" aria-label="Username" placeholder="Username" aria-invalid={hasAuthError("username")} aria-describedby={authFieldErrors.username?"auth-username-error":undefined} className={authFieldClass("username","inp mb-3")} autoComplete="username" {...FIELDS.auth.username} value={authForm.username} onChange={e=>authFieldChange("username",e.target.value)} onBlur={()=>authFieldBlur("username")} required/>
+     {authInlineError("username")}</>}
     {authMode==="register"&&<>
-     <input id="auth-profile-name" aria-label="Profile name" aria-invalid={authFieldErrors.includes("profileName")} className={authFieldClass("profileName","inp mb-1")} autoComplete="nickname" maxLength={40}
+     <input id="auth-profile-name" aria-label="Profile name" aria-invalid={hasAuthError("profileName")} aria-describedby={authFieldErrors.profileName?"auth-profileName-error":undefined} className={authFieldClass("profileName","inp mb-1")} autoComplete="nickname" maxLength={40}
       placeholder={authForm.username.trim()||"Profile name"} value={authForm.profileName}
-      onChange={e=>{clearAuthFieldError("profileName");setAuthForm({...authForm,profileName:e.target.value});}}/>
+      onChange={e=>authFieldChange("profileName",e.target.value)} onBlur={()=>authFieldBlur("profileName")}/>
+     {authInlineError("profileName","mb-1 mt-1")}
      <p className="mb-3 text-xs" style={{color:"var(--dim)"}}>Profile name shown to other readers. Leave blank to use your username.</p></>}
-    {(authMode==="register"||authMode==="forgot")&&
-     <input id="auth-email" aria-label="Email" placeholder="Email" type="email" aria-invalid={authFieldErrors.includes("email")} className={authFieldClass("email","inp mb-3")} autoComplete="email" {...FIELDS.auth.email} value={authForm.email} onChange={e=>{clearAuthFieldError("email");setAuthForm({...authForm,email:e.target.value});}} required/>}
+    {(authMode==="register"||authMode==="forgot")&&<>
+     <input id="auth-email" aria-label="Email" placeholder="Email" type="email" aria-invalid={hasAuthError("email")} aria-describedby={authFieldErrors.email?"auth-email-error":undefined} className={authFieldClass("email","inp mb-3")} autoComplete="email" {...FIELDS.auth.email} value={authForm.email} onChange={e=>authFieldChange("email",e.target.value)} onBlur={()=>authFieldBlur("email")} required/>
+     {authInlineError("email")}</>}
     {authMode!=="forgot"&&<>
-     <input id="auth-pass" aria-label={authMode==="resetLink"?"New password":"Password"} placeholder={authMode==="resetLink"?"New password":"Password"} type="password" aria-invalid={authFieldErrors.includes("password")} className={authFieldClass("password","inp "+(authMode==="login"?"mb-4":"mb-2"))} autoComplete={authMode==="login"?"current-password":"new-password"} minLength={authMode==="login"?undefined:8} {...FIELDS.auth.password} value={authForm.password} onChange={e=>{clearAuthFieldError("password");setAuthForm({...authForm,password:e.target.value});}} required/>
+     <input id="auth-pass" aria-label={authMode==="resetLink"?"New password":"Password"} placeholder={authMode==="resetLink"?"New password":"Password"} type="password" aria-invalid={hasAuthError("password")} aria-describedby={authFieldErrors.password?"auth-password-error":undefined} className={authFieldClass("password","inp "+(authMode==="login"?"mb-4":"mb-2"))} autoComplete={authMode==="login"?"current-password":"new-password"} minLength={authMode==="login"?undefined:8} {...FIELDS.auth.password} value={authForm.password} onChange={e=>authFieldChange("password",e.target.value)} onBlur={()=>authFieldBlur("password")} required/>
+     {authInlineError("password",authMode==="login"?"-mt-3 mb-3":"-mt-1 mb-2")}
      {authMode!=="login"&&<PasswordMeter password={authForm.password}/>}
      {authMode!=="login"&&<>
       <input id="auth-pass-confirm" aria-label="Confirm password" placeholder="Confirm password" type="password" className={authFieldClass("confirmPassword","inp mb-1")} autoComplete="new-password"
-       aria-invalid={authFieldErrors.includes("confirmPassword")||(!!authForm.confirmPassword&&authForm.confirmPassword!==authForm.password)}
-       value={authForm.confirmPassword} onChange={e=>{clearAuthFieldError("confirmPassword");setAuthForm({...authForm,confirmPassword:e.target.value});}} required/>
-      {authForm.confirmPassword&&authForm.confirmPassword!==authForm.password
-       ?<p className="mb-3 text-sm text-red-300" role="alert">Those passwords don't match.</p>
-       :authForm.confirmPassword?<p className="mb-3 text-sm text-emerald-300">Passwords match.</p>:<p className="mb-3"/>}</>}</>}
+       aria-invalid={hasAuthError("confirmPassword")} aria-describedby={authFieldErrors.confirmPassword?"auth-confirmPassword-error":undefined}
+       value={authForm.confirmPassword} onChange={e=>authFieldChange("confirmPassword",e.target.value)} onBlur={()=>authFieldBlur("confirmPassword")} required/>
+      {authInlineError("confirmPassword","mb-3 mt-1")
+       ||(authForm.confirmPassword&&authForm.confirmPassword===authForm.password
+        ?<p className="mb-3 text-sm text-emerald-300">Passwords match.</p>:<p className="mb-3"/> )}</>}</>}
     {/* Honeypot: manusia tidak melihat/mengisi ini; bot yang mengisi ditolak server. */}
     <input type="text" name="website" aria-hidden="true" tabIndex={-1} autoComplete="off"
      className="pointer-events-none absolute h-0 w-0 opacity-0" value={authForm.honeypot}
      onChange={e=>setAuthForm({...authForm,honeypot:e.target.value})}/>
     {authMode!=="resetLink"&&(captcha.mode==="turnstile"
-     ?<div id="auth-captcha" tabIndex={-1} aria-invalid={authFieldErrors.includes("captcha")} className={authFieldClass("captcha","mb-4 flex min-h-[65px] justify-center rounded-2xl")}><div ref={turnstileBoxRef} aria-label="Captcha"/></div>
-     :<div id="auth-captcha" tabIndex={-1} aria-invalid={authFieldErrors.includes("captcha")} className={authFieldClass("captcha","mb-4 rounded-[26px]")}>
+     ?<div id="auth-captcha" tabIndex={-1} aria-invalid={hasAuthError("captcha")} aria-describedby={authFieldErrors.captcha?"auth-captcha-error":undefined} className={authFieldClass("captcha","mb-4 flex min-h-[65px] justify-center rounded-2xl")}><div ref={turnstileBoxRef} aria-label="Captcha"/></div>
+     :<div id="auth-captcha" tabIndex={-1} aria-invalid={hasAuthError("captcha")} aria-describedby={authFieldErrors.captcha?"auth-captcha-error":undefined} className={authFieldClass("captcha","mb-4 rounded-[26px]")}>
        <div className="relative h-12 touch-none select-none overflow-hidden rounded-full border"
         style={{borderColor:captcha.done?"#34d399":"var(--border-strong)",background:"var(--input)"}}
         role="slider" aria-label="Slide to verify" aria-valuemin={0} aria-valuemax={100}
@@ -3356,8 +3407,10 @@ export function App(){
         <span className="absolute inset-y-0 left-0" style={{width:holdProgress+"%",background:"color-mix(in srgb,var(--accent) 35%,transparent)"}}/>
         <span className="relative">or press and hold to verify</span></button>}
       </div>)}
-    {totpNeeded&&authMode==="login"&&
-     <input id="auth-code" aria-label="Authenticator code" aria-invalid={authFieldErrors.includes("code")} className={authFieldClass("code","inp mb-4 font-mono tracking-[0.35em]")} inputMode="numeric" autoComplete="one-time-code" {...FIELDS.auth.code} placeholder="Authenticator code" value={authForm.code} onChange={e=>{clearAuthFieldError("code");setAuthForm({...authForm,code:e.target.value.replace(/\D/g,"")});}} required/>}
+    {authInlineError("captcha","-mt-3 mb-3")}
+    {totpNeeded&&authMode==="login"&&<>
+     <input id="auth-code" aria-label="Authenticator code" aria-invalid={hasAuthError("code")} aria-describedby={authFieldErrors.code?"auth-code-error":undefined} className={authFieldClass("code","inp mb-4 font-mono tracking-[0.35em]")} inputMode="numeric" autoComplete="one-time-code" {...FIELDS.auth.code} placeholder="Authenticator code" value={authForm.code} onChange={e=>authFieldChange("code",e.target.value.replace(/\D/g,""))} onBlur={()=>authFieldBlur("code")} required/>
+     {authInlineError("code","-mt-3 mb-3")}</>}
     {authNotice&&<p className="mb-3 rounded-xl border border-emerald-500/50 bg-emerald-500/10 p-3 text-sm text-emerald-200" role="status">{authNotice}</p>}
     {authError&&<p className="mb-3 rounded-xl border border-red-500/50 bg-red-500/10 p-3 text-sm text-red-200" role="alert">{authError}</p>}
     {/* Tombol tidak dikunci validasi: submit yang belum beres memicu
@@ -3368,8 +3421,8 @@ export function App(){
      {authMut.isPending&&<Spinner/>}
      {authMode==="register"?"Create account":authMode==="forgot"?"Send reset link"
       :authMode==="resetLink"?"Reset password":totpNeeded?"Verify & sign in":"Sign in"}</button>
-    {authMode==="login"&&<button type="button" className="mt-2 w-full py-1.5 text-sm text-sky-300 hover:underline" onClick={()=>{setAuthMode("forgot");setTotpNeeded(false);setAuthError("");setAuthNotice("");setAuthFieldErrors([]);}}>Forgot password?</button>}
-    {(authMode==="forgot"||authMode==="resetLink")&&<button type="button" className="mt-2 w-full py-1.5 text-sm text-sky-300 hover:underline" onClick={()=>{setAuthMode("login");setAuthError("");setAuthNotice("");setAuthFieldErrors([]);}}>Back to sign in</button>}
+    {authMode==="login"&&<button type="button" className="mt-2 w-full py-1.5 text-sm text-sky-300 hover:underline" onClick={()=>{setAuthMode("forgot");setTotpNeeded(false);resetAuthErrors();}}>Forgot password?</button>}
+    {(authMode==="forgot"||authMode==="resetLink")&&<button type="button" className="mt-2 w-full py-1.5 text-sm text-sky-300 hover:underline" onClick={()=>{setAuthMode("login");resetAuthErrors();}}>Back to sign in</button>}
     <button type="button" className="mt-1 w-full py-2 text-sm" style={{color:"var(--dim)"}} onClick={()=>setAuthOpen(false)}>Cancel</button>
    </form></div>}
   {listFor!==null&&<div className="modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-3" onClick={()=>setListFor(null)}>
@@ -3487,7 +3540,7 @@ export function App(){
        {burgerRow("My posts","msg",()=>go({name:"profile",section:"My posts"}))}
        {burgerRow("Upload","upload",()=>go({name:"upload"}))}
        {me.role==="admin"&&burgerRow("Admin Dashboard","shield",()=>go({name:"admin"}))}
-       {site.premiumPageEnabled&&burgerRow("Premium","crown",()=>go({name:"premium"}))}
+       {site.premiumEnabled!==false&&site.premiumPageEnabled&&burgerRow("Premium","crown",()=>go({name:"premium"}))}
        {burgerRow("Sign out","x",()=>{setBurgerOpen(false);signOut();})}
       </>:<>
        <button className="btn mb-2 mt-1 w-full" onClick={()=>{setBurgerOpen(false);setAuthMode("register");setAuthOpen(true);}}>Create account</button>
@@ -3785,7 +3838,9 @@ export function App(){
      </div>
     </div>
    </div>);})()}
-  {toast&&<div className="toast-pop fixed bottom-6 left-0 right-0 z-[60] mx-auto w-fit max-w-[92vw] rounded-[7px] px-4 py-2 text-center text-sm font-medium text-white shadow-2xl pb-safe" style={{background:"var(--border)",border:"1px solid var(--accent)"}} role="status">{toast}</div>}
+  {toast&&<div className="toast-pop fixed bottom-6 left-0 right-0 z-[60] mx-auto flex w-fit max-w-[92vw] items-center gap-2 rounded-[7px] px-4 py-2 text-left text-sm font-medium text-white shadow-2xl pb-safe" style={{background:"var(--border)",border:"1px solid "+({success:"#22c55e",error:"#ef4444",warn:"#f59e0b",info:"var(--accent)"} as Record<string,string>)[toast.kind]}} role={toast.kind==="error"?"alert":"status"} aria-live={toast.kind==="error"?"assertive":"polite"}>
+   <span className="shrink-0" style={{color:({success:"#4ade80",error:"#f87171",warn:"#fbbf24",info:"#7dd3fc"} as Record<string,string>)[toast.kind]}}><Icon n={{success:"check2",error:"xCircle",warn:"warn",info:"info"}[toast.kind]} size={18} strokeWidth={2}/></span>
+   <span>{toast.msg}</span></div>}
  </>;
 
  // ---------- Home / Explore / For You ----------
@@ -4161,7 +4216,7 @@ export function App(){
    </div>
   </div>;
  };
- const DONUT_COLORS:Record<string,string>={Manga:"#8b7cf6",Manhwa:"var(--accent)",Manhua:"#e07b2a",Novel:"#14b8a6",Other:"var(--dim)"};
+ const DONUT_COLORS:Record<string,string>={Manga:"#8b7cf6",Manhwa:"var(--accent)",Manhua:"#e07b2a",Novel:"#14b8a6"};
  const listDetailPage=(id:number)=>{
   const l=data.lists.find((x:D)=>x.id===id);
   if(!l||(!l.isPublic&&(!me||l.userId!==me.id)))return notFoundPage("list");
@@ -4170,9 +4225,8 @@ export function App(){
   const liked=(data.prefs.likedLists||"").split(",").includes(String(id));
   const disliked=(data.prefs.dislikedLists||"").split(",").includes(String(id));
   const saved=(data.prefs.savedLists||"").split(",").includes(String(id));
-  const typeCounts=["Manga","Manhwa","Manhua","Novel"].map(t=>({t,n:items.filter((s:D)=>s.type===t).length}));
-  const otherN=items.length-typeCounts.reduce((a,c)=>a+c.n,0);
-  const donut=[...typeCounts.filter(c=>c.n>0),...(otherN>0?[{t:"Other",n:otherN}]:[])];
+  const typeCounts=TYPES.map(t=>({t,n:items.filter((s:D)=>seriesType(s.type)===t).length}));
+  const donut=typeCounts.filter(c=>c.n>0);
   const total=Math.max(1,items.length);
   const R=52,C=2*Math.PI*R;let acc=0;
   const genreCounts=new Map<string,number>();
@@ -4231,7 +4285,7 @@ export function App(){
        <span className="mt-1 text-[10px] font-bold uppercase tracking-wider" style={{color:"var(--dim)"}}>Series</span></span>
      </div>
      <ul className="min-w-0 flex-1 space-y-1.5">
-      {["Manga","Manhwa","Manhua","Other","Novel"].map(t=>{const n=t==="Other"?otherN:(typeCounts.find(c=>c.t===t)?.n||0);return(
+      {TYPES.map(t=>{const n=typeCounts.find(c=>c.t===t)?.n||0;return(
        <li key={t} className="flex items-center gap-2.5 text-sm">
         <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{background:DONUT_COLORS[t],opacity:n?1:.3}}/>
         <span style={{color:n?"var(--text)":"var(--faint)"}}>{t}</span>
@@ -4466,7 +4520,7 @@ export function App(){
    const st=badgeStatsOf(u);
    return names.map(name=>defs.get(name))
     .filter((d):d is NonNullable<typeof d>=>!!d&&d.earned)
-    .slice(0,badgeSlotLimit(!!st.premium||!!st.admin));};
+    .slice(0,badgeSlotLimit(site.premiumEnabled!==false&&(!!st.premium||!!st.admin)));};
  // Tampilan username seperti referensi/hosted: nama, lalu ikon badge
  // yang di-equip (solid berwarna, ikon sesuai tier user), lalu pill
  // reputation (feather ungu + angka) di latar lavender redup.
@@ -6915,10 +6969,10 @@ export function App(){
         <button className="ghost inline-flex items-center gap-2 text-sm" aria-pressed={data.likedChapterIds.includes(chapterId)} onClick={()=>act("likeChapter",{id:chapterId})}><Icon n="heart" size={15}/>{data.likedChapterIds.includes(chapterId)?"Liked":"Like chapter"}</button>
         <button className="ghost inline-flex items-center gap-2 text-sm" onClick={()=>act("bookmark",{seriesId,status:bookmarkOf(seriesId)?.status||"Reading"})}><Icon n="bookmark" size={15}/>Bookmark</button>
         <button className="ghost inline-flex items-center gap-2 text-sm" onClick={capturePage}><Icon n="star" size={15}/>Save moment</button>
-        {isNovel&&expOn("expListenMode")&&<button className="ghost inline-flex items-center gap-2 text-sm" aria-pressed={ttsOn} onClick={()=>void speak(lines.filter(Boolean).join("\n"),chapterId)}><Icon n={ttsOn?"pause":"headphones"} size={15}/>{ttsOn?"Stop listening":isPremium?"Listen":"Listen · Premium"}</button>}
+        {isNovel&&expOn("expListenMode")&&<button className="ghost inline-flex items-center gap-2 text-sm" aria-pressed={ttsOn} onClick={()=>void speak(lines.filter(Boolean).join("\n"),chapterId)}><Icon n={ttsOn?"pause":"headphones"} size={15}/>{ttsOn?"Stop listening":isPremium?"Listen":site.premiumEnabled===false?"Listen (Premium off)":"Listen · Premium"}</button>}
         <button className="ghost inline-flex items-center gap-2 text-sm" disabled={offlineBusy===chapterId}
          aria-pressed={offlineChapters.some((x:D)=>x.chapterId===chapterId)}
-         onClick={()=>void downloadOffline(chapterId)}><Icon n="download" size={15}/>{offlineBusy===chapterId?"Downloading…":offlineChapters.some((x:D)=>x.chapterId===chapterId)?"Downloaded offline":"Download offline"+(isPremium?"":" · Premium")}</button>
+         onClick={()=>void downloadOffline(chapterId)}><Icon n="download" size={15}/>{offlineBusy===chapterId?"Downloading…":offlineChapters.some((x:D)=>x.chapterId===chapterId)?"Downloaded offline":"Download offline"+(isPremium?"":site.premiumEnabled===false?" (Premium off)":" · Premium")}</button>
         {c.earlyAccess&&<span className="inline-flex items-center gap-1 rounded border border-sky-400/50 bg-sky-500/15 px-2 py-1 text-xs font-bold text-sky-200"><Icon n="zap" size={12}/>Early access{c.scheduledAt?" · publishes "+new Date(c.scheduledAt).toLocaleString():""}</span>}
        </div>
        {!paged&&<div className="mt-4"><div className="mb-1.5 text-sm">Auto-scroll</div>
@@ -6951,7 +7005,7 @@ export function App(){
           className="relative h-10 w-10 rounded-full border-2 transition-transform hover:scale-110" style={{background:bg,borderColor:novelTheme===name?"var(--accent2)":"var(--border-strong)",opacity:locked?.55:1}}
           onClick={()=>locked?showToast("The "+name+" reader theme is Premium-only."):setNovelTheme(name||"Midnight")}>
           {locked&&<span className="absolute inset-0 flex items-center justify-center text-white"><Icon n="lock" size={13}/></span>}</button>);})}</div>
-        <div className="mt-1 text-xs" style={{color:"var(--dim)"}}>{novelTheme}{PREMIUM_NOVEL_THEMES.includes(novelTheme)?" · Premium theme":""}{!isPremium?" · Velvet, Ocean, Forest & Rose are Premium":""}</div></div>
+        <div className="mt-1 text-xs" style={{color:"var(--dim)"}}>{novelTheme}{PREMIUM_NOVEL_THEMES.includes(novelTheme)?" · Premium theme":""}{site.premiumEnabled!==false&&!isPremium?" · Velvet, Ocean, Forest & Rose are Premium":""}</div></div>
        <div><div className="mb-1.5 text-sm font-medium">Font</div>
         <div className="flex flex-wrap gap-1.5">{["Serif","Sans","Mono","Rounded","Elegant","Book","Humanist"].map(f=>{const locked=PREMIUM_NOVEL_FONTS.includes(f)&&!isPremium;return(
          <button key={f} className={`chip ${novelFont===f?"on":""}`} aria-pressed={novelFont===f}
@@ -8543,7 +8597,7 @@ export function App(){
         <span className="min-w-0 flex-1">
          <b className="block truncate text-sm">{c.title}</b>
          <span className="block truncate text-xs" style={{color:"var(--dim)"}}>
-          {c.type}{c.year?" · "+c.year:""}{c.author?" · "+c.author:""} · via {c.source}</span>
+          {seriesType(c.type)}{c.year?" · "+c.year:""}{c.author?" · "+c.author:""} · via {c.source}</span>
         </span>
         <span className="hidden shrink-0 rounded-[7px] px-2 py-0.5 text-[11px] font-bold sm:block"
          style={{background:"color-mix(in srgb,var(--accent) 20%,transparent)",color:"var(--accent-soft)"}}>New on Suica</span>
@@ -9087,6 +9141,11 @@ export function App(){
   </main>;};
 
  const premiumPage=()=>{
+  if(site.premiumEnabled===false)return <main className="mx-auto max-w-[720px] px-4 py-14 text-center">
+   <span className="mx-auto flex h-16 w-16 items-center justify-center rounded-full text-sky-300" style={{background:"color-mix(in srgb,var(--accent) 16%,transparent)"}}><Icon n="crown" size={30}/></span>
+   <h1 className="mt-4 text-2xl font-black">Premium is disabled</h1>
+   <p className="mx-auto mt-2 max-w-md text-sm" style={{color:"var(--dim)"}}>The Premium feature is currently turned off by the admin, so Premium cannot be bought or activated and its perks are paused. If you already have Premium, your status is kept and applies again when the feature is turned back on.</p>
+   <button className="btn mt-6" onClick={()=>go({name:"home"})}>Back home</button></main>;
   if(!site.premiumPageEnabled)return <main className="mx-auto max-w-[720px] px-4 py-14 text-center">
    <span className="mx-auto flex h-16 w-16 items-center justify-center rounded-full text-sky-300" style={{background:"color-mix(in srgb,var(--accent) 16%,transparent)"}}><Icon n="crown" size={30}/></span>
    <h1 className="mt-4 text-2xl font-black">Premium is off</h1>
@@ -9390,6 +9449,7 @@ export function App(){
        notifSocialEnabled:f.notifSocialEnabled!==false,
        notifAccountEnabled:f.notifAccountEnabled!==false,
        publicApiKeysEnabled:f.publicApiKeysEnabled!==false,
+       premiumEnabled:f.premiumEnabled!==false,
        premiumPageEnabled:f.premiumPageEnabled!==false,premiumPriceText:f.premiumPriceText??"",
        premiumPerksText:f.premiumPerksText??"",
        savedMediaQuota:f.savedMediaQuota??2000,
@@ -9559,6 +9619,8 @@ export function App(){
      </section>
      <section className="panel p-4"><h3 className="font-bold">Premium &amp; API</h3>
       <div className="divide-y" style={{borderColor:"var(--border-soft)"}}>
+       {toggle("Premium feature","Master switch for Premium. Off: Premium menus and upsells are hidden, checkout/activation and admin grants are blocked, and Premium perks (badge slots, exclusive themes/fonts, listen mode, offline, quota, priority requests, no ads, early chapters) pause for everyone. Existing Premium status is kept and applies again when turned back on; scheduled chapters become readable as normal content while off.",f.premiumEnabled!==false,v=>upd({premiumEnabled:v}))}
+       {f.premiumEnabled===false&&<p className="my-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-sm font-semibold text-amber-200">Premium feature is currently disabled. Perks are paused; member status data is kept.</p>}
        {toggle("Premium page","Show the Premium page and plan links. Checkout and gifting stay disabled until a payment gateway is connected; admin grants from this dashboard still work when off.",f.premiumPageEnabled!==false,v=>upd({premiumPageEnabled:v}))}
        {toggle("Public API keys","Allow creating API keys in Profile → Developers and calling the read-only public API. Turning this off stops existing keys too.",f.publicApiKeysEnabled!==false,v=>upd({publicApiKeysEnabled:v}))}
       </div>
@@ -9708,7 +9770,7 @@ export function App(){
          <label className="block px-2.5 py-1.5 text-sm">Status<Select className="inp mt-1 !py-1.5 text-sm" aria-label={`Status of ${x.title}`} value={x.status} onChange={e=>{setAdminSeriesMenuId(null);adminAct("seriesUpdate",{id:x.id,fields:{status:e.target.value}});}}>{STATUSES.map(s2=><option key={s2}>{s2}</option>)}</Select></label>
          <button className="flex w-full rounded-lg px-2.5 py-2 text-left text-sm hover:bg-white/5" role="menuitem" onClick={()=>{setAdminSeriesMenuId(null);pickArt(x.id,"cover");}}>Cover</button>
          <button className="flex w-full rounded-lg px-2.5 py-2 text-left text-sm hover:bg-white/5" role="menuitem" onClick={()=>{setAdminSeriesMenuId(null);pickArt(x.id,"banner");}}>Banner</button>
-         <button className="flex w-full rounded-lg px-2.5 py-2 text-left text-sm hover:bg-white/5" role="menuitem" onClick={()=>{setAdminSeriesMenuId(null);setSeriesEdit(seriesEdit?.id===x.id?null:{...x});}}>{seriesEdit?.id===x.id?"Close edit":"Edit"}</button>
+         <button className="flex w-full rounded-lg px-2.5 py-2 text-left text-sm hover:bg-white/5" role="menuitem" onClick={()=>{setAdminSeriesMenuId(null);setSeriesEdit(seriesEdit?.id===x.id?null:{...x,type:seriesType(x.type)});}}>{seriesEdit?.id===x.id?"Close edit":"Edit"}</button>
          <button className="flex w-full rounded-lg px-2.5 py-2 text-left text-sm hover:bg-white/5" role="menuitem" onClick={()=>{setAdminSeriesMenuId(null);openEditSeries(x.id);}}>Edit series &amp; characters</button>
          <button className="flex w-full rounded-lg px-2.5 py-2 text-left text-sm hover:bg-white/5" role="menuitem" onClick={()=>{setAdminSeriesMenuId(null);setChapterSeriesId(x.id);setChapterSeriesQ(x.title);setAdminTab("Chapters");}}>Chapters</button>
          <button className="flex w-full rounded-lg px-2.5 py-2 text-left text-sm text-red-300 hover:bg-white/5" role="menuitem" onClick={()=>{setAdminSeriesMenuId(null);askConfirm("Delete series?","“"+x.title+"” and all its chapters, comments, and bookmarks will be deleted.",()=>adminAct("seriesDelete",{id:x.id}));}}>Delete</button>
@@ -9788,7 +9850,7 @@ export function App(){
      {adminTab==="Premium"&&<div className="panel mb-4 p-4">
       <h3 className="flex items-center gap-2 font-bold"><span className="text-sky-300"><Icon n="crown" size={18}/></span>Premium</h3>
       <p className="mt-1 text-sm leading-relaxed" style={{color:"var(--dim)"}}>
-       {st.premium} premium member{st.premium===1?"":"s"}. Grant or revoke below, or from the Users tab.
+       {st.premium} premium member{st.premium===1?"":"s"}. {site.premiumEnabled===false?"Premium feature is disabled: perks are paused and grants are blocked, but member status below is kept. Turn it on in Site settings → Premium & API.":"Grant or revoke below, or from the Users tab."}
        Payment gateway: {set.paymentProvider==="none"?"not connected — checkout is manual/admin grant only.":set.paymentProvider+" keys saved, but live charging is not connected in this hosted runtime."}
        {" "}<button className="font-semibold text-sky-300 hover:underline" onClick={()=>setAdminTab("Email & payment")}>Payment settings</button></p>
      </div>}
@@ -9824,7 +9886,7 @@ export function App(){
          <Select className="inp inp-plan !w-auto !py-1.5 text-sm" aria-label={`Premium plan for ${u.profileName||u.username}`} value={premiumPlan[u.id]||"Monthly"}
           onChange={e=>setPremiumPlan({...premiumPlan,[u.id]:e.target.value})}>
           {["Monthly","Yearly","Lifetime"].map(pl=><option key={pl}>{pl}</option>)}</Select></label>
-        <button className="ghost btn-grant !py-1.5 text-sm" onClick={()=>adminAct("premiumGrant",{id:u.id,plan:premiumPlan[u.id]||"Monthly"})}>Grant Premium</button>
+        <button className="ghost btn-grant !py-1.5 text-sm" disabled={site.premiumEnabled===false} title={site.premiumEnabled===false?"Premium feature is disabled":""} onClick={()=>adminAct("premiumGrant",{id:u.id,plan:premiumPlan[u.id]||"Monthly"})}>Grant Premium</button>
         {u.premium&&<button className="ghost btn-revoke !py-1.5 text-sm" onClick={()=>adminAct("premiumRevoke",{id:u.id})}>Revoke Premium</button>}
         <button className="ghost !py-1.5 text-sm" onClick={()=>askConfirm("Email a password reset link to "+(u.profileName||u.username)+"?","A one-time link (valid 60 minutes) will be emailed to "+u.email+". Their current password keeps working until they use it.",()=>adminAct("userResetLink",{id:u.id}))}>Email reset link</button>
         {u.id!==me.id&&<button className="ghost btn-danger !py-1.5 text-sm" onClick={()=>askConfirm("Delete "+(u.profileName||u.username)+" (@" +u.username+")?","Their account, comments, posts, lists, and library are deleted. Their series stay, without an uploader.",()=>adminAct("userDelete",{id:u.id}))}>Delete user</button>}
@@ -10640,7 +10702,7 @@ export function App(){
   const DAY0=86400000;
   const verified=data.prefs.emailVerified==="1";
   const premium=!!data.prefs.premium;
-  const badgePremium=premium||me.role==="admin";
+  const badgePremium=site.premiumEnabled!==false&&(premium||me.role==="admin");
   const myBookmarks=data.bookmarks.map((b:D)=>({...b,s:seriesById(b.seriesId)})).filter((b:D)=>b.s);
   const myComments=data.comments.filter((c:D)=>c.userId===me.id);
   const myPosts=data.posts.filter((p:D)=>p.userId===me.id&&!p.channel.startsWith("dm:")&&!p.channel.startsWith("wall:"));
@@ -10649,7 +10711,7 @@ export function App(){
   const activityDates=[...data.history.map((h:D)=>h.updatedAt),...myComments.map((c:D)=>c.createdAt),...myPosts.map((p:D)=>p.createdAt),...data.bookmarks.map((b:D)=>b.updatedAt)];
   const daysActive=new Set(activityDates.map((d:D)=>new Date(d).toDateString())).size;
   const memberSince=new Date(me.createdAt).toLocaleDateString(document.documentElement.lang==="id"?"id-ID":"en-US");
-  const typeCounts=[...TYPES,"Other"].map(t=>({t,n:myBookmarks.filter((b:D)=>(TYPES.includes(b.s.type)?b.s.type:"Other")===t).length})).filter(x=>x.n>0);
+  const typeCounts=TYPES.map(t=>({t,n:myBookmarks.filter((b:D)=>seriesType(b.s.type)===t).length})).filter(x=>x.n>0);
   const genreMap=new Map<string,number>(); const tagMap=new Map<string,number>();
   for(const b of myBookmarks){
    for(const g of String(b.s.genres).split(",").map((x:string)=>x.trim()).filter(Boolean))genreMap.set(g,(genreMap.get(g)||0)+1);
@@ -11282,7 +11344,7 @@ export function App(){
            <button className="ghost mt-2 text-sm" onClick={()=>{navigator.clipboard?.writeText(totpSetup.secret);showToast("Secret copied.");}}>Copy secret</button>
            <form className="mt-4 flex gap-2" onSubmit={async e=>{e.preventDefault();
              try{const r=await api.act({token,kind:"totpEnable",payload:JSON.stringify({code:totpCode})});
-              showToast(r.message);if(r.ok){setTotpSetup(null);setTotpCode("");qc.invalidateQueries({queryKey:["suica"]});}}
+              showToast(r.message,r.ok?"success":"error");if(r.ok){setTotpSetup(null);setTotpCode("");qc.invalidateQueries({queryKey:["suica"]});}}
              catch(err){showToast(String(err));}}}>
             <input className="inp flex-1 font-mono tracking-[0.35em]" inputMode="numeric" maxLength={6} placeholder="6-digit code"
              aria-label="Authenticator confirmation code" value={totpCode} onChange={e=>setTotpCode(e.target.value.replace(/\D/g,""))} required/>
@@ -11294,7 +11356,7 @@ export function App(){
        :<><p className="mt-1 text-sm leading-relaxed" style={{color:"var(--dim)"}}>Add a second step at sign-in with an authenticator app (TOTP). The QR code is generated on your device; the secret never leaves {siteName}.</p>
          <button className="btn mt-3" onClick={async()=>{
           try{const r=await api.act({token,kind:"totpSetup",payload:"{}"});
-           if(r.ok&&r.data)setTotpSetup(JSON.parse(r.data));else showToast(r.message);}
+           if(r.ok&&r.data)setTotpSetup(JSON.parse(r.data));else showToast(r.message,r.ok?"success":"error");}
           catch(err){showToast(String(err));}}}>Set up 2FA</button></>}
     </div>
     <div className="panel p-4">
@@ -11360,7 +11422,7 @@ export function App(){
         onClick={()=>setSetForm({...setForm,deleteOpen:true})}><Icon n="trash" size={15}/>Delete account</button>
       :<form className="mt-3" onSubmit={async e=>{e.preventDefault();
          try{const r=await api.act({token,kind:"deleteAccount",payload:JSON.stringify({password:setForm.deletePw})});
-          showToast(r.message);if(r.ok)signOut();}
+          showToast(r.message,r.ok?"success":"error");if(r.ok)signOut();}
          catch(err){showToast(String(err));}}}>
         <label className={fieldLabel} style={{color:"var(--dim)"}}>Password
          <input className="inp mt-1 normal-case tracking-normal" type="password" aria-label="Password to delete account" value={setForm.deletePw}
@@ -11426,7 +11488,7 @@ export function App(){
    const createKey=async()=>{
     if(!site.publicApiKeysEnabled){showToast("Public API keys are off for now.");return;}
     try{const r=await api.act({token,kind:"apiKeyCreate",payload:"{}"});
-     showToast(r.message);
+     showToast(r.message,r.ok?"success":"error");
      if(r.ok&&r.data){setApiKeyShown(r.data);setApiTest({...apiTest,key:r.data});qc.invalidateQueries({queryKey:["suica"]});}}
     catch(err){showToast(String(err));}};
    content=<div className="space-y-5">
@@ -11541,7 +11603,7 @@ export function App(){
         ["Member since",memberSince],
         ["Email",me.email],
         ["Email verified",verified?"Yes":"Not yet"],
-        ["Premium",premium?`Active (${data.prefs.premium})`:"Free plan"],
+        ["Premium",site.premiumEnabled===false?(premium?`Paused (${data.prefs.premium}) — feature disabled`:"Feature disabled"):premium?`Active (${data.prefs.premium})`:"Free plan"],
         ["Warnings","None on record"],
         ["Level / Reputation",`Level ${level(reputationOf(me))} · ${fmt(reputationOf(me))} Reputation`]].map(([l,v])=>(
        <div key={l} className="flex items-center justify-between gap-3 border-b py-2.5 last:border-0"
@@ -11568,12 +11630,15 @@ export function App(){
     ["crown","Premium badge & more badge slots","A crown next to your name and room for more badges."]];
    content=<div className="space-y-4">
     <div className="panel p-6 text-center"><span className="text-sky-300"><Icon n="crown" size={40}/></span>
-     <h3 className="mt-2 text-xl font-black">{premium?`Premium (${data.prefs.premium}) is active`:"You are on the free plan"}</h3>
+     <h3 className="mt-2 text-xl font-black">{site.premiumEnabled===false?"Premium is disabled":premium?`Premium (${data.prefs.premium}) is active`:"You are on the free plan"}</h3>
      <p className="mx-auto mt-1 max-w-md text-sm" style={{color:"var(--dim)"}}>
-      {premium?"Thanks for supporting the site — every benefit below is on for your account."
+      {site.premiumEnabled===false?(premium?"The Premium feature is turned off by the admin, so perks are paused. Your Premium status is kept and applies again when it is turned back on.":"The Premium feature is turned off by the admin, so Premium cannot be bought or activated right now.")
+       :premium?"Thanks for supporting the site — every benefit below is on for your account."
        :"Premium is granted by an admin on this site — there is no checkout here yet, so nothing to pay by accident."}</p>
-     {site.premiumPriceText?.trim()&&site.premiumPageEnabled&&<p className="mx-auto mt-3 w-fit max-w-full whitespace-pre-wrap rounded-[7px] border border-sky-400/60 bg-sky-500/10 px-4 py-1.5 text-sm font-semibold text-sky-200">{site.premiumPriceText}</p>}
-     {site.premiumPageEnabled
+     {site.premiumEnabled!==false&&site.premiumPriceText?.trim()&&site.premiumPageEnabled&&<p className="mx-auto mt-3 w-fit max-w-full whitespace-pre-wrap rounded-[7px] border border-sky-400/60 bg-sky-500/10 px-4 py-1.5 text-sm font-semibold text-sky-200">{site.premiumPriceText}</p>}
+     {site.premiumEnabled===false
+      ?<p className="mt-4 text-sm font-semibold text-amber-200">Premium feature is disabled.</p>
+      :site.premiumPageEnabled
       ?<button className="btn mt-4" onClick={()=>go({name:"premium"})}>{premium?"Manage Premium":"See Premium plans"}</button>
       :<p className="mt-4 text-sm" style={{color:"var(--dim)"}}>Premium plans are off for now.</p>}
     </div>
@@ -11597,7 +11662,7 @@ export function App(){
    content=<div>
     <p className="profile-box p-4 text-sm leading-relaxed" style={{color:"var(--dim)"}}>
      {isPremium?"Downloaded chapters live on this device (page images in Cache Storage, novel text in IndexedDB) and open without a connection."
-      :"Offline library is a Premium perk. Download chapters from the reader or a series page once Premium is active."}</p>
+      :site.premiumEnabled===false?"Offline library is paused while the Premium feature is disabled. Chapters you already downloaded stay on this device.":"Offline library is a Premium perk. Download chapters from the reader or a series page once Premium is active."}</p>
     {offlineOpen
      ?<div className="panel mt-4 p-4">
        <button className="ghost !py-1.5 text-sm" onClick={()=>setOfflineOpen(null)}><span className="inline-flex items-center gap-1.5"><Icon n="arrowLeft" size={15}/>Offline library</span></button>
@@ -11615,7 +11680,7 @@ export function App(){
         <div key={x.chapterId} className="panel flex flex-wrap items-center gap-3 p-3.5">
          <span className="min-w-0 flex-1">
           <b className="block break-words text-sm">{x.seriesTitle} — Chapter {x.number}{x.title?" · "+x.title:""}</b>
-          <span className="block text-xs" style={{color:"var(--dim)"}}>{x.seriesType} · {(x.pageUrls||[]).length} page image{(x.pageUrls||[]).length===1?"":"s"} · downloaded {new Date(x.downloadedAt).toLocaleDateString()}</span>
+          <span className="block text-xs" style={{color:"var(--dim)"}}>{seriesType(x.seriesType)} · {(x.pageUrls||[]).length} page image{(x.pageUrls||[]).length===1?"":"s"} · downloaded {new Date(x.downloadedAt).toLocaleDateString()}</span>
          </span>
          <button className="btn !py-1.5 text-sm" onClick={()=>setOfflineOpen(x)}>Read offline</button>
          <button className="ghost !py-1.5 text-sm text-red-300" aria-label={`Remove ${x.seriesTitle} chapter ${x.number} from offline library`}
@@ -11832,7 +11897,7 @@ export function App(){
        </span>
       </div>;})
       :<p className="px-1 py-2 text-sm" style={{color:"var(--dim)"}}>Nothing on yet. Switch an unlocked badge on below and its icon shows next to your username.</p>}
-     {!badgePremium&&<div className="mt-2 flex items-center gap-2 rounded-[10px] px-2.5 py-2 text-sm" style={{background:"var(--surface-alt)",color:"var(--dim)"}}>
+     {site.premiumEnabled!==false&&!badgePremium&&<div className="mt-2 flex items-center gap-2 rounded-[10px] px-2.5 py-2 text-sm" style={{background:"var(--surface-alt)",color:"var(--dim)"}}>
       <Icon n="crown" size={14}/>Premium opens 5 badge slots
       <button className="ml-auto text-sm font-semibold text-sky-300 hover:underline" onClick={()=>go({name:"profile",section:"Premium"})}>Upgrade</button></div>}
     </div>
@@ -11914,7 +11979,7 @@ export function App(){
      curCh,lastCh,nextCh,hist,myRating:ratingOf(b.seriesId),
      genreList:String(b.s.genres||"").split(",").map((x:string)=>x.trim()).filter(Boolean),
      format:b.s.type==="Novel"?"Novels":"Comics",
-     typeLabel:TYPES.includes(b.s.type)?b.s.type:"Other",
+     typeLabel:seriesType(b.s.type),
      listIds:data.listItems.filter((i:D)=>i.seriesId===b.seriesId
       &&bmMyLists.some((l:D)=>l.id===i.listId)).map((i:D)=>i.listId),
      updatedTs:lastCh?new Date(lastCh.createdAt).getTime():new Date(b.s.updatedAt).getTime(),
@@ -12172,7 +12237,7 @@ export function App(){
          <div className="text-xs" style={{color:"var(--dim)"}}>{l}</div></div>)}
       </div></section>
      {group("By status",READ_STATUSES.map(st=>[st,bmRows.filter((b:D)=>b.status===st).length] as [string,number]))}
-     {group("By type",[...TYPES,"Other"].map(t=>[t,bmRows.filter((b:D)=>b.typeLabel===t).length] as [string,number]))}
+     {group("By type",TYPES.map(t=>[t,bmRows.filter((b:D)=>b.typeLabel===t).length] as [string,number]))}
      {group("By format",[["Comics",bmRows.filter((b:D)=>b.format==="Comics").length],
        ["Novels",bmRows.filter((b:D)=>b.format==="Novels").length]] as [string,number][])}
      {group("By publication",[...new Set(bmRows.map((b:D)=>b.s.status))]
@@ -12223,7 +12288,7 @@ export function App(){
     {bmNewLayout&&<div className="no-scrollbar -mx-4 mt-2.5 flex gap-1.5 overflow-x-auto px-4 pb-0.5 [scroll-padding-inline:1rem] sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 sm:pb-0">
      {bmChip("status","Status",READ_STATUSES.map(st=>({value:st,label:st,
        count:bmCount((b:D)=>b.status===st)})))}
-     {bmChip("type","Type",[...TYPES,"Other"].map(t=>({value:t,label:t,
+     {bmChip("type","Type",TYPES.map(t=>({value:t,label:t,
        count:bmCount((b:D)=>b.typeLabel===t)})))}
      {bmChip("format","Format",["Comics","Novels"].map(f=>({value:f,label:f,
        count:bmCount((b:D)=>b.format===f)})))}
@@ -12583,7 +12648,7 @@ export function App(){
    const quota=me?.savedMediaQuota||site.savedMediaQuota||2000; const used=data.moments.length;
    content=<div>
     <div className="profile-box p-4">
-    <p className="text-sm leading-relaxed" style={{color:"var(--dim)"}}>Saving past {quota.toLocaleString()} drops the oldest.{isPremium?" Premium vault: 5x the free quota.":" Premium members get a 5x larger vault ("+((site.savedMediaQuota||2000)*5).toLocaleString()+")."}</p>
+    <p className="text-sm leading-relaxed" style={{color:"var(--dim)"}}>Saving past {quota.toLocaleString()} drops the oldest.{site.premiumEnabled===false?"":isPremium?" Premium vault: 5x the free quota.":" Premium members get a 5x larger vault ("+((site.savedMediaQuota||2000)*5).toLocaleString()+")."}</p>
     <p className="mt-2 font-mono text-sm"><b>{used}</b> <span style={{color:"var(--dim)"}}>/ {quota.toLocaleString()}</span></p>
     <div className="mt-2.5 h-2 overflow-hidden rounded-full" style={{background:"var(--border)"}} role="progressbar"
      aria-valuenow={used} aria-valuemin={0} aria-valuemax={quota} aria-label="Saved media quota">

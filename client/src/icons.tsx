@@ -135,6 +135,7 @@ import UserPlusIcon from "@heroicons/react/24/outline/UserPlusIcon";
 import UsersIcon from "@heroicons/react/24/outline/UsersIcon";
 import ViewfinderCircleIcon from "@heroicons/react/24/outline/ViewfinderCircleIcon";
 import XMarkIcon from "@heroicons/react/24/outline/XMarkIcon";
+import XCircleIcon from "@heroicons/react/24/outline/XCircleIcon";
 
 import SolidAcademicCapIcon from "@heroicons/react/24/solid/AcademicCapIcon";
 import SolidArrowPathRoundedSquareIcon from "@heroicons/react/24/solid/ArrowPathRoundedSquareIcon";
@@ -319,6 +320,9 @@ const ICONS: Record<string, HeroIcon> = {
   laugh: GifIcon,
   wand: CursorArrowRippleIcon,
   skull: ExclamationTriangleIcon,
+  warn: ExclamationTriangleIcon,
+  error: ExclamationCircleIcon,
+  xCircle: XCircleIcon,
   heartCrack: ExclamationCircleIcon,
   flower: GiftTopIcon,
   gradCap: AcademicCapIcon,

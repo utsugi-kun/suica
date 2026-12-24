@@ -86,7 +86,7 @@ export function AdBody({ cfg }: { cfg: D }) {
 // mundur sendiri. Premium/admin tidak pernah sampai ke sini: pemanggil
 // menyaringnya dan server tidak mengirim isi iklan ke mereka.
 export function ReaderAdSlot({ label, cfg, closeSeconds, onPremium }: {
-  label: string; cfg: D; closeSeconds: number; onPremium: () => void;
+  label: string; cfg: D; closeSeconds: number; onPremium?: () => void;
 }) {
   const total = Math.min(60, Math.max(0, Math.floor(Number(closeSeconds) || 0)));
   const [dismissed, setDismissed] = useState(false);
@@ -156,7 +156,7 @@ export function ReaderAdSlot({ label, cfg, closeSeconds, onPremium }: {
     {total > 0 && !canClose && <span className="sr-only">
       <span>Ad can be closed in</span> {remaining} <span>seconds</span></span>}
     <AdBody cfg={cfg} />
-    <button className="mt-2 text-xs font-semibold text-sky-300 hover:underline"
-      onClick={onPremium}>Remove ads with Premium</button>
+    {onPremium&&<button className="mt-2 text-xs font-semibold text-sky-300 hover:underline"
+      onClick={onPremium}>Remove ads with Premium</button>}
   </aside>;
 }

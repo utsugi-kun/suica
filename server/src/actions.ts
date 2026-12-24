@@ -22,6 +22,11 @@ async function verifyPassword(stored:string,p:string):Promise<boolean>{
  try{return await Bun.password.verify(p,stored);}catch{return false;}}
 const DAY=86400000;
 const USERNAME_RE=/^[A-Za-z0-9_.-]{3,30}$/;
+// Tipe seri yang berlaku. OEL/Other sudah dihapus dari seri/publish/search:
+// data lama/unknown dinormalisasi ke Manga (fallback lama) saat dibaca dan
+// ditulis, tanpa migrasi destruktif atau mengubah chapter/konten.
+export const SERIES_TYPES=["Manga","Manhwa","Manhua","Novel"];
+export const normalizeSeriesType=(t:unknown)=>SERIES_TYPES.includes(String(t))?String(t):"Manga";
 // Aturan password baru (register/reset/change/installer): min 8 + huruf
 // besar + kecil + angka + simbol. Login TIDAK dicek aturan ini, jadi
 // password lama yang lemah tetap bisa masuk lalu diganti sendiri.
@@ -625,7 +630,7 @@ type SiteSettings={
  notificationsEnabled:boolean;notifNewChaptersEnabled:boolean;
  notifUploadReviewsEnabled:boolean;notifGroupsEnabled:boolean;
  notifSocialEnabled:boolean;notifAccountEnabled:boolean;
- publicApiKeysEnabled:boolean;premiumPageEnabled:boolean;premiumPriceText:string;
+ publicApiKeysEnabled:boolean;premiumEnabled:boolean;premiumPageEnabled:boolean;premiumPriceText:string;
  premiumPerksText:string;
  adsEnabled:boolean;adText:string;adLink:string;
  adMode:string;adImageUrl:string;adCode:string;
@@ -676,7 +681,7 @@ const SITE_DEFAULTS:SiteSettings={
  leaderboardEnabled:true,commentMaxLength:2000,autoHideReportThreshold:0,
  notificationsEnabled:true,notifNewChaptersEnabled:true,notifUploadReviewsEnabled:true,
  notifGroupsEnabled:true,notifSocialEnabled:true,notifAccountEnabled:true,
- publicApiKeysEnabled:true,premiumPageEnabled:true,
+ publicApiKeysEnabled:true,premiumEnabled:true,premiumPageEnabled:true,
  premiumPriceText:"",premiumPerksText:"",adsEnabled:false,adText:"",adLink:"",
  adMode:"text",adImageUrl:"",adCode:"",adJsEnabled:false,adJsCode:"",
  adsReaderEnabled:true,adsBelowEnabled:true,
@@ -752,6 +757,7 @@ async function getSite(ctx:Ctx):Promise<SiteSettings>{
   notifSocialEnabled:bool("notifSocialEnabled",true),
   notifAccountEnabled:bool("notifAccountEnabled",true),
   publicApiKeysEnabled:bool("publicApiKeysEnabled",true),
+  premiumEnabled:bool("premiumEnabled",true),
   premiumPageEnabled:bool("premiumPageEnabled",true),
   premiumPriceText:str("premiumPriceText",""),premiumPerksText:str("premiumPerksText",""),
   adsEnabled:bool("adsEnabled",false),adText:str("adText",""),
@@ -829,6 +835,7 @@ function publicSite(site:SiteSettings,viewerPremium=false){
   notifGroupsEnabled:site.notifGroupsEnabled,notifSocialEnabled:site.notifSocialEnabled,
   notifAccountEnabled:site.notifAccountEnabled,
   publicApiKeysEnabled:site.publicApiKeysEnabled,
+  premiumEnabled:site.premiumEnabled,
   premiumPageEnabled:site.premiumPageEnabled,premiumPriceText:site.premiumPriceText,
   premiumPerksText:site.premiumPerksText,
   adsEnabled:site.adsEnabled,
@@ -1078,11 +1085,15 @@ export const FREE_NOVEL_FONTS=["Serif","Sans","Mono","Rounded"];
 export const savedMediaQuotaFor=(base:number,premium:boolean)=>
  base*(premium?PREMIUM_QUOTA_MULTIPLIER:1);
 async function premiumUserIds(ctx:Ctx):Promise<Set<number>>{
+ if(!(await getSite(ctx)).premiumEnabled)return new Set();
  const rows=await ctx.db<typeof s>().select().from(s.prefs)
   .where(eq(s.prefs.key,"premium"));
  return new Set(rows.filter(r=>r.value.trim()).map(r=>r.userId));}
 async function hasPremium(ctx:Ctx,user:typeof s.users.$inferSelect|null):Promise<boolean>{
  if(!user)return false;
+ // Fitur Premium dimatikan admin: benefit tidak diterapkan ke siapa pun
+ // (termasuk admin), status Premium tersimpan tidak dihapus.
+ if(!(await getSite(ctx)).premiumEnabled)return false;
  if(user.role==="admin")return true;
  return !!(await getPref(ctx,user.id,"premium")).trim();}
 const PREMIUM_ONLY_MSG="This is a Premium perk. Premium is granted by an admin (checkout is not connected yet).";
@@ -1177,6 +1188,9 @@ async function canViewChapter(ctx:Ctx,user:typeof s.users.$inferSelect,
  // Premium. Free/guest tidak pernah menerima barisnya dari server.
  if(ch.status==="scheduled"){
   if(!ch.scheduledAt||ch.scheduledAt.getTime()<=Date.now())return true;
+  // Premium nonaktif: chapter terjadwal diperlakukan konten biasa,
+  // jangan terkunci untuk semua orang.
+  if(!(await getSite(ctx)).premiumEnabled)return true;
   return hasPremium(ctx,user);}
  return false;}
 // Uploader/scanlator groups are invite-only: their chat, forum, and wall
@@ -1483,7 +1497,7 @@ const roleRank=(r:string)=>({Leader:4,Administrator:3,Moderator:3,Uploader:2,Mem
 // Dipakai bootstrap (tampil di samping username) dan validasi equip:
 // badge terkunci tidak bisa diaktifkan, dicek ulang di server.
 async function loadBadgeData(ctx:Ctx,users:(typeof s.users.$inferSelect)[],
- premiumIds:Set<number>):Promise<Map<number,{stats:BadgeStats;equippedBadges:string[];showNameBadges:boolean}>>{
+ premiumIds:Set<number>,premiumEnabled=true):Promise<Map<number,{stats:BadgeStats;equippedBadges:string[];showNameBadges:boolean}>>{
  const db=ctx.db<typeof s>();
  const [bookmarks,ratings,reads,comments,posts,lists,moments,groupPosts,
   communityPosts,members,groups,chapters,series,equippedRows,showRows]=await Promise.all([
@@ -1527,9 +1541,8 @@ async function loadBadgeData(ctx:Ctx,users:(typeof s.users.$inferSelect)[],
  for(const b of bookmarks)bump(b.userId,st=>{
   st.bookmarks=(st.bookmarks||0)+1;if(b.status==="Completed")st.completed=(st.completed||0)+1;
   const ser=seriesById.get(b.seriesId);if(!ser)return;
-  if(["Manga","Manhwa","Manhua","Novel"].includes(ser.type)){
-   const counts=typeCountsOf.get(b.userId)!;
-   counts.set(ser.type,(counts.get(ser.type)||0)+1);}
+  {const t=normalizeSeriesType(ser.type);const counts=typeCountsOf.get(b.userId)!;
+   counts.set(t,(counts.get(t)||0)+1);}
   for(const g of String(ser.genres||"").split(",").map(x=>x.trim()).filter(Boolean)){
    genresOf.get(b.userId)!.add(g);
    const row=out.get(b.userId);if(row){const key="genre:"+g;row.stats[key]=(row.stats[key]||0)+1;}}});
@@ -1590,7 +1603,7 @@ async function loadBadgeData(ctx:Ctx,users:(typeof s.users.$inferSelect)[],
  for(const r of showRows){const row=out.get(r.userId);if(row)row.showNameBadges=r.value!=="0";}
  for(const u of users){
   const row=out.get(u.id)!;
-  const premium=!!row.stats.premium||!!row.stats.admin;
+  const premium=premiumEnabled&&(!!row.stats.premium||!!row.stats.admin);
   const checked=validateEquippedBadges(equippedOf.get(u.id)||"",row.stats,premium);
   // Pref lama yang sekarang terkunci/kelebihan slot tidak ditampilkan.
   row.equippedBadges=checked.ok?checked.badges
@@ -1943,7 +1956,7 @@ export const Actions={
     &&(user.role==="admin"||g.ownerId===uid||roleRank(myRoleByGroup.get(g.id)||"")>=2));
    mine={bookmarks:b,ratings:r,notifications:n.map(x=>/\b(?:verification|reset) code is \d{6}\b/i.test(x.text)
      ?{...x,text:"An account code was sent to your email. Codes are never shown in notifications."}:x),history:h,groupIds:gm.map(x=>x.groupId),groupFollowIds:gf.map(x=>x.groupId),followingUserIds:uf.map(x=>x.targetUserId),favCharIds:fc.map(x=>x.characterId),likedChapterIds:lc.map(x=>x.chapterId),prefs:(()=>{const pp=publicPrefs(p);if(!viewerPremium&&pp.reader){try{const r=JSON.parse(pp.reader);if(PREMIUM_NOVEL_THEMES.includes(r.novelTheme))r.novelTheme="Midnight";if(PREMIUM_NOVEL_FONTS.includes(r.novelFont))r.novelFont="Serif";pp.reader=JSON.stringify(r);}catch{delete pp.reader;}}return pp;})(),moments:mo,blocked:bl.map(x=>x.name),
-    uploaderApplications:apps,seriesRequests:reqs,uploadGroupIds:myUploadGroups.map(g=>g.id),
+    uploaderApplications:apps,seriesRequests:reqs.map(r=>({...r,type:normalizeSeriesType(r.type)})),uploadGroupIds:myUploadGroups.map(g=>g.id),
     groupInvites:allInvites.filter(i=>i.status==="pending"&&(i.toUserId===uid||i.fromUserId===uid
      ||user.role==="admin"||allGroups.some(g=>g.id===i.groupId&&g.ownerId===uid)
      ||roleRank(myRoleByGroup.get(i.groupId)||"")>=3)),
@@ -1960,7 +1973,7 @@ export const Actions={
   const visibleSeriesIds=new Set(visibleSeries.map(x=>x.id));
   const chapterVisible=(c:typeof s.chapters.$inferSelect)=>
    visibleSeriesIds.has(c.seriesId)&&(c.status==="published"
-    ||(c.status==="scheduled"&&viewerPremium)
+    ||(c.status==="scheduled"&&(viewerPremium||!site.premiumEnabled))
     ||!!(user&&(user.role==="admin"||c.uploaderId===user.id
      ||(c.groupId!=null&&mine.uploadGroupIds.includes(c.groupId)))));
   const visibleChapterIds=new Set(allChapters.filter(chapterVisible).map(c=>c.id));
@@ -2022,7 +2035,7 @@ export const Actions={
    cur.sum+=r.score;cur.n++;ratingAggOf.set(r.seriesId,cur);}
   const seriesOut=await Promise.all(visibleSeries.map(async x=>{
    const agg=ratingAggOf.get(x.id);const bookmarkCount=bookmarkCountOf.get(x.id)||0;
-   return{...x,bookmarkCount,follows:bookmarkCount,
+   return{...x,type:normalizeSeriesType(x.type),bookmarkCount,follows:bookmarkCount,
    ratingCount:agg?.n||0,rating:agg?Math.round(agg.sum/agg.n*10)/10:0,
    coverUrl:x.coverBlobKey?await ctx.blobs.getUrl(x.coverBlobKey).catch(()=>null):null,
    bannerUrl:x.bannerBlobKey?await ctx.blobs.getUrl(x.bannerBlobKey).catch(()=>null):null};}));
@@ -2030,7 +2043,7 @@ export const Actions={
   const linksOf=new Map(linkRows.map(r=>{try{return[r.userId,JSON.parse(r.value)];}catch{return[r.userId,{}];}}));
   const visibleLists=allLists.filter(l=>l.isPublic===1||(user&&l.userId===user.id));
   const visibleListIds=new Set(visibleLists.map(l=>l.id));
-  const badgeData=await loadBadgeData(ctx,allUsers,premiumIds);
+  const badgeData=await loadBadgeData(ctx,allUsers,premiumIds,site.premiumEnabled);
   // Statistik badge lengkap hanya buat pemilik akun (halaman setting
   // Badges). Pembaca lain cuma menerima stat badge yang sedang di-equip
   // user itu, cukup buat menggambar ikon + tier di sebelah username.
@@ -2163,7 +2176,7 @@ export const Actions={
   const novelSeriesIds=new Set(allSeries.filter(x=>x.type==="Novel").map(x=>x.id));
   return{data:JSON.stringify({me:pubMeUser,site:publicSite(site,viewerPremium),series:seriesOut,
    chapters:allChapters.filter(c=>visibleChapterIds.has(c.id)).map(c=>({...c,
-    earlyAccess:c.status==="scheduled",
+    earlyAccess:c.status==="scheduled"&&site.premiumEnabled,
     // Nama grup pengunggah per chapter untuk badge daftar chapter;
     // null untuk Official/credit/uploader individu.
     groupName:(c.sourceType==="group"||!c.sourceType)&&c.groupId
@@ -2315,7 +2328,7 @@ export const Actions={
    const all=await db.select().from(s.users);const real=all.filter(u=>u.passHash!=="seeded-no-login");
    if(!site.registrationOpen&&real.length>0)return{ok:false,message:"Sign-ups are closed for now."};
    if(all.some(u=>u.username.toLowerCase()===args.username.toLowerCase()))return{ok:false,message:"That username is taken."};
-   if(!args.email.includes("@"))return{ok:false,message:"Enter a valid email address."};
+   if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(args.email.trim()))return{ok:false,message:"Enter a valid email address."};
    rateRecord(ipKey,60*60000);
    const passHash=await hashPassword(args.password);
    const [u]=await withPublicId(publicId=>db.insert(s.users).values({publicId,username:args.username,profileName,email:args.email,passHash,role:real.length===0?"admin":"user",hue:265,exp:100}).returning());
@@ -2407,8 +2420,8 @@ export const Actions={
        .where(eq(s.series.id,ch.seriesId));
       return !!ser&&seriesVisibleTo(null,false,ser)
        &&(ch.status==="published"
-        ||(ch.status==="scheduled"&&!!ch.scheduledAt
-         &&ch.scheduledAt.getTime()<=Date.now()));})();
+        ||(ch.status==="scheduled"&&(!site.premiumEnabled
+         ||(!!ch.scheduledAt&&ch.scheduledAt.getTime()<=Date.now()))));})();
    if(!readable)return{ok:true,message:"View not counted."};
    if(claimView("chapter:"+id+":"+viewer)){
     await db.update(s.chapters).set({views:sql`${s.chapters.views}+1`})
@@ -2743,7 +2756,7 @@ export const Actions={
      const all=await db.select().from(s.series);
      if(all.some(x=>x.title.toLowerCase()===title.toLowerCase()))
       return{ok:false,message:"“"+title+"” is already on Suica. Open it from the duplicate check and upload chapters there instead."};
-     const type=["Manga","Manhwa","Manhua","OEL","Other","Novel"].includes(String(p.type))?String(p.type):"Manga";
+     const type=normalizeSeriesType(p.type);
      // Optional cover: uploaded with the form (cropped 2:3 + compressed in the
      // browser), or fetched once from the external candidate and stored as
      // Suica's own blob. Only the known candidate hosts are allowed
@@ -3073,7 +3086,7 @@ export const Actions={
      if(!site.seriesRequestsEnabled&&user.role!=="admin")
       return{ok:false,message:"Series requests are off for now."};
      const title=String(p.title||"").trim().slice(0,160);
-     const type=["Manga","Manhwa","Manhua","Novel"].includes(String(p.type))?String(p.type):"Manga";
+     const type=normalizeSeriesType(p.type);
      const link=String(p.link||"").trim().slice(0,500);
      const note=String(p.note||"").trim().slice(0,1000);
      if(title.length<2)return{ok:false,message:"Search for the series title first, then send the request."};
@@ -3736,7 +3749,7 @@ export const Actions={
      // sudah earned dari statistik asli, dan dalam slot (gratis 2/Premium 5).
      if(key==="equippedBadges"){
       const premiumIds=await premiumUserIds(ctx);
-      const stats=(await loadBadgeData(ctx,[user],premiumIds)).get(uid)?.stats;
+      const stats=(await loadBadgeData(ctx,[user],premiumIds,site.premiumEnabled)).get(uid)?.stats;
       const checked=validateEquippedBadges(value,stats,await hasPremium(ctx,user));
       if(!checked.ok)return{ok:false,message:checked.message};
       value=checked.badges.join(",");}
@@ -3866,6 +3879,7 @@ export const Actions={
      if(!ch||!await canViewChapter(ctx,user,ch))return{ok:false,message:"That chapter is not available."};
      return{ok:true,message:"Listen mode on."};}
    case "premium":case "giftPremium":{
+     if(!site.premiumEnabled)return{ok:false,message:"Premium is currently disabled by the admin, so it cannot be bought, gifted, or activated right now."};
      return{ok:false,message:"Premium checkout is not available yet — no payment gateway is connected, so Premium cannot be activated or gifted here. An admin can grant Premium from the dashboard."};}
    case "verifySend":{
      const sendKey="verifySend:"+ipOf(ctx)+":"+uid;
@@ -3989,7 +4003,7 @@ export const Actions={
       return{ok:false,message:"“"+title+"” is already on Suica. Series titles must stay unique."};
      const genres=String(p.genres??ser.genres).slice(0,300);
      const tags=String(p.tags??ser.tags).slice(0,300);
-     const nextType=["Manga","Manhwa","Manhua","OEL","Other","Novel"].includes(String(p.type))?String(p.type):ser.type;
+     const nextType=p.type===undefined?normalizeSeriesType(ser.type):normalizeSeriesType(p.type);
      await db.update(s.series).set({title,type:nextType,
       status:["Ongoing","Completed","Hiatus"].includes(String(p.status))?String(p.status):ser.status,
       genres,tags,altTitles:String(p.altTitles??ser.altTitles).slice(0,300),
@@ -4178,7 +4192,7 @@ export const Actions={
    newUsers7d:allUsers.filter(u=>u.createdAt.getTime()>weekAgo).length,
    newChapters7d:allChapters.filter(c=>c.createdAt.getTime()>weekAgo).length,
    topSeries:[...allSeries].sort((a,b)=>b.views-a.views).slice(0,5).map(x=>({id:x.id,title:x.title,views:x.views,rating:x.rating})),
-   byType:["Manga","Manhwa","Manhua","Novel"].map(t=>({type:t,count:allSeries.filter(x=>x.type===t).length})),
+   byType:SERIES_TYPES.map(t=>({type:t,count:allSeries.filter(x=>normalizeSeriesType(x.type)===t).length})),
   };
   const mask=(v:string)=>({has:!!v,last4:v?v.slice(-4):""});
   const settings={...publicSite(site),adCode:site.adCode,adJsCode:site.adJsCode,
@@ -4211,7 +4225,7 @@ export const Actions={
    seriesCount:allSeries.filter(x=>x.uploaderId===u.id).length,
    chapterCount:allChapters.filter(x=>x.uploaderId===u.id).length,
    commentCount:allComments.filter(c=>c.userId===u.id).length}));
-  const series=allSeries.map(x=>({id:x.id,title:x.title,altTitles:x.altTitles,type:x.type,status:x.status,genres:x.genres,tags:x.tags,
+  const series=allSeries.map(x=>({id:x.id,title:x.title,altTitles:x.altTitles,type:normalizeSeriesType(x.type),status:x.status,genres:x.genres,tags:x.tags,
    synopsis:x.synopsis,author:x.author,artist:x.artist,year:x.year,adult:x.adult,contentRating:x.contentRating,
    demographic:x.demographic,externalSource:x.externalSource,aiAssistance:x.aiAssistance,featured:x.featured,
    trendingPin:x.trendingPin,approved:x.approved,hidden:x.hidden,views:x.views,rating:x.rating,follows:x.follows,
@@ -4247,9 +4261,9 @@ export const Actions={
     status:a.status,groupId:a.groupId,group:allGroups.find(g=>g.id===a.groupId)?.name||"",
     createdAt:a.createdAt.toISOString(),reviewedAt:a.reviewedAt?a.reviewedAt.toISOString():""})),
    seriesRequests:[...allSeriesReqs].sort((a,b)=>
-     Number(premiumOf.has(b.userId))-Number(premiumOf.has(a.userId))
+     Number(site.premiumEnabled&&premiumOf.has(b.userId))-Number(site.premiumEnabled&&premiumOf.has(a.userId))
      ||b.createdAt.getTime()-a.createdAt.getTime())
-    .map(r=>({id:r.id,username:nameOf(r.userId),profileName:displayOf(r.userId),premium:premiumOf.has(r.userId),title:r.title,type:r.type,link:r.link,note:r.note,
+    .map(r=>({id:r.id,username:nameOf(r.userId),profileName:displayOf(r.userId),premium:site.premiumEnabled&&premiumOf.has(r.userId),title:r.title,type:normalizeSeriesType(r.type),link:r.link,note:r.note,
     altTitles:r.altTitles,author:r.author,year:r.year,genres:r.genres,adminNote:r.adminNote,
     status:r.status,createdAt:r.createdAt.toISOString(),reviewedAt:r.reviewedAt?r.reviewedAt.toISOString():""})),
    uploadReviews:allChapters.filter(c=>c.status==="review").map(c=>({id:c.id,seriesId:c.seriesId,
@@ -4289,7 +4303,7 @@ export const Actions={
      logoUrl:500,faviconUrl:500,footerLinks:2000,guideText:8000,premiumPerksText:2000};
     const boolKeys=["announcementOn","maintenance","registrationOpen","uploadApproval","commentsOpen",
      "dmEnabled","communityPostingEnabled","leaderboardEnabled","publicApiKeysEnabled",
-     "premiumPageEnabled","adsEnabled","adsReaderEnabled","adsBelowEnabled","adJsEnabled",
+     "premiumEnabled","premiumPageEnabled","adsEnabled","adsReaderEnabled","adsBelowEnabled","adJsEnabled",
      "commentImageAttachmentsEnabled","adminTwoFactorRequired",
      "scheduledReleasesEnabled","seriesRequestsEnabled","groupCreationEnabled",
      "notificationsEnabled","notifNewChaptersEnabled","notifUploadReviewsEnabled",
@@ -4454,7 +4468,7 @@ export const Actions={
     if(!ser)return{ok:false,message:"Series not found."};
     const f=p.fields||{};const set:Record<string,unknown>={};
     if(f.title!==undefined){if(!String(f.title).trim())return{ok:false,message:"Title cannot be empty."};set.title=String(f.title).slice(0,120);}
-    if(f.type!==undefined)set.type=["Manga","Manhwa","Manhua","OEL","Other","Novel"].includes(f.type)?f.type:ser.type;
+    if(f.type!==undefined)set.type=normalizeSeriesType(f.type);
     if(f.status!==undefined)set.status=["Ongoing","Completed","Hiatus"].includes(f.status)?f.status:ser.status;
     for(const k of["genres","tags"] as const)if(f[k]!==undefined)set[k]=String(f[k]).slice(0,300);
     if(f.altTitles!==undefined)set.altTitles=String(f.altTitles).slice(0,300);
@@ -4768,6 +4782,7 @@ export const Actions={
     return done("taxonomy."+p.op,kind+": "+name+(to?" → "+to:"")+" ("+touched+" series)",
      p.op==="rename"?name+" renamed to "+to+" on "+touched+" series.":name+" removed from "+touched+" series.");}
    case "premiumGrant":{
+    if(!siteNow.premiumEnabled)return{ok:false,message:"Premium feature is disabled. Turn it on in Site settings → Premium & API before granting Premium."};
     const [target]=await db.select().from(s.users).where(eq(s.users.id,p.id));
     if(!target)return{ok:false,message:"User not found."};
     const plan=["Monthly","Yearly","Lifetime"].includes(p.plan)?p.plan:"Monthly";
@@ -4815,7 +4830,7 @@ export const Actions={
    cur.sum+=r.score;cur.n++;apiRatingAgg.set(r.seriesId,cur);}
   const pubSeries=(x:typeof s.series.$inferSelect)=>{const agg=apiRatingAgg.get(x.id);
    const bookmarkCount=apiBookmarkCount.get(x.id)||0;
-   return{id:x.id,title:x.title,type:x.type,status:x.status,
+   return{id:x.id,title:x.title,type:normalizeSeriesType(x.type),status:x.status,
    genres:x.genres.split(",").map(v=>v.trim()).filter(Boolean),tags:x.tags.split(",").map(v=>v.trim()).filter(Boolean),
    demographic:x.demographic||"",contentRating:x.contentRating||"",
    synopsis:x.synopsis,author:x.author,artist:x.artist,year:x.year,
