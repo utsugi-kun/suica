@@ -42,13 +42,6 @@ export function cleanProfileName(raw:unknown,fallback:string):string|null{
  if(v.length>40||!PROFILE_NAME_RE.test(v))return null;
  return v;}
 export const displayName=(u:{profileName?:string|null;username:string})=>u.profileName?.trim()||u.username;
-const CODE_TTL_MS=10*60000;
-const CODE_MAX_ATTEMPTS=5;
-// 6-digit account code from the CSPRNG (rejection sampling, no modulo bias).
-function cryptoCode():string{
- const buf=new Uint32Array(1);
- do{crypto.getRandomValues(buf);}while(buf[0]!>=4294000000);
- return String(100000+(buf[0]!%900000));}
 // ID publik acak untuk URL shareable (/series/<publicId>, dst.): 16
 // karakter base62 dari CSPRNG (~95 bit, rejection sampling tanpa bias
 // modulo), dibuat sekali, disimpan di kolom public_id, tidak berubah.
@@ -125,6 +118,7 @@ const appAuthHash=async(v:string)=>{const d=await crypto.subtle.digest("SHA-256"
  return [...new Uint8Array(d)].map(x=>x.toString(16).padStart(2,"0")).join("");};
 // Pref keys that must never leave the server in bootstrap prefs.
 const SECRET_PREF_KEYS=new Set(["verifyCode","verifyCodeExp","verifyAttempts",
+ "verifyTokenHash","verifyTokenExp",
  "resetCode","resetCodeExp","resetAttempts","resetTokenHash","resetTokenExp","apiKey","apiKeyHash",
  "totpSecret","twoFactor","passkey"]);
 // JSON preference blobs (content prefs, home layout, continue-reading) run
@@ -922,7 +916,7 @@ async function verifyCaptcha(ctx:Ctx,site:SiteSettings,args:{captchaId?:string;c
 // Real email only through Brevo's HTTPS API. SMTP credentials can be stored by
 // the admin, but this hosted runtime has no raw SMTP socket, so SMTP sending
 // honestly reports as not connected instead of pretending to deliver.
-async function sendEmail(site:SiteSettings,to:string,subject:string,text:string):Promise<{ok:boolean;message:string}>{
+async function sendEmail(site:SiteSettings,to:string,subject:string,text:string,html?:string):Promise<{ok:boolean;message:string}>{
  if(site.emailProvider==="smtp")return{ok:false,message:"SMTP settings are saved, but SMTP sending is not connected in this hosted runtime. Use Brevo to send real email."};
  if(site.emailProvider!=="brevo"||!site.emailApiKey||!site.emailSenderEmail)
   return{ok:false,message:"Email is not connected yet. Add a Brevo API key and sender in Admin → Email."};
@@ -930,12 +924,29 @@ async function sendEmail(site:SiteSettings,to:string,subject:string,text:string)
   const res=await fetch("https://api.brevo.com/v3/smtp/email",{method:"POST",
    headers:{"api-key":site.emailApiKey,"content-type":"application/json",accept:"application/json"},
    body:JSON.stringify({sender:{name:site.emailSenderName||site.siteName,email:site.emailSenderEmail},
-    to:[{email:to}],subject,textContent:text})});
+    to:[{email:to}],subject,textContent:text,...(html?{htmlContent:html}:{})})});
   if(res.ok)return{ok:true,message:"Email sent to "+to+" via Brevo."};
   const body=await res.text().catch(()=>"");
   return{ok:false,message:"Brevo rejected the email ("+res.status+"). "+body.slice(0,180)};
  }catch{return{ok:false,message:"Could not reach Brevo. Check the API key and try again."};}
 }
+// Email HTML sederhana yang aman di email client: satu button jelas
+// (inline CSS, tanpa JS/gambar) + link polos sebagai fallback bila
+// button tidak bisa diklik. Versi teks tetap dikirim bersamaan.
+const escEmailHtml=(v:string)=>v.replace(/&/g,"&amp;").replace(/</g,"&lt;")
+ .replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+function emailButtonHtml(site:SiteSettings,intro:string,buttonLabel:string,
+ link:string,footer:string):string{
+ const safeLink=escEmailHtml(link);
+ return '<div style="font-family:Arial,Helvetica,sans-serif;max-width:520px;margin:0 auto;padding:24px;color:#1f2937">'
+  +'<p style="font-size:20px;font-weight:800;letter-spacing:.12em;margin:0 0 16px">'+escEmailHtml(site.siteName.toUpperCase())+'</p>'
+  +'<p style="font-size:15px;line-height:1.6;margin:0 0 20px">'+escEmailHtml(intro)+'</p>'
+  +'<p style="margin:0 0 20px"><a href="'+safeLink+'" style="display:inline-block;background:#0284c7;color:#ffffff;'
+  +'font-size:15px;font-weight:700;text-decoration:none;padding:12px 28px;border-radius:10px">'
+  +escEmailHtml(buttonLabel)+'</a></p>'
+  +'<p style="font-size:13px;line-height:1.6;color:#6b7280;margin:0 0 8px">Button not working? Copy this link into your browser:<br>'
+  +'<a href="'+safeLink+'" style="color:#0284c7;word-break:break-all">'+safeLink+'</a></p>'
+  +'<p style="font-size:13px;line-height:1.6;color:#6b7280;margin:0">'+escEmailHtml(footer)+'</p></div>';}
 // ---------- Reset password via link email ----------
 // Token acak 32 byte; yang disimpan hanya hash SHA-256-nya di prefs
 // (resetTokenHash + resetTokenExp), sekali pakai, kedaluwarsa 60 menit.
@@ -972,9 +983,44 @@ async function sendPasswordResetLink(ctx:Ctx,site:SiteSettings,
  const sent=await sendEmail(site,user.email,site.siteName+" password reset link",
   "Hi "+displayName(user)+",\n\nSomeone asked to reset the password for your "+site.siteName+
   " account (@"+user.username+"). Open this link within 60 minutes to choose a new password:\n\n"+
-  link+"\n\nThe link works once. If you did not ask for this, ignore this email — your password stays the same.");
+  link+"\n\nThe link works once. If you did not ask for this, ignore this email — your password stays the same.",
+  emailButtonHtml(site,"Hi "+displayName(user)+", someone asked to reset the password for your "
+   +site.siteName+" account (@"+user.username+"). Tap the button within 60 minutes to choose a new password.",
+   "Reset password",link,
+   "The link works once and expires in 60 minutes. If you did not ask for this, ignore this email — your password stays the same."));
  if(!sent.ok){await setPref(ctx,user.id,"resetTokenHash","");
   await setPref(ctx,user.id,"resetTokenExp","");}
+ return sent;}
+// ---------- Verifikasi email via link ----------
+// Sama seperti reset: token acak 32 byte, yang disimpan hanya hash-nya
+// (verifyTokenHash + verifyTokenExp), sekali pakai, 60 menit. Link
+// membuka /verify-email?token=... Kode 6 digit lama dimatikan begitu
+// link diterbitkan; tidak ada kode lagi di alur ini.
+const VERIFY_TOKEN_TTL_MS=60*60000;
+async function sendVerifyEmailLink(ctx:Ctx,site:SiteSettings,
+ user:{id:number;email:string;username:string;profileName?:string|null}):
+ Promise<{ok:boolean;message:string}>{
+ if(!emailConfigured(site))
+  return{ok:false,message:"Email is not connected yet, so a verification link cannot be sent. An admin can connect Brevo in Admin → Email. Links are never shown in notifications."};
+ const base=resetBaseUrl(site,ctx);
+ if(!base)return{ok:false,message:"The site address for verification links is not set yet. An admin can fill Site URL in Admin → Email & payment."};
+ const token=appAuthRandom();
+ await setPref(ctx,user.id,"verifyTokenHash",await resetTokenHash(token));
+ await setPref(ctx,user.id,"verifyTokenExp",String(Date.now()+VERIFY_TOKEN_TTL_MS));
+ await setPref(ctx,user.id,"verifyCode","");await setPref(ctx,user.id,"verifyCodeExp","");
+ await setPref(ctx,user.id,"verifyAttempts","");
+ const link=base+"/verify-email?token="+encodeURIComponent(token);
+ const sent=await sendEmail(site,user.email,site.siteName+" verify your email",
+  "Hi "+displayName(user)+",\n\nTap this link within 60 minutes to verify "+user.email+
+  " for your "+site.siteName+" account (@"+user.username+"):\n\n"+link+
+  "\n\nThe link works once. Verifying unlocks posting, groups, requests, and uploads. "+
+  "If you did not create this account, ignore this email.",
+  emailButtonHtml(site,"Hi "+displayName(user)+", tap the button within 60 minutes to verify "
+   +user.email+" for your "+site.siteName+" account (@"+user.username+").",
+   "Verify email",link,
+   "The link works once and expires in 60 minutes. Verifying unlocks posting, groups, requests, and uploads. If you did not create this account, ignore this email."));
+ if(!sent.ok){await setPref(ctx,user.id,"verifyTokenHash","");
+  await setPref(ctx,user.id,"verifyTokenExp","");}
  return sent;}
 // ---------- TOTP two-factor (RFC 6238, SHA-1, 30s, 6 digits) ----------
 const B32="ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
@@ -2172,7 +2218,7 @@ export const Actions={
   const c=newCaptchaChallenge();
   return{ok:true,message:"",data:JSON.stringify({mode:"slider",id:c.id})};
  }}),
- auth:defineAction({description:"Registers or signs in a Suica account; the first account becomes admin. Forgot/resetLink handle password reset via an emailed link.",request:z.object({mode:z.enum(["register","login","reset","forgot","resetLink"]),username:z.string().trim().max(30).default(""),profileName:z.string().trim().max(60).default(""),email:z.string().trim().max(120).default(""),password:z.string().max(200).default(""),confirmPassword:z.string().max(200).default(""),code:z.string().trim().max(10).default(""),token:z.string().trim().max(200).default(""),captchaId:z.string().max(80).default(""),captchaHoneypot:z.string().max(200).default(""),captchaHoldMs:z.number().min(0).max(120000).default(0),turnstileToken:z.string().max(4000).default("")}),response:ok,async handler(ctx,args){
+ auth:defineAction({description:"Registers or signs in a Suica account; the first account becomes admin. Forgot/resetLink handle password reset via an emailed link.",request:z.object({mode:z.enum(["register","login","reset","forgot","resetLink","verifyLink"]),username:z.string().trim().max(30).default(""),profileName:z.string().trim().max(60).default(""),email:z.string().trim().max(120).default(""),password:z.string().max(200).default(""),confirmPassword:z.string().max(200).default(""),code:z.string().trim().max(10).default(""),token:z.string().trim().max(200).default(""),captchaId:z.string().max(80).default(""),captchaHoneypot:z.string().max(200).default(""),captchaHoldMs:z.number().min(0).max(120000).default(0),turnstileToken:z.string().max(4000).default("")}),response:ok,async handler(ctx,args){
   const db=ctx.db<typeof s>();const site=await getSite(ctx);
   const acctKey=args.mode+":"+ipOf(ctx)+":"+args.username.toLowerCase();
   const ipKey=args.mode+":"+ipOf(ctx);
@@ -2198,6 +2244,30 @@ export const Actions={
    if(u)await sendPasswordResetLink(ctx,site,u);
    return{ok:true,message:"If an account uses that email, a password reset link is on its way. It works once and expires in 60 minutes — check your inbox and spam folder."};
   }
+  // Tukar token link verifikasi: hash dicocokkan, token langsung
+  // dibakar (sekali pakai walau kedaluwarsa), email ditandai verified.
+  if(args.mode==="verifyLink"){
+   if(rateExceeded(ipKey,20,15*60000))
+    return{ok:false,message:"Too many verification attempts. Wait 15 minutes and try again."};
+   const invalid={ok:false,message:"That verification link is invalid or has expired. Sign in and request a new one from Profile → Developers."};
+   if(!/^[A-Za-z0-9_-]{32,128}$/.test(args.token)){rateRecord(ipKey,15*60000);return invalid;}
+   const hash=await resetTokenHash(args.token);
+   const [row]=await db.select().from(s.prefs)
+    .where(and(eq(s.prefs.key,"verifyTokenHash"),eq(s.prefs.value,hash)));
+   if(!row||!hashEquals(row.value,hash)){rateRecord(ipKey,15*60000);return invalid;}
+   const exp=Number(await getPref(ctx,row.userId,"verifyTokenExp"))||0;
+   await setPref(ctx,row.userId,"verifyTokenHash","");
+   await setPref(ctx,row.userId,"verifyTokenExp","");
+   if(Date.now()>exp){rateRecord(ipKey,15*60000);return invalid;}
+   const [u]=await db.select().from(s.users).where(eq(s.users.id,row.userId));
+   if(!u||u.banned)return invalid;
+   const already=await getPref(ctx,u.id,"emailVerified")==="1";
+   await setPref(ctx,u.id,"emailVerified","1");
+   await setPref(ctx,u.id,"verifyCode","");await setPref(ctx,u.id,"verifyCodeExp","");
+   await setPref(ctx,u.id,"verifyAttempts","");rateClear(ipKey);
+   if(!already)await addExp(ctx,u.id,20);
+   ctx.invalidateQueries();
+   return{ok:true,message:"Email verified. Developer and group creation are unlocked."};}
   // Tukar token link reset jadi password baru: hash dicocokkan, token
   // langsung dibakar (sekali pakai), semua sesi lama ditutup.
   if(args.mode==="resetLink"||args.mode==="reset"){
@@ -2254,12 +2324,10 @@ export const Actions={
    await notify(ctx,u.id,real.length===0?"Welcome to Suica! You are the first account, so you have admin access.":"Welcome to Suica! Bookmark a series to start your library.","Account");
    let verifyNote="";
    if(site.emailVerificationRequired&&emailConfigured(site)&&u.role!=="admin"){
-    const code=cryptoCode();
-    await setPref(ctx,u.id,"verifyCode",code);
-    await setPref(ctx,u.id,"verifyCodeExp",String(Date.now()+CODE_TTL_MS));
-    await setPref(ctx,u.id,"verifyAttempts","0");
-    await sendEmail(site,u.email,site.siteName+" verification code","Your "+site.siteName+" email verification code is "+code+". It expires in 10 minutes. Verify your email in Profile, Developers to unlock posting, groups, requests, and uploads.");
-    verifyNote=" We emailed a verification code to "+u.email+" — verify it in Profile, Developers to unlock posting and uploads.";}
+    const sent=await sendVerifyEmailLink(ctx,site,u);
+    verifyNote=sent.ok
+     ?" We emailed a verification link to "+u.email+" — open it within 60 minutes to unlock posting and uploads."
+     :" We could not email a verification link just now — request a new one from Profile → Developers.";}
    ctx.invalidateQueries();return{ok:true,message:(real.length===0?"Account created. You are the admin.":"Account created. Welcome to Suica!")+verifyNote,token};
   }
   if(!args.username||!args.password)return{ok:false,message:"Enter your username and password."};
@@ -3654,7 +3722,7 @@ export const Actions={
    case "dmAttest":{if(p.confirm!==true)return{ok:false,message:"Confirm the direct-message safety notice first."};
      await setPref(ctx,uid,"dmAttested","1");message="Direct messages unlocked.";break;}
    case "pref":{const key=String(p.key||"").slice(0,60);
-     if(["apiKey","apiKeyHash","apiKeyPrefix","apiKeyCreated","apiKeyLastUsed","twoFactor","passkey","premium","emailVerified","verifyCode","verifyCodeExp","verifyAttempts","resetCode","resetCodeExp","resetAttempts","resetTokenHash","resetTokenExp","adultOptIn","dmAttested","integrations"].includes(key))return{ok:false,message:"That setting is managed by its own secure flow."};
+     if(["apiKey","apiKeyHash","apiKeyPrefix","apiKeyCreated","apiKeyLastUsed","twoFactor","passkey","premium","emailVerified","verifyCode","verifyCodeExp","verifyAttempts","verifyTokenHash","verifyTokenExp","resetCode","resetCodeExp","resetAttempts","resetTokenHash","resetTokenExp","adultOptIn","dmAttested","integrations"].includes(key))return{ok:false,message:"That setting is managed by its own secure flow."};
      let value=String(p.value??"");
      if(JSON_PREF_KEYS.has(key)){
       if(value.length>6000)return{ok:false,message:"That preference is too large to save."};
@@ -3802,36 +3870,13 @@ export const Actions={
    case "verifySend":{
      const sendKey="verifySend:"+ipOf(ctx)+":"+uid;
      if(rateExceeded(sendKey,5,60*60000))
-      return{ok:false,message:"Too many verification codes requested. Wait an hour and try again."};
+      return{ok:false,message:"Too many verification links requested. Wait an hour and try again."};
      if(!emailConfigured(site))
-      return{ok:false,message:"Email is not connected yet, so a verification code cannot be sent. An admin can connect Brevo in Admin → Email. Codes are never shown in notifications."};
+      return{ok:false,message:"Email is not connected yet, so a verification link cannot be sent. An admin can connect Brevo in Admin → Email. Links are never shown in notifications."};
      rateRecord(sendKey,60*60000);
-     const code=cryptoCode();
-     await setPref(ctx,uid,"verifyCode",code);
-     await setPref(ctx,uid,"verifyCodeExp",String(Date.now()+CODE_TTL_MS));
-     await setPref(ctx,uid,"verifyAttempts","0");
-     const sent=await sendEmail(site,user.email,site.siteName+" verification code","Your "+site.siteName+" email verification code is "+code+". It expires in 10 minutes. It confirms "+user.email+" for developer and group features.");
-     if(!sent.ok){await setPref(ctx,uid,"verifyCode","");await setPref(ctx,uid,"verifyCodeExp","");
-      return{ok:false,message:sent.message};}
-     message="Verification code emailed to "+user.email+". It expires in 10 minutes.";break;}
-   case "verifyCheck":{
-     const checkKey="verifyCheck:"+ipOf(ctx)+":"+uid;
-     if(rateExceeded(checkKey,10,15*60000))
-      return{ok:false,message:"Too many verification attempts. Wait 15 minutes and request a new code."};
-     const code=await getPref(ctx,uid,"verifyCode");
-     const exp=Number(await getPref(ctx,uid,"verifyCodeExp"))||0;
-     const attempts=Number(await getPref(ctx,uid,"verifyAttempts"))||0;
-     if(!code||Date.now()>exp||attempts>=CODE_MAX_ATTEMPTS){
-      await setPref(ctx,uid,"verifyCode","");await setPref(ctx,uid,"verifyCodeExp","");
-      return{ok:false,message:"That code expired or was used too many times. Request a new one."};}
-     if(code!==String(p.code||"").trim()){
-      await setPref(ctx,uid,"verifyAttempts",String(attempts+1));
-      rateRecord(checkKey,15*60000);
-      return{ok:false,message:"That code does not match. Request a new one if it keeps failing."};}
-     await setPref(ctx,uid,"verifyCode","");await setPref(ctx,uid,"verifyCodeExp","");
-     await setPref(ctx,uid,"verifyAttempts","");rateClear(checkKey);
-     await setPref(ctx,uid,"emailVerified","1");
-     await addExp(ctx,uid,20);message="Email verified. Developer and group creation are unlocked.";break;}
+     const sent=await sendVerifyEmailLink(ctx,site,user);
+     if(!sent.ok)return{ok:false,message:sent.message};
+     message="Verification link emailed to "+user.email+". It works once and expires in 60 minutes.";break;}
    case "notifDelete":{await db.delete(s.notifications).where(and(eq(s.notifications.id,p.id),eq(s.notifications.userId,uid)));message="Notification dismissed.";break;}
    case "changeEmail":{if(!await verifyPassword(user.passHash,String(p.password||"")))return{ok:false,message:"Password is incorrect."};
      const email=String(p.email||"").trim();if(!email.includes("@"))return{ok:false,message:"Enter a valid email address."};
@@ -3839,6 +3884,7 @@ export const Actions={
      await setPref(ctx,uid,"emailVerified","");
      await setPref(ctx,uid,"verifyCode","");await setPref(ctx,uid,"verifyCodeExp","");
      await setPref(ctx,uid,"verifyAttempts","");
+     await setPref(ctx,uid,"verifyTokenHash","");await setPref(ctx,uid,"verifyTokenExp","");
      message="Email updated. Verify the new address to keep developer access.";break;}
    case "changeUsername":{if(!await verifyPassword(user.passHash,String(p.password||"")))return{ok:false,message:"Password is incorrect."};
      const name=String(p.username||"").trim();if(!USERNAME_RE.test(name))return{ok:false,message:"Username must be 3-30 characters: letters, numbers, dot, dash, or underscore."};

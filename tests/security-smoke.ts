@@ -446,17 +446,29 @@ check("no premium pref after attempts",
 const grant = await call("admin", { token: adminTok, kind: "premiumGrant", payload: JSON.stringify({ id: bobId, plan: "Monthly" }) });
 check("admin premium grant still works", grant.ok && !!(await boot(bobTok)).prefs.premium);
 
-// --- codes: not in prefs, attempts, expiry ---
-sqlite.query("INSERT INTO prefs (user_id,key,value) VALUES (?,'verifyCode','123456'),(?,'verifyCodeExp',?), (?,'apiKeyHash','deadbeef')")
-  .run(aliceId, aliceId, String(Date.now() + 600000), aliceId);
+// --- email verification link: hash hidden, single-use, honest send ---
+const verifyToken = "smoke-verify-token-0123456789abcdef";
+const verifyHash = [...new Uint8Array(await crypto.subtle.digest(
+  "SHA-256", new TextEncoder().encode(verifyToken)))]
+  .map((x) => x.toString(16).padStart(2, "0")).join("");
+sqlite.query("INSERT INTO prefs (user_id,key,value) VALUES (?,'verifyTokenHash',?),(?,'verifyTokenExp',?), (?,'apiKeyHash','deadbeef')")
+  .run(aliceId, verifyHash, aliceId, String(Date.now() + 600000), aliceId);
 data = await boot(aliceTok);
-check("verifyCode/apiKeyHash not exposed in prefs",
-  !("verifyCode" in data.prefs) && !("apiKeyHash" in data.prefs));
-for (let i = 0; i < 5; i++) await act(aliceTok, "verifyCheck", { code: "000000" });
-check("verify code locked after 5 attempts", !(await act(aliceTok, "verifyCheck", { code: "123456" })).ok);
-check("verifySend without email config fails honestly (no notification code)",
+check("verifyTokenHash/apiKeyHash not exposed in prefs",
+  !("verifyTokenHash" in data.prefs) && !("apiKeyHash" in data.prefs));
+const verifyAuth = (token: string) => call("auth", {
+  mode: "verifyLink", username: "", profileName: "", email: "", password: "",
+  confirmPassword: "", code: "", token, captchaId: "", captchaHoneypot: "",
+  captchaHoldMs: 0, turnstileToken: "" });
+check("verify link with wrong token rejected",
+  !(await verifyAuth("wrong-verify-token-0123456789abcdef")).ok);
+check("verify link verifies email once",
+  (await verifyAuth(verifyToken)).ok
+  && (await boot(aliceTok)).prefs.emailVerified === "1");
+check("verify link cannot be reused", !(await verifyAuth(verifyToken)).ok);
+check("verifySend without email config fails honestly (no notification link)",
   !(await act(aliceTok, "verifySend", {})).ok
-  && !(await boot(aliceTok)).notifications.some((n: any) => /\d{6}/.test(n.text)));
+  && !(await boot(aliceTok)).notifications.some((n: any) => /verify-email/.test(n.text)));
 
 // --- invite-only group content ---
 sqlite.query("INSERT INTO group_posts (id,group_id,user_id,title,body,created_at) VALUES (1,2,?,'secret forum','x',?)").run(bobId, Date.now());

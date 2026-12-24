@@ -104,6 +104,12 @@ const BROWSE_MENU:[string,string,string][]=[
  ["Random","shuffle","A shuffled shelf — roll again for a new mix."]];
 const SORTS = ["Most Popular","Trending Now","Highest Rated","Most Followed","Most Viewed","Recently Updated","Recently Added","Oldest Added","Title A–Z","Title Z–A","Most Chapters","Fewest Chapters","Newest Year","Oldest Year","Rating: Low to High","Views: Low to High","Follows: Low to High","Random"];
 const typeColor = (t:string)=> t==="Manga"?"var(--accent)":t==="Manhwa"?"#2f7de1":t==="Manhua"?"#e07b2a":"#14919b";
+// Kelas animasi masuk hanya untuk item yang baru diposting (<3 detik,
+// toleransi selisih jam server/klien 5 detik): item lama tidak ikut
+// beranimasi saat halaman dibuka, item baru fade+slide halus tanpa
+// remount list. Kelas lepas sendiri setelah jendela lewat.
+const freshCls=(x:D)=>{const t=Date.now()-new Date(x?.createdAt).getTime();
+ return t>=-5000&&t<3000?" anim-post":"";};
 const ago=(d:string|number)=>{const s=(Date.now()-new Date(d).getTime())/1000;if(s<3600)return Math.max(1,Math.floor(s/60))+"m ago";if(s<86400)return Math.floor(s/3600)+"h ago";if(s<86400*30)return Math.floor(s/86400)+"d ago";if(s<86400*365)return Math.floor(s/(86400*30))+"mo ago";return Math.floor(s/(86400*365))+"y ago";};
 // Level dari reputasi: L mulai di (L-1)^2*25 reputasi.
 const level=(rep:number)=>Math.floor(Math.sqrt((rep||0)/25))+1;
@@ -902,6 +908,7 @@ export function App(){
  const [followList,setFollowList]=useState<{userId:number;tab:string}|null>(null);
  const [authOpen,setAuthOpen]=useState(false); const [authMode,setAuthMode]=useState<"login"|"register"|"forgot"|"resetLink">("login");
  const [resetToken,setResetToken]=useState(""); const [authNotice,setAuthNotice]=useState("");
+ const [verifyResult,setVerifyResult]=useState<{state:"loading"|"ok"|"fail";message:string}>({state:"loading",message:""});
  // Login dari app Android: app membuka /?appLogin=<state acak>, user
  // masuk di web (Turnstile jalan di sini), lalu web minta kode sekali
  // pakai dan balik ke app lewat deep link suica://auth.
@@ -1096,7 +1103,7 @@ export function App(){
  const [interests,setInterests]=useState<string[]>(["Action","Fantasy"]);
  const [customizeOpen,setCustomizeOpen]=useState(false);
  const [announceGone,setAnnounceGone]=useState(()=>localStorage.getItem("suica-announce")==="0");
- const [devTab,setDevTab]=useState("Applications"); const [verifyCode,setVerifyCode]=useState("");
+ const [devTab,setDevTab]=useState("Applications");
  const [savedTab,setSavedTab]=useState("Posts"); const [momentsTab,setMomentsTab]=useState("All");
  const [dmTab,setDmTab]=useState("Chats"); const [attestFor,setAttestFor]=useState(""); const [attestChecked,setAttestChecked]=useState(false);
  const [faqOpen,setFaqOpen]=useState(0);
@@ -1207,6 +1214,26 @@ export function App(){
    window.history.replaceState(null,"","/reset-password");}catch{/* abaikan */}
   setAuthMode("resetLink");setAuthError("");setAuthNotice("");setAuthOpen(true);
  },[view.name]); // eslint-disable-line // eslint-disable-line
+ // Link verifikasi email (/verify-email?token=...): token dibersihkan
+ // dari URL lalu ditukar sekali ke server; halaman menampilkan hasil
+ // sukses/gagal apa adanya.
+ useEffect(()=>{if(view.name!=="verifyEmail")return;
+  let tok="";
+  try{tok=new URLSearchParams(window.location.search).get("token")||"";
+   window.history.replaceState(null,"","/verify-email");}catch{/* abaikan */}
+  if(!tok){setVerifyResult({state:"fail",message:"This page needs the verification link from your email. Sign in and request a new one from Profile → Developers."});return;}
+  setVerifyResult({state:"loading",message:""});
+  let live=true;
+  api.auth({mode:"verifyLink",username:"",profileName:"",email:"",password:"",
+   confirmPassword:"",code:"",token:tok,captchaId:"",captchaHoneypot:"",
+   captchaHoldMs:0,turnstileToken:""})
+   .then(r=>{if(!live)return;
+    setVerifyResult({state:r.ok?"ok":"fail",message:r.message});
+    if(r.ok)qc.invalidateQueries({queryKey:["suica"]});})
+   .catch(()=>{if(live)setVerifyResult({state:"fail",
+    message:"Could not reach the server. Check your connection and open the link again."});});
+  return ()=>{live=false;};
+ },[view.name]); // eslint-disable-line
  // Turnstile widget (script Cloudflare, render eksplisit, reset tiap gagal).
  useEffect(()=>{
   if(!authOpen||captcha.mode!=="turnstile"||!captcha.siteKey)return;
@@ -2878,6 +2905,30 @@ export function App(){
      {resetToken?"Choose a new password":"Send me a reset link"}</button>
     <button className="ghost" onClick={()=>go({name:"home"})}>Back home</button></div></main>);
 
+ // Halaman hasil link verifikasi email: loading, sukses, atau gagal
+ // (kedaluwarsa/sudah dipakai) dengan arahan minta link baru.
+ const verifyEmailPage=()=>(
+  <main className="mx-auto max-w-[1170px] px-4 py-14 text-center sm:px-4">
+   <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-full"
+    style={{background:"color-mix(in srgb,var(--accent) 16%,transparent)",
+     color:verifyResult.state==="ok"?"#34d399":verifyResult.state==="fail"?"#f87171":"var(--accent-soft)"}}>
+    <Icon n={verifyResult.state==="ok"?"check2":verifyResult.state==="fail"?"x":"mail"} size={26}/></span>
+   <h1 className="mt-4 text-2xl font-black">
+    {verifyResult.state==="loading"?"Verifying your email…"
+     :verifyResult.state==="ok"?"Email verified":"Verification link not valid"}</h1>
+   <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed" style={{color:"var(--dim)"}}>
+    {verifyResult.state==="loading"?"One moment while we check your link.":verifyResult.message}</p>
+   <div className="mt-6 flex flex-wrap justify-center gap-2">
+    {verifyResult.state==="ok"
+     ?<><button className="btn" onClick={()=>me?go({name:"profile",section:"Developers"}):(setAuthMode("login"),setAuthOpen(true))}>
+        {me?"Continue":"Sign in"}</button>
+       <button className="ghost" onClick={()=>go({name:"home"})}>Back home</button></>
+     :verifyResult.state==="fail"
+      ?<><button className="btn" onClick={()=>me?go({name:"profile",section:"Developers"}):(setAuthMode("login"),setAuthOpen(true))}>
+         {me?"Request a new link":"Sign in"}</button>
+        <button className="ghost" onClick={()=>go({name:"home"})}>Back home</button></>
+      :null}</div></main>);
+
  // ---------- Dropdown navbar desktop ----------
  // Panel dua kolom (~480px) menempel di bawah hamburger/logo, pola layout
  // referensi: SUICA, BROWSE, ACCOUNT, lalu baris tema + Safe/18+.
@@ -2925,8 +2976,8 @@ export function App(){
    {navHead("Account")}
    <div className="grid grid-cols-2 gap-x-3">
     {navAccountRow("Bookmarks","bookmark","Bookmarks")}
-    {navAccountRow("Notifications","bell","Notifications",
-      me&&unread>0?<span className="rounded-[7px] px-2 py-0.5 text-[11px] font-bold"
+    {me&&navAccountRow("Notifications","bell","Notifications",
+      unread>0?<span className="rounded-[7px] px-2 py-0.5 text-[11px] font-bold"
        style={{background:"color-mix(in srgb,var(--accent) 20%,transparent)",color:"var(--accent-soft)"}}>{unread>99?"99+":unread}</span>:undefined)}
     {navAccountRow("Saved lists","heart","Saved lists")}
     {navAccountRow("My lists","list","My lists")}
@@ -2977,8 +3028,8 @@ export function App(){
     </button>
     <div className="ml-auto flex items-center gap-0.5 sm:gap-2">
      {!IS_SUICA_APP&&!["series","group","groupPost"].includes(view.name)&&<button className="!p-2 md:hidden" aria-label="Get the Android app" onClick={()=>go({name:"doc",id:"Install"})}><Icon n="download"/></button>}
-     <div className="relative">
-      <button className="relative !p-2" aria-label={unread?`Notifications, ${unread} unread`:"Notifications"} onClick={()=>{if(!me){setAuthOpen(true);return;}
+     {me&&<div className="relative">
+      <button className="relative !p-2" aria-label={unread?`Notifications, ${unread} unread`:"Notifications"} onClick={()=>{
        if(window.innerWidth<768){setNotifTab("All");setNotifShown(8);setNotifOpen(true);}else{setBellMenu(!bellMenu);setAvatarMenu(false);}}}><Icon n="bell"/>
        {unread>0&&<span className="absolute -right-0.5 -top-0.5 rounded-[7px] px-1 text-[10px] font-bold leading-4 text-white" style={{background:"var(--accent)"}}>{unread>99?"99+":unread}</span>}</button>
       {bellMenu&&<div className="panel dropdown-pop absolute right-0 top-12 z-50 hidden w-[320px] max-w-[86vw] p-2 shadow-2xl md:block">
@@ -2989,7 +3040,7 @@ export function App(){
          onKeyDown={e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();act("notifRead",{id:n.id});go({name:"profile",section:"Notifications"});}}}>
          <span className={n.isRead?"":"font-semibold"}>{notifText(n)}</span><span className="block text-xs" style={{color:"var(--dim)"}}>{ago(n.createdAt)}</span></div>))}</div>
       </div>}
-     </div>
+     </div>}
      {!["series","group","groupPost"].includes(view.name)&&<button className="!p-2 md:hidden" aria-label="Content preferences" onClick={openContentPrefs}><Icon n="sliders"/></button>}
      <button className="!p-2 md:hidden" aria-label="Search" onClick={()=>setSearchOpen(true)}><Icon n="search"/></button>
      <button className="!p-2 md:hidden" aria-label="Open menu" aria-expanded={burgerOpen} onClick={()=>setBurgerOpen(true)}>
@@ -4396,6 +4447,7 @@ export function App(){
  const FORUM_CATS:[string,string][]=[["All",""],["Announcement","megaphone"],["Media","image"],["Question","info"],["Recommendations","star"],["Discussion","msg"],["Memes","sparkle"]];
  // Badge: katalog bersama client-server (shared-rules). Di samping
  // username hanya badge yang diaktifkan pemiliknya di setting Badges
+ // (ikon badge selalu varian solid/tebal, lihat icons.tsx).
  // dan sudah earned, tampil ikon saja:
  // nama [ikon badge...] [pill reputasi]. Level/EXP tidak tampil lagi.
  const badgeStatsOf=(u:D)=>({...((u?.badgeStats)||{}),
@@ -4416,7 +4468,7 @@ export function App(){
     .filter((d):d is NonNullable<typeof d>=>!!d&&d.earned)
     .slice(0,badgeSlotLimit(!!st.premium||!!st.admin));};
  // Tampilan username seperti referensi/hosted: nama, lalu ikon badge
- // yang di-equip (outline berwarna, ikon sesuai tier user), lalu pill
+ // yang di-equip (solid berwarna, ikon sesuai tier user), lalu pill
  // reputation (feather ungu + angka) di latar lavender redup.
  // Pill reputation selalu tampil menggantikan pill EXP lama; ikon badge
  // hanya yang sudah dibuka dan di-equip. Tap ikon membuka kartu badge,
@@ -4426,7 +4478,7 @@ export function App(){
    className="inline-flex h-[21px] !min-h-[21px] shrink-0 items-center gap-[3px] rounded-[7px] px-[6px] text-[12.5px] font-semibold leading-none transition hover:brightness-125"
    style={{background:"color-mix(in srgb,#a78bfa 26%,var(--surface-alt))",color:"var(--text-soft)"}}
    onClick={e=>{e.stopPropagation();setBadgeLevelsOpen(false);setBadgeSheet({userId:u.id,badgeId:"reputation"});}}>
-   <span className="inline-flex" style={{color:"#c4b5fd"}}><Icon n="feather" size={13}/></span>
+   <span className="inline-flex" style={{color:"#c4b5fd"}}><Icon solid n="feather" size={13}/></span>
    {fmt(reputationOf(u))}</button>:null;
  const userBadges=(u:D,force=false,hidePill=false)=>{
   if(!u)return null;
@@ -4445,7 +4497,7 @@ export function App(){
     className="inline-flex !min-h-[21px] h-[21px] w-[15px] shrink-0 items-center justify-center rounded-full transition hover:bg-white/10"
     style={{color:badgeTierColor(d,d.tierIdx)}}
     onClick={e=>{e.stopPropagation();setBadgeLevelsOpen(false);setBadgeSheet({userId:u.id,badgeId:d.id});}}>
-    <Icon n={d.icon} size={16}/></button>;})}</span>}
+    <Icon solid n={d.icon} size={16}/></button>;})}</span>}
    {!hidePill&&repPill(u)}
   </span>;};
  const authorName=(u:D,colored=false)=>(<span className="inline-flex min-w-0 flex-wrap items-center gap-x-[3px] gap-y-0.5">
@@ -4474,7 +4526,7 @@ export function App(){
    style={{background:d.color+"2e",color:"color-mix(in srgb,"+d.color+" 72%,var(--text))"}}
    onClick={e=>{e.stopPropagation();setBadgeLevelsOpen(false);setBadgeSheet({userId:u.id,badgeId:d.id});}}>
    <span className="inline-flex" style={{color:badgeTierColor(d,d.tierIdx)}}>
-    <Icon n={d.icon} size={14}/></span>{d.steps[d.tierIdx]?.[1]||d.name}
+    <Icon solid n={d.icon} size={14}/></span>{d.steps[d.tierIdx]?.[1]||d.name}
    <span className="h-2 w-2 rounded-full border-2" style={{borderColor:d.color}} aria-hidden="true"/>
   </button>);
  const sheetBackdrop=(label:string,close:()=>void,children:ReactNode)=>(
@@ -4588,7 +4640,7 @@ export function App(){
       style={{background:"var(--input)",color:"var(--text-soft)"}}
       aria-label={"Show "+moreCount+" more badges"}
       onClick={()=>setUserSheetAllBadges(true)}>
-      <Icon n="award" size={13}/>+{moreCount} more</button>}
+      <Icon solid n="award" size={13}/>+{moreCount} more</button>}
      {userSheetAllBadges&&earned.length>6&&<button type="button"
       className="inline-flex items-center rounded-full px-2.5 py-1 text-[12px] font-semibold transition hover:brightness-125"
       style={{background:"var(--input)",color:"var(--text-soft)"}}
@@ -4635,7 +4687,7 @@ export function App(){
   return sheetBackdrop(`${d.name} badge`,close,<div className="relative px-5 pb-5 pt-8">
    {sheetHandle(close,"Close badge details")}
    <div className="text-center">
-    <span className="inline-flex" style={{color:badgeTierColor(d,d.tierIdx)}}><Icon n={d.icon} size={58}/></span>
+    <span className="inline-flex" style={{color:badgeTierColor(d,d.tierIdx)}}><Icon solid n={d.icon} size={58}/></span>
     <p className="mt-3 text-sm" style={{color:"var(--dim)"}}>{d.name}</p>
     <h3 className="mt-0.5 text-[26px] font-bold leading-tight" style={{color:badgeTierColor(d,d.tierIdx)}}>{tierName}</h3>
     <p className="mt-1 text-sm" style={{color:"var(--dim)"}}>
@@ -4650,12 +4702,12 @@ export function App(){
     {next?<>
      <p className="text-sm font-semibold">Next Level: {next[1]}</p>
      <div className="mt-2.5 flex items-center gap-2.5">
-      <span className="shrink-0" style={{color:badgeTierColor(d,d.tierIdx)}}><Icon n={d.icon} size={22}/></span>
+      <span className="shrink-0" style={{color:badgeTierColor(d,d.tierIdx)}}><Icon solid n={d.icon} size={22}/></span>
       <span className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full" style={{background:"var(--input)"}}
        role="progressbar" aria-label={`Progress to ${next[1]}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)}>
        <span className="progress-fill block h-full rounded-full"
         style={{transform:`scaleX(${pct/100})`,background:d.color}}/></span>
-      <span className="shrink-0 opacity-60" style={{color:badgeTierColor(d,d.tierIdx+1)}}><Icon n={badgeTierIcon(d,d.tierIdx+1)} size={22}/></span>
+      <span className="shrink-0 opacity-60" style={{color:badgeTierColor(d,d.tierIdx+1)}}><Icon solid n={badgeTierIcon(d,d.tierIdx+1)} size={22}/></span>
      </div>
      <p className="mt-2 text-sm" style={{color:"var(--dim)"}}>
       {fmt(Math.max(0,next[0]-d.value))} more {unit||"to go"}</p>
@@ -4672,7 +4724,7 @@ export function App(){
       const earned=i<=d.tierIdx;
       return <div key={label} className="min-w-0 px-1">
        <span className="relative inline-flex" style={{color:earned?badgeTierColor(d,i):"var(--faint)"}}>
-        <Icon n={badgeTierIcon(d,i)} size={30}/>
+        <Icon solid n={badgeTierIcon(d,i)} size={30}/>
         {!earned&&<span className="absolute -bottom-1 -right-2" style={{color:"var(--faint)"}}><Icon n="lock" size={11}/></span>}
        </span>
        <p className="mt-1.5 break-words text-[13px] font-semibold leading-tight"
@@ -4770,7 +4822,7 @@ export function App(){
   const replies=showReplies?data.comments.filter((x:D)=>x.parentId===c.id)
    .sort((a:D,b:D)=>new Date(a.createdAt).getTime()-new Date(b.createdAt).getTime()):[];
   const liked=likedCommentIds.includes(String(c.id));const disliked=dislikedCommentIds.includes(String(c.id));
-  return <div key={c.id} className={depth?"relative ml-5 mt-4 pl-4 sm:ml-7":"mt-5"}>
+  return <div key={c.id} className={(depth?"relative ml-5 mt-4 pl-4 sm:ml-7":"mt-5")+freshCls(c)}>
    {depth>0&&<span className="absolute bottom-1 left-0 top-1 w-px" style={{background:"var(--border-strong)"}} aria-hidden="true"/>}
    <div className="flex items-center gap-2.5">{userAvatarLink(u,depth?28:34)}
     <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">{authorName(u)}
@@ -5097,7 +5149,7 @@ export function App(){
     </div>
     <div className="mt-4 space-y-3">
      {forumPosts.length?forumPosts.map((x:D)=>{const u=userById(x.userId);return(
-      <article key={x.id} className="panel cursor-pointer rounded-2xl p-4 transition hover:border-sky-500/50"
+      <article key={x.id} className={"panel cursor-pointer rounded-2xl p-4 transition hover:border-sky-500/50"+freshCls(x)}
        onClick={()=>{setPostSort("Relevant");setPostMenuOpen(false);setForumMenuId(null);go({name:"groupPost",id:x.id,groupId:g.id});}}
        aria-label={`Open post ${x.title}`}>
        <div className="flex items-start gap-3">
@@ -5269,7 +5321,7 @@ export function App(){
      <div ref={chatScrollRef} className="max-h-[52dvh] space-y-4 overflow-y-auto px-4 py-4"
       onScroll={e=>{const el=e.currentTarget;setChatAtBottom(el.scrollHeight-el.scrollTop-el.clientHeight<60);}}>
       {chatMsgs.length?chatMsgs.map((x:D)=>{const u=userById(x.userId);const role=memberRoleOf(x.userId)||"Guest";return(
-       <div key={x.id} className="flex items-start gap-3">
+       <div key={x.id} className={"flex items-start gap-3"+freshCls(x)}>
         {userAvatarLink(u,38)}
         <div className="min-w-0 flex-1">
          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
@@ -5522,7 +5574,7 @@ export function App(){
 
  // ---------- Series detail ----------
  const commentBlock=(c:D,showSeries=false)=>{const u=userById(c.userId);const replies=data.comments.filter((x:D)=>x.parentId===c.id);return(
-  <div key={c.id} className="panel p-3">
+  <div key={c.id} className={"panel p-3"+freshCls(c)}>
    <div className="flex items-center gap-2">{userAvatarLink(u,32)}
     <span className="min-w-0 flex-1">{authorName(u)}
     <span className="block text-xs" style={{color:"var(--dim)"}}>{ago(c.createdAt)}{showSeries&&c.seriesId?" · "+(seriesById(c.seriesId)?.title||""):""}{showSeries&&c.chapterId?" · Chapter "+(data.chapters.find((x:D)=>x.id===c.chapterId)?.number??""):""}{c.kind==="review"?" · Review":""}</span></span></div>
@@ -5755,8 +5807,9 @@ export function App(){
         {readCount}/{chs.length} read</span>
       </div>
       <div className="mt-3 space-y-2.5">
-       {shownGroups.length?shownGroups.map(([num,rows]:D)=>(
-        <div key={num} className="w-full rounded-xl px-3.5 py-1.5 sm:px-4 sm:py-2.5" style={{background:"var(--surface)"}}>
+       {shownGroups.length?shownGroups.map(([num,rows]:D,i:number)=>(
+        <div key={num} className="anim-chapter w-full rounded-xl px-3.5 py-1.5 sm:px-4 sm:py-2.5"
+         style={{background:"var(--surface)",animationDelay:Math.min(i,15)*40+"ms"}}>
          <div className="hidden pb-1 pt-0.5 text-xs font-bold uppercase tracking-[0.1em] sm:block"
           style={{color:"var(--dim)"}}>CH. {num}</div>
          {rows.map((c:D)=>{const isRead=readSet.has(c.id);
@@ -7391,7 +7444,7 @@ export function App(){
        <span className="h-px flex-1" style={{background:"var(--border)"}}/>
        <span className="rounded-[7px] px-2.5 py-0.5 text-[11px] font-bold" style={{background:"var(--input)",color:"var(--dim)"}}>{dayLabel(p.createdAt)}</span>
        <span className="h-px flex-1" style={{background:"var(--border)"}}/></div>}
-      <article className={`group rounded-xl px-1 py-1 hover:bg-white/[.03] ${grouped?"":"mt-2.5"}`}>
+      <article className={`group rounded-xl px-1 py-1 hover:bg-white/[.03] ${grouped?"":"mt-2.5"}${freshCls(p)}`}>
        {!grouped&&<div className="flex items-center gap-2.5">{userAvatarLink(u,34)}
         <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
          {authorName(u)}
@@ -7503,7 +7556,7 @@ export function App(){
   const postCard=(x:D,compact=false)=>{const u=userById(x.userId);
    const saved=savedIds.includes(String(x.id));
    const preview=bodyText(x).replace(/\s+/g," ").trim();
-   return <article key={x.id} className={`panel relative cursor-pointer transition hover:border-[var(--border-strong)] ${compact?"p-3":"p-4"}`}
+   return <article key={x.id} className={`panel relative cursor-pointer transition hover:border-[var(--border-strong)] ${compact?"p-3":"p-4"}${freshCls(x)}`}
     onClick={()=>{setCommMenuId(null);go({name:"communityPost",id:x.id});}}>
     <div className="flex items-start gap-2.5">{userAvatarLink(u,compact?32:38)}
      <span className="min-w-0 flex-1">
@@ -7719,7 +7772,7 @@ export function App(){
      {isMobile&&<button className="ghost !px-2.5 !py-1 text-xs" onClick={()=>setCommDmPicker(true)}>Change</button>}
     </div>
     <div className="max-h-[46dvh] space-y-2 overflow-y-auto pr-1">
-     {dmPosts.length?[...dmPosts].reverse().map((p:D)=>(<div data-no-i18n key={p.id} className={`max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-3 py-2 text-sm ${p.userId===me.id?"ml-auto text-white":""}`} style={{background:p.userId===me.id?"var(--accent)":"var(--input)"}}>{richText(p.body)}</div>))
+     {dmPosts.length?[...dmPosts].reverse().map((p:D)=>(<div data-no-i18n key={p.id} className={`max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-3 py-2 text-sm ${p.userId===me.id?"ml-auto text-white":""}${freshCls(p)}`} style={{background:p.userId===me.id?"var(--accent)":"var(--input)"}}>{richText(p.body)}</div>))
       :<p className="text-sm" style={{color:"var(--dim)"}}>No messages yet. Say hello and break the ice.</p>}</div>
     <form className="mt-2 flex gap-1.5" onSubmit={e=>{e.preventDefault();if(dmBody.trim()){act("post",{channel:dmChannelFor(dmUser),body:dmBody.trim()});setDmBody("");}}}>
      <input className="inp min-w-0 flex-1 !rounded-xl" placeholder="Message…" aria-label={`Message ${dmUser}`} value={dmBody} onChange={e=>setDmBody(e.target.value)}/>
@@ -7768,7 +7821,7 @@ export function App(){
    const commentRow=(c:D,depth:number)=>{const cu=userById(c.userId);
     const replies=data.comments.filter((x:D)=>x.parentId===c.id)
      .sort((a:D,b:D)=>new Date(a.createdAt).getTime()-new Date(b.createdAt).getTime());
-    return <div key={c.id} className={depth?"ml-6 mt-3 border-l pl-3 sm:ml-10":"mt-4"}
+    return <div key={c.id} className={(depth?"ml-6 mt-3 border-l pl-3 sm:ml-10":"mt-4")+freshCls(c)}
      style={depth?{borderColor:"var(--border)"}:{}}>
      <div className="flex items-center gap-2.5">{userAvatarLink(cu,depth?28:34)}
       <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">{authorName(cu)}
@@ -9442,7 +9495,7 @@ export function App(){
      </section>
      <section className="panel p-4"><h3 className="font-bold">Notifications</h3>
       <div className="divide-y" style={{borderColor:"var(--border-soft)"}}>
-       {toggle("Notifications (master)","Turn off to stop all in-app notifications below. Email verification codes and password-reset links are always delivered so nobody gets locked out.",f.notificationsEnabled!==false,v=>upd({notificationsEnabled:v}))}
+       {toggle("Notifications (master)","Turn off to stop all in-app notifications below. Email verification and password-reset links are always delivered so nobody gets locked out.",f.notificationsEnabled!==false,v=>upd({notificationsEnabled:v}))}
        {toggle("New chapters","Notify bookmarkers when a chapter of a series they follow publishes.",f.notifNewChaptersEnabled!==false,v=>upd({notifNewChaptersEnabled:v}))}
        {toggle("Upload reviews","Upload approvals/rejections, series request updates, trusted-uploader changes, and admin review alerts.",f.notifUploadReviewsEnabled!==false,v=>upd({notifUploadReviewsEnabled:v}))}
        {toggle("Groups","Group invites, joins, pings, role changes, and uploader group applications.",f.notifGroupsEnabled!==false,v=>upd({notifGroupsEnabled:v}))}
@@ -10064,8 +10117,8 @@ export function App(){
        Status: {set.emailProvider==="brevo"&&set.emailApiKey?.has&&set.emailSenderEmail
         ?<b className="text-emerald-300">Brevo connected</b>
         :set.emailProvider==="smtp"
-         ?<><b className="text-amber-300">SMTP saved, not connected.</b> This hosted runtime cannot open SMTP connections, so codes still land in in-app notifications. Use Brevo for real email.</>
-         :<><b className="text-amber-300">Not connected.</b> Password reset links cannot be emailed until you add a Brevo API key and sender.</>}
+         ?<><b className="text-amber-300">SMTP saved, not connected.</b> This hosted runtime cannot open SMTP connections, so verification and reset links cannot be emailed. Use Brevo for real email.</>
+         :<><b className="text-amber-300">Not connected.</b> Verification and password reset links cannot be emailed until you add a Brevo API key and sender.</>}
       </p>
       <form className="mt-4 grid gap-3 sm:grid-cols-2" onSubmit={e=>{e.preventDefault();
         adminAct("saveSettings",{patch:{emailProvider:f.emailProvider,emailSenderName:f.emailSenderName,
@@ -10672,7 +10725,7 @@ export function App(){
       className="inline-flex cursor-pointer items-center gap-1 rounded-[7px] border px-2.5 py-1 text-xs font-semibold transition hover:brightness-125"
       style={{background:d.color+"21",borderColor:d.color+"8c",color:d.color}}
       onClick={e=>{e.stopPropagation();setBadgeLevelsOpen(false);setBadgeSheet({userId:u.id,badgeId:d.id});}}>
-      <Icon n={d.icon} size={13}/>{d.name}</button>)}
+      <Icon solid n={d.icon} size={13}/>{d.name}</button>)}
    </span>);
   let content:D=null;
   let hideMobileTitle=false;
@@ -10704,7 +10757,6 @@ export function App(){
      <p className="mt-1.5 text-sm leading-relaxed" style={{color:"var(--dim)"}}>Verify your account first, then you can carry on.</p>
      <div className="mt-3 flex flex-wrap items-center gap-2">
       <button className="btn" onClick={()=>act("verifySend",{})}>Send verification email</button>
-      <button className="text-sm font-medium text-sky-300 hover:underline" onClick={()=>go({name:"profile",section:"Developers"})}>Enter code</button>
      </div></div>}
     <div className="profile-box flex items-center gap-4 p-4 sm:p-5">
      <span className="shrink-0"><Avatar u={me} size={88}/></span>
@@ -10997,7 +11049,7 @@ export function App(){
        <div key={d.id} className="flex items-center justify-between gap-3 py-2.5">
         <span className="flex min-w-0 items-center gap-2.5">
          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full"
-          style={{background:d.color+"21",color:badgeTierColor(d,d.tierIdx)}}><Icon n={d.icon} size={17}/></span>
+          style={{background:d.color+"21",color:badgeTierColor(d,d.tierIdx)}}><Icon solid n={d.icon} size={17}/></span>
          <span className="min-w-0"><b className="block truncate text-sm">{d.name}</b>
          <span className="block text-xs leading-snug line-clamp-2" style={{color:"var(--dim)"}}>{d.desc}</span></span></span>
         {switchBtn(equippedBadges.includes(d.id),`Show ${d.name} on profile`,()=>toggleShowcase(d.id))}
@@ -11070,7 +11122,7 @@ export function App(){
         act("post",{channel:"wall:"+me.username,body:commentBody.trim(),...(poll?{poll}:{})});
         setCommentBody("");setPollFor("profile-wall",null);}}})}
      {wallPosts.length?wallPosts.map((p:D)=>{const u=userById(p.userId);return(
-      <article key={p.id} className="panel p-4"><div className="flex items-center gap-2">{userAvatarLink(u,32)}
+      <article key={p.id} className={"panel p-4"+freshCls(p)}><div className="flex items-center gap-2">{userAvatarLink(u,32)}
        <span>{authorName(u)}
        <span className="block text-xs" style={{color:"var(--dim)"}}>{ago(p.createdAt)} · <span className="inline-flex items-center gap-0.5"><Icon n="heart" size={11}/>{p.likes}</span></span></span></div>
        {p.body&&<p data-no-i18n className="mt-2 whitespace-pre-wrap break-words text-sm">{richText(p.body)}</p>}
@@ -11085,7 +11137,7 @@ export function App(){
     {pubTab==="Badges"&&(earnedBadges.length?<div className="grid gap-3 sm:grid-cols-2">{earnedBadges.map(d=>(
       <div key={d.name} className="panel flex items-center gap-3 p-4">
        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full"
-        style={{background:d.color+"21",color:badgeTierColor(d,d.tierIdx)}}><Icon n={d.icon} size={20}/></span>
+        style={{background:d.color+"21",color:badgeTierColor(d,d.tierIdx)}}><Icon solid n={d.icon} size={20}/></span>
        <span><b className="text-sm">{d.name}</b><span className="block text-xs" style={{color:"var(--dim)"}}>{d.desc}</span></span></div>))}</div>
      :emptyCard("trophy","No badges yet","Read, bookmark, and join in — your first badge won't take long.","See all badges",()=>go({name:"profile",section:"Badges"})))}
    </div>;
@@ -11386,11 +11438,7 @@ export function App(){
       <Icon n="lock" size={16}/>Public API keys are off for now. Existing keys stop working until they are turned back on; you can still revoke yours below.</div>}
      {!verified&&<div className="profile-box p-4 sm:p-5">
       <button className="btn" onClick={()=>act("verifySend",{})}>Verify your email</button>
-      <p className="mt-2.5 max-w-md text-sm leading-relaxed" style={{color:"var(--dim)"}}>API keys are tied to a verified email ({me.email}). We will email a 6-digit code (valid 10 minutes){site.emailConfigured?"":" once an admin connects Brevo in Admin → Email — codes are never shown in notifications"}.</p>
-      <form className="mt-3 flex max-w-md gap-2" onSubmit={e=>{e.preventDefault();if(verifyCode.trim())act("verifyCheck",{code:verifyCode.trim()});}}>
-       <input className="inp flex-1 font-mono tracking-[0.3em]" inputMode="numeric" maxLength={6} placeholder="6-digit code" aria-label="Verification code"
-        value={verifyCode} onChange={e=>setVerifyCode(e.target.value)}/>
-       <button className="ghost shrink-0" disabled={verifyCode.trim().length<6}>Verify</button></form>
+      <p className="mt-2.5 max-w-md text-sm leading-relaxed" style={{color:"var(--dim)"}}>API keys are tied to a verified email ({me.email}). We will email you a verification link (works once, valid 60 minutes){site.emailConfigured?"":" once an admin connects Brevo in Admin → Email — links are never shown in notifications"}. Open the link in the email to finish.</p>
      </div>}
      <div className="panel p-4">
       <h3 className="flex items-center gap-2 text-[15px] font-bold"><span className="text-sky-400"><Icon n="code" size={17}/></span>Read-only API key</h3>
@@ -11771,7 +11819,7 @@ export function App(){
        <span style={{color:"var(--faint)"}}><Icon n="grip" size={15}/></span>
        <span className="inline-flex items-center gap-1.5 rounded px-2 py-0.5 text-xs font-semibold"
         style={{background:d.color+"2e",color:"color-mix(in srgb,"+d.color+" 72%,var(--text))"}}>
-        <Icon n={badgeTierIcon(d,d.tierIdx)} size={12}/>{d.name}</span>
+        <Icon solid n={badgeTierIcon(d,d.tierIdx)} size={12}/>{d.name}</span>
        {!d.earned&&<span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-300">
         <Icon n="lock" size={11}/>Locked, not shown</span>}
        <span className="ml-auto flex items-center gap-0.5">
@@ -11801,7 +11849,7 @@ export function App(){
          <span className="flex min-w-0 items-start gap-3">
           <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl"
            style={{background:(earned?d.color:"#64748b")+"26",color:earned?badgeTierColor(d,curIdx):"var(--faint)"}}>
-           <Icon n={badgeTierIcon(d,curIdx)} size={20}/></span>
+           <Icon solid n={badgeTierIcon(d,curIdx)} size={20}/></span>
           <span className="min-w-0">
            <span className="flex flex-wrap items-center gap-1.5">
             <b className="text-sm">{d.name}</b>
@@ -11822,7 +11870,7 @@ export function App(){
            style={i<=curIdx
             ?{borderColor:d.color+"66",background:d.color+"26",color:"color-mix(in srgb,"+d.color+" 72%,var(--text))"}
             :{borderColor:"var(--border-soft)",color:"var(--faint)"}}>
-           <Icon n={badgeTierIcon(d,i)} size={12}/>{label}{d.unit?" · "+fmt(need):""}
+           <Icon solid n={badgeTierIcon(d,i)} size={12}/>{label}{d.unit?" · "+fmt(need):""}
            {i>curIdx&&<Icon n="lock" size={9}/>}
           </span>))}
         </div>
@@ -12894,7 +12942,8 @@ export function App(){
   {view.name==="userProfile"&&userProfilePage(view.id)}
   {view.name==="admin"&&adminPage()}
   {view.name==="resetPassword"&&resetPasswordPage()}
-  {!["home","explore","foryou","series","seriesEdit","reader","lists","list","groups","group","groupPost","leaderboard","community","communityPost","upload","seriesRequest","premium","feedback","doc","profile","userProfile","admin","resetPassword"].includes(view.name)&&notFoundPage("page")}
+  {view.name==="verifyEmail"&&verifyEmailPage()}
+  {!["home","explore","foryou","series","seriesEdit","reader","lists","list","groups","group","groupPost","leaderboard","community","communityPost","upload","seriesRequest","premium","feedback","doc","profile","userProfile","admin","resetPassword","verifyEmail"].includes(view.name)&&notFoundPage("page")}
   </div>
   {footer}
   {view.name!=="reader"&&view.name!=="premium"&&<div className="px-4">{adSlot("below content")}</div>}

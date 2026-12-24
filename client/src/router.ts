@@ -184,6 +184,8 @@ export function pathForView(view: RouteView, lookup?: RouteLookup): string {
       return "/admin";
     case "resetPassword":
       return "/reset-password";
+    case "verifyEmail":
+      return "/verify-email";
     case "profile": {
       // Overview adalah section bawaan: /profile saja, tanpa slug.
       const section = view.section || "Overview";
@@ -247,6 +249,8 @@ export function parsePath(pathname: string): RouteView | null {
       case "admin": return { name: "admin" };
       // Link reset password dari email: /reset-password?token=...
       case "reset-password": return { name: "resetPassword" };
+      // Link verifikasi email: /verify-email + token di query.
+      case "verify-email": return { name: "verifyEmail" };
       case "profile": return { name: "profile", section: "Overview" };
       default: return null;
     }

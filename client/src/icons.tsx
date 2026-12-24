@@ -1,5 +1,5 @@
 // Semua ikon Suica memakai Heroicons (ikon resmi Tailwind), varian
-// outline 24px dari @heroicons/react. Nama lama (menu, msg, chev,
+// outline 24px dari @heroicons/react; ikon badge varian solid/tebal. Nama lama (menu, msg, chev,
 // nama ikon badge di shared-rules, dst) dipetakan ke Heroicon
 // terdekat di sini, satu-satunya sumber ikon client: App, composer,
 // novel-editor, dan ad-slot semua lewat komponen Icon ini.
@@ -136,6 +136,68 @@ import UsersIcon from "@heroicons/react/24/outline/UsersIcon";
 import ViewfinderCircleIcon from "@heroicons/react/24/outline/ViewfinderCircleIcon";
 import XMarkIcon from "@heroicons/react/24/outline/XMarkIcon";
 
+import SolidAcademicCapIcon from "@heroicons/react/24/solid/AcademicCapIcon";
+import SolidArrowPathRoundedSquareIcon from "@heroicons/react/24/solid/ArrowPathRoundedSquareIcon";
+import SolidArrowUpTrayIcon from "@heroicons/react/24/solid/ArrowUpTrayIcon";
+import SolidArrowUturnLeftIcon from "@heroicons/react/24/solid/ArrowUturnLeftIcon";
+import SolidArrowsRightLeftIcon from "@heroicons/react/24/solid/ArrowsRightLeftIcon";
+import SolidBarsArrowDownIcon from "@heroicons/react/24/solid/BarsArrowDownIcon";
+import SolidBellSnoozeIcon from "@heroicons/react/24/solid/BellSnoozeIcon";
+import SolidBookOpenIcon from "@heroicons/react/24/solid/BookOpenIcon";
+import SolidBookmarkIcon from "@heroicons/react/24/solid/BookmarkIcon";
+import SolidBookmarkSquareIcon from "@heroicons/react/24/solid/BookmarkSquareIcon";
+import SolidCakeIcon from "@heroicons/react/24/solid/CakeIcon";
+import SolidCalendarDaysIcon from "@heroicons/react/24/solid/CalendarDaysIcon";
+import SolidCameraIcon from "@heroicons/react/24/solid/CameraIcon";
+import SolidChartBarIcon from "@heroicons/react/24/solid/ChartBarIcon";
+import SolidChatBubbleOvalLeftIcon from "@heroicons/react/24/solid/ChatBubbleOvalLeftIcon";
+import SolidCheckBadgeIcon from "@heroicons/react/24/solid/CheckBadgeIcon";
+import SolidCheckIcon from "@heroicons/react/24/solid/CheckIcon";
+import SolidClockIcon from "@heroicons/react/24/solid/ClockIcon";
+import SolidComputerDesktopIcon from "@heroicons/react/24/solid/ComputerDesktopIcon";
+import SolidCubeTransparentIcon from "@heroicons/react/24/solid/CubeTransparentIcon";
+import SolidCursorArrowRippleIcon from "@heroicons/react/24/solid/CursorArrowRippleIcon";
+import SolidDocumentTextIcon from "@heroicons/react/24/solid/DocumentTextIcon";
+import SolidExclamationCircleIcon from "@heroicons/react/24/solid/ExclamationCircleIcon";
+import SolidExclamationTriangleIcon from "@heroicons/react/24/solid/ExclamationTriangleIcon";
+import SolidEyeIcon from "@heroicons/react/24/solid/EyeIcon";
+import SolidEyeSlashIcon from "@heroicons/react/24/solid/EyeSlashIcon";
+import SolidFaceSmileIcon from "@heroicons/react/24/solid/FaceSmileIcon";
+import SolidFireIcon from "@heroicons/react/24/solid/FireIcon";
+import SolidFlagIcon from "@heroicons/react/24/solid/FlagIcon";
+import SolidGifIcon from "@heroicons/react/24/solid/GifIcon";
+import SolidGiftTopIcon from "@heroicons/react/24/solid/GiftTopIcon";
+import SolidGlobeAltIcon from "@heroicons/react/24/solid/GlobeAltIcon";
+import SolidGlobeAmericasIcon from "@heroicons/react/24/solid/GlobeAmericasIcon";
+import SolidGlobeEuropeAfricaIcon from "@heroicons/react/24/solid/GlobeEuropeAfricaIcon";
+import SolidHandThumbUpIcon from "@heroicons/react/24/solid/HandThumbUpIcon";
+import SolidHeartIcon from "@heroicons/react/24/solid/HeartIcon";
+import SolidHomeModernIcon from "@heroicons/react/24/solid/HomeModernIcon";
+import SolidKeyIcon from "@heroicons/react/24/solid/KeyIcon";
+import SolidLifebuoyIcon from "@heroicons/react/24/solid/LifebuoyIcon";
+import SolidLightBulbIcon from "@heroicons/react/24/solid/LightBulbIcon";
+import SolidListBulletIcon from "@heroicons/react/24/solid/ListBulletIcon";
+import SolidMagnifyingGlassIcon from "@heroicons/react/24/solid/MagnifyingGlassIcon";
+import SolidMapIcon from "@heroicons/react/24/solid/MapIcon";
+import SolidMegaphoneIcon from "@heroicons/react/24/solid/MegaphoneIcon";
+import SolidMoonIcon from "@heroicons/react/24/solid/MoonIcon";
+import SolidNewspaperIcon from "@heroicons/react/24/solid/NewspaperIcon";
+import SolidNumberedListIcon from "@heroicons/react/24/solid/NumberedListIcon";
+import SolidPaintBrushIcon from "@heroicons/react/24/solid/PaintBrushIcon";
+import SolidPencilIcon from "@heroicons/react/24/solid/PencilIcon";
+import SolidPhotoIcon from "@heroicons/react/24/solid/PhotoIcon";
+import SolidRadioIcon from "@heroicons/react/24/solid/RadioIcon";
+import SolidRectangleStackIcon from "@heroicons/react/24/solid/RectangleStackIcon";
+import SolidRocketLaunchIcon from "@heroicons/react/24/solid/RocketLaunchIcon";
+import SolidScissorsIcon from "@heroicons/react/24/solid/ScissorsIcon";
+import SolidShieldCheckIcon from "@heroicons/react/24/solid/ShieldCheckIcon";
+import SolidSparklesIcon from "@heroicons/react/24/solid/SparklesIcon";
+import SolidStarIcon from "@heroicons/react/24/solid/StarIcon";
+import SolidSunIcon from "@heroicons/react/24/solid/SunIcon";
+import SolidSwatchIcon from "@heroicons/react/24/solid/SwatchIcon";
+import SolidTrophyIcon from "@heroicons/react/24/solid/TrophyIcon";
+import SolidUserIcon from "@heroicons/react/24/solid/UserIcon";
+import SolidUsersIcon from "@heroicons/react/24/solid/UsersIcon";
 type HeroIcon = typeof Bars3Icon;
 const ICONS: Record<string, HeroIcon> = {
   menu: Bars3Icon,
@@ -275,12 +337,86 @@ const ICONS: Record<string, HeroIcon> = {
   hourglass: BarsArrowDownIcon,
 };
 
+// Ikon badge memakai varian solid/tebal Heroicons (24/solid), ikon UI
+// lain tetap outline. Hanya nama ikon badge yang dipetakan di sini;
+// nama di luar peta jatuh ke outline biasa.
+const SOLID_ICONS: Record<string, HeroIcon> = {
+  award: SolidBookmarkSquareIcon,
+  badgeCheck: SolidCheckBadgeIcon,
+  book: SolidBookOpenIcon,
+  bookmark: SolidBookmarkIcon,
+  calendar: SolidCalendarDaysIcon,
+  camera: SolidCameraIcon,
+  candle: SolidLightBulbIcon,
+  chart: SolidChartBarIcon,
+  check: SolidCheckIcon,
+  clock: SolidClockIcon,
+  coffee: SolidCakeIcon,
+  compass: SolidLifebuoyIcon,
+  crown: SolidTrophyIcon,
+  eye: SolidEyeIcon,
+  feather: SolidPaintBrushIcon,
+  flag: SolidFlagIcon,
+  flame: SolidFireIcon,
+  flower: SolidGiftTopIcon,
+  gem: SolidCubeTransparentIcon,
+  ghost: SolidEyeSlashIcon,
+  glasses: SolidEyeIcon,
+  globe: SolidGlobeAltIcon,
+  gradCap: SolidAcademicCapIcon,
+  heart: SolidHeartIcon,
+  heartCrack: SolidExclamationCircleIcon,
+  history: SolidArrowUturnLeftIcon,
+  hourglass: SolidBarsArrowDownIcon,
+  image: SolidPhotoIcon,
+  infinity: SolidArrowPathRoundedSquareIcon,
+  key: SolidKeyIcon,
+  keyboard: SolidComputerDesktopIcon,
+  laugh: SolidGifIcon,
+  layers: SolidRectangleStackIcon,
+  list: SolidListBulletIcon,
+  listOrdered: SolidNumberedListIcon,
+  map: SolidMapIcon,
+  megaphone: SolidMegaphoneIcon,
+  moon: SolidMoonIcon,
+  mountain: SolidPhotoIcon,
+  msg: SolidChatBubbleOvalLeftIcon,
+  note: SolidDocumentTextIcon,
+  owl: SolidEyeIcon,
+  palette: SolidSwatchIcon,
+  pencil: SolidPencilIcon,
+  planet: SolidGlobeAmericasIcon,
+  radio: SolidRadioIcon,
+  rocket: SolidRocketLaunchIcon,
+  scroll: SolidNewspaperIcon,
+  search: SolidMagnifyingGlassIcon,
+  shield: SolidShieldCheckIcon,
+  skull: SolidExclamationTriangleIcon,
+  smile: SolidFaceSmileIcon,
+  sofa: SolidHomeModernIcon,
+  sparkle: SolidSparklesIcon,
+  sprout: SolidSparklesIcon,
+  star: SolidStarIcon,
+  sun: SolidSunIcon,
+  swords: SolidScissorsIcon,
+  thumb: SolidHandThumbUpIcon,
+  timer: SolidBellSnoozeIcon,
+  tree: SolidGlobeEuropeAfricaIcon,
+  trophy: SolidTrophyIcon,
+  upload: SolidArrowUpTrayIcon,
+  user: SolidUserIcon,
+  users: SolidUsersIcon,
+  wand: SolidCursorArrowRippleIcon,
+  wind: SolidArrowsRightLeftIcon,
+};
+
 // size = px; strokeWidth bawaan Heroicons outline 1.5, bisa
-// ditebalkan pemanggil (mis. centang checkbox).
-export function Icon({ n, size = 20, strokeWidth = 1.5 }: {
-  n: string; size?: number; strokeWidth?: number;
+// ditebalkan pemanggil (mis. centang checkbox). solid=true memakai
+// varian filled/tebal (khusus ikon badge).
+export function Icon({ n, size = 20, strokeWidth = 1.5, solid = false }: {
+  n: string; size?: number; strokeWidth?: number; solid?: boolean;
 }) {
-  const Cmp = ICONS[n] || BookOpenIcon;
+  const Cmp = (solid && SOLID_ICONS[n]) || ICONS[n] || BookOpenIcon;
   return <Cmp width={size} height={size} strokeWidth={strokeWidth}
     aria-hidden="true" className="shrink-0" />;
 }

@@ -729,8 +729,21 @@ const DICT: Record<string, string> = {
   "Verify email": "Verifikasi email", "Verify my email": "Verifikasi email saya", "Verify": "Verifikasi",
   "Verify your email": "Verifikasi emailmu", "Verify your email address": "Verifikasi alamat emailmu",
   "Verify your account first, then you can carry on.": "Verifikasi akunmu dulu, baru kamu bisa lanjut.",
-  "Send verification email": "Kirim email verifikasi", "Enter code": "Masukkan kode",
-  "Verification code": "Kode verifikasi",
+  "Send verification email": "Kirim email verifikasi",
+  "Verifying your email…": "Memverifikasi emailmu…",
+  "One moment while we check your link.": "Sebentar, linkmu sedang kami periksa.",
+  "Verification link not valid": "Link verifikasi tidak valid",
+  "Request a new link": "Minta link baru",
+  "That verification link is invalid or has expired. Sign in and request a new one from Profile → Developers.":
+   "Link verifikasi itu tidak valid atau sudah kedaluwarsa. Masuk lalu minta yang baru lewat Profil → Pengembang.",
+  "This page needs the verification link from your email. Sign in and request a new one from Profile → Developers.":
+   "Halaman ini butuh link verifikasi dari emailmu. Masuk lalu minta yang baru lewat Profil → Pengembang.",
+  "Could not reach the server. Check your connection and open the link again.":
+   "Server tidak bisa dihubungi. Periksa koneksimu lalu buka linknya lagi.",
+  "Too many verification links requested. Wait an hour and try again.":
+   "Terlalu sering meminta link verifikasi. Tunggu sejam lalu coba lagi.",
+  "Too many verification attempts. Wait 15 minutes and try again.":
+   "Terlalu banyak percobaan verifikasi. Tunggu 15 menit lalu coba lagi.",
   "Still unverified — send the verification email first.": "Masih belum terverifikasi — kirim email verifikasi dulu.",
   "See more": "Lihat lagi", "Link your Discord": "Hubungkan Discordmu", "Link Discord": "Hubungkan Discord",
   "Connect your Discord account so it shows on your profile and you can use Suica bot commands as a verified member.": "Sambungkan akun Discord-mu biar tampil di profil dan kamu bisa memakai perintah bot Suica sebagai member terverifikasi.",
@@ -1331,7 +1344,7 @@ const DICT: Record<string, string> = {
   "Show the Leaderboard page and its menu links.": "Tampilkan halaman Papan peringkat dan tautan menunya.",
   "Sign-ins expire this many days after login, including existing sessions. 0 = never expires.": "Sesi masuk kedaluwarsa sekian hari setelah login, termasuk sesi yang sudah ada. 0 = tidak pernah kedaluwarsa.",
   "Turn off to pause comments and reviews everywhere (admins can still post).": "Matikan untuk menjeda komentar dan ulasan di mana-mana (admin tetap bisa posting).",
-  "Turn off to stop all in-app notifications below. Email verification codes and password-reset links are always delivered so nobody gets locked out.": "Matikan untuk menghentikan semua notifikasi di aplikasi di bawah. Kode verifikasi email dan link reset kata sandi selalu dikirim biar tidak ada yang terkunci di luar.",
+  "Turn off to stop all in-app notifications below. Email verification and password-reset links are always delivered so nobody gets locked out.": "Matikan untuk menghentikan semua notifikasi di aplikasi di bawah. Link verifikasi email dan reset kata sandi selalu dikirim biar tidak ada yang terkunci di luar.",
   "Turn off to stop new accounts. Existing readers can still sign in.": "Matikan untuk menghentikan akun baru. Pembaca lama tetap bisa masuk.",
   "Uploaders become trusted automatically at this many published chapters. 0 = manual only. Lowering it promotes existing uploaders on save.": "Pengunggah otomatis jadi tepercaya setelah menerbitkan sekian bab. 0 = manual saja. Menurunkannya langsung mempromosikan pengunggah yang sudah ada saat disimpan.",
   "When a reader applies to start an uploader group from Upload, their application waits here.": "Saat pembaca mengajukan grup uploader dari menu Unggah, pengajuannya menunggu di sini.",

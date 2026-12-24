@@ -65,6 +65,15 @@ img,video,canvas,svg{max-width:100%}
 .anim-tab{animation:fadeIn .24s var(--ease-fade) backwards,riseInSm .38s var(--ease-out) backwards}
 .anim-fade{animation:fadeIn .24s var(--ease-fade) backwards}
 .anim-card{animation:fadeIn .22s var(--ease-fade) backwards,cardIn .5s var(--ease-out) backwards}
+/* List chapter: masuk fade+rise, delay stagger 40ms per item dipasang
+   inline (dibatasi 600ms di App supaya list panjang tidak menunggu).
+   Opacity/transform saja, layout tidak bergeser. */
+.anim-chapter{animation:fadeIn .3s var(--ease-fade) backwards,riseInSm .4s var(--ease-out) backwards}
+/* Item komentar/chat/forum yang baru diposting: fade+slide naik halus.
+   Hanya item segar (<3 detik) yang dapat kelas ini dari App, item lama
+   tidak ikut beranimasi; reduced-motion dimatikan aturan global. */
+@keyframes postIn{from{transform:translate3d(0,8px,0) scale(.995)}to{transform:none}}
+.anim-post{animation:fadeIn .32s var(--ease-fade) backwards,postIn .38s var(--ease-out) backwards}
 /* Kartu di luar layar: lewati render/paint sampai mendekati viewport (HP). */
 .cv-auto{content-visibility:auto;contain-intrinsic-size:auto 254px}
 @media (min-width:640px){.cv-auto{contain-intrinsic-size:auto 290px}}
