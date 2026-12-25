@@ -9854,19 +9854,20 @@ export function App(){
        Payment gateway: {set.paymentProvider==="none"?"not connected — checkout is manual/admin grant only.":set.paymentProvider+" keys saved, but live charging is not connected in this hosted runtime."}
        {" "}<button className="font-semibold text-sky-300 hover:underline" onClick={()=>setAdminTab("Email & payment")}>Payment settings</button></p>
      </div>}
-     <input className="inp mb-3" placeholder="Search profile name, username, or email…" aria-label="Search users" value={adminQ} onChange={e=>setAdminQ(e.target.value)}/>
+     <input className="inp mb-3 h-10" placeholder="Search profile name, username, or email…" aria-label="Search users" value={adminQ} onChange={e=>setAdminQ(e.target.value)}/>
      <div className="space-y-2">{rows.map((u:D)=>{const pub=userById(u.id);const open=!!adminUserOpen[u.id];return(
       <div key={u.id} className="panel">
        <div className="row-hover flex w-full cursor-pointer items-center gap-3 rounded-[13px] p-3 text-left"
         onClick={()=>setAdminUserOpen(o=>({...o,[u.id]:!o[u.id]}))}>
         {pub?userAvatarLink(pub,38):<Avatar u={{username:u.username,profileName:u.profileName,hue:212}} size={38}/>}
         <span className="min-w-0 flex-1">
-         <span className="flex min-w-0 items-center">{userLink(pub,{fallback:u.profileName||u.username,className:"truncate text-sm font-bold"})}<span className="ml-1.5 shrink-0 text-xs" style={{color:"var(--dim)"}}>@{u.username}</span>
-          {u.role==="admin"&&<span className="ml-1.5 rounded bg-red-500/20 px-1.5 py-0.5 text-[10px] font-bold text-red-300">ADMIN</span>}
-          {u.banned===1&&<span className="ml-1.5 rounded bg-red-600 px-1.5 py-0.5 text-[10px] font-bold text-white">BANNED</span>}
-          {u.premium&&<span className="ml-1.5 rounded bg-sky-500/25 px-1.5 py-0.5 text-[10px] font-bold text-sky-200">PREMIUM</span>}
-          {u.seeded&&<span className="ml-1.5 rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-bold" style={{color:"var(--dim)"}}>SEEDED</span>}</span>
-         <span className="block truncate text-xs" style={{color:"var(--dim)"}}>{u.email} · {fmt(reputationOf(u))} Reputation · {u.seriesCount} series · {u.commentCount} comments
+         <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">{userLink(pub,{fallback:u.profileName||u.username,className:"min-w-0 truncate text-sm font-bold"})}<span className="shrink-0 text-xs" style={{color:"var(--dim)"}}>@{u.username}</span>
+          {u.role==="admin"&&<span className="shrink-0 rounded-md border border-red-400/40 bg-red-500/15 px-1.5 py-0.5 text-[10px] font-bold leading-none text-red-300">ADMIN</span>}
+          {u.banned===1&&<span className="shrink-0 rounded-md border border-red-400/50 bg-red-500/15 px-1.5 py-0.5 text-[10px] font-bold leading-none text-red-300">BANNED</span>}
+          {u.premium&&<span className="shrink-0 rounded-md border border-sky-400/40 bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-bold leading-none text-sky-200">PREMIUM</span>}
+          {u.seeded&&<span className="shrink-0 rounded-md border border-white/20 bg-white/10 px-1.5 py-0.5 text-[10px] font-bold leading-none" style={{color:"var(--dim)"}}>SEEDED</span>}</span>
+         <span className="mt-0.5 block break-all text-xs leading-relaxed" style={{color:"var(--dim)"}}>{u.email}</span>
+         <span className="block text-xs leading-relaxed" style={{color:"var(--dim)"}}>{fmt(reputationOf(u))} Reputation · {u.seriesCount} series · {u.commentCount} comments
           {u.totpEnabled?" · 2FA on":""}{u.premium?" · "+u.premium:""} · joined {new Date(u.createdAt).toLocaleDateString()}</span>
         </span>
         <button type="button" className="shrink-0 rounded-lg p-1" aria-expanded={open}
@@ -9874,22 +9875,25 @@ export function App(){
          onClick={e=>{e.stopPropagation();setAdminUserOpen(o=>({...o,[u.id]:!o[u.id]}));}}>
          <span className={`acc-chev block ${open?"open":""}`} style={{color:"var(--dim)"}} aria-hidden="true"><Icon n="chev" size={18}/></span></button>
        </div>
-       {open&&<div className="anim-fade mx-3 mb-3 flex flex-wrap items-center gap-1.5 border-t pt-2.5" style={{borderColor:"var(--border-soft)"}}>
-        <label className="flex items-center gap-1.5 text-xs font-medium" style={{color:"var(--dim)"}}>Role
-         <Select className="inp inp-role !w-auto !py-1.5 text-sm" aria-label={`Role of ${u.profileName||u.username}`} value={u.role} disabled={u.id===me.id}
+       {open&&<div className="anim-fade mx-3 mb-3 grid grid-cols-2 items-stretch gap-2 border-t pt-3 sm:flex sm:flex-wrap sm:items-center" style={{borderColor:"var(--border-soft)"}}>
+        <label className="flex flex-col items-stretch gap-1 text-xs font-medium" style={{color:"var(--dim)"}}>Role
+         <Select className="inp inp-role h-10 w-full !py-1.5 text-sm sm:w-36" aria-label={`Role of ${u.profileName||u.username}`} value={u.role} disabled={u.id===me.id}
           onChange={e=>adminAct("userRole",{id:u.id,role:e.target.value})}>
           <option value="user">User</option><option value="admin">Admin</option></Select></label>
         {u.id!==me.id&&(u.banned
-         ?<button className="ghost btn-unban !py-1.5 text-sm" onClick={()=>adminAct("userBan",{id:u.id,banned:false})}>Unban</button>
-         :<button className="ghost btn-danger !py-1.5 text-sm" onClick={()=>askConfirm("Ban "+(u.profileName||u.username)+" (@" +u.username+")?","They will be signed out everywhere, cannot sign in, and their comments and posts are hidden.",()=>adminAct("userBan",{id:u.id,banned:true}))}>Ban</button>)}
-        <label className="flex items-center gap-1.5 text-xs font-medium" style={{color:"var(--dim)"}}>Plan
-         <Select className="inp inp-plan !w-auto !py-1.5 text-sm" aria-label={`Premium plan for ${u.profileName||u.username}`} value={premiumPlan[u.id]||"Monthly"}
+         ?<button className="ghost btn-unban max-sm:self-end h-10 w-full text-sm sm:w-auto" onClick={()=>adminAct("userBan",{id:u.id,banned:false})}>Unban</button>
+         :<button className="ghost btn-danger max-sm:self-end h-10 w-full text-sm sm:w-auto" onClick={()=>askConfirm("Ban "+(u.profileName||u.username)+" (@" +u.username+")?","They will be signed out everywhere, cannot sign in, and their comments and posts are hidden.",()=>adminAct("userBan",{id:u.id,banned:true}))}>Ban</button>)}
+        {u.premium
+         ?<button className="ghost btn-revoke max-sm:self-end h-10 w-full text-sm sm:w-auto" onClick={()=>adminAct("premiumRevoke",{id:u.id})}>Revoke Premium</button>
+         :<>
+        <label className="flex flex-col items-stretch gap-1 text-xs font-medium" style={{color:"var(--dim)"}}>Plan
+         <Select className="inp inp-plan h-10 w-full !py-1.5 text-sm sm:w-36" aria-label={`Premium plan for ${u.profileName||u.username}`} value={premiumPlan[u.id]||"Monthly"}
           onChange={e=>setPremiumPlan({...premiumPlan,[u.id]:e.target.value})}>
           {["Monthly","Yearly","Lifetime"].map(pl=><option key={pl}>{pl}</option>)}</Select></label>
-        <button className="ghost btn-grant !py-1.5 text-sm" disabled={site.premiumEnabled===false} title={site.premiumEnabled===false?"Premium feature is disabled":""} onClick={()=>adminAct("premiumGrant",{id:u.id,plan:premiumPlan[u.id]||"Monthly"})}>Grant Premium</button>
-        {u.premium&&<button className="ghost btn-revoke !py-1.5 text-sm" onClick={()=>adminAct("premiumRevoke",{id:u.id})}>Revoke Premium</button>}
-        <button className="ghost !py-1.5 text-sm" onClick={()=>askConfirm("Email a password reset link to "+(u.profileName||u.username)+"?","A one-time link (valid 60 minutes) will be emailed to "+u.email+". Their current password keeps working until they use it.",()=>adminAct("userResetLink",{id:u.id}))}>Email reset link</button>
-        {u.id!==me.id&&<button className="ghost btn-danger !py-1.5 text-sm" onClick={()=>askConfirm("Delete "+(u.profileName||u.username)+" (@" +u.username+")?","Their account, comments, posts, lists, and library are deleted. Their series stay, without an uploader.",()=>adminAct("userDelete",{id:u.id}))}>Delete user</button>}
+        <button className="ghost btn-grant max-sm:self-end h-10 w-full text-sm sm:w-auto" disabled={site.premiumEnabled===false} title={site.premiumEnabled===false?"Premium feature is disabled":""} onClick={()=>adminAct("premiumGrant",{id:u.id,plan:premiumPlan[u.id]||"Monthly"})}>Grant Premium</button>
+         </>}
+        {!u.seeded&&<button className="ghost col-span-2 h-10 w-full text-sm sm:col-span-1 sm:w-auto" onClick={()=>askConfirm("Email a password reset link to "+(u.profileName||u.username)+"?","A one-time link (valid 60 minutes) will be emailed to "+u.email+". Their current password keeps working until they use it.",()=>adminAct("userResetLink",{id:u.id}))}>Email reset link</button>}
+        {u.id!==me.id&&<button className="ghost btn-danger max-sm:self-end h-10 w-full text-sm sm:w-auto" onClick={()=>askConfirm("Delete "+(u.profileName||u.username)+" (@" +u.username+")?","Their account, comments, posts, lists, and library are deleted. Their series stay, without an uploader.",()=>adminAct("userDelete",{id:u.id}))}>Delete user</button>}
        </div>}
       </div>);})}
       {rows.length===0&&empty(adminTab==="Premium"?"No Premium members yet. You can grant Premium from the Users tab.":"No users match that search.")}
@@ -10558,7 +10562,7 @@ export function App(){
      <Icon n="reload" size={15}/>Refresh</button>
    </div>
    <div className="mt-5 grid items-start gap-5 lg:grid-cols-[210px_1fr]">
-    <nav className="mobile-sticky-nav panel flex snap-x gap-1 overflow-x-auto p-1.5 no-scrollbar lg:sticky lg:top-20 lg:flex-col lg:p-2" aria-label="Admin sections">
+    <nav className="mobile-sticky-nav admin-tab-nav panel flex snap-x gap-1 overflow-x-auto p-1.5 no-scrollbar lg:sticky lg:top-20 lg:flex-col lg:p-2" aria-label="Admin sections">
      {tabs.map(([label,icon])=>(
       <button key={label} aria-current={adminTab===label?"page":undefined}
        ref={adminTab===label?(el:HTMLButtonElement|null)=>{el?.scrollIntoView({block:"nearest",inline:"center"});}:undefined}

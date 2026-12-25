@@ -44,6 +44,8 @@ img,video,canvas,svg{max-width:100%}
 .chip.on{background:linear-gradient(135deg,var(--accent-deep),var(--accent2));border-color:transparent;color:var(--on-accent);box-shadow:0 4px 16px color-mix(in srgb,var(--accent) 35%,transparent)}
 .panel{background:var(--panel);border:1px solid var(--border);border-radius:14px}
 .no-scrollbar::-webkit-scrollbar{display:none}.no-scrollbar{scrollbar-width:none}
+/* Tab admin mobile: fade di kedua tepi sebagai petunjuk bisa digeser. */
+@media (max-width:1023px){.admin-tab-nav{scroll-padding-inline:.5rem;-webkit-mask-image:linear-gradient(90deg,transparent,#000 18px,#000 calc(100% - 18px),transparent);mask-image:linear-gradient(90deg,transparent,#000 18px,#000 calc(100% - 18px),transparent)}}
 /* ---- motion (port persis hosted) ----
    Fade-through ala Material, tanpa ghost overlap: konten lama memudar
    keluar 85ms (WAAPI di App.tsx, --ease-in) sampai benar-benar hilang,
