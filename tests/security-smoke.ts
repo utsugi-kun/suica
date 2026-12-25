@@ -123,6 +123,67 @@ check("profile name defaults/backfills to username",
     !(await call("appAuthExchange", { code: issued2.data, state })).ok);
 }
 
+// --- mobile API: token device, bookmark/progress/komentar, early ---
+{
+  const mob = async (op: string, token = "", payload: unknown = {}) => {
+    const r = await call("mobileApi", { op, token, payload: JSON.stringify(payload) });
+    return { ...r, json: r.data ? JSON.parse(r.data) : null };
+  };
+  check("mobile login wrong password generic 401",
+    (await mob("login", "", { identifier: "alice", password: "salah-password" })).status === 401);
+  const mLogin = await mob("login", "", { identifier: "alice@example.com", password: STRONG, deviceName: "POCO tes" });
+  check("mobile login by email issues smt_ token + user",
+    mLogin.ok && mLogin.json.token.startsWith("smt_") && mLogin.json.user.username === "alice");
+  const mTok = mLogin.json.token as string;
+  const stored = (sqlite.query("SELECT value FROM prefs WHERE user_id=? AND key='mobileTokens'").get(aliceId) as any).value as string;
+  check("mobile token stored hashed only", !stored.includes(mTok) && stored.includes("POCO tes"));
+  check("mobile me with token", (await mob("me", mTok)).json.user.username === "alice");
+  check("mobile write without token 401", (await mob("bookmarkSet", "", { seriesId: 1, status: "Reading" })).status === 401);
+  check("mobile register directed to web", (await mob("register", "", {})).json.registerViaWeb === true);
+  const nowMs = Date.now();
+  sqlite.exec(`INSERT INTO series (id,title,type,status,genres,tags,synopsis,author,artist,year,hue,adult,approved,created_at,updated_at)
+    VALUES (9001,'Mobile Tes','Manga','Ongoing','Action','','Sinopsis','Penulis','',2026,265,0,1,${nowMs},${nowMs})`);
+  sqlite.exec(`INSERT INTO chapters (id,series_id,number,title,pages,content,status,created_at)
+    VALUES (9001,9001,1,'Bab 1',2,'','published',${nowMs})`);
+  sqlite.query(`INSERT INTO chapters (id,series_id,number,title,pages,content,status,scheduled_at,created_at)
+    VALUES (9002,9001,2,'Bab Early',2,'RAHASIA-EARLY','scheduled',?,?)`).run(nowMs + 86400000, nowMs);
+  check("mobile bookmark set + list",
+    (await mob("bookmarkSet", mTok, { seriesId: 9001, status: "Reading" })).ok
+    && (await mob("bookmarks", mTok)).json.bookmarks.some((b: any) => b.series.id === 9001 && b.status === "Reading"));
+  check("mobile progress set + list",
+    (await mob("progressSet", mTok, { seriesId: 9001, chapterId: 9001, progress: 50 })).ok
+    && (await mob("progressList", mTok)).json.history.some((h: any) => h.series.id === 9001 && h.progress === 50));
+  const mComment = await mob("commentPost", mTok, { seriesId: 9001, body: "Komentar dari app" });
+  check("mobile comment post + list",
+    mComment.ok && (await mob("comments", mTok, { seriesId: 9001 })).json.comments
+      .some((c: any) => c.id === mComment.json.comment.id && c.mine));
+  const bobLogin = await mob("login", "", { identifier: "bob", password: STRONG, deviceName: "HP Bob" });
+  check("mobile cannot delete another user's comment",
+    (await mob("commentDelete", bobLogin.json.token, { commentId: mComment.json.comment.id })).status === 403);
+  check("mobile comment like toggles",
+    (await mob("commentLike", bobLogin.json.token, { commentId: mComment.json.comment.id })).json.liked === true);
+  const early = await mob("chapter", mTok, { chapterId: 9002 });
+  check("mobile early chapter content hidden from free user",
+    early.status === 404 && !JSON.stringify(early).includes("RAHASIA-EARLY"));
+  const serDetail = await mob("series", mTok, { seriesId: 9001 });
+  check("mobile series lists early chapter locked without content",
+    serDetail.json.chapters.some((c: any) => c.id === 9002 && c.locked && c.early));
+  const devs = await mob("devices", aliceTok);
+  check("mobile devices visible from web session",
+    devs.ok && devs.json.devices.some((d: any) => d.name === "POCO tes"));
+  const devId = devs.json.devices.find((d: any) => d.name === "POCO tes").id;
+  check("mobile revoke device then token 401",
+    (await mob("revokeDevice", aliceTok, { deviceId: devId })).ok
+    && (await mob("me", mTok)).status === 401);
+  // Token kedaluwarsa: login lagi lalu paksa expiresAt lewat.
+  const mLogin2 = await mob("login", "", { identifier: "alice", password: STRONG, deviceName: "HP lama" });
+  const prefRow = sqlite.query("SELECT value FROM prefs WHERE user_id=? AND key='mobileTokens'").get(aliceId) as any;
+  const devArr = JSON.parse(prefRow.value); devArr[devArr.length - 1].expiresAt = Date.now() - 1000;
+  sqlite.query("UPDATE prefs SET value=? WHERE user_id=? AND key='mobileTokens'")
+    .run(JSON.stringify(devArr), aliceId);
+  check("mobile expired token 401", (await mob("me", mLogin2.json.token)).status === 401);
+}
+
 // --- reset password via link email: hash tersimpan, sekali pakai,
 // kedaluwarsa, anti-enumerasi, email belum terhubung jujur ---
 {

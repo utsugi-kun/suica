@@ -1063,7 +1063,7 @@ const DICT: Record<string, string> = {
   "You haven't posted anything yet": "Kamu belum memposting apa pun",
   "Posts and reviews you write in the forums will collect here.": "Postingan dan ulasan yang kamu tulis di forum akan terkumpul di sini.",
   // Pengembang / API / status akun
-  "Read-only API key": "Kunci API hanya-baca", "Create API key": "Buat kunci API",
+  "Read-only API key": "Kunci API hanya-baca", "Mobile app devices":"Perangkat aplikasi mobile","Show devices":"Tampilkan perangkat","No mobile devices signed in yet.":"Belum ada perangkat mobile yang masuk.", "Create API key": "Buat kunci API",
   "Copy your key now — we won't show it again.": "Salin kuncimu sekarang — setelah ini tidak akan kami tampilkan lagi.",
   "Copy": "Salin", "Regenerate": "Buat ulang", "Revoke": "Cabut", "Revoke API key?": "Cabut kunci API?",
   "Tools using this key will stop working immediately.": "Alat yang memakai kunci ini langsung berhenti bekerja.",

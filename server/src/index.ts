@@ -365,6 +365,44 @@ async function handleRequest(req: Request, server: Bun.Server<undefined>): Promi
     if (url.pathname.startsWith("/install")) return handleInstall(req, url);
     if (!isInstalled()) return Response.redirect(new URL("/install", url).toString(), 307);
 
+    // REST mobile API: pemetaan tipis ke action mobileApi (kontrak sama
+    // dengan hosted). Token device lewat Authorization: Bearer smt_...
+    if (url.pathname.startsWith("/api/mobile/")) {
+      const route = url.pathname.slice("/api/mobile/".length);
+      const OPS: Record<string, string> = {
+        "login": "login", "logout": "logout", "me": "me", "home": "home",
+        "search": "search", "series": "series", "chapter": "chapter",
+        "bookmarks": "bookmarks", "bookmark": "bookmarkSet",
+        "progress": req.method === "POST" ? "progressSet" : "progressList",
+        "comments": req.method === "POST" ? "commentPost" : "comments",
+        "comments/delete": "commentDelete", "comments/like": "commentLike",
+        "devices": "devices", "devices/revoke": "revokeDevice",
+      };
+      const op = OPS[route];
+      if (!op) return json({ ok: false, message: "Unknown mobile endpoint." }, 404);
+      const body = req.method === "POST"
+        ? await req.json().catch(() => ({})) as Record<string, unknown> : {};
+      const query = Object.fromEntries(url.searchParams.entries());
+      const payload: Record<string, unknown> = { ...query, ...body };
+      for (const k of ["seriesId", "chapterId", "commentId", "parentId", "progress", "id"])
+        if (payload[k] !== undefined) payload[k] = Number(payload[k]) || 0;
+      if (payload.id && !payload.seriesId && op === "series") payload.seriesId = payload.id;
+      if (payload.id && !payload.chapterId && op === "chapter") payload.chapterId = payload.id;
+      const auth = req.headers.get("authorization") || "";
+      const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+      try {
+        const def = (Actions as Record<string, any>).mobileApi;
+        const result = await def.handler(
+          makeCtx(server.requestIP(req)?.address, url.origin),
+          def.request.parse({ op, token, payload: JSON.stringify(payload) }));
+        let data: unknown = null;
+        try { data = result.data ? JSON.parse(result.data) : null; } catch { data = result.data; }
+        return json({ ok: result.ok, message: result.message, data }, result.status || 200);
+      } catch (e) {
+        return json({ ok: false, message: e instanceof Error ? e.message : "Mobile API failed." }, 500);
+      }
+    }
+
     if (url.pathname === "/actions" && req.method === "POST") {
       const body = await req.json().catch(() => null) as { action?: string; args?: unknown } | null;
       const def = body?.action ? (Actions as Record<string, any>)[body.action] : null;

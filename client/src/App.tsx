@@ -1240,7 +1240,7 @@ export function App(){
  const [totpSetup,setTotpSetup]=useState<D>(null); const [totpCode,setTotpCode]=useState("");
  const [totpDisableForm,setTotpDisableForm]=useState({password:"",code:""});
  const [passkeyStatus,setPasskeyStatus]=useState("");
- const [apiKeyShown,setApiKeyShown]=useState(""); const [apiTest,setApiTest]=useState({key:"",resource:"series",query:"",id:"",result:"",busy:false});
+ const [apiKeyShown,setApiKeyShown]=useState(""); const [mobileDevs,setMobileDevs]=useState<any[]|null>(null); const [apiTest,setApiTest]=useState({key:"",resource:"series",query:"",id:"",result:"",busy:false});
  const [linksForm,setLinksForm]=useState<D>(null);
  const [artCrop,setArtCrop]=useState<D>(null); const [artZoom,setArtZoom]=useState(1); const [artPos,setArtPos]=useState({x:0,y:0});
  const [artBusy,setArtBusy]=useState(false); const [artError,setArtError]=useState("");
@@ -11532,7 +11532,36 @@ export function App(){
        :<button className="btn mt-3" onClick={createKey}>Create API key</button>}
       {verified&&<p className="mt-3 inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-300"><Icon n="check" size={14}/>Email verified · {me.email}</p>}
      </div>
-     <div className="panel p-4">
+          <div className="panel p-4">
+      <h3 className="flex items-center gap-2 text-[15px] font-bold"><span className="text-sky-400"><Icon n="code" size={17}/></span>Mobile app devices</h3>
+      <p className="mt-1 text-sm leading-relaxed" style={{color:"var(--dim)"}}>
+       Phones signed in to the Suica Android app. Each device gets its own token (stored hashed, expires in 90 days); revoke one to sign that phone out.</p>
+      {mobileDevs===null
+       ?<button className="ghost mt-3 text-sm" onClick={async()=>{
+          try{const r=await api.mobileApi({op:"devices",token,payload:"{}"});
+           setMobileDevs(r.ok?JSON.parse(r.data||"{}").devices||[]:[]);
+           if(!r.ok)showToast(r.message,"error");}catch(err){showToast(String(err),"error");}}}>Show devices</button>
+       :mobileDevs.length===0
+        ?<p className="mt-3 text-sm" style={{color:"var(--dim)"}}>No mobile devices signed in yet.</p>
+        :<div className="mt-3 space-y-2">{mobileDevs.map((d:any)=>
+          <div key={d.id} className="flex flex-wrap items-center gap-2 rounded-xl border border-sky-500/30 bg-sky-500/5 px-3 py-2">
+           <div className="min-w-0 flex-1">
+            <div className="truncate text-sm font-semibold">{d.name}</div>
+            <div className="text-xs" style={{color:"var(--faint)"}}>
+             Signed in {new Date(d.createdAt).toLocaleDateString()}
+             {d.lastUsedAt?" · last used "+ago(d.lastUsedAt):""}
+             {" · expires "+new Date(d.expiresAt).toLocaleDateString()}</div>
+           </div>
+           <button className="ghost shrink-0 text-sm text-red-300"
+            style={{border:"1px solid rgba(248,113,113,.5)",background:"rgba(248,113,113,.08)"}}
+            onClick={async()=>{
+             try{const r=await api.mobileApi({op:"revokeDevice",token,payload:JSON.stringify({deviceId:d.id})});
+              showToast(r.message,r.ok?"success":"error");
+              if(r.ok)setMobileDevs(JSON.parse(r.data||"{}").devices||[]);}
+             catch(err){showToast(String(err),"error");}}}>Revoke</button>
+          </div>)}</div>}
+     </div>
+<div className="panel p-4">
       <h3 className="text-[15px] font-bold">Try the API</h3>
       <p className="mt-1 text-sm" style={{color:"var(--dim)"}}>Calls the real <code className="font-mono">publicApi</code> action with your key.</p>
       <div className="mt-3 grid gap-2.5 sm:grid-cols-2">

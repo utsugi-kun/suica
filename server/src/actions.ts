@@ -124,7 +124,7 @@ const appAuthHash=async(v:string)=>{const d=await crypto.subtle.digest("SHA-256"
 // Pref keys that must never leave the server in bootstrap prefs.
 const SECRET_PREF_KEYS=new Set(["verifyCode","verifyCodeExp","verifyAttempts",
  "verifyTokenHash","verifyTokenExp",
- "resetCode","resetCodeExp","resetAttempts","resetTokenHash","resetTokenExp","apiKey","apiKeyHash",
+ "resetCode","resetCodeExp","resetAttempts","resetTokenHash","resetTokenExp","apiKey","apiKeyHash","mobileTokens",
  "totpSecret","twoFactor","passkey"]);
 // JSON preference blobs (content prefs, home layout, continue-reading) run
 // past the 500-char cap for plain prefs; they get a bigger cap plus a parse
@@ -1914,6 +1914,8 @@ function storageCounts(refs:StorageRef[]){
  return{local,cloud,total:refs.length,byCategory};}
 
 const ok=z.object({ok:z.boolean(),message:z.string(),token:z.string().optional(),data:z.string().optional()});
+// Rate limit login/komentar mobile (in-memory, reset saat restart).
+const mobileLoginHits=new Map<string,number[]>();
 export const Actions={
  bootstrap:defineAction({description:"Loads the full Suica catalog and the signed-in user's data.",request:z.object({token:z.string().max(200).default("")}),response:z.object({data:z.string()}),async handler(ctx,args){
   await promoteScheduled(ctx);await ensurePublicIds(ctx);const db=ctx.db<typeof s>();const user=await me(ctx,args.token);const site=await getSite(ctx);
@@ -3735,7 +3737,7 @@ export const Actions={
    case "dmAttest":{if(p.confirm!==true)return{ok:false,message:"Confirm the direct-message safety notice first."};
      await setPref(ctx,uid,"dmAttested","1");message="Direct messages unlocked.";break;}
    case "pref":{const key=String(p.key||"").slice(0,60);
-     if(["apiKey","apiKeyHash","apiKeyPrefix","apiKeyCreated","apiKeyLastUsed","twoFactor","passkey","premium","emailVerified","verifyCode","verifyCodeExp","verifyAttempts","verifyTokenHash","verifyTokenExp","resetCode","resetCodeExp","resetAttempts","resetTokenHash","resetTokenExp","adultOptIn","dmAttested","integrations"].includes(key))return{ok:false,message:"That setting is managed by its own secure flow."};
+     if(["apiKey","apiKeyHash","mobileTokens","apiKeyPrefix","apiKeyCreated","apiKeyLastUsed","twoFactor","passkey","premium","emailVerified","verifyCode","verifyCodeExp","verifyAttempts","verifyTokenHash","verifyTokenExp","resetCode","resetCodeExp","resetAttempts","resetTokenHash","resetTokenExp","adultOptIn","dmAttested","integrations"].includes(key))return{ok:false,message:"That setting is managed by its own secure flow."};
      let value=String(p.value??"");
      if(JSON_PREF_KEYS.has(key)){
       if(value.length>6000)return{ok:false,message:"That preference is too large to save."};
@@ -4804,6 +4806,322 @@ export const Actions={
     return done("feedback.delete","#"+p.id,"Feedback deleted.");}
    default:return{ok:false,message:"Unknown admin action."};
   }}catch(e){return{ok:false,message:e instanceof Error?e.message:"Something went wrong."};}
+ }}),
+ // ---------- Mobile API (app Android) ----------
+ // Kontrak sama hosted/self-host: satu action mobileApi {op,token,payload}
+ // -> {ok,message,status,data(JSON string)}. Self-host juga memetakannya ke
+ // REST /api/mobile/* (index.ts). Token device "smt_..." disimpan HASH di
+ // pref mobileTokens (JSON, maks 10 device, expiry 90 hari, lastUsed).
+ // API key read-only sk-suica- (publicApi) tidak disentuh.
+ mobileApi:defineAction({description:"Mobile app API: device-token login (password+TOTP), me, home/search/series/chapter, bookmarks, reading progress, comments. Register stays on the web (captcha).",request:z.object({op:z.string().max(40),token:z.string().max(300).default(""),payload:z.string().max(100000).default("{}")}),response:z.object({ok:z.boolean(),message:z.string(),status:z.number(),data:z.string()}),async handler(ctx,args){
+  const db=ctx.db<typeof s>();const site=await getSite(ctx);
+  let p:any={};try{p=JSON.parse(args.payload||"{}");}catch{return{ok:false,message:"Bad request.",status:400,data:""};}
+  const done=(data:any,message="")=>({ok:true,message,status:200,data:JSON.stringify(data)});
+  const fail=(status:number,message:string,data:any=null)=>({ok:false,message,status,data:data?JSON.stringify(data):""});
+  const now=Date.now(),DAY_MS=86400000;
+  type MDev={id:string;hash:string;name:string;createdAt:number;expiresAt:number;lastUsedAt:number};
+  const loadDevs=async(uid:number):Promise<MDev[]>=>{try{const v=JSON.parse(await getPref(ctx,uid,"mobileTokens")||"[]");return Array.isArray(v)?v.filter(d=>d&&d.hash&&d.expiresAt>now):[];}catch{return[];}};
+  const saveDevs=async(uid:number,devs:MDev[])=>setPref(ctx,uid,"mobileTokens",devs.length?JSON.stringify(devs.slice(-10)):"");
+  const pubDev=(d:MDev)=>({id:d.id,name:d.name,createdAt:new Date(d.createdAt).toISOString(),expiresAt:new Date(d.expiresAt).toISOString(),lastUsedAt:d.lastUsedAt?new Date(d.lastUsedAt).toISOString():null});
+  const meOut=async(u:typeof s.users.$inferSelect)=>({id:u.id,publicId:u.publicId,username:u.username,profileName:displayName(u),email:u.email,role:u.role,avatarUrl:(u.avatarBlobKey?await ctx.blobs.getUrl(u.avatarBlobKey).catch(()=>null):null),premium:await hasPremium(ctx,u),reputation:(await loadBadgeData(ctx,[u],await premiumUserIds(ctx))).get(u.id)?.stats.reputation||0,exp:u.exp});
+  if(args.op==="register")
+   return fail(400,"Daftar akun lewat web dulu ya (ada captcha), lalu masuk di app dengan akun itu.",{registerViaWeb:true});
+  if(args.op==="login"){
+   const ident=String(p.identifier||p.username||"").trim().toLowerCase();
+   const password=String(p.password||"");
+   if(!ident||!password)return fail(400,"Enter your username/email and password.");
+   const rlKey="mobile-login:"+ident;
+   const hits=(mobileLoginHits.get(rlKey)||[]).filter(t=>now-t<15*60000);
+   if(hits.length>=10)return fail(429,"Too many sign-in attempts. Wait 15 minutes and try again.");
+   const all=await db.select().from(s.users);
+   const u=all.find(x=>x.username.toLowerCase()===ident||x.email.toLowerCase()===ident);
+   if(!u||u.passHash==="seeded-no-login"||!await verifyPassword(u.passHash,password)){
+    hits.push(now);mobileLoginHits.set(rlKey,hits);
+    return fail(401,"Wrong username/email or password.");}
+   if(u.banned)return fail(403,"This account has been banned by an admin.");
+   if(u.totpEnabled&&u.totpSecret){
+    if(!String(p.code||"").trim())return fail(401,"Enter the 6-digit code from your authenticator app.",{totpRequired:true});
+    if(!await verifyTotp(u.totpSecret,String(p.code))){
+     hits.push(now);mobileLoginHits.set(rlKey,hits);
+     return fail(401,"That authenticator code is not valid. Try the next code.",{totpRequired:true});}}
+   mobileLoginHits.delete(rlKey);
+   const rb=new Uint8Array(48);crypto.getRandomValues(rb);const raw=btoa(String.fromCharCode(...rb)).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+   const token="smt_"+raw;
+   const dev:MDev={id:crypto.randomUUID(),hash:await sha256Hex(token),
+    name:String(p.deviceName||"Android app").slice(0,60)||"Android app",
+    createdAt:now,expiresAt:now+90*DAY_MS,lastUsedAt:now};
+   await saveDevs(u.id,[...(await loadDevs(u.id)),dev]);
+   ctx.invalidateQueries();
+   return done({token,device:pubDev(dev),user:await meOut(u)},"Welcome back, "+displayName(u)+"!");}
+  // Auth: token device smt_... atau token sesi web (untuk kelola device
+  // dari web). Guest hanya boleh op baca.
+  let user:typeof s.users.$inferSelect|null=null;let devId="";
+  if(args.token.startsWith("smt_")){
+   const hash=await sha256Hex(args.token);
+   const rows=await db.select().from(s.prefs).where(eq(s.prefs.key,"mobileTokens"));
+   for(const row of rows){
+    let devs:MDev[]=[];try{devs=JSON.parse(row.value||"[]");}catch{continue;}
+    const dev=Array.isArray(devs)?devs.find(d=>d.hash===hash):null;
+    if(!dev)continue;
+    if(dev.expiresAt<=now)return fail(401,"Session expired. Sign in again.");
+    const [u]=await db.select().from(s.users).where(eq(s.users.id,row.userId));
+    if(!u)return fail(401,"Invalid token. Sign in again.");
+    user=u;devId=dev.id;
+    if(now-dev.lastUsedAt>3600000){dev.lastUsedAt=now;await saveDevs(u.id,devs.filter(d=>d.expiresAt>now));}
+    break;}
+   if(!user)return fail(401,"Invalid or revoked token. Sign in again.");}
+  else if(args.token){user=await me(ctx,args.token);
+   if(!user)return fail(401,"Invalid or expired session. Sign in again.");}
+  if(user?.banned)return fail(403,"This account has been banned by an admin.");
+  const WRITE_OPS=["logout","revokeDevice","bookmarkSet","progressSet","commentPost","commentDelete","commentLike"];
+  if(WRITE_OPS.includes(args.op)&&!user)return fail(401,"Sign in first.");
+  if(site.maintenance&&user?.role!=="admin"&&args.op!=="logout")
+   return fail(503,site.maintenanceMessage||"Suica is under maintenance.");
+  const adultOk=user?await adultOptedIn(ctx,user):false;
+  const serVisible=(x:typeof s.series.$inferSelect)=>
+   (user?.role==="admin"||x.uploaderId===user?.id||!x.hidden)&&seriesVisibleTo(user,adultOk,x);
+  const chapterReadable=async(ch:typeof s.chapters.$inferSelect):Promise<boolean>=>{
+   const [ser]=await db.select().from(s.series).where(eq(s.series.id,ch.seriesId));
+   if(!ser||!serVisible(ser))return false;
+   if(ch.status==="published")return true;
+   if(user&&(user.role==="admin"||ch.uploaderId===user.id))return true;
+   if(user&&ch.groupId!=null){
+    const [mem]=await db.select().from(s.groupMembers)
+     .where(and(eq(s.groupMembers.groupId,ch.groupId),eq(s.groupMembers.userId,user.id)));
+    if(mem)return true;
+    const [g]=await db.select().from(s.groups).where(eq(s.groups.id,ch.groupId));
+    if(g&&g.ownerId===user.id)return true;}
+   if(ch.status==="scheduled"){
+    if(ch.scheduledAt&&ch.scheduledAt.getTime()<=now)return true;
+    if(!site.premiumEnabled)return true;
+    return hasPremium(ctx,user);}
+   return false;};
+  const card=async(x:typeof s.series.$inferSelect,bm?:string|null)=>({
+   id:x.id,publicId:x.publicId,title:x.title,type:normalizeSeriesType(x.type),status:x.status,
+   genres:x.genres.split(",").map(v=>v.trim()).filter(Boolean),
+   tags:x.tags.split(",").map(v=>v.trim()).filter(Boolean),
+   synopsis:x.synopsis,author:x.author,artist:x.artist,year:x.year,
+   rating:x.rating,views:x.views,adult:!!x.adult,coverUrl:(x.coverBlobKey?await ctx.blobs.getUrl(x.coverBlobKey).catch(()=>null):null),
+   updatedAt:x.updatedAt.toISOString(),bookmarkStatus:bm??null});
+  const visibleSeries=async()=>(await db.select().from(s.series)).filter(serVisible);
+  const bookmarkMap=async()=>{const m=new Map<number,string>();
+   if(user)for(const b of await db.select().from(s.bookmarks).where(eq(s.bookmarks.userId,user.id)))m.set(b.seriesId,b.status);
+   return m;};
+  switch(args.op){
+   case "logout":{
+    if(devId&&user)await saveDevs(user.id,(await loadDevs(user.id)).filter(d=>d.id!==devId));
+    return done({},"Signed out.");}
+   case "devices":{
+    if(!user)return fail(401,"Sign in first.");
+    return done({devices:(await loadDevs(user.id)).map(d=>({...pubDev(d),current:d.id===devId}))});}
+   case "revokeDevice":{
+    if(!user)return fail(401,"Sign in first.");
+    const devs=await loadDevs(user.id);
+    const next=devs.filter(d=>d.id!==String(p.deviceId||""));
+    if(next.length===devs.length)return fail(404,"Device not found.");
+    await saveDevs(user.id,next);ctx.invalidateQueries();
+    return done({devices:next.map(d=>({...pubDev(d),current:d.id===devId}))},"Device signed out.");}
+   case "me":{
+    if(!user)return fail(401,"Sign in first.");
+    return done({user:await meOut(user)});}
+   case "home":{
+    const bm=await bookmarkMap();
+    const all=await visibleSeries();
+    const byUpdated=[...all].sort((a,b)=>b.updatedAt.getTime()-a.updatedAt.getTime()).slice(0,30);
+    const byViews=[...all].sort((a,b)=>b.views-a.views).slice(0,20);
+    let cont:any[]=[];
+    if(user){
+     const hist=await db.select().from(s.history).where(eq(s.history.userId,user.id))
+      .orderBy(desc(s.history.updatedAt)).limit(20);
+     const byId=new Map(all.map(x=>[x.id,x]));
+     cont=await Promise.all(hist.filter(h=>byId.has(h.seriesId)).map(async h=>({
+      series:await card(byId.get(h.seriesId)!,bm.get(h.seriesId)??null),
+      chapterId:h.chapterId,progress:h.progress,updatedAt:h.updatedAt.toISOString()})));}
+    return done({site:site.siteName,
+     latest:await Promise.all(byUpdated.map(x=>card(x,bm.get(x.id)??null))),
+     popular:await Promise.all(byViews.map(x=>card(x,bm.get(x.id)??null))),
+     continueReading:cont});}
+   case "search":{
+    const q=String(p.query||"").trim().toLowerCase();
+    const type=String(p.type||"");const genre=String(p.genre||"").toLowerCase();
+    const status=String(p.status||"");
+    const bm=await bookmarkMap();
+    const out=(await visibleSeries()).filter(x=>
+     (!q||(x.title+" "+x.author+" "+x.genres+" "+x.tags).toLowerCase().includes(q))
+     &&(!type||normalizeSeriesType(x.type)===type)
+     &&(!genre||x.genres.toLowerCase().includes(genre))
+     &&(!status||x.status===status))
+     .sort((a,b)=>b.updatedAt.getTime()-a.updatedAt.getTime()).slice(0,60);
+    return done({series:await Promise.all(out.map(x=>card(x,bm.get(x.id)??null)))});}
+   case "series":{
+    const [ser]=await db.select().from(s.series).where(eq(s.series.id,Number(p.seriesId)||0));
+    if(!ser||!serVisible(ser))return fail(404,"That series is not available.");
+    const bm=await bookmarkMap();
+    const chs=await db.select().from(s.chapters).where(eq(s.chapters.seriesId,ser.id))
+     .orderBy(asc(s.chapters.number));
+    const chapters=[];
+    for(const c of chs){
+     if(c.status!=="published"&&c.status!=="scheduled"
+      &&user?.role!=="admin"&&c.uploaderId!==user?.id)continue;
+     const readable=await chapterReadable(c);
+     chapters.push({id:c.id,publicId:c.publicId,number:c.number,title:c.title,
+      pages:c.pages,edition:c.edition,volume:c.volume,status:c.status,
+      early:c.status==="scheduled"&&!!c.scheduledAt&&c.scheduledAt.getTime()>now,
+      scheduledAt:c.scheduledAt?c.scheduledAt.toISOString():null,
+      locked:!readable,createdAt:c.createdAt.toISOString()});}
+    let progress=null;
+    if(user){const [h]=await db.select().from(s.history)
+      .where(and(eq(s.history.userId,user.id),eq(s.history.seriesId,ser.id)));
+     if(h)progress={chapterId:h.chapterId,progress:h.progress,updatedAt:h.updatedAt.toISOString()};}
+    return done({series:await card(ser,bm.get(ser.id)??null),chapters,progress});}
+   case "chapter":{
+    const [ch]=await db.select().from(s.chapters).where(eq(s.chapters.id,Number(p.chapterId)||0));
+    if(!ch||!await chapterReadable(ch))return fail(404,"That chapter is not available.");
+    const [ser]=await db.select().from(s.series).where(eq(s.series.id,ch.seriesId));
+    const pageRows=await db.select().from(s.chapterPages)
+     .where(eq(s.chapterPages.chapterId,ch.id)).orderBy(asc(s.chapterPages.idx));
+    const pageUrls=[];
+    for(const r of pageRows){const u=await ctx.blobs.getUrl(r.blobKey).catch(()=>null);if(u)pageUrls.push(u);}
+    const siblings=(await db.select().from(s.chapters).where(eq(s.chapters.seriesId,ch.seriesId))
+     .orderBy(asc(s.chapters.number))).filter(c=>c.status==="published"||c.status==="scheduled");
+    const idx=siblings.findIndex(c=>c.id===ch.id);
+    return done({chapter:{id:ch.id,seriesId:ch.seriesId,seriesTitle:ser?.title||"",
+      seriesType:ser?normalizeSeriesType(ser.type):"Manga",number:ch.number,title:ch.title,
+      content:(ser&&normalizeSeriesType(ser.type)==="Novel"&&isNovelHtml(ch.content)?sanitizeNovelHtml(ch.content,novelHtmlOpts(site)):ch.content||""),pageUrls,
+      prevChapterId:idx>0?siblings[idx-1]!.id:null,
+      nextChapterId:idx>=0&&idx<siblings.length-1?siblings[idx+1]!.id:null}});}
+   case "bookmarks":{
+    if(!user)return fail(401,"Sign in first.");
+    const rows=await db.select().from(s.bookmarks).where(eq(s.bookmarks.userId,user.id))
+     .orderBy(desc(s.bookmarks.updatedAt));
+    const all=new Map((await visibleSeries()).map(x=>[x.id,x]));
+    const out=[];
+    for(const b of rows){const ser=all.get(b.seriesId);if(!ser)continue;
+     out.push({status:b.status,note:b.note,updatedAt:b.updatedAt.toISOString(),
+      series:await card(ser,b.status)});}
+    return done({bookmarks:out});}
+   case "bookmarkSet":{
+    const seriesId=Number(p.seriesId)||0;
+    const status=String(p.status||"");
+    const READ=["Reading","Plan to Read","Completed","On Hold","Dropped","Favorite"];
+    if(status&&!READ.includes(status))return fail(400,"Unknown bookmark status.");
+    const [ser]=await db.select().from(s.series).where(eq(s.series.id,seriesId));
+    if(status&&(!ser||!serVisible(ser)))return fail(404,"That series is not available.");
+    const [prev]=await db.select().from(s.bookmarks)
+     .where(and(eq(s.bookmarks.userId,user!.id),eq(s.bookmarks.seriesId,seriesId)));
+    await db.delete(s.bookmarks)
+     .where(and(eq(s.bookmarks.userId,user!.id),eq(s.bookmarks.seriesId,seriesId)));
+    if(status)await db.insert(s.bookmarks)
+     .values({userId:user!.id,seriesId,status,note:prev?.note||""});
+    ctx.invalidateQueries();
+    return done({seriesId,bookmarkStatus:status||null},
+     status?"Saved as "+status+".":"Bookmark removed.");}
+   case "progressList":{
+    if(!user)return fail(401,"Sign in first.");
+    const hist=await db.select().from(s.history).where(eq(s.history.userId,user.id))
+     .orderBy(desc(s.history.updatedAt)).limit(50);
+    const all=new Map((await visibleSeries()).map(x=>[x.id,x]));
+    const bm=await bookmarkMap();const out=[];
+    for(const h of hist){const ser=all.get(h.seriesId);if(!ser)continue;
+     const [ch]=await db.select().from(s.chapters).where(eq(s.chapters.id,h.chapterId));
+     out.push({series:await card(ser,bm.get(ser.id)??null),chapterId:h.chapterId,
+      chapterNumber:ch?.number??null,progress:h.progress,
+      updatedAt:h.updatedAt.toISOString()});}
+    return done({history:out});}
+   case "progressSet":{
+    const seriesId=Number(p.seriesId)||0,chapterId=Number(p.chapterId)||0;
+    const progress=Math.max(0,Math.min(100,Number(p.progress)||0));
+    const [ch]=await db.select().from(s.chapters).where(eq(s.chapters.id,chapterId));
+    if(!ch||ch.seriesId!==seriesId||!await chapterReadable(ch))
+     return fail(404,"That chapter is not available.");
+    await db.delete(s.history)
+     .where(and(eq(s.history.userId,user!.id),eq(s.history.seriesId,seriesId)));
+    await db.insert(s.history).values({userId:user!.id,seriesId,chapterId,progress});
+    if(progress>=90&&ch.uploaderId!==user!.id){
+     const [doneRow]=await db.select().from(s.chapterReads)
+      .where(and(eq(s.chapterReads.userId,user!.id),eq(s.chapterReads.chapterId,chapterId)));
+     if(!doneRow)await db.insert(s.chapterReads).values({userId:user!.id,chapterId});}
+    ctx.invalidateQueries();
+    return done({seriesId,chapterId,progress},"Progress saved.");}
+   case "comments":{
+    const seriesId=Number(p.seriesId)||0,chapterId=Number(p.chapterId)||0;
+    if(chapterId){const [ch]=await db.select().from(s.chapters).where(eq(s.chapters.id,chapterId));
+     if(!ch||!await chapterReadable(ch))return fail(404,"That chapter is not available.");}
+    else{const [ser]=await db.select().from(s.series).where(eq(s.series.id,seriesId));
+     if(!ser||!serVisible(ser))return fail(404,"That series is not available.");}
+    const rows=(await db.select().from(s.comments)
+     .orderBy(desc(s.comments.createdAt)).limit(300))
+     .filter(c=>chapterId?c.chapterId===chapterId
+      :(c.seriesId===seriesId&&!c.chapterId&&(c.kind==="comment"||c.kind==="review")))
+     .filter(c=>!c.hidden||c.userId===user?.id||user?.role==="admin")
+     .slice(0,100);
+    const authors=new Map((await db.select().from(s.users)).map(u=>[u.id,u]));
+    const liked=new Set(user?(await getPref(ctx,user.id,"likedComments")).split(",").filter(Boolean):[]);
+    const out=[];
+    for(const c of rows){const a=authors.get(c.userId);if(!a||a.banned)continue;
+     out.push({id:c.id,parentId:c.parentId,kind:c.kind,body:c.body,likes:c.likes,
+      likedByMe:liked.has(String(c.id)),hidden:!!c.hidden,
+      createdAt:c.createdAt.toISOString(),
+      author:{id:a.id,username:a.username,profileName:displayName(a),
+       avatarUrl:(a.avatarBlobKey?await ctx.blobs.getUrl(a.avatarBlobKey).catch(()=>null):null)},mine:c.userId===user?.id});}
+    return done({comments:out});}
+   case "commentPost":{
+    if(!site.commentsOpen&&user!.role!=="admin")
+     return fail(403,"Comments are off for now.");
+    if(site.emailVerificationRequired&&emailConfigured(site)&&user!.role!=="admin"&&await getPref(ctx,user!.id,"emailVerified")!=="1")return fail(403,"Verify your email first (Profile → Developers on the web).");
+    const body=String(p.body||"").trim();
+    if(!body)return fail(400,"Write something first.");
+    if(body.length>site.commentMaxLength)
+     return fail(400,"Comments are limited to "+site.commentMaxLength+" characters.");
+    const ck="mobile-comment:"+user!.id;
+    const chits=(mobileLoginHits.get(ck)||[]).filter(t=>now-t<60000);
+    if(chits.length>=10)return fail(429,"Slow down a bit before posting again.");
+    let seriesId=Number(p.seriesId)||null,chapterId=Number(p.chapterId)||null;
+    const parentId=Number(p.parentId)||null;
+    if(parentId){const [parent]=await db.select().from(s.comments).where(eq(s.comments.id,parentId));
+     if(!parent||parent.hidden)return fail(404,"That comment no longer exists.");
+     seriesId=parent.seriesId;chapterId=parent.chapterId;}
+    if(chapterId){const [ch]=await db.select().from(s.chapters).where(eq(s.chapters.id,chapterId));
+     if(!ch||!await chapterReadable(ch))return fail(404,"That chapter is not available.");
+     seriesId=ch.seriesId;}
+    else if(seriesId){const [ser]=await db.select().from(s.series).where(eq(s.series.id,seriesId));
+     if(!ser||!serVisible(ser))return fail(404,"That series is not available.");}
+    else return fail(400,"Choose where to post this comment.");
+    chits.push(now);mobileLoginHits.set(ck,chits);
+    const [nc]=await db.insert(s.comments).values({userId:user!.id,seriesId,chapterId,
+     parentId,kind:"comment",body}).returning();
+    ctx.invalidateQueries();
+    return done({comment:nc?{id:nc.id,parentId:nc.parentId,body:nc.body,likes:0,
+     createdAt:nc.createdAt.toISOString(),
+     author:{id:user!.id,username:user!.username,profileName:displayName(user!),
+      avatarUrl:(user!.avatarBlobKey?await ctx.blobs.getUrl(user!.avatarBlobKey).catch(()=>null):null)},mine:true}:null},"Comment posted.");}
+   case "commentDelete":{
+    const [c]=await db.select().from(s.comments).where(eq(s.comments.id,Number(p.commentId)||0));
+    if(!c)return fail(404,"That comment no longer exists.");
+    if(c.userId!==user!.id&&user!.role!=="admin")
+     return fail(403,"You can only delete your own comments.");
+    const replies=await db.select().from(s.comments).where(eq(s.comments.parentId,c.id));
+    await db.delete(s.comments).where(eq(s.comments.parentId,c.id));
+    await db.delete(s.comments).where(eq(s.comments.id,c.id));
+    for(const r of[c,...replies])if(r.imageBlobKey)
+     await ctx.blobs.delete(r.imageBlobKey).catch(()=>undefined);
+    ctx.invalidateQueries();
+    return done({commentId:c.id},"Comment deleted.");}
+   case "commentLike":{
+    const [c]=await db.select().from(s.comments).where(eq(s.comments.id,Number(p.commentId)||0));
+    if(!c||c.hidden)return fail(404,"That comment no longer exists.");
+    if(c.chapterId){const [ch]=await db.select().from(s.chapters).where(eq(s.chapters.id,c.chapterId));
+     if(!ch||!await chapterReadable(ch))return fail(404,"That comment no longer exists.");}
+    else if(c.seriesId){const [ser]=await db.select().from(s.series).where(eq(s.series.id,c.seriesId));
+     if(!ser||!serVisible(ser))return fail(404,"That comment no longer exists.");}
+    const on=await toggleIdPref(ctx,user!.id,"likedComments",c.id);
+    let delta=on?1:-1;
+    if(on&&await removeIdPref(ctx,user!.id,"dislikedComments",c.id))delta+=1;
+    await db.update(s.comments).set({likes:c.likes+delta}).where(eq(s.comments.id,c.id));
+    ctx.invalidateQueries();
+    return done({commentId:c.id,liked:on,likes:c.likes+delta},on?"Liked.":"Like removed.");}
+   default:return fail(400,"Unknown mobile op.");
+  }
  }}),
  publicApi:defineAction({description:"Read-only public API authenticated by a per-user API key from Developers: series, search, chapters, genres, and stats.",request:z.object({apiKey:z.string().max(200),resource:z.string().max(40),query:z.string().max(200).default(""),id:z.number().int().default(0)}),response:z.object({ok:z.boolean(),message:z.string(),data:z.string()}),async handler(ctx,args){
   const db=ctx.db<typeof s>();
