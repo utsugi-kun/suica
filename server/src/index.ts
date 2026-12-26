@@ -377,6 +377,7 @@ async function handleRequest(req: Request, server: Bun.Server<undefined>): Promi
         "comments": req.method === "POST" ? "commentPost" : "comments",
         "comments/delete": "commentDelete", "comments/like": "commentLike",
         "devices": "devices", "devices/revoke": "revokeDevice",
+        "extras": "extras", "act": "act",
       };
       const op = OPS[route];
       if (!op) return json({ ok: false, message: "Unknown mobile endpoint." }, 404);

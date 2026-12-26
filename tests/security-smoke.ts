@@ -168,6 +168,30 @@ check("profile name defaults/backfills to username",
   const serDetail = await mob("series", mTok, { seriesId: 9001 });
   check("mobile series lists early chapter locked without content",
     serDetail.json.chapters.some((c: any) => c.id === 9002 && c.locked && c.early));
+  check("mobile extras without token 401", (await mob("extras", "")).status === 401);
+  const extras = await mob("extras", mTok);
+  check("mobile extras has notifications/users/groups/lists/forum/leaderboard",
+    extras.ok && Array.isArray(extras.json.notifications)
+    && extras.json.users.some((u: any) => u.username === "bob")
+    && Array.isArray(extras.json.groups) && Array.isArray(extras.json.lists)
+    && Array.isArray(extras.json.communityPosts)
+    && extras.json.leaderboard.length > 0 && extras.json.me.username === "alice"
+    && !JSON.stringify(extras.json).includes("RAHASIA-EARLY"));
+  const bobId = extras.json.users.find((u: any) => u.username === "bob").id;
+  check("mobile act followUser toggles via web logic",
+    (await mob("act", mTok, { kind: "followUser", payload: { id: bobId } })).ok
+    && (await mob("extras", mTok)).json.followingUserIds.includes(bobId));
+  check("mobile act pref saves setting",
+    (await mob("act", mTok, { kind: "pref", payload: { key: "contentPrefs", value: "{\"types\":{\"Manga\":true}}" } })).ok
+    && (await mob("extras", mTok)).json.prefs.contentPrefs.includes("Manga"));
+  check("mobile act publish/admin kinds blocked",
+    (await mob("act", mTok, { kind: "createSeries", payload: {} })).status === 400
+    && (await mob("act", mTok, { kind: "deleteAccount", payload: {} })).status === 400);
+  check("mobile act without token 401",
+    (await mob("act", "", { kind: "followUser", payload: { id: bobId } })).status === 401);
+  check("mobile search genre+sort filter",
+    (await mob("search", mTok, { query: "", genre: "Action", sort: "popular" }))
+      .json.series.some((x: any) => x.id === 9001));
   const devs = await mob("devices", aliceTok);
   check("mobile devices visible from web session",
     devs.ok && devs.json.devices.some((d: any) => d.name === "POCO tes"));

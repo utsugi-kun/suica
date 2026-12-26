@@ -35,7 +35,7 @@ series/search/seriesDetail/genres/stats) tidak berubah.
 | --- | --- | --- |
 | GET | `/api/mobile/me` | Profil ringkas: username, profileName, email, role, avatarUrl, premium, reputation |
 | GET | `/api/mobile/home` | `latest`, `popular`, `continueReading` (bila login) |
-| GET | `/api/mobile/search?q=&type=&genre=&status=` | Cari + filter dasar (type Manga/Manhwa/Manhua/Novel) |
+| GET | `/api/mobile/search?q=&type=&genre=&status=&sort=popular\|rating` | Cari + filter dasar (type Manga/Manhwa/Manhua/Novel) |
 | GET | `/api/mobile/series?id=` | Detail seri + daftar chapter (`locked`/`early` untuk chapter terjadwal) + progress saya |
 | GET | `/api/mobile/chapter?id=` | Isi chapter: `pageUrls` (gambar) atau `content` (novel), prev/next |
 | GET | `/api/mobile/bookmarks` | Bookmark saya + status |
@@ -46,6 +46,8 @@ series/search/seriesDetail/genres/stats) tidak berubah.
 | POST | `/api/mobile/comments` `{seriesId?, chapterId?, parentId?, body}` | Posting (hormati commentsOpen, batas panjang, verifikasi email bila berlaku, rate limit 10/menit) |
 | POST | `/api/mobile/comments/delete` `{commentId}` | Hanya komentar sendiri (admin boleh semua) |
 | POST | `/api/mobile/comments/like` `{commentId}` | Toggle like |
+| GET | `/api/mobile/extras` | Fitur app lain dari bootstrap web terfilter: `me` (bio/badge/TOTP/API key prefix), `site`, `users`, `notifications`, `groups`, `lists`+`listItems`, `communityPosts`, `allMoments`, `posts` (chat/DM), `prefs`, `ratings`, `genres`, `leaderboard` |
+| POST | `/api/mobile/act` `{kind, payload}` | Delegasi whitelist ke logika `act` web: follow, grup join/follow, notifikasi, rating, list, request seri, forum, moments, DM/chat, profil, pref, 18+ opt-in, ganti password/email/username, API key, TOTP, feedback, report/block. Publish/upload/admin/delete akun tidak dibuka |
 
 Balasan REST: `{ok, message, data}` dengan HTTP status dari `status`
 action (200/400/401/403/404/429/503).

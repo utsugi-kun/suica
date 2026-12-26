@@ -1916,6 +1916,9 @@ function storageCounts(refs:StorageRef[]){
 const ok=z.object({ok:z.boolean(),message:z.string(),token:z.string().optional(),data:z.string().optional()});
 // Rate limit login/komentar mobile (in-memory, reset saat restart).
 const mobileLoginHits=new Map<string,number[]>();
+// Akses handler sendiri (mobileApi -> bootstrap/act) lewat alias
+// beranotasi supaya inferensi tipe Actions tidak sirkular.
+const selfActions=():ActionsModule=>Actions;
 export const Actions={
  bootstrap:defineAction({description:"Loads the full Suica catalog and the signed-in user's data.",request:z.object({token:z.string().max(200).default("")}),response:z.object({data:z.string()}),async handler(ctx,args){
   await promoteScheduled(ctx);await ensurePublicIds(ctx);const db=ctx.db<typeof s>();const user=await me(ctx,args.token);const site=await getSite(ctx);
@@ -4873,7 +4876,7 @@ export const Actions={
   else if(args.token){user=await me(ctx,args.token);
    if(!user)return fail(401,"Invalid or expired session. Sign in again.");}
   if(user?.banned)return fail(403,"This account has been banned by an admin.");
-  const WRITE_OPS=["logout","revokeDevice","bookmarkSet","progressSet","commentPost","commentDelete","commentLike"];
+  const WRITE_OPS=["logout","revokeDevice","bookmarkSet","progressSet","commentPost","commentDelete","commentLike","act"];
   if(WRITE_OPS.includes(args.op)&&!user)return fail(401,"Sign in first.");
   if(site.maintenance&&user?.role!=="admin"&&args.op!=="logout")
    return fail(503,site.maintenanceMessage||"Suica is under maintenance.");
@@ -4951,7 +4954,9 @@ export const Actions={
      &&(!type||normalizeSeriesType(x.type)===type)
      &&(!genre||x.genres.toLowerCase().includes(genre))
      &&(!status||x.status===status))
-     .sort((a,b)=>b.updatedAt.getTime()-a.updatedAt.getTime()).slice(0,60);
+     .sort((a,b)=>String(p.sort||"")==="popular"?b.views-a.views
+      :String(p.sort||"")==="rating"?b.rating-a.rating
+      :b.updatedAt.getTime()-a.updatedAt.getTime()).slice(0,60);
     return done({series:await Promise.all(out.map(x=>card(x,bm.get(x.id)??null)))});}
    case "series":{
     const [ser]=await db.select().from(s.series).where(eq(s.series.id,Number(p.seriesId)||0));
@@ -5120,6 +5125,51 @@ export const Actions={
     await db.update(s.comments).set({likes:c.likes+delta}).where(eq(s.comments.id,c.id));
     ctx.invalidateQueries();
     return done({commentId:c.id,liked:on,likes:c.likes+delta},on?"Liked.":"Like removed.");}
+   case "extras":{
+    // Data fitur app di luar baca/bookmark: notifikasi, user/follow,
+    // grup, list, forum, moments, chat/DM, prefs, badge. Diambil dari
+    // bootstrap web yang sama (sudah terfilter visibilitas 18+/premium/
+    // grup/DM per user ini) lalu dibuang bagian beratnya (katalog seri,
+    // isi chapter, komentar) yang app ambil lewat op khusus.
+    if(!user)return fail(401,"Sign in first.");
+    const sess="mob-"+crypto.randomUUID();
+    await db.insert(s.sessions).values({token:sess,userId:user.id});
+    try{
+     const boot:any=await selfActions().bootstrap!.handler(ctx,{token:sess});
+     const d=JSON.parse(boot.data);
+     const genres=[...new Set((d.series||[]).flatMap((x:any)=>String(x.genres||"").split(",").map((g:string)=>g.trim()).filter(Boolean)))].sort();
+     return done({me:d.me,site:d.site,users:d.users,userFollows:d.userFollows,
+      notifications:d.notifications,groups:d.groups,groupMembers:d.groupMembers,
+      groupIds:d.groupIds,groupFollowIds:d.groupFollowIds,
+      followingUserIds:d.followingUserIds,lists:d.lists,listItems:d.listItems,
+      communityPosts:d.communityPosts,allMoments:d.allMoments,posts:d.posts,
+      prefs:d.prefs,ratings:d.ratings,blocked:d.blocked,genres,
+      seriesRequests:d.seriesRequests,canUpload:d.canUpload,
+      leaderboard:[...(d.users||[])].sort((a:any,b:any)=>(b.reputation||0)-(a.reputation||0)).slice(0,50)});
+    }finally{await db.delete(s.sessions).where(eq(s.sessions.token,sess)).catch(()=>undefined);}}
+   case "act":{
+    // Delegasi whitelist ke logika act web yang sama persis (follow,
+    // grup, list, forum, DM, profil, keamanan, pref, feedback, dll).
+    // Publish/upload/admin/deleteAccount TIDAK dibuka dari app.
+    const kind=String(p.kind||"");
+    const ALLOW=["followUser","joinGroup","followGroup","notifRead","notifDelete",
+     "rate","likeChapter","createList","deleteList","toggleListItem","saveList",
+     "likeList","dislikeList","forkList","requestSeries","communityPost",
+     "communityPostSave","communityPostVote","communityPostDelete","moment",
+     "momentDelete","likeMoment","profile","pref","adultOptIn","changePassword",
+     "changeEmail","changeUsername","apiKeyCreate","apiKeyRevoke","feedback",
+     "clearHistory","deleteHistory","bookmarkNote","block","totpSetup",
+     "totpEnable","totpDisable","avatarRemove","profileBannerRemove","post",
+     "postDeleteOwn","report","verifySend","favChar","sourceVote","dmAttest"];
+    if(!ALLOW.includes(kind))return fail(400,"That action is not available in the app.");
+    const sess="mob-"+crypto.randomUUID();
+    await db.insert(s.sessions).values({token:sess,userId:user!.id});
+    try{
+     const r:any=await selfActions().act!.handler(ctx,{token:sess,kind,
+      payload:JSON.stringify(p.payload||{})});
+     let data:any=null;try{data=r.data?JSON.parse(r.data):null;}catch{data=r.data;}
+     return r.ok?done(data,r.message):fail(400,r.message,data);
+    }finally{await db.delete(s.sessions).where(eq(s.sessions.token,sess)).catch(()=>undefined);}}
    default:return fail(400,"Unknown mobile op.");
   }
  }}),
