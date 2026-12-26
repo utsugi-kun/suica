@@ -376,6 +376,13 @@ async function handleRequest(req: Request, server: Bun.Server<undefined>): Promi
         "progress": req.method === "POST" ? "progressSet" : "progressList",
         "comments": req.method === "POST" ? "commentPost" : "comments",
         "comments/delete": "commentDelete", "comments/like": "commentLike",
+        "comments/dislike": "commentDislike",
+        "reviews": req.method === "POST" ? "reviewSet" : "reviews",
+        "reviews/delete": "reviewDelete",
+        "moments": "moments", "composer": "composer",
+        "mention-search": "mentionSearch", "themes": "themes",
+        "badges": "badges", "profile": "profile", "group": "group",
+        "filters": "filters",
         "devices": "devices", "devices/revoke": "revokeDevice",
         "extras": "extras", "act": "act",
       };
@@ -385,10 +392,12 @@ async function handleRequest(req: Request, server: Bun.Server<undefined>): Promi
         ? await req.json().catch(() => ({})) as Record<string, unknown> : {};
       const query = Object.fromEntries(url.searchParams.entries());
       const payload: Record<string, unknown> = { ...query, ...body };
-      for (const k of ["seriesId", "chapterId", "commentId", "parentId", "progress", "id"])
+      for (const k of ["seriesId", "chapterId", "commentId", "parentId", "progress", "id", "momentId", "listId", "groupId", "groupPostId", "communityPostId", "userId", "limit", "offset", "score", "yearMin", "yearMax", "chapterMin", "chapterMax"])
         if (payload[k] !== undefined) payload[k] = Number(payload[k]) || 0;
       if (payload.id && !payload.seriesId && op === "series") payload.seriesId = payload.id;
       if (payload.id && !payload.chapterId && op === "chapter") payload.chapterId = payload.id;
+      if (payload.id && !payload.userId && op === "profile") payload.userId = payload.id;
+      if (payload.id && !payload.groupId && op === "group") payload.groupId = payload.id;
       const auth = req.headers.get("authorization") || "";
       const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
       try {

@@ -208,6 +208,255 @@ check("profile name defaults/backfills to username",
   check("mobile expired token 401", (await mob("me", mLogin2.json.token)).status === 401);
 }
 
+
+// --- mobile API v1.2: detail kaya, review, composer, moments, grup,
+// badge/tema, avatar, filter lengkap, offline/TTS gate ---
+{
+  const mob = async (op: string, token = "", payload: unknown = {}) => {
+    const r = await call("mobileApi", { op, token, payload: JSON.stringify(payload) });
+    return { ...r, json: r.data ? JSON.parse(r.data) : null };
+  };
+  const aTok = (await mob("login", "", { identifier: "alice", password: STRONG, deviceName: "v12 alice" })).json.token;
+  const bTok = (await mob("login", "", { identifier: "bob", password: STRONG, deviceName: "v12 bob" })).json.token;
+  const cTok = (await mob("login", "", { identifier: "carol", password: STRONG, deviceName: "v12 carol" })).json.token;
+  const nowMs = Date.now();
+  sqlite.exec(`UPDATE series SET alt_titles='Mobile Test Alt, MT', demographic='Shounen',
+    tags='School', content_rating='Safe' WHERE id=9001`);
+  sqlite.exec(`INSERT INTO characters (id,series_id,name,role,hue) VALUES (9001,9001,'Hero Tes','Main',200)`);
+  sqlite.exec(`INSERT INTO series (id,title,type,status,genres,tags,synopsis,author,artist,year,hue,adult,approved,created_at,updated_at)
+    VALUES (9002,'Novel Tes','Novel','Ongoing','Fantasy','','Sinopsis novel','Penulis','',2025,265,0,1,${nowMs},${nowMs})`);
+  sqlite.query(`INSERT INTO chapters (id,series_id,number,title,pages,content,status,created_at)
+    VALUES (9010,9002,1,'Bab Novel',0,?,'published',?)`)
+    .run("Paragraf satu cerita.\n\nParagraf dua cerita.", nowMs);
+  // PNG palsu cukup magic+IHDR (server sniff + baca dimensi dari header).
+  const pngB64 = (w = 16, h = 16) => Buffer.from([
+    0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,0,0,0,13,0x49,0x48,0x44,0x52,
+    0,0,0,w,0,0,0,h,8,6,0,0,0,0,0,0,0]).toString("base64");
+
+  const detail = await mob("series", aTok, { seriesId: 9001 });
+  check("mobile v12 series detail rich fields",
+    detail.ok && detail.json.series.altTitles.includes("MT")
+    && detail.json.series.demographic === "Shounen"
+    && detail.json.series.contentRating === "Safe"
+    && detail.json.series.synopsisAutoTranslate === true
+    && detail.json.characters[0]?.name === "Hero Tes"
+    && Array.isArray(detail.json.sources) && detail.json.sources.length>0
+    && Array.isArray(detail.json.similar) && Array.isArray(detail.json.relations)
+    && detail.json.chapters[0].likeCount !== undefined
+    && detail.json.chapters[0].commentCount !== undefined
+    && detail.json.bookmark?.status === "Reading"
+    && Array.isArray(detail.json.myLists));
+  const novel = await mob("chapter", aTok, { chapterId: 9010 });
+  check("mobile v12 novel chapter paragraphs + clean TTS text",
+    novel.ok && novel.json.chapter.paragraphs.length === 2
+    && novel.json.chapter.text.includes("Paragraf satu")
+    && novel.json.chapter.chapters.length === 1
+    && novel.json.chapter.offlineAvailable === false);
+  check("mobile v12 search full filters + options",
+    (await mob("search", aTok, { genres: ["Action"], demographic: "Shounen", sort: "Highest Rated" }))
+      .json.series.some((x: any) => x.id === 9001)
+    && !(await mob("search", aTok, { excludeGenres: ["Action"] }))
+      .json.series.some((x: any) => x.id === 9001)
+    && !(await mob("search", aTok, { excludeTags: ["School"] }))
+      .json.series.some((x: any) => x.id === 9001)
+    && (await mob("filters", "")).json.filters.demographics.includes("Shounen")
+    && (await mob("filters", "")).json.filters.sorts.length === 18);
+
+  // Review: tulis+rating, edit, daftar dgn rating penulis, hapus orang lain ditolak.
+  const rev = await mob("reviewSet", aTok, { seriesId: 9001, score: 9, body: "Review alice bagus" });
+  check("mobile v12 reviewSet writes review + rating",
+    rev.ok && rev.json.myRating === 9 && rev.json.review.body.includes("alice"));
+  const revEdit = await mob("reviewSet", aTok, { seriesId: 9001, body: "Review alice diedit" });
+  const revList = await mob("reviews", bTok, { seriesId: 9001 });
+  check("mobile v12 review edit + list authorRating/badge field",
+    revEdit.ok && revList.json.reviews.some((r: any) =>
+      r.body.includes("diedit") && r.authorRating === 9
+      && Array.isArray(r.author.badges) && r.author.reputation !== undefined)
+    && revList.json.rating === 9 && revList.json.ratingCount === 1);
+  check("mobile v12 cannot delete another user's review",
+    (await mob("reviewDelete", bTok, { commentId: rev.json.review.id })).status === 403);
+  const carolRev = await mob("reviewSet", cTok, { seriesId: 9001, score: 7, body: "Review carol" });
+  check("mobile v12 delete own review",
+    carolRev.ok && (await mob("reviewDelete", cTok, { seriesId: 9001 })).ok
+    && !(await mob("reviews", aTok, { seriesId: 9001 })).json.reviews
+      .some((r: any) => r.body.includes("carol")));
+
+  // Composer kaya: mention valid+invalid, poll+vote, gambar, GIF, balas.
+  const mention = await mob("commentPost", aTok,
+    { seriesId: 9001, body: "Halo @bob dan @tidakadauser123" });
+  const bobExtras = await mob("extras", bTok);
+  check("mobile v12 mention notifies valid user, invalid ignored",
+    mention.ok && bobExtras.json.notifications
+      .some((n: any) => /mentioned you/.test(n.text)));
+  const poll = await mob("commentPost", aTok,
+    { seriesId: 9001, body: "", poll: { question: "Pilih?", options: ["A", "B"], endsInHours: 24 } });
+  const pollId = poll.json.comment?.poll?.id;
+  check("mobile v12 poll comment + vote via act",
+    poll.ok && pollId > 0
+    && (await mob("act", bTok, { kind: "pollVote", payload: { pollId, optionIdx: 1 } })).ok
+    && (await mob("comments", aTok, { seriesId: 9001 })).json.comments
+      .find((c: any) => c.id === poll.json.comment.id)?.poll.options[1].votes === 1);
+  check("mobile v12 invalid poll rejected",
+    !(await mob("commentPost", aTok,
+      { seriesId: 9001, body: "x", poll: { question: "?", options: ["A"] } })).ok);
+  const imgComment = await mob("commentPost", aTok,
+    { seriesId: 9001, body: "gambar", imageBase64: pngB64(), imageMimeType: "image/png" });
+  check("mobile v12 comment image upload + imageUrl",
+    imgComment.ok && !!imgComment.json.comment.imageUrl);
+  check("mobile v12 comment image wrong type rejected",
+    !(await mob("commentPost", aTok,
+      { seriesId: 9001, body: "gambar", imageBase64: pngB64(), imageMimeType: "image/jpeg" })).ok);
+  check("mobile v12 external markdown image rejected, GIPHY accepted",
+    !(await mob("commentPost", aTok,
+      { seriesId: 9001, body: "![x](https://evil.example.com/a.gif)" })).ok
+    && (await mob("commentPost", aTok,
+      { seriesId: 9001, body: "![gif](https://media.giphy.com/media/x/giphy.gif)" })).ok);
+  const reply = await mob("commentPost", bTok,
+    { parentId: mention.json.comment.id, body: "Balasan bob" });
+  check("mobile v12 threaded reply inherits scope",
+    reply.ok && reply.json.comment.parentId === mention.json.comment.id
+    && reply.json.comment.seriesId === 9001);
+  check("mobile v12 commentEdit own only",
+    (await mob("act", aTok, { kind: "commentEdit",
+      payload: { id: mention.json.comment.id, body: "Halo @bob (edit)" } })).ok
+    && !(await mob("act", bTok, { kind: "commentEdit",
+      payload: { id: mention.json.comment.id, body: "bajak" } })).ok);
+  check("mobile v12 mentionSearch + composer flags",
+    (await mob("mentionSearch", aTok, { query: "bo" })).json.users
+      .some((u: any) => u.username === "bob")
+    && (await mob("composer", aTok)).json.gifEnabled === false
+    && !(await mob("act", aTok, { kind: "gifSearch", payload: { query: "cat" } })).ok);
+
+  // Moments: buat, komentar moment, like, hapus orang lain ditolak, early tak bocor.
+  const moment = await mob("act", aTok, { kind: "moment",
+    payload: { seriesId: 9001, chapterId: 9001, pageIndex: 0, note: "Panel keren" } });
+  const momentList = await mob("moments", bTok, { seriesId: 9001 });
+  const momentId = momentList.json.moments.find((m: any) => m.note === "Panel keren")?.id;
+  check("mobile v12 moment create + list with author badges",
+    moment.ok && momentId > 0
+    && Array.isArray(momentList.json.moments[0].author.badges));
+  const mComment = await mob("commentPost", bTok, { momentId, body: "Komentar moment" });
+  check("mobile v12 moment comments",
+    mComment.ok && (await mob("comments", aTok, { momentId })).json.comments
+      .some((c: any) => c.body === "Komentar moment")
+    && (await mob("moments", aTok, { seriesId: 9001 })).json.moments
+      .find((m: any) => m.id === momentId)?.commentCount === 1);
+  check("mobile v12 moment like + delete other rejected",
+    (await mob("act", bTok, { kind: "likeMoment", payload: { id: momentId } })).ok
+    && !(await mob("act", bTok, { kind: "momentDelete", payload: { id: momentId } })).ok);
+  check("mobile v12 moment on early chapter rejected for free user",
+    !(await mob("act", aTok, { kind: "moment",
+      payload: { seriesId: 9001, chapterId: 9002, note: "bocor" } })).ok);
+  check("mobile v12 moment delete own cascades comments",
+    (await mob("act", aTok, { kind: "momentDelete", payload: { id: momentId } })).ok
+    && (await mob("comments", aTok, { momentId })).status === 404);
+
+  // Avatar/banner: tipe salah ditolak, PNG valid diterima.
+  check("mobile v12 avatar wrong type rejected, valid accepted",
+    !(await mob("act", aTok, { kind: "avatarUpload",
+      payload: { mimeType: "image/jpeg", dataBase64: pngB64() } })).ok
+    && (await mob("act", aTok, { kind: "avatarUpload",
+      payload: { mimeType: "image/png", dataBase64: pngB64() } })).ok
+    && !!(await mob("me", aTok)).json.user.avatarUrl);
+  check("mobile v12 profile banner upload",
+    (await mob("act", aTok, { kind: "profileBannerUpload",
+      payload: { mimeType: "image/png", dataBase64: pngB64() } })).ok
+    && !!(await mob("me", aTok)).json.user.bannerUrl);
+
+  // Tema 9 + pref akun; badge catalog + equip earned/locked.
+  const themes = await mob("themes", aTok);
+  check("mobile v12 nine site themes with tokens",
+    themes.json.themes.length === 9
+    && themes.json.themes[0].name === "Classic" && !!themes.json.themes[0].accent);
+  check("mobile v12 theme pref set + invalid rejected",
+    (await mob("act", aTok, { kind: "pref", payload: { key: "theme", value: "Jade" } })).ok
+    && (await mob("me", aTok)).json.user.theme === "Jade"
+    && !(await mob("act", aTok, { kind: "pref", payload: { key: "theme", value: "Nope" } })).ok);
+  const badges = await mob("badges", aTok);
+  check("mobile v12 badge catalog + slots",
+    badges.ok && badges.json.catalog.length >= 30 && badges.json.slotLimit === 2);
+  check("mobile v12 equip locked badge rejected, earned accepted",
+    !(await mob("act", aTok, { kind: "pref",
+      payload: { key: "equippedBadges", value: "superstar" } })).ok
+    && (await mob("act", aTok, { kind: "pref",
+      payload: { key: "equippedBadges", value: "keyboard-warrior" } })).ok
+    && (await mob("me", aTok)).json.user.badges
+      .some((b: any) => b.id === "keyboard-warrior" && b.tierName));
+
+  // Grup: buat, invite, terima, role, posting, emoji, request uploader.
+  const grp = await mob("act", aTok, { kind: "createGroup",
+    payload: { name: "Grup Tes V12", description: "grup tes", type: "Friends" } });
+  const grpId = (await mob("extras", aTok)).json.groups
+    .find((g: any) => g.name === "Grup Tes V12")?.id;
+  check("mobile v12 create group + invite + accept + role",
+    grp.ok && grpId > 0
+    && (await mob("act", aTok, { kind: "groupInvite",
+      payload: { groupId: grpId, username: "bob", role: "Member" } })).ok);
+  const inviteId = (await mob("extras", bTok)).json.groupInvites
+    .find((i: any) => i.groupId === grpId)?.id;
+  check("mobile v12 group invite accept + promote + post + detail",
+    inviteId > 0
+    && (await mob("act", bTok, { kind: "groupInviteRespond",
+      payload: { id: inviteId, accept: true } })).ok
+    && (await mob("act", aTok, { kind: "groupRole",
+      payload: { groupId: grpId, userId: bobId, role: "Administrator" } })).ok
+    && (await mob("act", bTok, { kind: "groupPost",
+      payload: { groupId: grpId, title: "Halo grup", body: "posting grup" } })).ok
+    && (await mob("group", aTok, { groupId: grpId })).json.posts
+      .some((x: any) => x.title === "Halo grup")
+    && (await mob("group", aTok, { groupId: grpId })).json.members
+      .some((m: any) => m.role === "Administrator"));
+  check("mobile v12 group emoji upload by leader + composer lists it",
+    (await mob("act", aTok, { kind: "groupEmojiUpload",
+      payload: { groupId: grpId, name: "wave_cat", mimeType: "image/png", dataBase64: pngB64() } })).ok
+    && (await mob("composer", aTok, { groupId: grpId })).json.groupEmojis
+      .some((e: any) => e.shortcode === ":wave_cat:"));
+  check("mobile v12 request uploader group",
+    (await mob("act", cTok, { kind: "requestUploaderGroup",
+      payload: { name: "Scan Tes V12", description: "kami menerjemahkan manga" } })).ok);
+
+  // Offline/TTS gate Premium; Premium dimatikan admin = terbuka.
+  check("mobile v12 offline/listen premium gate for free user",
+    !(await mob("act", aTok, { kind: "offlineDownload", payload: { chapterId: 9001 } })).ok
+    && !(await mob("act", aTok, { kind: "listen", payload: { chapterId: 9010 } })).ok);
+  sqlite.exec(`INSERT INTO site_settings (key,value) VALUES ('premiumEnabled','0')
+    ON CONFLICT(key) DO UPDATE SET value='0'`);
+  const offlineOff = await mob("act", aTok, { kind: "offlineDownload", payload: { chapterId: 9001 } });
+  sqlite.exec(`UPDATE site_settings SET value='1' WHERE key='premiumEnabled'`);
+  check("mobile v12 offline stays blocked when premium feature off (web parity)",
+    !offlineOff.ok);
+
+  // Profil publik + extras kaya + act terlarang tetap tertutup.
+  const prof = await mob("profile", aTok, { username: "bob" });
+  check("mobile v12 public profile with badges/groups",
+    prof.ok && prof.json.user.username === "bob"
+    && Array.isArray(prof.json.user.badges) && Array.isArray(prof.json.groups));
+  const ex2 = await mob("extras", aTok);
+  check("mobile v12 extras rich (comments/polls/emojis/themes)",
+    Array.isArray(ex2.json.comments) && Array.isArray(ex2.json.polls)
+    && Array.isArray(ex2.json.siteEmojis) && ex2.json.themes.length === 9
+    && ex2.json.users[0].badges !== undefined);
+  check("mobile v12 publish/admin act kinds still blocked",
+    (await mob("act", aTok, { kind: "createSeries", payload: {} })).status === 400
+    && (await mob("act", aTok, { kind: "createChapter", payload: {} })).status === 400
+    && (await mob("act", aTok, { kind: "siteEmojiUpload", payload: {} })).status === 400
+    && (await mob("act", aTok, { kind: "deleteAccount", payload: {} })).status === 400);
+  // Bersihkan fixture blok ini supaya fixture lama di bawah (id grup
+  // eksplisit, hitungan katalog) tidak tabrakan.
+  sqlite.exec(`DELETE FROM group_emojis WHERE group_id=${grpId};
+    DELETE FROM group_posts WHERE group_id=${grpId};
+    DELETE FROM group_invites WHERE group_id=${grpId};
+    DELETE FROM group_members WHERE group_id=${grpId};
+    DELETE FROM groups_tbl WHERE id=${grpId};
+    DELETE FROM uploader_group_applications WHERE name='Scan Tes V12';
+    DELETE FROM chapters WHERE id=9010; DELETE FROM series WHERE id=9002;
+    DELETE FROM characters WHERE id=9001;
+    DELETE FROM prefs WHERE key IN ('theme','equippedBadges')
+      AND user_id IN (SELECT id FROM users WHERE username='alice');
+    UPDATE users SET avatar_blob_key=NULL, banner_blob_key=NULL
+      WHERE username='alice';`);
+}
+
 // --- reset password via link email: hash tersimpan, sekali pakai,
 // kedaluwarsa, anti-enumerasi, email belum terhubung jujur ---
 {

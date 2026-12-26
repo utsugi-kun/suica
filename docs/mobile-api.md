@@ -2,11 +2,28 @@
 
 API untuk app Android Suica. Kontrak sama di hosted dan self-host:
 satu action `mobileApi` dengan `{op, token, payload}` (payload = JSON
-string) membalas `{ok, message, status, data}` (data = JSON string).
-Self-host juga menyediakan REST tipis di atasnya; app memakai REST.
+string, maks 6.000.000 karakter supaya base64 gambar muat) membalas
+`{ok, message, status, data}` (data = JSON string). Self-host juga
+menyediakan REST tipis di atasnya; app memakai REST.
 
 API key read-only lama (`sk-suica-…`, action `publicApi`, resource
 series/search/seriesDetail/genres/stats) tidak berubah.
+
+Semua payload user ringkas (`author`, `user`, `uploader`, `members[].user`,
+`users[]`/`leaderboard[]` di extras, `me`) menyertakan badge terpasang
+siap gambar di samping username:
+
+```json
+{"id":1,"publicId":"…","username":"alice","profileName":"Alice","role":"user",
+ "bio":"…","hue":265,"avatarUrl":"…|null","bannerUrl":"…|null",
+ "premium":false,"reputation":120,"equippedBadges":["keyboard-warrior"],
+ "badges":[{"id":"keyboard-warrior","name":"Keyboard Warrior","icon":"pencil",
+   "color":"…","baseColor":"#f59e0b","tier":1,"tierName":"First Words","value":3}],
+ "showNameBadges":true,"createdAt":"…"}
+```
+
+`badges` kosong bila user mematikan `showNameBadges`. Ikon/warna sudah
+mengikuti tier; app tinggal memetakan nama ikon ke ikonnya sendiri.
 
 ## Auth
 
@@ -17,37 +34,336 @@ series/search/seriesDetail/genres/stats) tidak berubah.
   Salah password = 401 generik; rate limit 10 gagal / 15 menit per akun.
   Akun dengan TOTP 2FA: login tanpa `code` membalas 401
   `data.totpRequired=true`, kirim ulang dengan kode 6 digit.
-  Akun banned = 403.
+  Akun banned = 403. `data.user` = bentuk user ringkas di atas +
+  `email`, `premiumEnabled`, `theme`, `exp`.
 - Register tidak ada di app (captcha web): `op:"register"` membalas
   400 `data.registerViaWeb=true`. Daftar lewat web, lalu login di app.
 - Semua endpoint lain: header `Authorization: Bearer smt_…`.
   Token invalid/kedaluwarsa/dicabut = 401. Endpoint baca (home, search,
-  series, chapter, comments) boleh guest tanpa token; semua endpoint
-  tulis wajib token.
+  filters, series, chapter, comments, reviews, moments, composer,
+  themes, profile, group) boleh guest tanpa token; semua endpoint
+  tulis wajib token. `badges` dan `mentionSearch` wajib token.
 - `POST /api/mobile/logout` mencabut token device ini.
 - `GET /api/mobile/devices`, `POST /api/mobile/devices/revoke`
   `{deviceId}` — juga bisa dipanggil dengan token sesi web, dan UI-nya
   ada di web: Profile → Developers → Mobile app devices.
 
-## Endpoint
+## Endpoint baca
 
 | Method | Path | Keterangan |
 | --- | --- | --- |
-| GET | `/api/mobile/me` | Profil ringkas: username, profileName, email, role, avatarUrl, premium, reputation |
-| GET | `/api/mobile/home` | `latest`, `popular`, `continueReading` (bila login) |
-| GET | `/api/mobile/search?q=&type=&genre=&status=&sort=popular\|rating` | Cari + filter dasar (type Manga/Manhwa/Manhua/Novel) |
-| GET | `/api/mobile/series?id=` | Detail seri + daftar chapter (`locked`/`early` untuk chapter terjadwal) + progress saya |
-| GET | `/api/mobile/chapter?id=` | Isi chapter: `pageUrls` (gambar) atau `content` (novel), prev/next |
-| GET | `/api/mobile/bookmarks` | Bookmark saya + status |
-| POST | `/api/mobile/bookmark` `{seriesId, status}` | status Reading/Plan to Read/Completed/On Hold/Dropped/Favorite; `""` = hapus |
+| GET | `/api/mobile/me` | User ringkas + email/theme/premiumEnabled |
+| GET | `/api/mobile/home` | `latest`, `popular`, `continueReading` (kartu seri kaya, lihat bawah) |
+| GET | `/api/mobile/filters` | `{filters}` opsi explore (lihat search) |
+| GET | `/api/mobile/search?…` | Explore lengkap (lihat bawah) |
+| GET | `/api/mobile/series?id=` | Detail seri lengkap (lihat bawah) |
+| GET | `/api/mobile/chapter?id=` | Reader lengkap (lihat bawah) |
+| GET | `/api/mobile/comments?…` | Komentar satu scope (lihat bawah) |
+| GET | `/api/mobile/reviews?seriesId=&sort=top\|newest\|oldest&limit=&offset=` | `{reviews,total,limit,offset,myRating,myReview,rating,ratingCount}` |
+| GET | `/api/mobile/moments?seriesId=&chapterId=&scope=all\|mine&sort=newest\|top&limit=&offset=` | `{moments,total,limit,offset}` |
+| GET | `/api/mobile/composer?groupId=` | Emoji + flag composer (lihat bawah) |
+| GET | `/api/mobile/mention-search?query=` | Autocomplete @mention, maks 10 user ringkas (wajib login) |
+| GET | `/api/mobile/themes` | 9 tema situs + tema akun saat ini |
+| GET | `/api/mobile/badges` | Katalog badge + keadaan saya (wajib login) |
+| GET | `/api/mobile/profile?userId=` atau `?username=` | Profil publik |
+| GET | `/api/mobile/group?groupId=` | Detail grup + member/posting/rilis/emoji/invite |
+| GET | `/api/mobile/bookmarks` | Bookmark saya + status + catatan |
 | GET | `/api/mobile/progress` | Riwayat / lanjut membaca |
-| POST | `/api/mobile/progress` `{seriesId, chapterId, progress}` | progress 0–100; ≥90 menandai chapter selesai |
-| GET | `/api/mobile/comments?seriesId=` atau `?chapterId=` | Komentar seri (tanpa chapter) / chapter, maks 100 terbaru |
-| POST | `/api/mobile/comments` `{seriesId?, chapterId?, parentId?, body}` | Posting (hormati commentsOpen, batas panjang, verifikasi email bila berlaku, rate limit 10/menit) |
-| POST | `/api/mobile/comments/delete` `{commentId}` | Hanya komentar sendiri (admin boleh semua) |
-| POST | `/api/mobile/comments/like` `{commentId}` | Toggle like |
-| GET | `/api/mobile/extras` | Fitur app lain dari bootstrap web terfilter: `me` (bio/badge/TOTP/API key prefix), `site`, `users`, `notifications`, `groups`, `lists`+`listItems`, `communityPosts`, `allMoments`, `posts` (chat/DM), `prefs`, `ratings`, `genres`, `leaderboard` |
-| POST | `/api/mobile/act` `{kind, payload}` | Delegasi whitelist ke logika `act` web: follow, grup join/follow, notifikasi, rating, list, request seri, forum, moments, DM/chat, profil, pref, 18+ opt-in, ganti password/email/username, API key, TOTP, feedback, report/block. Publish/upload/admin/delete akun tidak dibuka |
+| GET | `/api/mobile/extras` | Bootstrap web terfilter (lihat bawah) |
+
+Kartu seri (home/search/relations/similar/bookmarks/progress):
+
+```json
+{"id":1,"publicId":"…","title":"…","altTitles":["…"],"type":"Manga",
+ "status":"Ongoing","demographic":"Shounen","contentRating":"Safe",
+ "genres":["Action"],"tags":["School"],"synopsis":"…","author":"…",
+ "artist":"…","year":2026,"rating":8.7,"ratingCount":12,"views":1234,
+ "bookmarkCount":34,"follows":34,"chapterCount":56,"adult":false,
+ "featured":false,"coverUrl":"…|null","bannerUrl":"…|null",
+ "createdAt":"…","updatedAt":"…","bookmarkStatus":"Reading|null"}
+```
+
+`rating` = rata-rata asli baris rating (0 bila belum ada), sama web.
+
+### Search / explore
+
+Parameter (array JSON di payload op, atau string koma di query REST):
+`query`, `types`/`type`, `genres`/`genre` (include, semua harus cocok;
+demographic ikut cocok sebagai genre, sama web), `excludeGenres`,
+`tags`/`tag`, `excludeTags`, `statuses`/`status`,
+`demographics`/`demographic`, `contentRatings`/`contentRating`,
+`yearMin`, `yearMax`, `chapterMin`, `chapterMax`, `sort`, `limit`
+(default 60, maks 100), `offset`. Tidak ada filter bahasa/bahasa
+chapter di web (tidak ada kolomnya), jadi tidak ada di sini.
+
+`sort` menerima 18 nama web persis: `Most Popular`, `Trending Now`,
+`Highest Rated`, `Most Followed`, `Most Viewed`, `Recently Updated`,
+`Recently Added`, `Oldest Added`, `Title A–Z`, `Title Z–A`,
+`Most Chapters`, `Fewest Chapters`, `Newest Year`, `Oldest Year`,
+`Rating: Low to High`, `Views: Low to High`, `Follows: Low to High`,
+`Random`; plus alias lama `popular|rating|updated|newest|title`.
+Default `Recently Updated`.
+
+Balasan `{series:[kartu], total, limit, offset, filters}` dengan
+`filters = {types, statuses, genres:[{name,count}], tags:[{name,count}],
+demographics, contentRatings, sorts, yearMin, yearMax}` (genre/tag
+custom admin ikut walau count 0). Op `filters` mengembalikan
+`{filters}` yang sama tanpa search.
+
+### Detail seri
+
+`GET /api/mobile/series?id=` membalas:
+
+```json
+{"series":{…kartu, "aiAssistance":"", "externalSource":"",
+   "synopsisAutoTranslate":true, "uploader":{user}|null,
+   "followingUploader":false, "group":{grup}|null,
+   "commentCount":0, "reviewCount":0},
+ "chapters":[{"id":1,"publicId":"…","number":1,"title":"…","pages":12,
+   "edition":"Standard","volume":null,"status":"published","views":0,
+   "early":false,"scheduledAt":null,"locked":false,"likeCount":0,
+   "likedByMe":false,"commentCount":0,"readByMe":false,
+   "sourceType":"group|user|official|credit","sourceName":"",
+   "groupId":1,"groupName":"…|null","uploaderId":2,"createdAt":"…"}],
+ "characters":[{"id":1,"seriesId":1,"name":"…","role":"Main|Supporting",
+   "hue":200,"imageUrl":"…|null","favCount":0,"favByMe":false}],
+ "sources":[{"key":"group:1|user:2|official|credit:nama","type":"group",
+   "label":"…","groupId":1,"userId":null,"chapterCount":10,"coverage":80,
+   "range":"Ch. 1–10","votes":3,"totalVotes":5,"voted":false}],
+ "progress":{"chapterId":1,"progress":50,"updatedAt":"…"}|null,
+ "bookmark":{"status":"Reading","note":"…","updatedAt":"…"}|null,
+ "myRating":9|null,
+ "myLists":[{"id":1,"name":"…","description":"…","isPublic":true,"contains":false}],
+ "reviews":[komentar review teratas, maks 50], "myReview":{…}|null,
+ "relations":[kartu author/artist sama, maks 4],
+ "similar":[kartu genre mirip, maks 12],
+ "featuredIn":[{"id":1,"name":"…","description":"…","isPublic":true,
+   "userId":2,"likes":0,"views":0}],
+ "moments":[moment teratas seri ini, maks 20],
+ "commentsOpen":true, "commentMaxLength":2000}
+```
+
+Sinopsis dikirim apa adanya; terjemahan otomatis sinopsis di web itu
+client-side (MyMemory/Google, pref `expSynopsisTranslate` di extras
+`prefs`), jadi app melakukan hal yang sama — server tidak menyimpan
+bahasa/terjemahan sinopsis. Chapter early tampil metadata
+`early:true, locked:true` untuk free, isinya tidak pernah dikirim.
+
+### Reader
+
+`GET /api/mobile/chapter?id=` membalas `{chapter:{…}}`:
+
+```json
+{"id":1,"publicId":"…","seriesId":1,"seriesTitle":"…","seriesType":"Manga",
+ "seriesCoverUrl":"…|null","number":1,"title":"…","edition":"Standard",
+ "volume":null,"pages":12,"views":0,"content":"…","pageUrls":["…"],
+ "text":"teks bersih novel","paragraphs":["…","…"],
+ "likeCount":0,"likedByMe":false,"commentCount":0,
+ "sourceType":"group","sourceName":"","groupId":1,"groupName":"…|null",
+ "uploaderId":2,"uploader":{user}|null,
+ "prevChapterId":null,"nextChapterId":2,
+ "chapters":[{"id":1,"number":1,"title":"…","edition":"Standard",
+   "volume":null,"early":false,"locked":false,"sourceType":"group",
+   "sourceName":"","groupId":1,"uploaderId":2}],
+ "offlineAvailable":false,"listenAvailable":false,"premiumEnabled":true,
+ "createdAt":"…"}
+```
+
+`chapters` = daftar ringkas buat lompat chapter (termasuk early
+terkunci). Novel: `content` (HTML tersanitasi atau teks lama),
+`paragraphs` dan `text` bersih untuk TTS client-side app (web memakai
+`speechSynthesis`; gate-nya act `listen`). Offline: tidak ada server
+offline khusus — app memanggil act `offlineDownload` (gate Premium
+persis web) yang membalas data chapter yang sama untuk disimpan lokal;
+`offlineAvailable`/`listenAvailable` = Premium aktif dan akun Premium.
+Bila fitur Premium dimatikan admin, offline/listen tetap tertutup
+(sama web), sedangkan chapter early jadi terbuka untuk semua.
+
+### Komentar & review
+
+`GET /api/mobile/comments` dengan tepat satu scope: `seriesId`
+(komentar+review seri), `chapterId`, `momentId`, `communityPostId`,
+`groupPostId`, `groupId` (wall), atau `listId`. Tambahan: `kind`
+(`all|comment|review`, default `all`), `sort`
+(`newest|oldest|top`), `limit` (default 100), `offset`.
+Balasan `{comments,total,limit,offset,commentsOpen,commentMaxLength}`.
+Balasan berulir ikut dalam daftar yang sama lewat `parentId` (app
+menyusun pohonnya); `replyCount` per komentar.
+
+Bentuk komentar/review:
+
+```json
+{"id":1,"parentId":null,"kind":"comment|review|moment|…","body":"…",
+ "seriesId":1,"chapterId":null,"momentId":null,"listId":null,
+ "groupId":null,"groupPostId":null,"communityPostId":null,
+ "imageUrl":"…|null",
+ "poll":{"id":1,"ownerType":"comment","ownerId":1,"question":"…",
+   "multiple":false,"endsAt":123,"options":[{"text":"A","votes":2}],
+   "myVotes":[0],"totalVotes":2}|null,
+ "likes":3,"likedByMe":false,"dislikedByMe":false,"replyCount":1,
+ "authorRating":9|null,"hidden":false,"createdAt":"…",
+ "author":{user ringkas},"mine":false}
+```
+
+`authorRating` hanya untuk review (rating bintang penulisnya, skala
+1–10 sama web).
+
+Tulis:
+
+| Method | Path | Payload |
+| --- | --- | --- |
+| POST | `/api/mobile/comments` | `{seriesId?\|chapterId?\|momentId?\|listId?\|groupId?\|groupPostId?\|communityPostId?, parentId?, kind?, body, poll?, imageBase64?, imageMimeType?}` |
+| POST | `/api/mobile/comments/delete` | `{commentId}` hanya sendiri (admin semua); balasan+poll+gambar ikut terhapus |
+| POST | `/api/mobile/comments/like` / `dislike` | `{commentId}` toggle → `{commentId,liked,disliked,likes}` |
+| POST | `/api/mobile/reviews` | `{seriesId, score?, body?, imageBase64?, imageMimeType?, poll?}` tulis/edit review saya + rating |
+| POST | `/api/mobile/reviews/delete` | `{seriesId}` atau `{commentId}` hanya review sendiri (403 punya orang lain); rating bintang tetap, sama web |
+
+`POST comments` mendelegasikan penuh ke logika `comment` web:
+@mention divalidasi + notifikasi (nama tidak dikenal diabaikan, maks
+10, blokir/visibilitas dihormati), poll
+`{question,options[2..6],multiple?,endsInHours?:1|6|24|72|168}`,
+gambar base64 JPG/PNG/WebP/GIF maks 2,5 MB (magic bytes dicek, gate
+`commentImageAttachmentsEnabled`), GIF hanya markdown dari host
+`*.giphy.com` (gambar markdown eksternal lain ditolak), balas
+berulir mewarisi scope induk, `kind:"review"` hanya di scope seri.
+Body boleh kosong bila ada poll/gambar valid. Rate limit 10/menit.
+Balasan `{comment}` bentuk di atas. Edit komentar/review sendiri:
+act `commentEdit {id, body}` (body saja; poll/gambar tidak berubah,
+mention baru di edit tidak dinotifikasi ulang).
+
+### Moments
+
+Bentuk moment:
+
+```json
+{"id":1,"seriesId":1,"seriesTitle":"…","seriesType":"Manga",
+ "coverUrl":"…|null","chapterId":1,"chapterNumber":1,"note":"…",
+ "quote":"","pageIndex":0,"spoiler":true,"imageUrl":"…|null",
+ "likes":0,"likedByMe":false,"commentCount":0,"createdAt":"…",
+ "author":{user ringkas},"mine":false}
+```
+
+Buat/like/hapus lewat act web: `moment {seriesId, chapterId?,
+pageIndex?, quote?, note?, spoiler?, imageBase64?, imageMimeType?}`
+(gambar maks 2,5 MB; kuota saved-media sama web), `likeMoment {id}`,
+`momentDelete {id}` (hanya sendiri/admin; komentar moment ikut
+terhapus). Komentar moment: `POST comments {momentId, body, …}` dan
+`GET comments?momentId=`. Moment chapter early/seri 18+ tidak tampil
+dan tidak bisa dikomentari akun yang tidak berhak.
+
+### Composer, tema, badge, profil, grup
+
+- `GET composer?groupId=` →
+  `{siteEmojis:[{id,name,shortcode,url,animated}],
+    groupEmojis:[{id,groupId,name,shortcode,url,mime,width,height,animated}],
+    gifEnabled, commentsOpen, commentMaxLength,
+    commentImageAttachmentsEnabled, pollDurationsHours:[1,6,24,72,168]}`.
+  Emoji grup hanya dari grup yang kontennya terlihat user ini
+  (semua grup terlihat bila `groupId` kosong). Shortcode `:name:`
+  ditulis apa adanya di body, sama web. GIF: act
+  `gifSearch {query}` mem-proxy GIPHY dari server (kunci admin tidak
+  pernah ke app; tanpa kunci membalas error jujur) →
+  `data.results:[{id,title,url,preview,width,height}]`; hasil dipilih
+  lalu disisipkan sebagai markdown `![gif](url)` di body.
+- `GET themes` → `{themes:[{name,dark,bg,surface,panel,text,textSoft,
+  dim,border,accent,accent2,onAccent} ×9], current, defaultTheme}`.
+  Nama: Classic, Midnight, Void, Graphite, Plum, Ash, Jade, Snowfall,
+  Gingerbread. Ganti: act `pref {key:"theme", value:"Jade"}` (nama
+  tidak dikenal ditolak; tersimpan di akun, sama dengan web).
+- `GET badges` → `{catalog:[{id,cat,name,desc,icon,color,stat,unit,
+  criteria,value,tierIdx,earned,tierName,steps:[{need,name}]}],
+  equippedBadges, badges, showNameBadges, slotLimit, reputation,
+  premium}`. Equip: act `pref {key:"equippedBadges",
+  value:"id1,id2"}` (terkunci/kelebihan slot ditolak server; slot
+  2 gratis / 5 Premium) dan `pref {key:"showNameBadges", value:"0|1"}`.
+- `GET profile?userId=|username=` → `{user, followerCount,
+  followingCount, followingByMe, blockedByMe,
+  groups:[{…grup, role}], lists:[…], moments:[…]}`.
+- `GET group?groupId=` → `{group:{id,publicId,name,description,type,
+  tag,verified,link,translates,members,followers,hue,ownerId,iconUrl,
+  bannerUrl,myRole,member,following,createdAt}, canSeeContent,
+  members:[{user,role,joinedAt}],
+  posts:[{id,publicId,groupId,category,title,body,tag,pinned,closed,
+    likes,views,commentCount,poll,createdAt,author,mine}],
+  releases:[{id,seriesId,seriesTitle,number,title,early,createdAt}],
+  emojis:[…], invites:[{id,groupId,fromUserId,toUserId,role,status,
+    createdAt}]}`. Grup uploader/scanlator: konten (post/rilis/emoji)
+  hanya untuk member; `invites` hanya yang relevan buat user ini
+  (manager grup melihat semua pending grup itu).
+
+### Extras
+
+`GET /api/mobile/extras` (wajib login) = bootstrap web terfilter
+visibilitas user ini, tanpa katalog seri/isi chapter:
+`me, site` (termasuk `themes`, `giphyEnabled`, `premiumEnabled`),
+`users` (dengan `badges`/`reputation`), `userFollows, notifications,
+groups, groupMembers, groupIds, groupFollowIds, followingUserIds,
+lists, listItems, communityPosts, allMoments, moments, posts`
+(chat/DM), `comments, polls, groupPosts, groupEmojis, siteEmojis,
+characters, sourceVotes, groupInvites, uploaderApplications,
+favCharIds, likedChapterIds, uploadGroupIds, prefs, ratings, blocked,
+genres, themes, currentTheme, seriesRequests, canUpload, leaderboard`.
+
+## Endpoint tulis lain
+
+| Method | Path | Payload |
+| --- | --- | --- |
+| POST | `/api/mobile/bookmark` | `{seriesId, status}` Reading/Plan to Read/Completed/On Hold/Dropped/Favorite; `""` = hapus (catatan dipertahankan saat ganti status) |
+| POST | `/api/mobile/progress` | `{seriesId, chapterId, progress}` 0–100; ≥90 menandai chapter selesai |
+| POST | `/api/mobile/act` | `{kind, payload}` delegasi whitelist ke logika act web |
+
+### Act whitelist
+
+Semua kind berikut memakai payload & validasi web persis (termasuk
+gate email terverifikasi, ban, moderasi, rate limit, visibilitas
+18+/Premium/grup). Balasan `{ok,message,data}`; `data` hanya terisi
+untuk kind yang memang mengembalikan data di web (`gifSearch`,
+`offlineDownload`, `communityImageUpload`).
+
+- Sosial/profil: `followUser, profile, pref, adultOptIn, block,
+  report, feedback, notifRead, notifDelete, verifySend, dmAttest`
+- Keamanan/akun: `changePassword, changeEmail, changeUsername,
+  totpSetup, totpEnable, totpDisable, apiKeyCreate, apiKeyRevoke`
+- Avatar/banner: `avatarUpload {mimeType,dataBase64}` /
+  `avatarRemove`, `profileBannerUpload {mimeType,dataBase64}` /
+  `profileBannerRemove` — JPG/PNG/WebP/GIF maks 2,5 MB, magic bytes
+  dicek, disimpan di storage yang sama dengan web. App meng-crop
+  dulu seperti web.
+- Baca: `bookmark, bookmarkNote, rate {seriesId,score 1..10},
+  likeChapter, favChar, sourceVote, clearHistory, deleteHistory,
+  offlineDownload {chapterId}, listen {chapterId}`
+- List: `createList, deleteList, toggleListItem, saveList, likeList,
+  dislikeList, forkList, listView`
+- Komentar/composer: `comment, commentEdit, deleteComment,
+  likeComment, dislikeComment, pollVote {pollId,optionIdx},
+  gifSearch {query}`
+- Forum komunitas: `communityPost` (termasuk poll/gambar/GIF/mention),
+  `communityPostSave, communityPostVote, communityPostLike,
+  communityPostView, communityPostDelete` (sendiri/admin),
+  `communityImageUpload`
+- Chat/DM: `post` (channel umum/grup/DM/wall, gambar/poll/mention/
+  balas), `postDeleteOwn, postReact, likePost`
+- Moments: `moment, momentDelete, likeMoment`
+- Grup: `joinGroup, followGroup, createGroup` (Friends saja;
+  uploader/scanlator tetap lewat approval), `requestUploaderGroup,
+  groupInvite`/`groupAddMember {groupId,username,role},
+  groupInviteRespond {id,accept}, groupRemoveMember {groupId,userId},
+  groupPing {groupId,body}, groupRole {groupId,userId,role},
+  groupPost, groupPostLike, groupPostDislike, groupPostView,
+  groupPostSave, groupPostPin, groupPostClose, groupPostTag,
+  groupPostDelete, groupEmojiUpload {groupId,name,mimeType,dataBase64},
+  groupEmojiDelete {id}, groupArtUpload/groupArtRemove
+  {groupId,artKind:"icon"|"banner",mimeType?,dataBase64?}`
+  (role leader/administrator ditegakkan server persis web)
+- Request: `requestSeries`
+
+Tidak dibuka dari app (400): publish/upload/edit seri & chapter
+(`createSeries, createChapter, chapterPageUpload, updateUploadChapter,
+publishReady, deleteSeries, updateSeries, coverUpload, bannerUpload,
+seriesCharacterSave/Delete, searchCandidates`), admin
+(`siteEmojiUpload/Delete, communityPostPin/Close, postPin`, semua
+kind admin), `deleteAccount`, `premium/giftPremium` (checkout memang
+belum ada di web), `integrationsSave`.
 
 Balasan REST: `{ok, message, data}` dengan HTTP status dari `status`
 action (200/400/401/403/404/429/503).
@@ -56,7 +372,7 @@ Visibilitas sama persis web: seri 18+ hanya untuk akun yang sudah
 opt-in, seri hidden/belum approved tidak tampil, chapter early
 (terjadwal) hanya bisa dibaca Premium (atau semua orang bila fitur
 Premium dimatikan admin) — free hanya melihat metadata `locked:true`,
-tidak pernah isinya.
+tidak pernah isinya, termasuk lewat moments/komentar/poll.
 
 Contoh:
 
@@ -66,13 +382,14 @@ POST /api/mobile/login
 
 200 {"ok":true,"message":"Welcome back, alice!","data":{
   "token":"smt_…","device":{"id":"…","name":"POCO X6 Pro",…},
-  "user":{"username":"alice","premium":false,"reputation":120,…}}}
+  "user":{"username":"alice","premium":false,"reputation":120,
+          "badges":[…],"theme":"Classic",…}}}
 
-GET /api/mobile/bookmarks
+GET /api/mobile/search?genres=Action&excludeGenres=Horror&sort=Highest%20Rated
 Authorization: Bearer smt_…
 
-200 {"ok":true,"message":"","data":{"bookmarks":[
-  {"status":"Reading","series":{"id":1,"title":"…","coverUrl":"/blobs/…"}}]}}
+200 {"ok":true,"message":"","data":{"series":[…],"total":12,
+  "filters":{"genres":[{"name":"Action","count":12}],…}}}
 ```
 
 Hosted Space tidak punya REST publik; di sana kontrak yang sama
