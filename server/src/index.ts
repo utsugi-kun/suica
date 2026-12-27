@@ -11,7 +11,7 @@ import {
   testProvider, verifyPublicUrl, type StorageConfig,
 } from "./storage";
 import { dirname, join, normalize, resolve, sep } from "node:path";
-import { Actions, newPublicId, passwordProblem } from "./actions";
+import { Actions, googleAuthCallback, googleAuthStart, newPublicId, passwordProblem } from "./actions";
 import type { Ctx } from "./sdk";
 
 const ROOT = join(import.meta.dir, "..", "..");
@@ -360,10 +360,42 @@ Bun.serve({
   async fetch(req, server) { return maybeGzip(req, await handleRequest(req, server)); },
 });
 
+// Origin publik untuk link email: hormati X-Forwarded-Proto/Host dari
+// reverse proxy (mis. Cloudflare Worker), fallback URL request.
+function publicOrigin(req: Request, url: URL): string {
+  const fwdHost = (req.headers.get("x-forwarded-host") || "").split(",")[0]!.trim();
+  const fwdProto = (req.headers.get("x-forwarded-proto") || "").split(",")[0]!.trim();
+  return /^[A-Za-z0-9.-]+(?::\d+)?$/.test(fwdHost)
+    ? (fwdProto === "http" ? "http" : "https") + "://" + fwdHost
+    : url.origin;
+}
+
 async function handleRequest(req: Request, server: Bun.Server<undefined>): Promise<Response> {
     const url = new URL(req.url);
     if (url.pathname.startsWith("/install")) return handleInstall(req, url);
     if (!isInstalled()) return Response.redirect(new URL("/install", url).toString(), 307);
+
+    // Login Google langsung: start -> redirect Google (Authorization
+    // Code + PKCE), callback -> redirect web /?googleCode=... atau deep
+    // link app suica://auth/google?code=... (kode sekali pakai saja,
+    // token sesi/device tidak pernah lewat URL). Logika di actions.ts.
+    if (url.pathname === "/api/auth/google/start" && req.method === "GET") {
+      const mode = url.searchParams.get("mode") === "app" ? "app" : "web";
+      const r = await googleAuthStart(
+        makeCtx(server.requestIP(req)?.address, publicOrigin(req, url)), mode);
+      if (!r.ok || !r.url) return json({ ok: false, message: r.message }, r.status);
+      return new Response(null, { status: 302, headers: {
+        ...SECURITY_HEADERS, location: r.url, "cache-control": "no-store" } });
+    }
+    if (url.pathname === "/api/auth/google/callback" && req.method === "GET") {
+      const redirect = await googleAuthCallback(
+        makeCtx(server.requestIP(req)?.address, publicOrigin(req, url)),
+        { code: url.searchParams.get("code") || undefined,
+          state: url.searchParams.get("state") || undefined,
+          error: url.searchParams.get("error") || undefined });
+      return new Response(null, { status: 302, headers: {
+        ...SECURITY_HEADERS, location: redirect, "cache-control": "no-store" } });
+    }
 
     // REST mobile API: pemetaan tipis ke action mobileApi (kontrak sama
     // dengan hosted). Token device lewat Authorization: Bearer smt_...
@@ -371,6 +403,7 @@ async function handleRequest(req: Request, server: Bun.Server<undefined>): Promi
       const route = url.pathname.slice("/api/mobile/".length);
       const OPS: Record<string, string> = {
         "login": "login", "logout": "logout", "me": "me", "home": "home",
+        "captcha": "captcha", "register": "register", "forgot": "forgot",
         "search": "search", "series": "series", "chapter": "chapter",
         "bookmarks": "bookmarks", "bookmark": "bookmarkSet",
         "progress": req.method === "POST" ? "progressSet" : "progressList",
@@ -384,6 +417,7 @@ async function handleRequest(req: Request, server: Bun.Server<undefined>): Promi
         "badges": "badges", "profile": "profile", "group": "group",
         "filters": "filters",
         "devices": "devices", "devices/revoke": "revokeDevice",
+        "google/exchange": "googleExchange", "google/totp": "googleTotp",
         "extras": "extras", "act": "act",
       };
       const op = OPS[route];
@@ -403,7 +437,7 @@ async function handleRequest(req: Request, server: Bun.Server<undefined>): Promi
       try {
         const def = (Actions as Record<string, any>).mobileApi;
         const result = await def.handler(
-          makeCtx(server.requestIP(req)?.address, url.origin),
+          makeCtx(server.requestIP(req)?.address, publicOrigin(req, url)),
           def.request.parse({ op, token, payload: JSON.stringify(payload) }));
         let data: unknown = null;
         try { data = result.data ? JSON.parse(result.data) : null; } catch { data = result.data; }
@@ -419,14 +453,8 @@ async function handleRequest(req: Request, server: Bun.Server<undefined>): Promi
       if (!def) return json({ ok: false, message: "Unknown action." }, 404);
       try {
         const args = def.request.parse(body!.args ?? {});
-        // Origin publik untuk link email: hormati X-Forwarded-Proto/Host dari
-        // reverse proxy (mis. Cloudflare Worker), fallback URL request.
-        const fwdHost = (req.headers.get("x-forwarded-host") || "").split(",")[0]!.trim();
-        const fwdProto = (req.headers.get("x-forwarded-proto") || "").split(",")[0]!.trim();
-        const origin = /^[A-Za-z0-9.-]+(?::\d+)?$/.test(fwdHost)
-          ? (fwdProto === "http" ? "http" : "https") + "://" + fwdHost
-          : url.origin;
-        const result = await def.handler(makeCtx(server.requestIP(req)?.address, origin), args);
+        const result = await def.handler(
+          makeCtx(server.requestIP(req)?.address, publicOrigin(req, url)), args);
         return json(result);
       } catch (e) {
         return json({ ok: false, message: e instanceof Error ? e.message : "Action failed." }, 500);

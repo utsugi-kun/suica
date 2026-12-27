@@ -604,7 +604,7 @@ async function sweepAutoHide(ctx:Ctx):Promise<number>{
   if(await hideReportedTarget(ctx,type!,Number(id)))hidden++;}
  if(hidden)await notifyAdmins(ctx,hidden+" reported item(s) were auto-hidden (threshold: "+site.autoHideReportThreshold+" open reports). Review them in Admin Dashboard, Moderation tab.","Moderation");
  return hidden;}
-const emailConfigured=(site:SiteSettings)=>site.emailProvider==="brevo"&&!!site.emailApiKey&&!!site.emailSenderEmail;
+const emailConfigured=(site:SiteSettings)=>!!site.emailSenderEmail&&((site.emailProvider==="brevo"&&!!site.emailApiKey)||(site.emailProvider==="resend"&&!!site.emailResendApiKey));
 async function addExp(ctx:Ctx,userId:number,n:number){const db=ctx.db<typeof s>();const [u]=await db.select().from(s.users).where(eq(s.users.id,userId));if(u)await db.update(s.users).set({exp:u.exp+n}).where(eq(s.users.id,userId));}
 // Toggles an id inside a comma-separated pref (likedLists, savedLists, ...). Returns the new on/off state.
 async function toggleIdPref(ctx:Ctx,userId:number,key:string,id:number):Promise<boolean>{
@@ -657,7 +657,7 @@ type SiteSettings={
  savedMediaQuota:number;commentImageAttachmentsEnabled:boolean;
  adminTwoFactorRequired:boolean;emailVerificationRequired:boolean;
  sessionLifetimeDays:number;
- emailProvider:string;emailSenderName:string;emailSenderEmail:string;emailApiKey:string;
+ emailProvider:string;emailSenderName:string;emailSenderEmail:string;emailApiKey:string;emailResendApiKey:string;
  siteUrl:string;
  smtpHost:string;smtpPort:number;smtpUser:string;smtpPass:string;
  paymentProvider:string;paymentPublicKey:string;paymentSecretKey:string;
@@ -673,6 +673,10 @@ type SiteSettings={
  // Captcha login/register: Turnstile bila site+secret key terisi admin,
  // selain itu slider/press-and-hold + honeypot + timing server.
  turnstileSiteKey:string;turnstileSecretKey:string;
+ // Login Google langsung (OAuth Authorization Code + PKCE, tanpa
+ // Clerk): secret server-only, admin hanya lihat masked has/last4,
+ // client/app hanya menerima flag googleEnabled dari publicSite.
+ googleAuthEnabled:boolean;googleClientId:string;googleClientSecret:string;
  // Kunci GIPHY untuk pencarian GIF di composer: server-only seperti
  // secret Turnstile, client hanya menerima flag giphyEnabled.
  giphyApiKey:string;
@@ -701,7 +705,7 @@ const SITE_DEFAULTS:SiteSettings={
  adReaderEveryPages:5,adReaderEveryParagraphs:8,adReaderCloseSeconds:5,
  savedMediaQuota:2000,commentImageAttachmentsEnabled:true,
  adminTwoFactorRequired:false,emailVerificationRequired:false,sessionLifetimeDays:30,
- emailProvider:"none",emailSenderName:"Suica",emailSenderEmail:"",emailApiKey:"",siteUrl:"",
+ emailProvider:"none",emailSenderName:"Suica",emailSenderEmail:"",emailApiKey:"",emailResendApiKey:"",siteUrl:"",
  smtpHost:"",smtpPort:587,smtpUser:"",smtpPass:"",
  paymentProvider:"none",paymentPublicKey:"",paymentSecretKey:"",
  storageProvider:"local",
@@ -712,6 +716,7 @@ const SITE_DEFAULTS:SiteSettings={
  storageBunnyRegionEndpoint:"",storageBunnyCdnHostname:"",
  storageBunnyPathPrefix:"",
  turnstileSiteKey:"",turnstileSecretKey:"",giphyApiKey:"",
+ googleAuthEnabled:false,googleClientId:"",googleClientSecret:"",
 };
 // Must match HOME_SECTIONS in the client.
 const HOME_RAIL_IDS=["continue","updatesForYou","bookmarks","hotUpdates","updated","popular","rising","hotArrivals","mostBookmarked","recommended","because","community","spotlight","listsForYou","topLists","talked","added","rated","hotLists","hiddenGems","newLists","binge","oneSitting","polarizing"];
@@ -794,7 +799,7 @@ async function getSite(ctx:Ctx):Promise<SiteSettings>{
   emailVerificationRequired:bool("emailVerificationRequired",false),
   sessionLifetimeDays:num("sessionLifetimeDays",30,0,365),
   emailProvider:str("emailProvider","none"),emailSenderName:str("emailSenderName","Suica"),
-  emailSenderEmail:str("emailSenderEmail",""),emailApiKey:str("emailApiKey",""),
+  emailSenderEmail:str("emailSenderEmail",""),emailApiKey:str("emailApiKey",""),emailResendApiKey:str("emailResendApiKey",""),
   // Site URL publik (basis link reset password): https, atau http
   // khusus localhost untuk dev; selain itu dianggap kosong.
   siteUrl:(()=>{const v=str("siteUrl","").trim().replace(/\/+$/,"");
@@ -813,6 +818,9 @@ async function getSite(ctx:Ctx):Promise<SiteSettings>{
   storageBunnyCdnHostname:str("storageBunnyCdnHostname",""),storageBunnyPathPrefix:str("storageBunnyPathPrefix",""),
   turnstileSiteKey:str("turnstileSiteKey",""),turnstileSecretKey:str("turnstileSecretKey",""),
   giphyApiKey:str("giphyApiKey",""),
+  googleAuthEnabled:bool("googleAuthEnabled",false),
+  googleClientId:str("googleClientId","").trim(),
+  googleClientSecret:str("googleClientSecret",""),
  };
 }
 async function setSite(ctx:Ctx,key:string,value:string){
@@ -876,7 +884,9 @@ function publicSite(site:SiteSettings,viewerPremium=false){
   turnstileSiteKey:turnstileConfigured(site)?site.turnstileSiteKey:"",
   paymentConfigured:site.paymentProvider!=="none"&&!!site.paymentPublicKey,
   // Hanya flag-nya; kunci GIPHY tidak pernah keluar ke client.
-  giphyEnabled:!!site.giphyApiKey.trim()};
+  giphyEnabled:!!site.giphyApiKey.trim(),
+  // Tombol Google hanya bila toggle on + Client ID + secret terisi.
+  googleEnabled:googleConfigured(site)};
 }
 async function audit(ctx:Ctx,adminId:number,action:string,detail:string){
  await ctx.db<typeof s>().insert(s.auditLog).values({adminId,action,detail:detail.slice(0,500)});
@@ -933,13 +943,28 @@ async function verifyCaptcha(ctx:Ctx,site:SiteSettings,args:{captchaId?:string;c
   return"Slide all the way to verify, then try again.";
  return null;}
 
-// Real email only through Brevo's HTTPS API. SMTP credentials can be stored by
-// the admin, but this hosted runtime has no raw SMTP socket, so SMTP sending
-// honestly reports as not connected instead of pretending to deliver.
+// Email asli lewat API HTTPS provider terpilih (Brevo/Resend). SMTP hanya
+// tersimpan: runtime ini tidak membuka soket SMTP, jadi jujur belum terhubung.
 async function sendEmail(site:SiteSettings,to:string,subject:string,text:string,html?:string):Promise<{ok:boolean;message:string}>{
- if(site.emailProvider==="smtp")return{ok:false,message:"SMTP settings are saved, but SMTP sending is not connected in this hosted runtime. Use Brevo to send real email."};
+ if(site.emailProvider==="smtp")return{ok:false,message:"SMTP settings are saved, but SMTP sending is not connected in this runtime. Use Brevo or Resend to send real email."};
+ if(site.emailProvider==="resend"){
+  if(!site.emailResendApiKey||!site.emailSenderEmail)
+   return{ok:false,message:"Email is not connected yet. Add a Resend API key and sender in Admin → Email."};
+  try{
+   const from=(site.emailSenderName||site.siteName).replace(/[<>"\r\n]/g,"").trim()+" <"+site.emailSenderEmail+">";
+   const res=await fetch("https://api.resend.com/emails",{method:"POST",
+    headers:{authorization:"Bearer "+site.emailResendApiKey,"content-type":"application/json"},
+    body:JSON.stringify({from,to:[to],subject,text,...(html?{html}:{})})});
+   if(res.ok)return{ok:true,message:"Email sent to "+to+" via Resend."};
+   const body=await res.text().catch(()=>"");
+   const hint=res.status===401||res.status===403?" Check the API key and that the sender domain is verified in Resend (DKIM/SPF DNS)."
+    :res.status===429?" Resend quota/rate limit hit (free plan: 100 emails/day)."
+    :res.status===422?" Check the sender email — its domain must be verified in Resend first.":"";
+   return{ok:false,message:"Resend rejected the email ("+res.status+")."+hint+" "+body.slice(0,180)};
+  }catch{return{ok:false,message:"Could not reach Resend. Check the API key and try again."};}
+ }
  if(site.emailProvider!=="brevo"||!site.emailApiKey||!site.emailSenderEmail)
-  return{ok:false,message:"Email is not connected yet. Add a Brevo API key and sender in Admin → Email."};
+  return{ok:false,message:"Email is not connected yet. Add a Brevo or Resend API key and sender in Admin → Email."};
  try{
   const res=await fetch("https://api.brevo.com/v3/smtp/email",{method:"POST",
    headers:{"api-key":site.emailApiKey,"content-type":"application/json",accept:"application/json"},
@@ -984,13 +1009,293 @@ function resetBaseUrl(site:SiteSettings,ctx:Ctx):string{
  if(site.siteUrl)return site.siteUrl;
  const o=String(ctx.origin||"").replace(/\/+$/,"");
  return /^https:\/\/[^\s/]+$/.test(o)||/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(o)?o:"";}
+
+// ---------- Login Google langsung (OAuth 2.0 Authorization Code + PKCE) ----------
+// Tanpa Clerk/SDK: redirect ke Google, tukar code di server, verifikasi
+// id_token RS256 terhadap JWKS Google (iss/aud/exp/nonce/email_verified).
+// State/nonce/kode sekali pakai hanya disimpan HASH-nya di memori proses
+// (single-process self-host, pola sama captcha/appAuthCodes); PKCE
+// verifier diturunkan dari state + secret acak per-proses, jadi verifier
+// mentah tidak pernah disimpan. Secret Google tidak pernah keluar server
+// dan tidak pernah di-log; token/code juga tidak di-log.
+const GOOGLE_AUTH_URL="https://accounts.google.com/o/oauth2/v2/auth";
+const GOOGLE_TOKEN_URL="https://oauth2.googleapis.com/token";
+const GOOGLE_JWKS_URL="https://www.googleapis.com/oauth2/v3/certs";
+const GOOGLE_STATE_TTL_MS=10*60000;
+const GOOGLE_CODE_TTL_MS=5*60000;
+// Akun Google-baru belum punya password: penanda ini tidak pernah cocok
+// dengan password apa pun (verifyPassword menolaknya), dan Pengaturan
+// mengizinkan set password pertama tanpa password lama. Unlink Google
+// hanya boleh bila akun sudah punya password asli.
+const NO_PASSWORD_HASH="google-no-password";
+function hasPassword(u:{passHash:string}):boolean{
+ return u.passHash.startsWith("$argon2id$")||isLegacyHash(u.passHash);}
+function googleConfigured(site:SiteSettings):boolean{
+ return site.googleAuthEnabled&&!!site.googleClientId.trim()&&!!site.googleClientSecret.trim();}
+const b64urlBytes=(b:Uint8Array)=>btoa(String.fromCharCode(...b))
+ .replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+const b64urlDecode=(v:string):Uint8Array=>{
+ const s=v.replace(/-/g,"+").replace(/_/g,"/");
+ const bin=atob(s+"=".repeat((4-s.length%4)%4));
+ const out=new Uint8Array(bin.length);
+ for(let i=0;i<bin.length;i++)out[i]=bin.charCodeAt(i);
+ return out;};
+const sha256Bytes=async(v:string)=>new Uint8Array(
+ await crypto.subtle.digest("SHA-256",new TextEncoder().encode(v)));
+// Seam tes: smoke mengganti fetch Google (token + JWKS) dengan mock yang
+// menandatangani id_token RS256 sungguhan; produksi selalu fetch asli.
+type GoogleFetch=(input:string,init?:RequestInit)=>Promise<Response>;
+let googleFetchImpl:GoogleFetch=(input,init)=>fetch(input,init);
+let googleJwksCache:{keys:Map<string,CryptoKey>;exp:number}|null=null;
+export function setGoogleFetchForTests(fn:GoogleFetch|null){
+ googleFetchImpl=fn||((input,init)=>fetch(input,init));googleJwksCache=null;}
+const googleProcSecret=appAuthRandom();
+type GoogleMode="web"|"app";
+const googleStates=new Map<string,{mode:GoogleMode;nonceHash:string;
+ verifierHash:string;redirectUri:string;exp:number}>();
+type GoogleCodeKind="web"|"app"|"totp-web"|"totp-app";
+const googleCodes=new Map<string,{userId:number;kind:GoogleCodeKind;
+ exp:number;attempts:number}>();
+function pruneGoogleMaps(){
+ const now=Date.now();
+ for(const[k,v]of googleStates)if(v.exp<now)googleStates.delete(k);
+ for(const[k,v]of googleCodes)if(v.exp<now)googleCodes.delete(k);}
+async function issueGoogleCode(userId:number,kind:GoogleCodeKind):Promise<string>{
+ pruneGoogleMaps();
+ const code=appAuthRandom();
+ googleCodes.set(await appAuthHash(code),
+  {userId,kind,exp:Date.now()+GOOGLE_CODE_TTL_MS,attempts:0});
+ return code;}
+// Sekali pakai: entri dibakar sebelum dicek, sukses atau gagal.
+async function consumeGoogleCode(code:string,kind:GoogleCodeKind)
+ :Promise<number|null>{
+ if(!/^[A-Za-z0-9_-]{20,128}$/.test(code))return null;
+ const hash=await appAuthHash(code),entry=googleCodes.get(hash);
+ if(entry)googleCodes.delete(hash);
+ if(!entry||entry.kind!==kind||entry.exp<Date.now())return null;
+ return entry.userId;}
+// Pending TOTP tidak dibakar oleh kode salah (maks 5 percobaan), supaya
+// user bisa coba kode 30-detik berikutnya tanpa login Google ulang.
+async function peekGooglePending(code:string,kind:GoogleCodeKind)
+ :Promise<{userId:number;attempts:number}|null>{
+ if(!/^[A-Za-z0-9_-]{20,128}$/.test(code))return null;
+ const hash=await appAuthHash(code),entry=googleCodes.get(hash);
+ if(!entry||entry.kind!==kind||entry.exp<Date.now()){
+  if(entry)googleCodes.delete(hash);return null;}
+ return entry;}
+async function burnGooglePending(code:string){
+ googleCodes.delete(await appAuthHash(code));}
+async function googleJwksKey(kid:string):Promise<CryptoKey|null>{
+ if(!googleJwksCache||googleJwksCache.exp<Date.now()
+  ||!googleJwksCache.keys.has(kid)){
+  const res=await googleFetchImpl(GOOGLE_JWKS_URL,
+   {signal:AbortSignal.timeout(10000)});
+  if(!res.ok)return null;
+  const body:any=await res.json().catch(()=>null);
+  const keys=new Map<string,CryptoKey>();
+  for(const jwk of Array.isArray(body?.keys)?body.keys:[]){
+   if(jwk?.kty!=="RSA"||!jwk.kid||!jwk.n||!jwk.e)continue;
+   try{keys.set(String(jwk.kid),await crypto.subtle.importKey("jwk",
+    {kty:"RSA",n:jwk.n,e:jwk.e,alg:"RS256",ext:true},
+    {name:"RSASSA-PKCS1-v1_5",hash:"SHA-256"},false,["verify"]));}
+   catch{/* kunci rusak dilewati */}}
+  const maxAge=Number(/max-age=(\d+)/.exec(
+   res.headers.get("cache-control")||"")?.[1])||3600;
+  googleJwksCache={keys,exp:Date.now()+Math.min(maxAge,86400)*1000};}
+ return googleJwksCache.keys.get(kid)||null;}
+type GoogleProfile={sub:string;email:string;name:string};
+async function verifyGoogleIdToken(idToken:string,clientId:string,
+ nonceHash:string):Promise<GoogleProfile|null>{
+ try{
+  const parts=idToken.split(".");
+  if(parts.length!==3)return null;
+  const header=JSON.parse(new TextDecoder().decode(b64urlDecode(parts[0]!)));
+  const claims=JSON.parse(new TextDecoder().decode(b64urlDecode(parts[1]!)));
+  if(header?.alg!=="RS256"||!header?.kid)return null;
+  const key=await googleJwksKey(String(header.kid));
+  if(!key)return null;
+  const sigOk=await crypto.subtle.verify("RSASSA-PKCS1-v1_5",key,
+   b64urlDecode(parts[2]!) as any,
+   new TextEncoder().encode(parts[0]+"."+parts[1]));
+  if(!sigOk)return null;
+  if(!["accounts.google.com","https://accounts.google.com"].includes(claims?.iss))
+   return null;
+  if(claims?.aud!==clientId)return null;
+  if(!(Number(claims?.exp)*1000>Date.now()))return null;
+  if(!claims?.nonce||!hashEquals(await appAuthHash(String(claims.nonce)),nonceHash))
+   return null;
+  if(claims?.email_verified!==true&&claims?.email_verified!=="true")return null;
+  const sub=String(claims?.sub||"").trim();
+  const email=String(claims?.email||"").trim().toLowerCase();
+  if(!sub||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return null;
+  return{sub,email,name:String(claims?.name||"").trim().slice(0,80)};
+ }catch{return null;}}
+function googleUsernameBase(name:string,email:string):string{
+ const clean=(v:string)=>v.normalize("NFD").replace(/[\u0300-\u036f]/g,"")
+  .toLowerCase().replace(/\s+/g,".").replace(/[^a-z0-9_.-]/g,"")
+  .replace(/\.{2,}/g,".").replace(/^[._-]+|[._-]+$/g,"").slice(0,24)
+  .replace(/[._-]+$/g,"");
+ const fromName=clean(name);
+ if(fromName.length>=3)return fromName;
+ const fromEmail=clean(email.split("@")[0]||"");
+ if(fromEmail.length>=3)return fromEmail;
+ return (fromEmail||fromName||"reader").padEnd(3,"0");}
+// Semantik akun: google_sub cocok -> login; email cocok + terverifikasi
+// -> tautkan; email cocok belum verifikasi -> tolak taut (anti takeover
+// akun yang didaftarkan orang lain dengan email korban); user baru ->
+// akun baru emailVerified, tanpa password, username unik dari nama/email.
+async function resolveGoogleUser(ctx:Ctx,site:SiteSettings,
+ profile:GoogleProfile)
+ :Promise<{user:typeof s.users.$inferSelect}|{error:string}>{
+ const db=ctx.db<typeof s>();
+ const all=await db.select().from(s.users);
+ const bySub=all.find(u=>u.googleSub===profile.sub);
+ if(bySub)return{user:bySub};
+ const byEmail=all.find(u=>u.email.toLowerCase()===profile.email
+  &&u.passHash!=="seeded-no-login");
+ if(byEmail){
+  if(byEmail.googleSub)
+   return{error:"Akun dengan email ini sudah tertaut ke akun Google lain. Masuk dengan password dulu ya."};
+  if(await getPref(ctx,byEmail.id,"emailVerified")!=="1")
+   return{error:"Email ini sudah terdaftar tapi belum terverifikasi. Masuk dengan password dulu, verifikasi email kamu, lalu coba login Google lagi."};
+  await db.update(s.users).set({googleSub:profile.sub})
+   .where(eq(s.users.id,byEmail.id));
+  return{user:{...byEmail,googleSub:profile.sub}};}
+ const real=all.filter(u=>u.passHash!=="seeded-no-login");
+ if(!site.registrationOpen&&real.length>0)
+  return{error:"Pendaftaran akun baru sedang ditutup admin."};
+ const taken=new Set(all.map(u=>u.username.toLowerCase()));
+ const base=googleUsernameBase(profile.name,profile.email);
+ let username=base;
+ for(let n=2;taken.has(username.toLowerCase());n++)
+  username=(base.slice(0,30-String(n).length)+n);
+ const profileName=cleanProfileName(profile.name,username)||username;
+ const [u]=await withPublicId(publicId=>db.insert(s.users).values({
+  publicId,username,profileName,email:profile.email,
+  passHash:NO_PASSWORD_HASH,googleSub:profile.sub,
+  role:real.length===0?"admin":"user",hue:265,exp:100}).returning());
+ if(!u)return{error:"Login Google gagal membuat akun. Coba lagi ya."};
+ await setPref(ctx,u.id,"emailVerified","1");
+ await notify(ctx,u.id,real.length===0
+  ?"Welcome to Suica! You are the first account, so you have admin access."
+  :"Welcome to Suica! Bookmark a series to start your library.","Account");
+ return{user:u};}
+const googleRedirectUri=(site:SiteSettings,ctx:Ctx)=>{
+ const base=resetBaseUrl(site,ctx);
+ return base?base+"/api/auth/google/callback":"";};
+// GET /api/auth/google/start[?mode=app] (index.ts): balas URL Google.
+export async function googleAuthStart(ctx:Ctx,mode:GoogleMode)
+ :Promise<{ok:boolean;status:number;url?:string;message?:string}>{
+ const key="google-start:"+ipOf(ctx);
+ if(rateExceeded(key,20,10*60000))
+  return{ok:false,status:429,message:"Terlalu banyak percobaan login Google. Tunggu beberapa menit lalu coba lagi ya."};
+ rateRecord(key,10*60000);
+ const site=await getSite(ctx);
+ if(!googleConfigured(site))
+  return{ok:false,status:404,message:"Login Google belum diaktifkan admin."};
+ const redirectUri=googleRedirectUri(site,ctx);
+ if(!redirectUri)
+  return{ok:false,status:500,message:"Alamat situs belum diatur admin, jadi login Google belum bisa jalan."};
+ pruneGoogleMaps();
+ const state=appAuthRandom(),nonce=appAuthRandom();
+ const verifier=b64urlBytes(await sha256Bytes(googleProcSecret+":"+state));
+ googleStates.set(await appAuthHash(state),{mode,
+  nonceHash:await appAuthHash(nonce),
+  verifierHash:await appAuthHash(verifier),redirectUri,
+  exp:Date.now()+GOOGLE_STATE_TTL_MS});
+ const challenge=b64urlBytes(await sha256Bytes(verifier));
+ const q=new URLSearchParams({client_id:site.googleClientId,redirect_uri:redirectUri,
+  response_type:"code",scope:"openid email profile",state,nonce,
+  code_challenge:challenge,code_challenge_method:"S256",
+  prompt:"select_account"});
+ return{ok:true,status:302,url:GOOGLE_AUTH_URL+"?"+q.toString()};}
+// GET /api/auth/google/callback (index.ts): selalu redirect — web ke
+// /?googleCode=|googleTotp=|googleError=, app ke suica://auth/google.
+// Token sesi/device tidak pernah lewat URL; hanya kode sekali pakai.
+export async function googleAuthCallback(ctx:Ctx,
+ params:{code?:string;state?:string;error?:string}):Promise<string>{
+ const webErr=(msg:string)=>"/?googleError="+encodeURIComponent(msg);
+ const key="google-callback:"+ipOf(ctx);
+ if(rateExceeded(key,20,10*60000))
+  return webErr("Terlalu banyak percobaan login Google. Tunggu beberapa menit lalu coba lagi ya.");
+ rateRecord(key,10*60000);
+ const state=String(params.state||"");
+ const stateHash=/^[A-Za-z0-9_-]{20,128}$/.test(state)
+  ?await appAuthHash(state):"";
+ const entry=stateHash?googleStates.get(stateHash):undefined;
+ if(entry)googleStates.delete(stateHash); // sekali pakai
+ if(!entry||entry.exp<Date.now())
+  return webErr("Sesi login Google kedaluwarsa atau tidak valid. Coba lagi ya.");
+ const fail=(msg:string)=>entry.mode==="app"
+  ?"suica://auth/google?error="+encodeURIComponent(msg):webErr(msg);
+ if(params.error||!params.code)
+  return fail("Login Google dibatalkan atau gagal. Coba lagi ya.");
+ const site=await getSite(ctx);
+ if(!googleConfigured(site))return fail("Login Google belum diaktifkan admin.");
+ const verifier=b64urlBytes(await sha256Bytes(googleProcSecret+":"+state));
+ if(!hashEquals(await appAuthHash(verifier),entry.verifierHash))
+  return fail("Sesi login Google tidak valid. Coba lagi ya.");
+ let profile:GoogleProfile|null=null;
+ try{
+  const res=await googleFetchImpl(GOOGLE_TOKEN_URL,{method:"POST",
+   headers:{"content-type":"application/x-www-form-urlencoded"},
+   body:new URLSearchParams({code:String(params.code),
+    client_id:site.googleClientId,client_secret:site.googleClientSecret,
+    redirect_uri:entry.redirectUri,grant_type:"authorization_code",
+    code_verifier:verifier}).toString(),
+   signal:AbortSignal.timeout(10000)});
+  const body:any=res.ok?await res.json().catch(()=>null):null;
+  if(body?.id_token)
+   profile=await verifyGoogleIdToken(String(body.id_token),
+    site.googleClientId,entry.nonceHash);
+ }catch{profile=null;}
+ if(!profile)
+  return fail("Login Google gagal diverifikasi. Coba lagi ya.");
+ const resolved=await resolveGoogleUser(ctx,site,profile);
+ if("error" in resolved)return fail(resolved.error);
+ const user=resolved.user;
+ if(user.banned)return fail("Akun ini diblokir admin.");
+ if(site.maintenance&&user.role!=="admin")
+  return fail(site.maintenanceMessage||"Suica sedang maintenance.");
+ ctx.invalidateQueries();
+ if(entry.mode==="app"){
+  const code=await issueGoogleCode(user.id,"app");
+  return "suica://auth/google?code="+encodeURIComponent(code);}
+ if(user.totpEnabled&&user.totpSecret){
+  const pending=await issueGoogleCode(user.id,"totp-web");
+  return "/?googleTotp="+encodeURIComponent(pending);}
+ const code=await issueGoogleCode(user.id,"web");
+ return "/?googleCode="+encodeURIComponent(code);}
+// Selesaikan langkah TOTP pending (web + app): cek kode authenticator,
+// bakar pending hanya saat sukses / percobaan habis.
+async function finishGoogleTotp(ctx:Ctx,pendingCode:string,totpCode:string,
+ kind:GoogleCodeKind)
+ :Promise<{user:typeof s.users.$inferSelect}|{error:string}>{
+ const entry=await peekGooglePending(pendingCode,kind);
+ if(!entry)
+  return{error:"Sesi login Google kedaluwarsa. Coba login Google lagi ya."};
+ const db=ctx.db<typeof s>();
+ const [user]=await db.select().from(s.users).where(eq(s.users.id,entry.userId));
+ if(!user||user.banned){await burnGooglePending(pendingCode);
+  return{error:"Akun ini tidak bisa masuk."};}
+ const key="google-totp:"+ipOf(ctx)+":"+user.id;
+ if(rateExceeded(key,5,15*60000))
+  return{error:"Terlalu banyak percobaan kode authenticator. Tunggu 15 menit lalu coba lagi ya."};
+ if(!user.totpEnabled||!user.totpSecret
+  ||!await verifyTotp(user.totpSecret,totpCode)){
+  entry.attempts++;rateRecord(key,15*60000);
+  if(entry.attempts>=5)await burnGooglePending(pendingCode);
+  return{error:"Kode authenticator tidak valid. Coba kode berikutnya ya."};}
+ await burnGooglePending(pendingCode);rateClear(key);
+ return{user};}
+
 // Buat token baru (menggantikan yang lama) dan kirim linknya ke email
 // user. Token mentah tidak pernah disimpan/ditampilkan di mana pun.
 async function sendPasswordResetLink(ctx:Ctx,site:SiteSettings,
  user:{id:number;email:string;username:string;profileName?:string|null}):
  Promise<{ok:boolean;message:string}>{
  if(!emailConfigured(site))
-  return{ok:false,message:"Email is not connected yet, so a reset link cannot be sent. An admin can connect Brevo in Admin → Email & payment."};
+  return{ok:false,message:"Email is not connected yet, so a reset link cannot be sent. An admin can connect Brevo or Resend in Admin → Email & payment."};
  const base=resetBaseUrl(site,ctx);
  if(!base)return{ok:false,message:"The site address for reset links is not set yet. An admin can fill Site URL in Admin → Email & payment."};
  const token=appAuthRandom();
@@ -1021,7 +1326,7 @@ async function sendVerifyEmailLink(ctx:Ctx,site:SiteSettings,
  user:{id:number;email:string;username:string;profileName?:string|null}):
  Promise<{ok:boolean;message:string}>{
  if(!emailConfigured(site))
-  return{ok:false,message:"Email is not connected yet, so a verification link cannot be sent. An admin can connect Brevo in Admin → Email. Links are never shown in notifications."};
+  return{ok:false,message:"Email is not connected yet, so a verification link cannot be sent. An admin can connect Brevo or Resend in Admin → Email. Links are never shown in notifications."};
  const base=resetBaseUrl(site,ctx);
  if(!base)return{ok:false,message:"The site address for verification links is not set yet. An admin can fill Site URL in Admin → Email & payment."};
  const token=appAuthRandom();
@@ -2159,6 +2464,7 @@ export const Actions={
    followingCount:followingCountOf.get(user.id)||0,
    savedMediaQuota:savedMediaQuotaFor(site.savedMediaQuota,viewerPremium),
    totpEnabled:user.totpEnabled,trustedUploader:!!user.trustedUploader,
+   googleLinked:!!user.googleSub,hasPassword:hasPassword(user),
    apiKeyPrefix:await getPref(ctx,user.id,"apiKeyPrefix"),
    apiKeyCreated:await getPref(ctx,user.id,"apiKeyCreated"),
    apiKeyLastUsed:await getPref(ctx,user.id,"apiKeyLastUsed")}:null;
@@ -2293,7 +2599,7 @@ export const Actions={
    const captchaProblem=await verifyCaptcha(ctx,site,args);
    if(captchaProblem)return{ok:false,message:captchaProblem};
    if(!emailConfigured(site))
-    return{ok:false,message:"Email is not connected yet, so a reset link cannot be sent. An admin can connect Brevo in Admin → Email & payment."};
+    return{ok:false,message:"Email is not connected yet, so a reset link cannot be sent. An admin can connect Brevo or Resend in Admin → Email & payment."};
    const mailKey="forgot:"+ipOf(ctx)+":"+email;
    const forgotIpKey="forgot:"+ipOf(ctx);
    if(rateExceeded(mailKey,3,60*60000)||rateExceeded(forgotIpKey,10,60*60000))
@@ -2439,6 +2745,30 @@ export const Actions={
   ctx.invalidateQueries();
   return{ok:true,message:"Welcome back, "+displayName(u)+"!",token};
  }}),
+ googleExchange:defineAction({description:"Exchanges the one-time Google sign-in code from the web callback redirect for a web session (or a TOTP pending step).",request:z.object({code:z.string().min(20).max(128)}),response:ok,async handler(ctx,args){
+  const key="google-exchange:"+ipOf(ctx);
+  if(rateExceeded(key,20,10*60000))return{ok:false,message:"Terlalu banyak percobaan login Google. Tunggu beberapa menit lalu coba lagi ya."};
+  rateRecord(key,10*60000);
+  const userId=await consumeGoogleCode(args.code,"web");
+  if(!userId)return{ok:false,message:"Kode login Google kedaluwarsa atau sudah dipakai. Coba login Google lagi ya."};
+  const db=ctx.db<typeof s>();
+  const [u]=await db.select().from(s.users).where(eq(s.users.id,userId));
+  if(!u||u.banned)return{ok:false,message:"Akun ini tidak bisa masuk."};
+  if(u.totpEnabled&&u.totpSecret){
+   const pending=await issueGoogleCode(u.id,"totp-web");
+   return{ok:false,message:"Masukkan kode authenticator kamu untuk menyelesaikan login Google.",data:JSON.stringify({totpRequired:true,pendingCode:pending})};}
+  const token=appAuthRandom();await db.insert(s.sessions).values({token,userId:u.id});
+  ctx.invalidateQueries();
+  return{ok:true,message:"Selamat datang, "+displayName(u)+"!",token};
+ }}),
+ googleTotp:defineAction({description:"Finishes a Google sign-in that is waiting on the authenticator (TOTP) step, issuing a web session.",request:z.object({pendingCode:z.string().min(20).max(128),code:z.string().trim().max(10)}),response:ok,async handler(ctx,args){
+  const r=await finishGoogleTotp(ctx,args.pendingCode,args.code,"totp-web");
+  if("error" in r)return{ok:false,message:r.error,data:"totp-required"};
+  const token=appAuthRandom();
+  await ctx.db<typeof s>().insert(s.sessions).values({token,userId:r.user.id});
+  ctx.invalidateQueries();
+  return{ok:true,message:"Selamat datang, "+displayName(r.user)+"!",token};
+ }}),
  act:defineAction({description:"Performs a signed-in Suica interaction such as bookmarking, rating, commenting, listing, uploading, or joining a group. seriesView/chapterView also work for guests.",request:z.object({token:z.string().max(200),kind:z.string().max(60),payload:z.string().max(40000000)}),response:ok,async handler(ctx,args){
   const user=await me(ctx,args.token);
   // View counts jalan juga buat guest (kartu seri nunjukin views, jadi
@@ -2509,7 +2839,7 @@ export const Actions={
   const db=ctx.db<typeof s>();const p=JSON.parse(args.payload||"{}");const uid=user.id;let message="Done.";
   const site=await getSite(ctx);
   if(site.maintenance&&user.role!=="admin")return{ok:false,message:site.maintenanceMessage||"Suica is under maintenance."};
-  // Mandatory email verification only bites while Brevo can actually send
+  // Mandatory email verification only bites while the email provider can actually send
   // the code; reading, bookmarking, and verifying itself stay open.
   if(site.emailVerificationRequired&&emailConfigured(site)&&user.role!=="admin"
    &&["comment","post","groupPost","communityPost","createGroup","requestUploaderGroup","requestSeries",
@@ -3965,13 +4295,13 @@ export const Actions={
      if(rateExceeded(sendKey,5,60*60000))
       return{ok:false,message:"Too many verification links requested. Wait an hour and try again."};
      if(!emailConfigured(site))
-      return{ok:false,message:"Email is not connected yet, so a verification link cannot be sent. An admin can connect Brevo in Admin → Email. Links are never shown in notifications."};
+      return{ok:false,message:"Email is not connected yet, so a verification link cannot be sent. An admin can connect Brevo or Resend in Admin → Email. Links are never shown in notifications."};
      rateRecord(sendKey,60*60000);
      const sent=await sendVerifyEmailLink(ctx,site,user);
      if(!sent.ok)return{ok:false,message:sent.message};
      message="Verification link emailed to "+user.email+". It works once and expires in 60 minutes.";break;}
    case "notifDelete":{await db.delete(s.notifications).where(and(eq(s.notifications.id,p.id),eq(s.notifications.userId,uid)));message="Notification dismissed.";break;}
-   case "changeEmail":{if(!await verifyPassword(user.passHash,String(p.password||"")))return{ok:false,message:"Password is incorrect."};
+   case "changeEmail":{if(hasPassword(user)&&!await verifyPassword(user.passHash,String(p.password||"")))return{ok:false,message:"Password is incorrect."};
      const email=String(p.email||"").trim();if(!email.includes("@"))return{ok:false,message:"Enter a valid email address."};
      await db.update(s.users).set({email}).where(eq(s.users.id,uid));
      await setPref(ctx,uid,"emailVerified","");
@@ -3979,14 +4309,15 @@ export const Actions={
      await setPref(ctx,uid,"verifyAttempts","");
      await setPref(ctx,uid,"verifyTokenHash","");await setPref(ctx,uid,"verifyTokenExp","");
      message="Email updated. Verify the new address to keep developer access.";break;}
-   case "changeUsername":{if(!await verifyPassword(user.passHash,String(p.password||"")))return{ok:false,message:"Password is incorrect."};
+   case "changeUsername":{if(hasPassword(user)&&!await verifyPassword(user.passHash,String(p.password||"")))return{ok:false,message:"Password is incorrect."};
      const name=String(p.username||"").trim();if(!USERNAME_RE.test(name))return{ok:false,message:"Username must be 3-30 characters: letters, numbers, dot, dash, or underscore."};
      const all=await db.select().from(s.users);
      if(all.some(u=>u.id!==uid&&u.username.toLowerCase()===name.toLowerCase()))return{ok:false,message:"That username is taken."};
      await db.update(s.users).set(displayName(user)===user.username
       ?{username:name,profileName:name}:{username:name}).where(eq(s.users.id,uid));
      message="Username updated to "+name+".";break;}
-   case "changePassword":{if(!await verifyPassword(user.passHash,String(p.oldPassword||"")))return{ok:false,message:"Old password is incorrect."};
+   case "changePassword":{// Akun Google tanpa password: set password pertama tanpa password lama.
+     if(hasPassword(user)&&!await verifyPassword(user.passHash,String(p.oldPassword||"")))return{ok:false,message:"Old password is incorrect."};
      const np=String(p.newPassword||"");const pwProblem=passwordProblem(np);
      if(pwProblem)return{ok:false,message:pwProblem};
      if(String(p.confirmPassword||"")!==np)
@@ -3995,7 +4326,7 @@ export const Actions={
      const sess=await db.select().from(s.sessions).where(eq(s.sessions.userId,uid));
      for(const x of sess)if(x.token!==args.token)await db.delete(s.sessions).where(eq(s.sessions.token,x.token));
      message="Password changed. Other sessions were signed out.";break;}
-   case "deleteAccount":{if(!await verifyPassword(user.passHash,String(p.password||"")))return{ok:false,message:"Password is incorrect."};
+   case "deleteAccount":{if(hasPassword(user)&&!await verifyPassword(user.passHash,String(p.password||"")))return{ok:false,message:"Password is incorrect."};
      await deleteStoredFiles(ctx,(await db.select().from(s.moments).where(eq(s.moments.userId,uid))).map(m=>m.imageBlobKey));
      await db.delete(s.bookmarks).where(eq(s.bookmarks.userId,uid));
      await db.delete(s.ratings).where(eq(s.ratings.userId,uid));
@@ -4172,6 +4503,12 @@ export const Actions={
      await db.delete(s.characters).where(eq(s.characters.id,ch.id));
      await db.update(s.series).set({updatedAt:new Date()}).where(eq(s.series.id,ser.id));
      message="Character removed: "+ch.name+".";break;}
+   case "googleUnlink":{
+     if(!user.googleSub)return{ok:false,message:"Akun ini belum tertaut ke Google."};
+     if(!hasPassword(user))
+      return{ok:false,message:"Atur password dulu di Pengaturan, baru tautan Google bisa dilepas. Tanpa password kamu tidak bisa masuk lagi."};
+     await db.update(s.users).set({googleSub:null}).where(eq(s.users.id,uid));
+     message="Tautan Google dilepas. Masuk berikutnya pakai username dan password ya.";break;}
    case "totpSetup":{
      if(user.totpEnabled)return{ok:false,message:"Two-factor authentication is already on. Turn it off first to re-set it up."};
      const secret=base32Encode(crypto.getRandomValues(new Uint8Array(20)));
@@ -4192,7 +4529,7 @@ export const Actions={
    case "totpDisable":{
      if(site.adminTwoFactorRequired&&user.role==="admin")
       return{ok:false,message:"Two-factor authentication is required for admins on this site, so it cannot be turned off."};
-     if(!await verifyPassword(user.passHash,String(p.password||"")))return{ok:false,message:"Password is incorrect."};
+     if(hasPassword(user)&&!await verifyPassword(user.passHash,String(p.password||"")))return{ok:false,message:"Password is incorrect."};
      const totpKey="totp:"+ipOf(ctx)+":"+uid;
      if(rateExceeded(totpKey,5,15*60000))return{ok:false,message:"Too many authenticator attempts. Wait 15 minutes and try again."};
      if(user.totpEnabled&&user.totpSecret&&!await verifyTotp(user.totpSecret,String(p.code||""))){
@@ -4276,7 +4613,7 @@ export const Actions={
   const mask=(v:string)=>({has:!!v,last4:v?v.slice(-4):""});
   const settings={...publicSite(site),adCode:site.adCode,adJsCode:site.adJsCode,
    emailProvider:site.emailProvider,emailSenderName:site.emailSenderName,emailSenderEmail:site.emailSenderEmail,
-   emailApiKey:mask(site.emailApiKey),siteUrl:site.siteUrl,smtpHost:site.smtpHost,smtpPort:site.smtpPort,smtpUser:site.smtpUser,smtpPass:mask(site.smtpPass),
+   emailApiKey:mask(site.emailApiKey),emailResendApiKey:mask(site.emailResendApiKey),siteUrl:site.siteUrl,smtpHost:site.smtpHost,smtpPort:site.smtpPort,smtpUser:site.smtpUser,smtpPass:mask(site.smtpPass),
    paymentProvider:site.paymentProvider,paymentPublicKey:site.paymentPublicKey,paymentSecretKey:mask(site.paymentSecretKey),
    storageProvider:site.storageProvider,
    storageS3Endpoint:site.storageS3Endpoint,storageS3Region:site.storageS3Region,
@@ -4287,7 +4624,9 @@ export const Actions={
    storageBunnyRegionEndpoint:site.storageBunnyRegionEndpoint,
    storageBunnyCdnHostname:site.storageBunnyCdnHostname,storageBunnyPathPrefix:site.storageBunnyPathPrefix,
    turnstileSiteKey:site.turnstileSiteKey,turnstileSecretKey:mask(site.turnstileSecretKey),
-   giphyApiKey:mask(site.giphyApiKey)};
+   giphyApiKey:mask(site.giphyApiKey),
+   googleAuthEnabled:site.googleAuthEnabled,googleClientId:site.googleClientId,
+   googleClientSecret:mask(site.googleClientSecret)};
   const storageRefs=await collectStorageRefs(ctx);
   const lastTest=async(key:string)=>{try{
    const [row]=await db.select().from(s.siteSettings).where(eq(s.siteSettings.key,key));
@@ -4377,7 +4716,7 @@ export const Actions={
      storageProvider:10,storageS3Endpoint:300,storageS3Region:60,storageS3Bucket:120,
      storageS3PublicBaseUrl:500,storageS3PathPrefix:120,storageBunnyZoneName:120,
      storageBunnyRegionEndpoint:300,storageBunnyCdnHostname:300,storageBunnyPathPrefix:120,
-     footerText:500,rulesText:8000,defaultTheme:30,premiumPriceText:200,turnstileSiteKey:200,adText:300,adLink:500,
+     footerText:500,rulesText:8000,defaultTheme:30,premiumPriceText:200,turnstileSiteKey:200,googleClientId:200,adText:300,adLink:500,
      adMode:10,adImageUrl:500,adCode:8000,adJsCode:20000,
      logoUrl:500,faviconUrl:500,footerLinks:2000,guideText:8000,premiumPerksText:2000};
     const boolKeys=["announcementOn","maintenance","registrationOpen","uploadApproval","commentsOpen",
@@ -4387,7 +4726,7 @@ export const Actions={
      "scheduledReleasesEnabled","seriesRequestsEnabled","groupCreationEnabled",
      "notificationsEnabled","notifNewChaptersEnabled","notifUploadReviewsEnabled",
      "notifGroupsEnabled","notifSocialEnabled","notifAccountEnabled",
-     "emailVerificationRequired"];
+     "emailVerificationRequired","googleAuthEnabled"];
     const numKeys:Record<string,[number,number,number]>={chapterMaxPages:[200,1,1000],
      chapterPageMaxMb:[4,1,25],chapterMaxTotalMb:[300,1,2000],
      newUploaderDailyCap:[5,0,100],trustedAutoApprovedChapters:[0,0,1000],
@@ -4433,6 +4772,9 @@ export const Actions={
     if(patch.turnstileSiteKey!==undefined){const v=String(patch.turnstileSiteKey).trim();
      if(v&&!/^[A-Za-z0-9_-]+$/.test(v))
       return{ok:false,message:"Turnstile site key may only contain letters, numbers, - and _."};}
+    if(patch.googleClientId!==undefined){const v=String(patch.googleClientId).trim();
+     if(v&&!/^[A-Za-z0-9._-]+$/.test(v))
+      return{ok:false,message:"Google Client ID may only contain letters, numbers, dot, dash, and underscore."};}
     if(patch.storageProvider!==undefined&&!["local","s3","bunny"].includes(String(patch.storageProvider)))
      return{ok:false,message:"Storage provider must be Local, S3-compatible, or Bunny Storage."};
     for(const k of["storageS3Endpoint","storageS3PublicBaseUrl","storageBunnyRegionEndpoint","storageBunnyCdnHostname"])
@@ -4470,7 +4812,7 @@ export const Actions={
       if(HOME_RAIL_IDS.includes(id)&&!seen.has(id)){seen.add(id);rails.push({id,on:x?.on!==false});}}
      await setSite(ctx,"homeRailsDefault",JSON.stringify(rails));changed.push("homeRailsDefault");}
     // Secrets: only overwritten when a new value is typed, or explicitly cleared.
-    for(const k of["emailApiKey","smtpPass","paymentSecretKey","storageS3AccessKey","storageS3SecretKey","storageBunnyZonePassword","turnstileSecretKey","giphyApiKey"]){
+    for(const k of["emailApiKey","emailResendApiKey","smtpPass","paymentSecretKey","storageS3AccessKey","storageS3SecretKey","storageBunnyZonePassword","turnstileSecretKey","giphyApiKey","googleClientSecret"]){
      if(patch[k+"Clear"]){await setSite(ctx,k,"");changed.push(k+" (cleared)");}
      else if(typeof patch[k]==="string"&&patch[k].trim()){await setSite(ctx,k,patch[k].trim().slice(0,500));changed.push(k);}}
     if(!changed.length)return{ok:false,message:"Nothing to save."};
@@ -4890,7 +5232,7 @@ export const Actions={
  // REST /api/mobile/* (index.ts). Token device "smt_..." disimpan HASH di
  // pref mobileTokens (JSON, maks 10 device, expiry 90 hari, lastUsed).
  // API key read-only sk-suica- (publicApi) tidak disentuh.
- mobileApi:defineAction({description:"Mobile app API v1.2: device-token login (password+TOTP), rich series/chapter/comments/reviews/moments, explore filters, badges, themes, composer (mention/emoji/poll/GIF/image), group management via whitelisted web act kinds. Register stays on the web (captcha).",request:z.object({op:z.string().max(40),token:z.string().max(300).default(""),payload:z.string().max(6000000).default("{}")}),response:z.object({ok:z.boolean(),message:z.string(),status:z.number(),data:z.string()}),async handler(ctx,args){
+ mobileApi:defineAction({description:"Mobile app API: device-token login (password+TOTP), Google sign-in exchange (googleExchange/googleTotp), slider-captcha register/forgot (Turnstile sites stay on the web), rich series/chapter/comments/reviews/moments, explore filters, badges, themes, composer (mention/emoji/poll/GIF/image), group management via whitelisted web act kinds.",request:z.object({op:z.string().max(40),token:z.string().max(300).default(""),payload:z.string().max(6000000).default("{}")}),response:z.object({ok:z.boolean(),message:z.string(),status:z.number(),data:z.string()}),async handler(ctx,args){
   const db=ctx.db<typeof s>();const site=await getSite(ctx);
   let p:any={};try{p=JSON.parse(args.payload||"{}");}catch{return{ok:false,message:"Bad request.",status:400,data:""};}
   const done=(data:any,message="")=>({ok:true,message,status:200,data:JSON.stringify(data)});
@@ -4908,14 +5250,105 @@ export const Actions={
     avatarUrl:(u.avatarBlobKey?await ctx.blobs.getUrl(u.avatarBlobKey).catch(()=>null):null),
     bannerUrl:(u.bannerBlobKey?await ctx.blobs.getUrl(u.bannerBlobKey).catch(()=>null):null),
     premium:await hasPremium(ctx,u),premiumEnabled:site.premiumEnabled,
+    googleLinked:!!u.googleSub,hasPassword:hasPassword(u),
     reputation:bd?.stats.reputation||0,exp:u.exp,
     equippedBadges:bd?.equippedBadges||[],
     badges:badgeDetail(bd?.stats,bd?.equippedBadges||[],bd?.showNameBadges!==false),
     showNameBadges:bd?.showNameBadges!==false,
     theme:SITE_THEME_NAMES.includes(themePref)?themePref:site.defaultTheme,
     createdAt:u.createdAt.toISOString()};};
-  if(args.op==="register")
-   return fail(400,"Daftar akun lewat web dulu ya (ada captcha), lalu masuk di app dengan akun itu.",{registerViaWeb:true});
+  // Token device smt_ (hash saja, 90 hari, maks 10 device): satu jalur
+  // untuk login + register mobile. Register tidak membuat sesi web.
+  const issueDev=async(u:typeof s.users.$inferSelect)=>{
+   const rb=new Uint8Array(48);crypto.getRandomValues(rb);
+   const raw=btoa(String.fromCharCode(...rb)).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+   const token="smt_"+raw;
+   const dev:MDev={id:crypto.randomUUID(),hash:await sha256Hex(token),
+    name:String(p.deviceName||"Android app").slice(0,60)||"Android app",
+    createdAt:now,expiresAt:now+90*DAY_MS,lastUsedAt:now};
+   await saveDevs(u.id,[...(await loadDevs(u.id)),dev]);
+   return{token,device:pubDev(dev)};};
+  // Captcha app hanya slider server sekali pakai (verifyCaptcha persis
+  // web). Turnstile tidak bisa jalan di app: tandai registerViaWeb dan
+  // jangan lemahkan verifikasinya; secret tidak pernah keluar.
+  const captchaArgs={captchaId:String(p.captchaId||"").slice(0,80),
+   captchaHoneypot:String(p.captchaHoneypot||"").slice(0,200),
+   captchaHoldMs:Number(p.captchaHoldMs)||0};
+  if(args.op==="captcha"){
+   if(turnstileConfigured(site))
+    return done({mode:"turnstile",registerViaWeb:true,googleEnabled:googleConfigured(site)});
+   const key="captcha:"+ipOf(ctx);
+   if(rateExceeded(key,60,10*60000))
+    return fail(429,"Too many captcha requests. Wait a few minutes and try again.");
+   rateRecord(key,10*60000);
+   return done({mode:"slider",id:newCaptchaChallenge().id,googleEnabled:googleConfigured(site)});}
+  if(args.op==="register"){
+   if(turnstileConfigured(site))
+    return fail(400,"Daftar akun lewat web dulu ya (ada captcha Turnstile), lalu masuk di app dengan akun itu.",{registerViaWeb:true});
+   // Validasi, urutan cek, dan rate limit persis auth register web
+   // (ipKey yang sama, jadi kuota 10/jam/IP dibagi web + app).
+   const username=String(p.username||"").trim();
+   const password=String(p.password||"");
+   const email=String(p.email||"").trim();
+   if(!username||!password)return fail(400,"Enter your username and password.");
+   const ipKey="register:"+ipOf(ctx);
+   if(rateExceeded(ipKey,10,60*60000))
+    return fail(429,"Too many accounts created from here. Wait an hour and try again.");
+   if(!USERNAME_RE.test(username))
+    return fail(400,"Username must be 3-30 characters: letters, numbers, dot, dash, or underscore.");
+   if(password.length>200)return fail(400,"Password is too long.");
+   const pwProblem=passwordProblem(password);
+   if(pwProblem)return fail(400,pwProblem);
+   if(String(p.confirmPassword||"")!==password)
+    return fail(400,"Those passwords don't match.");
+   const profileName=cleanProfileName(String(p.profileName||"").slice(0,60),username);
+   if(profileName===null)
+    return fail(400,"Profile name must be 1-40 characters: letters, numbers, spaces, dot, dash, underscore, or apostrophe.");
+   const captchaProblem=await verifyCaptcha(ctx,site,captchaArgs);
+   if(captchaProblem)return fail(400,captchaProblem);
+   const all=await db.select().from(s.users);const real=all.filter(u=>u.passHash!=="seeded-no-login");
+   if(!site.registrationOpen&&real.length>0)return fail(403,"Sign-ups are closed for now.");
+   if(all.some(u=>u.username.toLowerCase()===username.toLowerCase()))
+    return fail(400,"That username is taken.");
+   if(email.length>120||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
+    return fail(400,"Enter a valid email address.");
+   rateRecord(ipKey,60*60000);
+   const passHash=await hashPassword(password);
+   const [u]=await withPublicId(publicId=>db.insert(s.users).values({publicId,username,profileName,email,passHash,role:real.length===0?"admin":"user",hue:265,exp:100}).returning());
+   if(!u)return fail(400,"Registration failed.");
+   await notify(ctx,u.id,real.length===0?"Welcome to Suica! You are the first account, so you have admin access.":"Welcome to Suica! Bookmark a series to start your library.","Account");
+   let verifyNote="";
+   if(site.emailVerificationRequired&&emailConfigured(site)&&u.role!=="admin"){
+    const sent=await sendVerifyEmailLink(ctx,site,u);
+    verifyNote=sent.ok
+     ?" We emailed a verification link to "+u.email+" — open it within 60 minutes to unlock posting and uploads."
+     :" We could not email a verification link just now — request a new one from Profile → Developers.";}
+   const issued=await issueDev(u);
+   ctx.invalidateQueries();
+   return done({...issued,user:await meOut(u)},
+    (real.length===0?"Account created. You are the admin.":"Account created. Welcome to Suica!")+verifyNote);}
+  if(args.op==="forgot"){
+   if(turnstileConfigured(site))
+    return fail(400,"Reset password lewat web dulu ya (ada captcha Turnstile).",{registerViaWeb:true});
+   // Persis auth forgot web: captcha, emailConfigured jujur, rate limit,
+   // anti-enumerasi (jawaban sama ada/tidak ada akunnya).
+   const email=String(p.email||"").trim().toLowerCase();
+   if(email.length>120||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
+    return fail(400,"Enter a valid email address.");
+   const captchaProblem=await verifyCaptcha(ctx,site,captchaArgs);
+   if(captchaProblem)return fail(400,captchaProblem);
+   if(!emailConfigured(site))
+    return fail(400,"Email is not connected yet, so a reset link cannot be sent. An admin can connect Brevo or Resend in Admin → Email & payment.");
+   const mailKey="forgot:"+ipOf(ctx)+":"+email;
+   const forgotIpKey="forgot:"+ipOf(ctx);
+   if(rateExceeded(mailKey,3,60*60000)||rateExceeded(forgotIpKey,10,60*60000))
+    return fail(429,"Too many reset requests. Wait a while and try again.");
+   rateRecord(mailKey,60*60000);rateRecord(forgotIpKey,60*60000);
+   const all=await db.select().from(s.users);
+   const u=all.find(x=>x.email.toLowerCase()===email&&!x.banned
+    &&x.passHash!=="seeded-no-login");
+   if(u)await sendPasswordResetLink(ctx,site,u);
+   return done({},"If an account uses that email, a password reset link is on its way. It works once and expires in 60 minutes — check your inbox and spam folder.");}
   if(args.op==="login"){
    const ident=String(p.identifier||p.username||"").trim().toLowerCase();
    const password=String(p.password||"");
@@ -4935,14 +5368,38 @@ export const Actions={
      hits.push(now);mobileLoginHits.set(rlKey,hits);
      return fail(401,"That authenticator code is not valid. Try the next code.",{totpRequired:true});}}
    mobileLoginHits.delete(rlKey);
-   const rb=new Uint8Array(48);crypto.getRandomValues(rb);const raw=btoa(String.fromCharCode(...rb)).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
-   const token="smt_"+raw;
-   const dev:MDev={id:crypto.randomUUID(),hash:await sha256Hex(token),
-    name:String(p.deviceName||"Android app").slice(0,60)||"Android app",
-    createdAt:now,expiresAt:now+90*DAY_MS,lastUsedAt:now};
-   await saveDevs(u.id,[...(await loadDevs(u.id)),dev]);
+   const issued=await issueDev(u);
    ctx.invalidateQueries();
-   return done({token,device:pubDev(dev),user:await meOut(u)},"Welcome back, "+displayName(u)+"!");}
+   return done({...issued,user:await meOut(u)},"Welcome back, "+displayName(u)+"!");}
+  // Login Google app: browser sistem membuka /api/auth/google/start?mode=app,
+  // callback redirect suica://auth/google?code=<sekali pakai>, app menukar
+  // di sini jadi token device smt_ persis login biasa. TOTP aktif ->
+  // {totpRequired:true,pendingCode}, selesaikan di op googleTotp.
+  if(args.op==="googleExchange"){
+   const key="google-exchange:"+ipOf(ctx);
+   if(rateExceeded(key,20,10*60000))
+    return fail(429,"Terlalu banyak percobaan login Google. Tunggu beberapa menit lalu coba lagi ya.");
+   rateRecord(key,10*60000);
+   const userId=await consumeGoogleCode(String(p.code||""),"app");
+   if(!userId)
+    return fail(401,"Kode login Google kedaluwarsa atau sudah dipakai. Coba login Google lagi ya.");
+   const [u]=await db.select().from(s.users).where(eq(s.users.id,userId));
+   if(!u||u.banned)return fail(403,"Akun ini tidak bisa masuk.");
+   if(u.totpEnabled&&u.totpSecret){
+    const pending=await issueGoogleCode(u.id,"totp-app");
+    return fail(401,"Masukkan kode authenticator kamu untuk menyelesaikan login Google.",
+     {totpRequired:true,pendingCode:pending});}
+   const issued=await issueDev(u);
+   ctx.invalidateQueries();
+   return done({...issued,user:await meOut(u)},"Selamat datang, "+displayName(u)+"!");}
+  if(args.op==="googleTotp"){
+   const r=await finishGoogleTotp(ctx,String(p.pendingCode||""),
+    String(p.totpCode||p.code||""),"totp-app");
+   if("error" in r)return fail(401,r.error,{totpRequired:true});
+   const issued=await issueDev(r.user);
+   ctx.invalidateQueries();
+   return done({...issued,user:await meOut(r.user)},
+    "Selamat datang, "+displayName(r.user)+"!");}
   // Auth: token device smt_... atau token sesi web (untuk kelola device
   // dari web). Guest hanya boleh op baca.
   let user:typeof s.users.$inferSelect|null=null;let devId="";
@@ -5985,7 +6442,7 @@ export const Actions={
      "likeList","dislikeList","forkList","listView","requestSeries","communityPost",
      "communityPostSave","communityPostVote","communityPostLike","communityPostView",
      "communityPostDelete","communityImageUpload","moment","momentDelete","likeMoment",
-     "profile","pref","adultOptIn","changePassword","changeEmail","changeUsername",
+     "profile","pref","adultOptIn","changePassword","changeEmail","changeUsername","googleUnlink",
      "apiKeyCreate","apiKeyRevoke","feedback","clearHistory","deleteHistory",
      "bookmark","bookmarkNote","block","totpSetup","totpEnable","totpDisable",
      "avatarUpload","avatarRemove","profileBannerUpload","profileBannerRemove",

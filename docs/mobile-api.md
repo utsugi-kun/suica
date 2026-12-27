@@ -36,8 +36,78 @@ mengikuti tier; app tinggal memetakan nama ikon ke ikonnya sendiri.
   `data.totpRequired=true`, kirim ulang dengan kode 6 digit.
   Akun banned = 403. `data.user` = bentuk user ringkas di atas +
   `email`, `premiumEnabled`, `theme`, `exp`.
-- Register tidak ada di app (captcha web): `op:"register"` membalas
-  400 `data.registerViaWeb=true`. Daftar lewat web, lalu login di app.
+- `POST /api/mobile/captcha` `{}` — minta challenge captcha buat
+  register/forgot. Mode slider (default): `data={mode:"slider",id}`;
+  app menampilkan slider geser, lalu kirim `captchaId` itu +
+  `captchaHoneypot:""` (field tersembunyi, harus kosong) +
+  `captchaHoldMs` (durasi geser/tahan, 350–30000) di payload
+  register/forgot. Challenge sekali pakai, kedaluwarsa 5 menit,
+  submit <800 ms sejak diterbitkan ditolak server. Rate limit
+  60/10 menit/IP (sama web).
+- `POST /api/mobile/register`
+  `{username,profileName?,email,password,confirmPassword,captchaId,
+  captchaHoneypot,captchaHoldMs,deviceName?}` — validasi, rate limit
+  (10/jam/IP, dibagi web+app), `registrationOpen`, username unik, dan
+  verifikasi captcha persis register web. Sukses: `data={token,device,
+  user}` sama bentuk login (token `smt_…` hash saja, 90 hari, maks 10
+  device); tidak ada sesi web yang dibuat. Bila verifikasi email
+  wajib + Brevo terhubung, link verifikasi dikirim dan `message`
+  menyertakan catatan verifikasinya. Akun pertama di instalasi kosong
+  jadi admin, sama web.
+- `POST /api/mobile/forgot`
+  `{email,captchaId,captchaHoneypot,captchaHoldMs}` — persis forgot
+  web: captcha, rate limit (3/jam per email+IP, 10/jam/IP),
+  anti-enumerasi (jawaban sama ada/tidak ada akunnya), link reset
+  sekali pakai 60 menit via Brevo. Email situs belum terhubung =
+  error jujur, bukan pura-pura terkirim.
+- **Login Google langsung** (OAuth Authorization Code + PKCE di server,
+  tanpa Clerk; secret Google tidak pernah ada di APK). Aktif hanya bila
+  admin menyalakan toggle + mengisi Client ID + Client Secret di
+  Admin → Site settings → Security → Login Google. App tahu dari field
+  `googleEnabled` di balasan `POST /api/mobile/captcha` (tombol
+  "Lanjut dengan Google" hanya tampil bila `true`). Alur app:
+  1. Buka browser sistem (expo-web-browser AuthSession) ke
+     `GET {siteUrl}/api/auth/google/start?mode=app` — server redirect
+     ke Google dengan `state` + `nonce` + PKCE S256 (hash saja yang
+     disimpan, kedaluwarsa 10 menit).
+  2. Google balik ke redirect URI terdaftar
+     `{siteUrl}/api/auth/google/callback`; server menukar code di
+     `oauth2.googleapis.com/token` dan memverifikasi `id_token`
+     (signature JWKS Google, `iss`, `aud`=Client ID, `exp`, `nonce`,
+     `email_verified` wajib true).
+  3. Sukses: server redirect `suica://auth/google?code=<kode acak
+     sekali pakai, hash disimpan, kedaluwarsa 5 menit>`; gagal:
+     `suica://auth/google?error=<pesan Indonesia>`. Token device tidak
+     pernah lewat deep link.
+  4. `POST /api/mobile/google/exchange` `{code, deviceName?}` →
+     `data={token,device,user}` persis login biasa (token `smt_…`
+     hash saja, 90 hari). Kode sekali pakai, sukses atau gagal.
+  5. Akun TOTP aktif: exchange membalas 401
+     `data={totpRequired:true,pendingCode}` (belum ada token), lalu
+     `POST /api/mobile/google/totp` `{pendingCode, totpCode,
+     deviceName?}` → token device. Pending kedaluwarsa 5 menit, maks
+     5 percobaan kode.
+  Semantik akun (web + app sama): `google_sub` cocok → login (ban
+  ditolak); email cocok akun yang emailnya sudah terverifikasi →
+  tautkan + login; email cocok tapi belum terverifikasi → ditolak
+  (masuk password + verifikasi dulu); user baru → akun dibuat dengan
+  username unik dari nama/email, email langsung terverifikasi, tanpa
+  password (bisa set password + lepas tautan Google di Pengaturan web;
+  unlink hanya bila sudah punya password). Rate limit start/callback/
+  exchange 20/10 menit/IP.
+  Setup Google Cloud Console: APIs & Services → Credentials → OAuth
+  consent screen (External) → Create OAuth client ID (Web application)
+  → Authorized redirect URIs isi persis
+  `{siteUrl}/api/auth/google/callback` (mis.
+  `https://suica.web.id/api/auth/google/callback`), lalu salin Client
+  ID + Client Secret ke Admin → Site settings → Security → Login
+  Google dan nyalakan toggle-nya.
+- Situs dengan Turnstile aktif (site+secret key terisi admin): app
+  tidak bisa menjalankan Turnstile, jadi `captcha` membalas
+  `data={mode:"turnstile",registerViaWeb:true}` dan
+  `register`/`forgot` membalas 400 `data.registerViaWeb=true` —
+  daftar/reset lewat web, lalu login di app. Secret Turnstile tidak
+  pernah dikirim ke app.
 - Semua endpoint lain: header `Authorization: Bearer smt_…`.
   Token invalid/kedaluwarsa/dicabut = 401. Endpoint baca (home, search,
   filters, series, chapter, comments, reviews, moments, composer,

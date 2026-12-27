@@ -59,6 +59,16 @@ sendiri lewat wizard installer, jadi isinya murni punyamu.
   tersambung.
 - **API publik read-only.** Tiap user bisa bikin API key sendiri buat
   baca data katalog dari aplikasi lain.
+- **Login Google langsung.** Tombol "Lanjut dengan Google" di Sign
+  In/Register web + app Android (OAuth Authorization Code + PKCE di
+  server sendiri, tanpa Clerk). Admin mengaktifkan di Admin Dashboard
+  > Site settings > Security > Login Google: buat OAuth client ID
+  (Web application) di Google Cloud Console, daftarkan redirect URI
+  persis `{siteUrl}/api/auth/google/callback`, lalu isi Client ID +
+  Client Secret (tersimpan di server saja, tampil masked) dan nyalakan
+  toggle-nya. Email Google yang cocok dengan akun terverifikasi
+  ditautkan; yang belum terverifikasi ditolak demi keamanan; akun baru
+  langsung terverifikasi dan bisa set password di Pengaturan.
 - **Cloud storage buat semua upload.** Di Admin Dashboard > Storage kamu
   bisa pilih simpan file di server sendiri, di S3-compatible (AWS S3,
   Cloudflare R2, Backblaze B2, MinIO), atau di Bunny Storage. Ada test
@@ -151,6 +161,16 @@ account in the installer wizard, so everything on the site is yours.
   gateway is connected.
 - **A read-only public API.** Each user can create their own API key to
   read catalog data from other apps.
+- **Direct Google sign-in.** A "Lanjut dengan Google" button on web and
+  Android Sign In/Register (OAuth Authorization Code + PKCE on your own
+  server, no Clerk). Enable it under Admin Dashboard > Site settings >
+  Security > Login Google: create a Web application OAuth client ID in
+  Google Cloud Console, register the exact redirect URI
+  `{siteUrl}/api/auth/google/callback`, paste the Client ID + Client
+  Secret (server-only, shown masked), and turn the toggle on. A Google
+  email matching a verified account is linked; an unverified match is
+  refused for safety; new accounts start verified and can set a
+  password in Settings.
 - **Cloud storage for every upload.** Under Admin Dashboard > Storage
   you can keep files on your own server, on S3-compatible storage
   (AWS S3, Cloudflare R2, Backblaze B2, MinIO), or on Bunny Storage.

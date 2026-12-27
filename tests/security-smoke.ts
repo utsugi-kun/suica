@@ -7,7 +7,8 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  Actions, SERIES_TYPES, normalizeSeriesType, allowedCandidateCoverUrl, parseNaverCandidates,
+  Actions, googleAuthCallback, googleAuthStart, setGoogleFetchForTests,
+  SERIES_TYPES, normalizeSeriesType, allowedCandidateCoverUrl, parseNaverCandidates,
   parseWebtoonEnCandidates, enrichWebtoonEnCandidate,
   parseAniListNovelCandidates, parseKitsuNovelCandidates,
   parseSyosetuCandidates,
@@ -139,7 +140,44 @@ check("profile name defaults/backfills to username",
   check("mobile token stored hashed only", !stored.includes(mTok) && stored.includes("POCO tes"));
   check("mobile me with token", (await mob("me", mTok)).json.user.username === "alice");
   check("mobile write without token 401", (await mob("bookmarkSet", "", { seriesId: 1, status: "Reading" })).status === 401);
-  check("mobile register directed to web", (await mob("register", "", {})).json.registerViaWeb === true);
+  // Register mobile aman: captcha slider server sekali pakai persis web.
+  const mCaptcha = await mob("captcha", "", {});
+  check("mobile captcha issues slider challenge",
+    mCaptcha.ok && mCaptcha.json.mode === "slider" && !!mCaptcha.json.id);
+  const solveMobileCaptcha = async () => {
+    const c = await mob("captcha", "", {});
+    if (c.json.mode !== "slider" || !c.json.id) throw new Error("expected slider, got " + c.data);
+    await Bun.sleep(850);
+    return { captchaId: c.json.id, captchaHoneypot: "", captchaHoldMs: 600 };
+  };
+  const noCap = await mob("register", "", { username: "mobnocap", profileName: "",
+    email: "mobnocap@example.com", password: STRONG, confirmPassword: STRONG });
+  check("mobile register without captcha rejected, no account created",
+    !noCap.ok && noCap.status === 400
+    && !sqlite.query("SELECT id FROM users WHERE username='mobnocap'").get());
+  const mReg = await mob("register", "", { username: "mobreg", profileName: "Mob Reg",
+    email: "mobreg@example.com", password: STRONG, confirmPassword: STRONG,
+    deviceName: "HP Mobreg", ...(await solveMobileCaptcha()) });
+  check("mobile register with slider captcha issues smt_ token + user",
+    mReg.ok && mReg.json.token.startsWith("smt_")
+    && mReg.json.user.username === "mobreg"
+    && mReg.json.user.profileName === "Mob Reg"
+    && mReg.json.device.name === "HP Mobreg");
+  check("mobile register token works on /me, no web session created",
+    (await mob("me", mReg.json.token)).json.user.username === "mobreg"
+    && !(sqlite.query("SELECT token FROM sessions WHERE user_id=?")
+      .get(userId("mobreg")) as any));
+  const mobStored = (sqlite.query(
+    "SELECT value FROM prefs WHERE user_id=? AND key='mobileTokens'")
+    .get(userId("mobreg")) as any).value as string;
+  check("mobile register token stored hashed only",
+    !mobStored.includes(mReg.json.token) && mobStored.includes("HP Mobreg"));
+  const dupReg = await mob("register", "", { username: "MOBREG", profileName: "",
+    email: "mobreg2@example.com", password: STRONG, confirmPassword: STRONG,
+    ...(await solveMobileCaptcha()) });
+  check("mobile register duplicate username rejected",
+    !dupReg.ok && dupReg.status === 400
+    && dupReg.message === "That username is taken.");
   const nowMs = Date.now();
   sqlite.exec(`INSERT INTO series (id,title,type,status,genres,tags,synopsis,author,artist,year,hue,adult,approved,created_at,updated_at)
     VALUES (9001,'Mobile Tes','Manga','Ongoing','Action','','Sinopsis','Penulis','',2026,265,0,1,${nowMs},${nowMs})`);
@@ -476,9 +514,10 @@ check("profile name defaults/backfills to username",
   setSetting("siteUrl", "https://suica.example.com");
   const sentMail: any[] = [];
   const realFetch = globalThis.fetch;
+  let mailStatus = 201;
   globalThis.fetch = (async (url: any, init: any) => {
-    sentMail.push({ url: String(url), body: JSON.parse(init.body) });
-    return new Response("{}", { status: 201 });
+    sentMail.push({ url: String(url), headers: init.headers, body: JSON.parse(init.body) });
+    return new Response("{}", { status: mailStatus });
   }) as any;
   try {
     const known = await forgot("resetme@example.com");
@@ -515,9 +554,59 @@ check("profile name defaults/backfills to username",
       .run(String(Date.now() - 1000), userId("resetme"));
     check("expired reset link is rejected", link2.length >= 32
       && !(await tryReset(link2, "Other-789x")).ok);
+    // Forgot mobile: captcha slider + anti-enumerasi persis web.
+    const mob = async (op: string, payload: unknown = {}) => {
+      const r = await call("mobileApi", { op, token: "", payload: JSON.stringify(payload) });
+      return { ...r, json: r.data ? JSON.parse(r.data) : null };
+    };
+    const solveMob = async () => {
+      const c = await mob("captcha");
+      await Bun.sleep(850);
+      return { captchaId: c.json.id, captchaHoneypot: "", captchaHoldMs: 600 };
+    };
+    check("mobile forgot without captcha rejected",
+      !(await mob("forgot", { email: "resetme@example.com" })).ok);
+    const mailBefore = sentMail.length;
+    const mKnown = await mob("forgot",
+      { email: "resetme@example.com", ...(await solveMob()) });
+    const mUnknown = await mob("forgot",
+      { email: "nobody@example.com", ...(await solveMob()) });
+    check("mobile forgot is anti-enumeration (same answer, mail only for real account)",
+      mKnown.ok && mUnknown.ok && mKnown.message === mUnknown.message
+      && sentMail.length === mailBefore + 1
+      && sentMail[sentMail.length - 1].body.to[0].email === "resetme@example.com");
+    // Provider Resend: endpoint + Bearer + from "Nama <email>", html+text.
+    setSetting("emailProvider", "resend"); setSetting("emailResendApiKey", "re_test");
+    const mailBeforeResend = sentMail.length;
+    const resendForgot = await forgot("alice@example.com"); // email lain: kuota forgot resetme sudah habis di kasus Brevo
+    const rm = sentMail[sentMail.length - 1];
+    check("resend provider sends reset link via api.resend.com",
+      resendForgot.ok && sentMail.length === mailBeforeResend + 1
+      && rm.url === "https://api.resend.com/emails"
+      && rm.headers.authorization === "Bearer re_test"
+      && rm.body.from === "Suica <noreply@example.com>"
+      && rm.body.to[0] === "alice@example.com"
+      && /reset-password\?token=/.test(rm.body.text) && /Reset password/.test(rm.body.html));
+    // Error Resend tampil jelas di test email admin (kuota 429).
+    mailStatus = 429;
+    const quotaTest = await call("admin", { token: adminTok, kind: "emailTest",
+      payload: JSON.stringify({ to: "admin1@example.com" }) });
+    check("resend quota error surfaces in admin test email",
+      !quotaTest.ok && /Resend rejected.*429/.test(quotaTest.message)
+      && /100 emails\/day/.test(quotaTest.message));
+    mailStatus = 201;
+    const okTest = await call("admin", { token: adminTok, kind: "emailTest",
+      payload: JSON.stringify({ to: "admin1@example.com" }) });
+    check("resend test email reports success via Resend",
+      okTest.ok && /via Resend/.test(okTest.message));
+    // Key Resend tersimpan masked, tidak bocor ke adminData.
+    const adminDataResend = JSON.parse((await call("adminData", { token: adminTok })).data);
+    check("resend api key is masked in adminData",
+      adminDataResend.settings.emailResendApiKey.has === true
+      && !JSON.stringify(adminDataResend.settings).includes("re_test"));
   } finally {
     globalThis.fetch = realFetch;
-    for (const k of ["emailProvider", "emailApiKey", "emailSenderEmail", "siteUrl"])
+    for (const k of ["emailProvider", "emailApiKey", "emailResendApiKey", "emailSenderEmail", "siteUrl"])
       sqlite.query("DELETE FROM site_settings WHERE key=?").run(k);
   }
 }
@@ -1456,6 +1545,30 @@ check("adminData Turnstile secret masked (has + last4 only)",
 }
 check("captchaChallenge reports turnstile mode",
   JSON.parse((await call("captchaChallenge", {})).data).mode === "turnstile");
+{
+  // Turnstile aktif: app tidak bisa register/forgot, diarahkan ke web
+  // tanpa membocorkan secret dan tanpa melemahkan verifikasi.
+  const mob = async (op: string, payload: unknown = {}) => {
+    const r = await call("mobileApi", { op, token: "", payload: JSON.stringify(payload) });
+    return { ...r, json: r.data ? JSON.parse(r.data) : null };
+  };
+  const mCap = await mob("captcha");
+  check("mobile captcha reports turnstile + registerViaWeb, no secret",
+    mCap.ok && mCap.json.mode === "turnstile"
+    && mCap.json.registerViaWeb === true
+    && !JSON.stringify(mCap).includes("test-secret"));
+  const mRegTs = await mob("register", { username: "mobturnstile", profileName: "",
+    email: "mobturnstile@example.com", password: STRONG, confirmPassword: STRONG,
+    captchaId: "x", captchaHoneypot: "", captchaHoldMs: 600 });
+  check("mobile register under Turnstile directed to web, no account created",
+    !mRegTs.ok && mRegTs.status === 400
+    && mRegTs.json.registerViaWeb === true
+    && !sqlite.query("SELECT id FROM users WHERE username='mobturnstile'").get());
+  const mForgotTs = await mob("forgot", { email: "dave@example.com" });
+  check("mobile forgot under Turnstile directed to web",
+    !mForgotTs.ok && mForgotTs.status === 400
+    && mForgotTs.json.registerViaWeb === true);
+}
 const realFetch = globalThis.fetch;
 let siteverifyBody = "";
 globalThis.fetch = (async (url: any, init: any) => {
@@ -2340,6 +2453,256 @@ const kitsu = parseKitsuNovelCandidates({ data: [{
     !(await boot()).polls.some((x: any) => x.id === chatPoll.id));
 }
 
+
+// --- login Google langsung: mock token+JWKS, id_token RS256 asli ---
+{
+  const mob = async (op: string, token = "", payload: unknown = {}) => {
+    const r = await call("mobileApi", { op, token, payload: JSON.stringify(payload) });
+    return { ...r, json: r.data ? JSON.parse(r.data) : null };
+  };
+  check("google start 404 while admin has not enabled it",
+    (await googleAuthStart(ctx, "web")).status === 404
+    && !(await boot()).site.googleEnabled);
+  const G_SECRET = "test-google-secret-1234";
+  const saveG = await call("admin", { token: adminTok, kind: "saveSettings",
+    payload: JSON.stringify({ patch: { googleAuthEnabled: true,
+      googleClientId: "test-client.apps.googleusercontent.com",
+      googleClientSecret: G_SECRET, siteUrl: "https://suica.example.com" } }) });
+  check("admin saves google settings", saveG.ok);
+  const adminSettings = JSON.parse(
+    (await call("adminData", { token: adminTok })).data).settings;
+  check("google secret masked for admin (has/last4, never raw)",
+    adminSettings.googleClientSecret.has === true
+    && adminSettings.googleClientSecret.last4 === "1234"
+    && !JSON.stringify(adminSettings).includes(G_SECRET)
+    && adminSettings.googleClientId === "test-client.apps.googleusercontent.com");
+  check("public site exposes only googleEnabled flag, no secret/clientId",
+    (await boot()).site.googleEnabled === true
+    && !JSON.stringify(await boot()).includes(G_SECRET)
+    && !JSON.stringify(await boot()).includes("test-client.apps"));
+  // Mock Google: keypair RSA asli, JWKS + token endpoint; id_token
+  // ditandatangani RS256 dan diverifikasi jalur produksi penuh.
+  const pair = await crypto.subtle.generateKey(
+    { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048,
+      publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
+    true, ["sign", "verify"]);
+  const pubJwk: any = await crypto.subtle.exportKey("jwk", pair.publicKey);
+  const b64u = (b: Uint8Array) => btoa(String.fromCharCode(...b))
+    .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  let nextClaims: any = null, tokenBody = "";
+  setGoogleFetchForTests(async (input: string, init?: RequestInit) => {
+    if (String(input).includes("oauth2/v3/certs"))
+      return new Response(JSON.stringify({ keys: [
+        { kty: "RSA", kid: "test-kid", n: pubJwk.n, e: pubJwk.e }] }),
+        { headers: { "content-type": "application/json",
+          "cache-control": "public, max-age=3600" } });
+    if (String(input).includes("oauth2.googleapis.com/token")) {
+      tokenBody = String(init?.body || "");
+      const enc = (o: unknown) =>
+        b64u(new TextEncoder().encode(JSON.stringify(o)));
+      const head = enc({ alg: "RS256", kid: "test-kid", typ: "JWT" });
+      const body = enc(nextClaims);
+      const sig = new Uint8Array(await crypto.subtle.sign(
+        "RSASSA-PKCS1-v1_5", pair.privateKey,
+        new TextEncoder().encode(head + "." + body)));
+      return new Response(JSON.stringify(
+        { id_token: head + "." + body + "." + b64u(sig) }),
+        { headers: { "content-type": "application/json" } });
+    }
+    return new Response("not found", { status: 404 });
+  });
+  // Satu putaran start->callback dengan profil Google tertentu.
+  const googleRound = async (mode: "web" | "app", claims: any) => {
+    const start = await googleAuthStart(ctx, mode);
+    if (!start.ok || !start.url) throw new Error("google start: " + start.message);
+    const q = new URL(start.url).searchParams;
+    nextClaims = { iss: "https://accounts.google.com",
+      aud: "test-client.apps.googleusercontent.com",
+      exp: Math.floor(Date.now() / 1000) + 600,
+      nonce: q.get("nonce"), email_verified: true, ...claims };
+    const redirect = await googleAuthCallback(ctx,
+      { code: "mock-auth-code", state: q.get("state") || "" });
+    return { start, q, redirect };
+  };
+  const param = (url: string, k: string) =>
+    new URLSearchParams(url.split("?")[1] || "").get(k) || "";
+  // Start URL: Authorization Code + PKCE S256 + state + nonce + redirect persis.
+  {
+    const { q } = await googleRound("web",
+      { sub: "g-probe", email: "probe@example.com", name: "Probe" });
+    check("google start url carries PKCE/state/nonce/redirect_uri",
+      q.get("response_type") === "code"
+      && q.get("code_challenge_method") === "S256"
+      && (q.get("code_challenge") || "").length >= 43
+      && (q.get("state") || "").length >= 20
+      && (q.get("nonce") || "").length >= 20
+      && q.get("redirect_uri") === "https://suica.example.com/api/auth/google/callback"
+      && (q.get("scope") || "").includes("openid"));
+    check("token exchange sends PKCE verifier + secret server-side",
+      tokenBody.includes("code_verifier=")
+      && tokenBody.includes("grant_type=authorization_code"));
+  }
+  check("google callback wrong state rejected",
+    (await googleAuthCallback(ctx, { code: "x", state: "wrong-state-1234567890" }))
+      .includes("googleError="));
+  // User baru: akun dibuat, emailVerified, tanpa password, username unik.
+  const newRound = await googleRound("web",
+    { sub: "g-new", email: "newg@example.com", name: "New Google" });
+  const newCode = param(newRound.redirect, "googleCode");
+  check("google new user callback issues one-time web code", !!newCode);
+  const newExchange = await call("googleExchange", { code: newCode });
+  const newMe = (await boot(newExchange.token)).me;
+  check("google new user signed in, linked, no password yet",
+    newExchange.ok && newMe.username === "new.google"
+    && newMe.googleLinked === true && newMe.hasPassword === false
+    && (sqlite.query("SELECT value FROM prefs WHERE user_id=? AND key='emailVerified'")
+      .get(newMe.id) as any)?.value === "1");
+  check("google web code cannot be reused",
+    !(await call("googleExchange", { code: newCode })).ok);
+  // google_sub cocok -> login akun yang sama walau email Google berubah.
+  const subRound = await googleRound("web",
+    { sub: "g-new", email: "moved@example.com", name: "New Google" });
+  const subExchange = await call("googleExchange",
+    { code: param(subRound.redirect, "googleCode") });
+  check("google_sub match signs into same account",
+    subExchange.ok
+    && (await boot(subExchange.token)).me.username === "new.google");
+  // Set password pertama tanpa password lama, lalu unlink, lalu relink.
+  check("google account sets first password without old password",
+    (await act(newExchange.token, "changePassword",
+      { oldPassword: "", newPassword: STRONG, confirmPassword: STRONG })).ok
+    && (await boot(newExchange.token)).me.hasPassword === true);
+  check("unlink google allowed once account has password",
+    (await act(newExchange.token, "googleUnlink", {})).ok
+    && (await boot(newExchange.token)).me.googleLinked === false);
+  const relink = await googleRound("web",
+    { sub: "g-new", email: "newg@example.com", name: "New Google" });
+  check("google login relinks verified email account",
+    (await call("googleExchange",
+      { code: param(relink.redirect, "googleCode") })).ok
+    && (await boot(newExchange.token)).me.googleLinked === true);
+  // Email cocok + terverifikasi -> tautkan ke akun password yang ada.
+  // Kuota register/IP smoke sudah habis di tes sebelumnya: buat akun
+  // password langsung di DB + sesi, semantiknya sama untuk taut Google.
+  const mkUser = async (username: string) => {
+    sqlite.query("INSERT INTO users (username,profile_name,email,pass_hash,role,hue,exp,created_at) VALUES (?,?,?,?, 'user',265,100,?)")
+      .run(username, username, username + "@example.com",
+        await Bun.password.hash(STRONG, { algorithm: "argon2id" }), Date.now());
+    const tok = "smoke-" + username + "-token";
+    sqlite.query("INSERT INTO sessions (token,user_id,created_at) VALUES (?,?,?)")
+      .run(tok, userId(username), Date.now());
+    return tok;
+  };
+  const gverifTok = await mkUser("gverif");
+  sqlite.query("INSERT INTO prefs (user_id,key,value) VALUES (?,?, '1')")
+    .run(userId("gverif"), "emailVerified");
+  const verifRound = await googleRound("web",
+    { sub: "g-verif", email: "gverif@example.com", name: "G Verif" });
+  const verifExchange = await call("googleExchange",
+    { code: param(verifRound.redirect, "googleCode") });
+  check("google links to verified-email account",
+    verifExchange.ok
+    && (await boot(verifExchange.token)).me.username === "gverif"
+    && (sqlite.query("SELECT google_sub FROM users WHERE username='gverif'")
+      .get() as any).google_sub === "g-verif");
+  // Email cocok belum verifikasi -> jangan tautkan.
+  await mkUser("gunverif");
+  const unverifRound = await googleRound("web",
+    { sub: "g-unverif", email: "gunverif@example.com", name: "G Unverif" });
+  check("google refuses to link unverified-email account",
+    decodeURIComponent(param(unverifRound.redirect, "googleError"))
+      .includes("belum terverifikasi")
+    && !(sqlite.query("SELECT google_sub FROM users WHERE username='gunverif'")
+      .get() as any).google_sub);
+  // email_verified false dari Google -> tolak, tidak ada akun dibuat.
+  const noVerif = await googleRound("web",
+    { sub: "g-noverif", email: "noverif@example.com", name: "No Verif",
+      email_verified: false });
+  check("google email_verified=false rejected, no account",
+    noVerif.redirect.includes("googleError=")
+    && !sqlite.query("SELECT id FROM users WHERE email='noverif@example.com'").get());
+  // Ban ditolak.
+  sqlite.query("UPDATE users SET banned=1 WHERE username='new.google'").run();
+  const banRound = await googleRound("web",
+    { sub: "g-new", email: "newg@example.com", name: "New Google" });
+  check("banned google account rejected",
+    decodeURIComponent(param(banRound.redirect, "googleError"))
+      .includes("diblokir"));
+  sqlite.query("UPDATE users SET banned=0 WHERE username='new.google'").run();
+  // TOTP: aktifkan di gverif, web + app harus lewat langkah authenticator.
+  const totpOf = async (secret: string) => {
+    const B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+    let bits = 0, val = 0; const bytes: number[] = [];
+    for (const c of secret.toUpperCase().replace(/[^A-Z2-7]/g, "")) {
+      val = (val << 5) | B32.indexOf(c); bits += 5;
+      if (bits >= 8) { bytes.push((val >> (bits - 8)) & 255); bits -= 8; }
+    }
+    const counter = Math.floor(Date.now() / 30000);
+    const msg = new Uint8Array(8); let n = counter;
+    for (let i = 7; i >= 0; i--) { msg[i] = n & 255; n = Math.floor(n / 256); }
+    const key = await crypto.subtle.importKey("raw",
+      new Uint8Array(bytes), { name: "HMAC", hash: "SHA-1" }, false, ["sign"]);
+    const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, msg));
+    const off = (sig[19] ?? 0) & 15;
+    const code = (((sig[off] ?? 0) & 127) << 24) | ((sig[off + 1] ?? 0) << 16)
+      | ((sig[off + 2] ?? 0) << 8) | (sig[off + 3] ?? 0);
+    return String(code % 1000000).padStart(6, "0");
+  };
+  const setup = await act(gverifTok, "totpSetup", {});
+  const totpSecret = JSON.parse(setup.data).secret as string;
+  check("totp enable for google test account",
+    (await act(gverifTok, "totpEnable", { code: await totpOf(totpSecret) })).ok);
+  const totpWeb = await googleRound("web",
+    { sub: "g-verif", email: "gverif@example.com", name: "G Verif" });
+  const webPending = param(totpWeb.redirect, "googleTotp");
+  check("google web TOTP account redirected to TOTP step, no session yet",
+    !!webPending && !param(totpWeb.redirect, "googleCode"));
+  check("google web TOTP wrong code rejected, pending survives",
+    !(await call("googleTotp", { pendingCode: webPending, code: "000000" })).ok);
+  const totpDone = await call("googleTotp",
+    { pendingCode: webPending, code: await totpOf(totpSecret) });
+  check("google web TOTP correct code issues session",
+    totpDone.ok && !!totpDone.token
+    && (await boot(totpDone.token)).me.username === "gverif");
+  // App: deep link code sekali pakai -> exchange -> TOTP pending -> smt_.
+  const totpApp = await googleRound("app",
+    { sub: "g-verif", email: "gverif@example.com", name: "G Verif" });
+  check("google app callback deep-links one-time code",
+    totpApp.redirect.startsWith("suica://auth/google?code="));
+  const appCode = param(totpApp.redirect, "code");
+  const appExchange = await mob("googleExchange", "",
+    { code: appCode, deviceName: "HP Google" });
+  check("google app exchange asks TOTP with pendingCode, no token yet",
+    !appExchange.ok && appExchange.json.totpRequired === true
+    && !!appExchange.json.pendingCode && !appExchange.json.token);
+  check("google app code cannot be reused",
+    !(await mob("googleExchange", "", { code: appCode })).ok);
+  check("google app TOTP wrong code rejected",
+    !(await mob("googleTotp", "",
+      { pendingCode: appExchange.json.pendingCode, totpCode: "000000" })).ok);
+  const appDone = await mob("googleTotp", "",
+    { pendingCode: appExchange.json.pendingCode,
+      totpCode: await totpOf(totpSecret), deviceName: "HP Google" });
+  check("google app TOTP correct code issues smt_ device token",
+    appDone.ok && appDone.json.token.startsWith("smt_")
+    && appDone.json.user.username === "gverif"
+    && (await mob("me", appDone.json.token)).json.user.username === "gverif");
+  // App user baru tanpa TOTP: exchange langsung token, sekali pakai.
+  const appNew = await googleRound("app",
+    { sub: "g-app", email: "appg@example.com", name: "App Google" });
+  const appNewCode = param(appNew.redirect, "code");
+  const appNewExchange = await mob("googleExchange", "",
+    { code: appNewCode, deviceName: "HP App" });
+  check("google app new user exchange issues smt_ token",
+    appNewExchange.ok && appNewExchange.json.token.startsWith("smt_")
+    && appNewExchange.json.user.username === "app.google");
+  check("google app new-user code cannot be reused",
+    !(await mob("googleExchange", "", { code: appNewCode })).ok);
+  check("mobile captcha config reports googleEnabled",
+    (await mob("captcha")).json.googleEnabled === true);
+  setGoogleFetchForTests(null);
+}
+
 // --- auth rate limiter (last: locks bob's login) ---
 for (let i = 0; i < 10; i++)
   await login("bob", "Wrong-password-1");
@@ -2421,6 +2784,44 @@ try {
       captchaId: challengeData.id, captchaHoneypot: "", captchaHoldMs: 600, turnstileToken: "" } }),
   })).json() as any;
   check("installed admin can sign in with slider captcha (argon2id)", loginRes.ok === true);
+  // REST mobile register aman: captcha -> register -> /me; tanpa
+  // captcha ditolak; forgot tanpa captcha ditolak.
+  const mPost = async (path: string, body: unknown, token = "") => {
+    const r = await fetch(base + path, { method: "POST",
+      headers: { "content-type": "application/json",
+        ...(token ? { authorization: "Bearer " + token } : {}) },
+      body: JSON.stringify(body) });
+    return { status: r.status, json: await r.json() as any };
+  };
+  const restCap = await mPost("/api/mobile/captcha", {});
+  check("REST mobile captcha issues slider challenge",
+    restCap.status === 200 && restCap.json.data.mode === "slider"
+    && !!restCap.json.data.id);
+  const restNoCap = await mPost("/api/mobile/register",
+    { username: "restnocap", email: "restnocap@example.com",
+      password: STRONG, confirmPassword: STRONG });
+  check("REST mobile register without captcha rejected",
+    restNoCap.status === 400 && restNoCap.json.ok === false);
+  await Bun.sleep(850);
+  const restReg = await mPost("/api/mobile/register",
+    { username: "restreg", profileName: "Rest Reg",
+      email: "restreg@example.com", password: STRONG,
+      confirmPassword: STRONG, deviceName: "HP Rest",
+      captchaId: restCap.json.data.id, captchaHoneypot: "",
+      captchaHoldMs: 600 });
+  check("REST mobile register with slider captcha issues smt_ token",
+    restReg.status === 200 && restReg.json.ok === true
+    && restReg.json.data.token.startsWith("smt_")
+    && restReg.json.data.user.username === "restreg");
+  const restMe = await (await fetch(base + "/api/mobile/me",
+    { headers: { authorization: "Bearer " + restReg.json.data.token } }))
+    .json() as any;
+  check("REST mobile register token works on /me",
+    restMe.ok === true && restMe.data.user.username === "restreg");
+  const restForgot = await mPost("/api/mobile/forgot",
+    { email: "restreg@example.com" });
+  check("REST mobile forgot without captcha rejected",
+    restForgot.status === 400 && restForgot.json.ok === false);
 } finally {
   proc.kill();
   rmSync(dataDir, { recursive: true, force: true });

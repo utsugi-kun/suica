@@ -1240,6 +1240,12 @@ export function App(){
  const [totpSetup,setTotpSetup]=useState<D>(null); const [totpCode,setTotpCode]=useState("");
  const [totpDisableForm,setTotpDisableForm]=useState({password:"",code:""});
  const [passkeyStatus,setPasskeyStatus]=useState("");
+ // Login Google yang menunggu langkah TOTP (pendingCode sekali pakai
+ // dari callback; token sesi belum diterbitkan sampai kode benar).
+ const [googlePending,setGooglePending]=useState("");
+ const [googleTotpCode,setGoogleTotpCode]=useState("");
+ const [googleBusy,setGoogleBusy]=useState(false);
+ const googleHandledRef=useRef(false);
  const [apiKeyShown,setApiKeyShown]=useState(""); const [mobileDevs,setMobileDevs]=useState<any[]|null>(null); const [apiTest,setApiTest]=useState({key:"",resource:"series",query:"",id:"",result:"",busy:false});
  const [linksForm,setLinksForm]=useState<D>(null);
  const [artCrop,setArtCrop]=useState<D>(null); const [artZoom,setArtZoom]=useState(1); const [artPos,setArtPos]=useState({x:0,y:0});
@@ -1272,6 +1278,13 @@ export function App(){
     token:"",done:false,holdMs:0,nonce:(c.nonce||0)+1}));
   }catch{setCaptcha((c:D)=>({...c,mode:"slider",id:"",done:false,nonce:(c.nonce||0)+1}));}};
  useEffect(()=>{if(authOpen&&authMode!=="resetLink")void refreshCaptcha();},[authOpen,authMode]);
+ // Tombol login Google langsung (OAuth server, tanpa Clerk): browser
+ // pindah ke /api/auth/google/start, callback balik membawa kode
+ // sekali pakai yang ditukar effect di bawah jadi sesi web.
+ const googleButton=(className="ghost flex w-full items-center justify-center gap-2.5 !py-2.5 font-semibold")=>
+  <a href="/api/auth/google/start" className={className} data-no-i18n>
+   <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.9 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 13 4 4 13 4 24s9 20 20 20 20-9 20-20c0-1.3-.1-2.6-.4-3.9z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.9 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16 44 24 44z"/><path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C36.9 39.2 44 34 44 24c0-1.3-.1-2.6-.4-3.9z"/></svg>
+   Lanjut dengan Google</a>;
  // Link reset password dari email (/reset-password?token=...): ambil
  // tokennya, bersihkan dari URL (tidak tertinggal di history/share),
  // lalu buka form password baru.
@@ -1301,6 +1314,33 @@ export function App(){
     message:"Could not reach the server. Check your connection and open the link again."});});
   return ()=>{live=false;};
  },[view.name]); // eslint-disable-line
+ // Balik dari login Google: /?googleCode= (tukar jadi sesi),
+ // /?googleTotp= (langkah authenticator), /?googleError= (tampil di
+ // form sign in). Param langsung dibersihkan dari URL.
+ useEffect(()=>{if(googleHandledRef.current)return;
+  let code="",pending="",error="";
+  try{const q=new URLSearchParams(window.location.search);
+   code=q.get("googleCode")||"";pending=q.get("googleTotp")||"";
+   error=q.get("googleError")||"";
+   if(code||pending||error){
+    googleHandledRef.current=true;
+    window.history.replaceState(null,"",window.location.pathname);}}
+  catch{/* abaikan */}
+  if(error){setAuthMode("login");resetAuthErrors();setAuthOpen(true);
+   setAuthError(error);return;}
+  if(pending){setGooglePending(pending);return;}
+  if(!code)return;
+  api.googleExchange({code}).then(r=>{
+   if(r.ok&&r.token){localStorage.setItem("suica-token",r.token);
+    setToken(r.token);showToast(r.message,"success");
+    qc.invalidateQueries({queryKey:["suica"]});}
+   else{let d:D=null;try{d=r.data?JSON.parse(r.data):null;}catch{/* noop */}
+    if(d?.totpRequired&&d?.pendingCode)setGooglePending(d.pendingCode);
+    else{setAuthMode("login");resetAuthErrors();setAuthOpen(true);
+     setAuthError(r.message);}}})
+  .catch(()=>{setAuthMode("login");resetAuthErrors();setAuthOpen(true);
+   setAuthError("Login Google gagal. Cek koneksi kamu lalu coba lagi ya.");});
+ },[]); // eslint-disable-line
  // Turnstile widget (script Cloudflare, render eksplisit, reset tiap gagal).
  useEffect(()=>{
   if(!authOpen||captcha.mode!=="turnstile"||!captcha.siteKey)return;
@@ -2572,7 +2612,7 @@ export function App(){
   if(parsed.stats?.byType)parsed.stats.byType=TYPES.map(t=>({type:t,count:parsed.stats.byType.filter((x:D)=>seriesType(x.type)===t).reduce((n:number,x:D)=>n+(x.count||0),0)}));
   return parsed;}catch{return null;}},[adminQy.data]);
  useEffect(()=>{if(adminData&&!siteForm)setSiteForm({...adminData.settings,
-   emailApiKey:"",smtpPass:"",paymentSecretKey:"",turnstileSecretKey:"",giphyApiKey:"",
+   emailApiKey:"",emailResendApiKey:"",smtpPass:"",paymentSecretKey:"",turnstileSecretKey:"",giphyApiKey:"",googleClientSecret:"",
    storageS3AccessKey:"",storageS3SecretKey:"",storageBunnyZonePassword:""});},[adminData]); // eslint-disable-line
  useEffect(()=>{if(data.site&&localStorage.getItem("suica-safe")===null&&!safeTouchedRef.current)
    setSafeMode(site.defaultContent!=="adult");},[data.site]); // eslint-disable-line
@@ -3340,6 +3380,12 @@ export function App(){
        :authMode==="resetLink"?"Choose a new password for your account."
        :"Welcome back, reader."}</p>}
     {(authMode==="login"||authMode==="register")&&<Segmented className="mb-4" ariaLabel="Account mode" options={["Sign in","Register"]} value={authMode==="login"?"Sign in":"Register"} onChange={v=>{setAuthMode(v==="Sign in"?"login":"register");setTotpNeeded(false);resetAuthErrors();}}/>}
+    {(authMode==="login"||authMode==="register")&&site.googleEnabled&&<>
+     {googleButton()}
+     <div className="my-4 flex items-center gap-3" aria-hidden="true">
+      <span className="h-px flex-1" style={{background:"var(--border)"}}/>
+      <span className="text-xs" style={{color:"var(--dim)"}}>atau</span>
+      <span className="h-px flex-1" style={{background:"var(--border)"}}/></div></>}
     {authMode==="register"&&!site.registrationOpen&&<p className="mb-4 rounded-xl border border-amber-500/50 bg-amber-500/10 p-3 text-sm text-amber-200">Sign-ups are closed for now. If you already have an account, you can still sign in.</p>}
     {/* Field tanpa label di atas: placeholder jadi petunjuknya,
         aria-label tetap ada untuk pembaca layar. */}
@@ -3424,6 +3470,27 @@ export function App(){
     {authMode==="login"&&<button type="button" className="mt-2 w-full py-1.5 text-sm text-sky-300 hover:underline" onClick={()=>{setAuthMode("forgot");setTotpNeeded(false);resetAuthErrors();}}>Forgot password?</button>}
     {(authMode==="forgot"||authMode==="resetLink")&&<button type="button" className="mt-2 w-full py-1.5 text-sm text-sky-300 hover:underline" onClick={()=>{setAuthMode("login");resetAuthErrors();}}>Back to sign in</button>}
     <button type="button" className="mt-1 w-full py-2 text-sm" style={{color:"var(--dim)"}} onClick={()=>setAuthOpen(false)}>Cancel</button>
+   </form></div>}
+  {googlePending&&<div className="modal-backdrop fixed inset-0 z-50 flex items-end justify-center bg-black/70 sm:items-center sm:p-3">
+   <form noValidate className="panel modal-panel w-full max-w-sm p-5 pb-safe shadow-2xl sm:!rounded-[14px] sm:p-6" role="dialog" aria-label="Authenticator code"
+    onSubmit={async e=>{e.preventDefault();if(googleBusy)return;setGoogleBusy(true);
+     try{const r=await api.googleTotp({pendingCode:googlePending,code:googleTotpCode.trim()});
+      if(r.ok&&r.token){localStorage.setItem("suica-token",r.token);setToken(r.token);
+       setGooglePending("");setGoogleTotpCode("");showToast(r.message,"success");
+       qc.invalidateQueries({queryKey:["suica"]});}
+      else showToast(r.message,"error");}
+     catch{showToast("Login Google gagal. Cek koneksi kamu lalu coba lagi ya.","error");}
+     setGoogleBusy(false);}}>
+    <h2 className="mb-1 text-center text-xl font-bold" data-no-i18n>Verifikasi authenticator</h2>
+    <p className="mb-4 text-center text-sm" style={{color:"var(--dim)"}} data-no-i18n>
+     Akun kamu memakai 2FA. Masukkan kode 6 digit dari aplikasi authenticator untuk menyelesaikan login Google.</p>
+    <input className="inp mb-4 text-center font-mono tracking-[0.35em]" inputMode="numeric"
+     maxLength={6} autoFocus aria-label="Authenticator code" placeholder="6 digit"
+     value={googleTotpCode} onChange={e=>setGoogleTotpCode(e.target.value.replace(/\D/g,""))}/>
+    <button className="btn flex w-full items-center justify-center gap-2" disabled={googleBusy||googleTotpCode.length<6} aria-busy={googleBusy}>
+     {googleBusy&&<Spinner/>}<span data-no-i18n>Verifikasi &amp; masuk</span></button>
+    <button type="button" className="mt-1 w-full py-2 text-sm" style={{color:"var(--dim)"}}
+     onClick={()=>{setGooglePending("");setGoogleTotpCode("");}}>Cancel</button>
    </form></div>}
   {listFor!==null&&<div className="modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-3" onClick={()=>setListFor(null)}>
    <div className="panel modal-panel w-full max-w-sm p-5 shadow-2xl" onClick={e=>e.stopPropagation()} role="dialog" aria-label="Add to list">
@@ -9458,6 +9525,8 @@ export function App(){
        emailVerificationRequired:!!f.emailVerificationRequired,
        turnstileSiteKey:f.turnstileSiteKey??"",turnstileSecretKey:f.turnstileSecretKey??"",
        giphyApiKey:f.giphyApiKey??"",
+       googleAuthEnabled:!!f.googleAuthEnabled,googleClientId:f.googleClientId??"",
+       googleClientSecret:f.googleClientSecret??"",
        sessionLifetimeDays:f.sessionLifetimeDays??30}});}}>
      <section className="panel p-4"><h3 className="mb-3 font-bold">Identity &amp; SEO</h3>
       <div className="grid gap-3 sm:grid-cols-2">
@@ -10182,21 +10251,25 @@ export function App(){
       <p className="mt-1.5 rounded-xl border p-3 text-sm leading-relaxed" style={{borderColor:"var(--border-soft)",color:"var(--dim)"}}>
        Status: {set.emailProvider==="brevo"&&set.emailApiKey?.has&&set.emailSenderEmail
         ?<b className="text-emerald-300">Brevo connected</b>
-        :set.emailProvider==="smtp"
-         ?<><b className="text-amber-300">SMTP saved, not connected.</b> This hosted runtime cannot open SMTP connections, so verification and reset links cannot be emailed. Use Brevo for real email.</>
-         :<><b className="text-amber-300">Not connected.</b> Verification and password reset links cannot be emailed until you add a Brevo API key and sender.</>}
+        :set.emailProvider==="resend"&&set.emailResendApiKey?.has&&set.emailSenderEmail
+         ?<b className="text-emerald-300">Resend connected</b>
+         :set.emailProvider==="smtp"
+          ?<><b className="text-amber-300">SMTP saved, not connected.</b> This runtime cannot open SMTP connections, so verification and reset links cannot be emailed. Use Brevo or Resend for real email.</>
+          :<><b className="text-amber-300">Not connected.</b> Verification and password reset links cannot be emailed until you add a Brevo or Resend API key and sender.</>}
       </p>
       <form className="mt-4 grid gap-3 sm:grid-cols-2" onSubmit={e=>{e.preventDefault();
         adminAct("saveSettings",{patch:{emailProvider:f.emailProvider,emailSenderName:f.emailSenderName,
-         emailSenderEmail:f.emailSenderEmail,emailApiKey:f.emailApiKey,siteUrl:f.siteUrl||"",smtpHost:f.smtpHost,smtpPort:f.smtpPort,
+         emailSenderEmail:f.emailSenderEmail,emailApiKey:f.emailApiKey,emailResendApiKey:f.emailResendApiKey,siteUrl:f.siteUrl||"",smtpHost:f.smtpHost,smtpPort:f.smtpPort,
          smtpUser:f.smtpUser,smtpPass:f.smtpPass}});}}>
        {field("Provider",<Select className="inp" aria-label="Email provider" value={f.emailProvider} onChange={e=>upd({emailProvider:e.target.value})}>
         <option value="none">None (no email sending)</option>
         <option value="brevo">Brevo (real sending)</option>
+        <option value="resend">Resend (real sending)</option>
         <option value="smtp">SMTP (stored only)</option></Select>)}
        {field("Sender name",<input className="inp" aria-label="Sender name" value={f.emailSenderName} onChange={e=>upd({emailSenderName:e.target.value})}/>)}
        {field("Sender email",<input className="inp" type="email" aria-label="Sender email" placeholder="noreply@yourdomain.com" value={f.emailSenderEmail} onChange={e=>upd({emailSenderEmail:e.target.value})}/>)}
        {secretField("Brevo API key","emailApiKey",set.emailApiKey)}
+       {secretField("Resend API key","emailResendApiKey",set.emailResendApiKey)}
        {field("Site URL (for reset links)",<input className="inp" type="url" aria-label="Site URL" placeholder="https://suica.web.id" value={f.siteUrl||""} onChange={e=>upd({siteUrl:e.target.value})}/>)}
        {field("SMTP host",<input className="inp" aria-label="SMTP host" placeholder="smtp.example.com" value={f.smtpHost} onChange={e=>upd({smtpHost:e.target.value})}/>)}
        {field("SMTP port",<input type="number" className="inp" aria-label="SMTP port" value={f.smtpPort} onChange={e=>upd({smtpPort:Number(e.target.value)})}/>)}
@@ -10209,6 +10282,50 @@ export function App(){
        <input className="inp flex-1" type="email" aria-label="Test email recipient" placeholder={"Test recipient (default "+me.email+")"} value={emailTestTo} onChange={e=>setEmailTestTo(e.target.value)}/>
        <button className="ghost shrink-0" disabled={adminMut.isPending}>Send test email</button>
       </form>
+      <div className="mt-4 rounded-xl border p-3 text-sm leading-relaxed" style={{borderColor:"var(--border-soft)",color:"var(--dim)"}}>
+       <b style={{color:"var(--text)"}}>Pakai Resend:</b> 1) Daftar di resend.com. 2) Di Resend, tambah domain pengirim (mis. suica.web.id). 3) Pasang record DNS DKIM + SPF yang diberikan Resend di Cloudflare, tunggu status domain Verified. 4) Buat API key di Resend (API Keys → Create), lalu isi di field Resend API key di atas — jangan kirim key lewat chat. 5) Pilih provider Resend, isi Sender email dari domain itu (mis. noreply@suica.web.id), simpan, lalu Send test email. Paket gratis Resend: 3.000 email/bulan, maks 100/hari.
+      </div>
+     </section>
+     <section className="panel p-4">
+       <h3 className="font-bold">Login Google</h3>
+       <p className="text-sm leading-relaxed" style={{color:"var(--dim)"}}>
+        Status: {site.googleEnabled
+         ?<b className="text-emerald-300">Login Google aktif</b>
+         :<b className="text-amber-300">Login Google belum aktif</b>}
+        {" "}— tombol &ldquo;Lanjut dengan Google&rdquo; muncul di Sign In/Register web + app
+        hanya bila toggle menyala dan Client ID + Client Secret terisi. Secret disimpan
+        di server saja dan ditampilkan masked.</p>
+       <div className="divide-y" style={{borderColor:"var(--border-soft)"}}>
+        {toggle("Aktifkan login Google","Pembaca bisa masuk/daftar langsung dengan akun Google (OAuth Authorization Code + PKCE, tanpa Clerk). Email Google yang cocok dengan akun terverifikasi akan ditautkan; email belum terverifikasi ditolak demi keamanan.",!!f.googleAuthEnabled,v=>upd({googleAuthEnabled:v}))}
+       </div>
+       <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        {field("Google Client ID",<input className="inp font-mono text-sm" aria-label="Google Client ID"
+         placeholder="1234567890-abc….apps.googleusercontent.com" value={f.googleClientId??""}
+         onChange={e=>upd({googleClientId:e.target.value})}/>)}
+        {field("Google Client Secret",<div className="flex gap-2">
+         <input className="inp flex-1 font-mono text-sm" type="password" autoComplete="off" aria-label="Google Client Secret"
+          placeholder={set.googleClientSecret?.has?"Saved ••••"+set.googleClientSecret.last4+" — type to replace":"Not set"}
+          value={f.googleClientSecret||""} onChange={e=>upd({googleClientSecret:e.target.value})}/>
+         {set.googleClientSecret?.has&&<button type="button" className="ghost shrink-0 text-sm text-red-300"
+          onClick={()=>askConfirm("Clear Google Client Secret?","The saved secret will be removed and Google sign-in will turn off.",
+           ()=>adminAct("saveSettings",{patch:{googleClientSecretClear:true}}))}>Clear</button>}
+        </div>)}
+       </div>
+       <div className="mt-3 rounded-xl border p-3 text-sm leading-relaxed" style={{borderColor:"var(--border-soft)",color:"var(--dim)"}}>
+        <b style={{color:"var(--text)"}}>Cara setup di Google Cloud Console:</b>
+        <ol className="mt-1 list-decimal space-y-1 pl-5">
+         <li>Buka <a className="font-semibold text-sky-300 hover:underline" href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener noreferrer">console.cloud.google.com → APIs &amp; Services → Credentials</a>, buat project bila belum ada.</li>
+         <li>Atur OAuth consent screen (External, nama aplikasi Suica, email kamu), lalu Create Credentials → OAuth client ID → Web application.</li>
+         <li>Di Authorized redirect URIs, tambahkan persis URI ini:</li>
+        </ol>
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+         <code className="min-w-0 flex-1 break-all rounded-lg bg-black/30 p-2.5 font-mono text-[13px]" data-no-i18n>{(set.siteUrl||window.location.origin)+"/api/auth/google/callback"}</code>
+         <button type="button" className="ghost shrink-0 text-sm"
+          onClick={()=>{navigator.clipboard?.writeText((set.siteUrl||window.location.origin)+"/api/auth/google/callback");showToast("Redirect URI copied.");}}>Copy</button>
+        </div>
+        <p className="mt-2">Simpan Client ID + Client Secret dari Google ke field di atas, nyalakan toggle, lalu Save Google settings. Bila Site URL di Email &amp; payment kosong, redirect URI memakai alamat situs saat ini — pastikan sama persis dengan yang didaftarkan di Google.</p>
+       </div>
+      <form onSubmit={e=>{e.preventDefault();adminAct("saveSettings",{patch:{googleAuthEnabled:!!f.googleAuthEnabled,googleClientId:f.googleClientId??"",googleClientSecret:f.googleClientSecret??""}});}}><button className="btn mt-4 !px-6" disabled={adminMut.isPending} aria-busy={adminMut.isPending}>{adminMut.isPending&&<Spinner/>} Save Google settings</button></form>
      </section>
      <section className="panel p-4">
       <h3 className="flex items-center gap-2 font-bold"><span className="text-sky-300"><Icon n="crown" size={18}/></span>Payment</h3>
@@ -11306,11 +11423,13 @@ export function App(){
     <form className="panel p-4" onSubmit={e=>{e.preventDefault();
       if(setForm.newPw!==setForm.confirmPw){showToast("Those new passwords don't match.");return;}
       act("changePassword",{oldPassword:setForm.oldPw,newPassword:setForm.newPw,confirmPassword:setForm.confirmPw});}}>
-     <h3 className="text-[15px] font-bold">Change password</h3>
-     <p className="mt-1 text-sm leading-relaxed" style={{color:"var(--dim)"}}>Changing your password signs you out everywhere else. This session stays signed in.</p>
-     <label className={fieldLabel+" mt-3"} style={{color:"var(--dim)"}}>Old password
+     <h3 className="text-[15px] font-bold">{me.hasPassword===false?"Set password":"Change password"}</h3>
+     <p className="mt-1 text-sm leading-relaxed" style={{color:"var(--dim)"}}>{me.hasPassword===false
+      ?"Akun Google kamu belum punya password. Atur password supaya bisa masuk pakai username + password juga, dan supaya tautan Google bisa dilepas nanti."
+      :"Changing your password signs you out everywhere else. This session stays signed in."}</p>
+     {me.hasPassword!==false&&<label className={fieldLabel+" mt-3"} style={{color:"var(--dim)"}}>Old password
       <input className="inp mt-1 normal-case tracking-normal" type="password" aria-label="Old password" placeholder="Old password" value={setForm.oldPw}
-       onChange={e=>setSetForm({...setForm,oldPw:e.target.value})} required/></label>
+       onChange={e=>setSetForm({...setForm,oldPw:e.target.value})} required/></label>}
      <label className={fieldLabel+" mt-3"} style={{color:"var(--dim)"}}>New password
       <input className="inp mt-1 normal-case tracking-normal" type="password" aria-label="New password" placeholder="New password" value={setForm.newPw}
        onChange={e=>setSetForm({...setForm,newPw:e.target.value})} required minLength={8}/></label>
@@ -11322,7 +11441,25 @@ export function App(){
      {setForm.confirmPw&&setForm.confirmPw!==setForm.newPw
       ?<p className="mt-1.5 text-sm text-red-300" role="alert">Those passwords don't match.</p>
       :setForm.confirmPw?<p className="mt-1.5 text-sm text-emerald-300">Passwords match.</p>:null}
-     <button className="btn mt-3.5" disabled={!passwordStrong(setForm.newPw)||setForm.confirmPw!==setForm.newPw}>Change password</button></form>
+     <button className="btn mt-3.5" disabled={!passwordStrong(setForm.newPw)||setForm.confirmPw!==setForm.newPw}>{me.hasPassword===false?"Set password":"Change password"}</button></form>
+    <div className="panel p-4">
+     <h3 className="text-[15px] font-bold" data-no-i18n>Login Google</h3>
+     {me.googleLinked
+      ?<><p className="mt-1 text-sm leading-relaxed" style={{color:"var(--dim)"}} data-no-i18n>
+        Akun ini tertaut ke Google. Kamu bisa masuk pakai tombol &ldquo;Lanjut dengan Google&rdquo;.</p>
+       {me.hasPassword===false
+        ?<p className="mt-2 rounded-xl border border-amber-500/50 bg-amber-500/10 p-3 text-sm text-amber-200" data-no-i18n>
+          Atur password dulu di atas, baru tautan Google bisa dilepas — tanpa password kamu tidak bisa masuk lagi.</p>
+        :<button className="ghost mt-3 text-sm text-red-300" data-no-i18n
+          onClick={()=>askConfirm("Lepas tautan Google?","Setelah dilepas, masuk berikutnya pakai username dan password. Kamu bisa menautkan lagi lewat login Google bila email akun ini terverifikasi.",
+           ()=>act("googleUnlink",{}))}>Lepas tautan Google</button>}</>
+      :site.googleEnabled
+       ?<><p className="mt-1 text-sm leading-relaxed" style={{color:"var(--dim)"}} data-no-i18n>
+         Akun ini belum tertaut ke Google. Tautkan dengan masuk lewat Google memakai email yang sama dengan email akun ini (email harus sudah terverifikasi).</p>
+        <div className="mt-3 max-w-xs">{googleButton()}</div></>
+       :<p className="mt-1 text-sm leading-relaxed" style={{color:"var(--dim)"}} data-no-i18n>
+         Login Google belum diaktifkan admin.</p>}
+    </div>
     <div className="panel p-4">
      <h3 className="text-[15px] font-bold">Two-factor authentication (TOTP)</h3>
      {me.totpEnabled
