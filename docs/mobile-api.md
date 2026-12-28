@@ -123,7 +123,7 @@ mengikuti tier; app tinggal memetakan nama ikon ke ikonnya sendiri.
 | Method | Path | Keterangan |
 | --- | --- | --- |
 | GET | `/api/mobile/me` | User ringkas + email/theme/premiumEnabled |
-| GET | `/api/mobile/home` | `latest`, `popular`, `continueReading` (kartu seri kaya, lihat bawah) |
+| GET | `/api/mobile/home` | `latest`, `popular`, `continueReading` (+ `chapterNumber`), `catalog` (semua seri terlihat, maks 500), `homeLayout` (pref akun), `lists` (publik + milik, dengan `seriesIds`) — untuk rail homepage app sama web mobile |
 | GET | `/api/mobile/filters` | `{filters}` opsi explore (lihat search) |
 | GET | `/api/mobile/search?…` | Explore lengkap (lihat bawah) |
 | GET | `/api/mobile/series?id=` | Detail seri lengkap (lihat bawah) |
@@ -402,7 +402,8 @@ untuk kind yang memang mengembalikan data di web (`gifSearch`,
 - Baca: `bookmark, bookmarkNote, rate {seriesId,score 1..10},
   likeChapter, favChar, sourceVote, clearHistory, deleteHistory,
   offlineDownload {chapterId}, listen {chapterId}`
-- List: `createList, deleteList, toggleListItem, saveList, likeList,
+- List: `createList, editList {id,name,description,isPublic}` (owner saja),
+  `deleteList, toggleListItem, saveList, likeList,
   dislikeList, forkList, listView`
 - Komentar/composer: `comment, commentEdit, deleteComment,
   likeComment, dislikeComment, pollVote {pollId,optionIdx},

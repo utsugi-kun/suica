@@ -3123,6 +3123,15 @@ export const Actions={
      await deletePollsInScope(ctx,s.comments,"comment",eq(s.comments.listId,p.id));
      await db.delete(s.comments).where(eq(s.comments.listId,p.id));
      await db.delete(s.lists).where(eq(s.lists.id,p.id));message="List deleted.";break;}
+   case "editList":{const [lst]=await db.select().from(s.lists).where(eq(s.lists.id,p.id));
+     if(!lst||lst.userId!==uid)return{ok:false,message:"That list no longer exists."};
+     const name=String(p.name??lst.name).trim().slice(0,80);
+     if(!name)return{ok:false,message:"Give the list a name first."};
+     await db.update(s.lists).set({name,
+      description:String(p.description??lst.description).slice(0,300),
+      isPublic:p.isPublic===undefined?lst.isPublic:(p.isPublic?1:0)})
+      .where(eq(s.lists.id,p.id));
+     message="List updated.";break;}
    case "searchCandidates":{
      const access=await requireUploadAccess(ctx,user,p.groupId);
      if(!access.ok)return{ok:false,message:access.message};
@@ -5780,13 +5789,32 @@ export const Actions={
      const hist=await db.select().from(s.history).where(eq(s.history.userId,user.id))
       .orderBy(desc(s.history.updatedAt)).limit(20);
      const byId=new Map(all.map(x=>[x.id,x]));
+     const chRows=hist.length?await db.select().from(s.chapters)
+      .where(inArray(s.chapters.id,hist.map(h=>h.chapterId))):[];
+     const chNum=new Map(chRows.map(c=>[c.id,c.number]));
      cont=await Promise.all(hist.filter(h=>byId.has(h.seriesId)).map(async h=>({
       series:await card(byId.get(h.seriesId)!,bm.get(h.seriesId)??null),
-      chapterId:h.chapterId,progress:h.progress,updatedAt:h.updatedAt.toISOString()})));}
+      chapterId:h.chapterId,chapterNumber:chNum.get(h.chapterId)??null,
+      progress:h.progress,updatedAt:h.updatedAt.toISOString()})));}
+    // Katalog + layout + list untuk rail homepage app yang sama persis
+    // dengan web mobile (urutan HOME_SECTIONS / pref homeLayout akun).
+    const listRows=(await db.select().from(s.lists))
+     .filter(l=>l.isPublic||l.userId===user?.id);
+    const itemRows=listRows.length?await db.select().from(s.listItems)
+     .where(inArray(s.listItems.listId,listRows.map(l=>l.id))):[];
+    let homeLayout=null;
+    if(user){try{homeLayout=JSON.parse(await getPref(ctx,user.id,"homeLayout")||"null");}
+     catch{homeLayout=null;}}
     return done({site:site.siteName,
      latest:await Promise.all(byUpdated.map(x=>card(x,bm.get(x.id)??null))),
      popular:await Promise.all(byViews.map(x=>card(x,bm.get(x.id)??null))),
-     continueReading:cont});}
+     continueReading:cont,
+     catalog:await Promise.all(all.slice(0,500).map(x=>card(x,bm.get(x.id)??null))),
+     homeLayout,
+     lists:listRows.map(l=>({id:l.id,name:l.name,description:l.description,
+      isPublic:!!l.isPublic,userId:l.userId,likes:l.likes,views:l.views,
+      createdAt:l.createdAt.toISOString(),
+      seriesIds:itemRows.filter(i=>i.listId===l.id).map(i=>i.seriesId)}))});}
    case "filters":{
     return done({filters:filtersOut(await visibleSeries())});}
    case "search":{
@@ -6536,7 +6564,7 @@ export const Actions={
     // integrations TIDAK dibuka dari app.
     const kind=String(p.kind||"");
     const ALLOW=["followUser","joinGroup","followGroup","notifRead","notifDelete",
-     "rate","likeChapter","createList","deleteList","toggleListItem","saveList",
+     "rate","likeChapter","createList","editList","deleteList","toggleListItem","saveList",
      "likeList","dislikeList","forkList","listView","requestSeries","communityPost",
      "communityPostSave","communityPostVote","communityPostLike","communityPostView",
      "communityPostDelete","communityImageUpload","moment","momentDelete","likeMoment",
