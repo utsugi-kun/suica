@@ -1,8 +1,16 @@
 services:
   suica:
     build: .
+    environment:
+      # Di dalam container bind semua interface supaya port mapping
+      # jalan; yang menjaga dari luar adalah bind loopback di bawah.
+      HOST: "0.0.0.0"
     ports:
-      - "3000:3000"
+      # Loopback saja: installer pertama (/install) belum punya auth,
+      # jadi jangan publish ke semua interface. Untuk akses publik,
+      # taruh reverse proxy TLS (Caddy/Nginx/Cloudflare Tunnel) di
+      # depan 127.0.0.1:3000, jangan ubah ini jadi "3000:3000".
+      - "127.0.0.1:3000:3000"
     volumes:
       - suica-data:/app/data
     restart: unless-stopped

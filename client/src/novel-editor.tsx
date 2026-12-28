@@ -278,6 +278,55 @@ export function NovelRichTextEditor({ value, onChange, disabled, ariaLabel = "Ch
     }
   };
 
+  // Drop diperlakukan persis paste: default browser selalu dicegah
+  // supaya HTML dari situs/dokumen lain tidak masuk mentah ke
+  // contentEditable; gambar diupload, sisanya disaring
+  // sanitizeNovelHtml atau teks polos.
+  const onDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    if (disabled || busy) return;
+    // Kursor dipindah ke titik drop supaya sisipan jatuh di sana,
+    // bukan di posisi kursor lama.
+    const el = editorRef.current;
+    const doc = document as Document & {
+      caretRangeFromPoint?: (x: number, y: number) => Range | null;
+      caretPositionFromPoint?: (x: number, y: number) =>
+        { offsetNode: Node; offset: number } | null;
+    };
+    let range: Range | null = null;
+    try { range = doc.caretRangeFromPoint?.(e.clientX, e.clientY) ?? null; }
+    catch { range = null; }
+    if (!range) {
+      try {
+        const pos = doc.caretPositionFromPoint?.(e.clientX, e.clientY);
+        if (pos) {
+          range = document.createRange();
+          range.setStart(pos.offsetNode, pos.offset);
+          range.collapse(true);
+        }
+      } catch { range = null; }
+    }
+    if (range && el?.contains(range.startContainer)) {
+      const sel = window.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+    }
+    saveSelection();
+    const image = Array.from(e.dataTransfer.files)
+      .find((f) => f.type.startsWith("image/"));
+    if (image) { void uploadImage(image); return; }
+    const html = e.dataTransfer.getData("text/html");
+    const text = e.dataTransfer.getData("text/plain");
+    if (html) {
+      const clean = sanitizeNovelHtml(html);
+      if (clean) { insertHtml(clean); return; }
+    }
+    if (text) {
+      if (!/\n/.test(text.trim())) insertHtml(escapeHtml(text));
+      else insertHtml(plainToNovelHtml(text));
+    }
+  };
+
   const btn = (label: ReactNode, title: string, onClick: () => void, opts?: {
     active?: boolean; className?: string; pressed?: boolean;
   }) => (
@@ -405,11 +454,15 @@ export function NovelRichTextEditor({ value, onChange, disabled, ariaLabel = "Ch
           className={`novel-rich novel-editor-content overflow-y-auto px-4 py-3.5 outline-none sm:px-5 ${compact ? "max-h-[38dvh] min-h-[120px]" : "max-h-[62dvh] min-h-[260px]"} ${stats.empty ? "is-empty" : ""}`}
           onInput={emit}
           onPaste={onPaste}
-          onDrop={(e) => {
-            const image = Array.from(e.dataTransfer.files).find((f) => f.type.startsWith("image/"));
-            if (image) { e.preventDefault(); saveSelection(); void uploadImage(image); }
+          onDrop={onDrop}
+          onDragOver={(e) => {
+            // Izinkan drop file gambar maupun teks/HTML (yang nanti
+            // disaring di onDrop), bukan hanya Files.
+            if (e.dataTransfer.types.includes("Files")
+              || e.dataTransfer.types.includes("text/html")
+              || e.dataTransfer.types.includes("text/plain"))
+              e.preventDefault();
           }}
-          onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) e.preventDefault(); }}
           onKeyDown={(e) => {
             if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
               e.preventDefault();

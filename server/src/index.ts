@@ -352,7 +352,15 @@ async function maybeGzip(req: Request, res: Response): Promise<Response> {
   return new Response(gz! as never, { status: res.status, headers });
 }
 
+// Bind aman: sebelum terinstall, installer (/install) belum punya
+// auth, jadi default hanya loopback. Sesudah terinstall default
+// semua interface supaya deployment lama (systemd + reverse proxy /
+// Cloudflare Worker ke port ini) tidak putus. HOST menimpa keduanya:
+// HOST=127.0.0.1 di belakang reverse proxy lokal, HOST=0.0.0.0 di
+// container Docker (port mapping loopback yang menjaga dari luar).
+const HOST = process.env.HOST || (isInstalled() ? "0.0.0.0" : "127.0.0.1");
 Bun.serve({
+  hostname: HOST,
   port: PORT,
   // Largest legit request is one chapter page (admin cap 25 MB, base64 in
   // JSON). Anything bigger is rejected before it is buffered.
@@ -360,8 +368,8 @@ Bun.serve({
   async fetch(req, server) { return maybeGzip(req, await handleRequest(req, server)); },
 });
 
-// Origin publik untuk link email: hormati X-Forwarded-Proto/Host dari
-// reverse proxy (mis. Cloudflare Worker), fallback URL request.
+// Origin publik request (X-Forwarded-Proto/Host dari reverse proxy).
+// Link email/Google tidak memakai ini lagi: hanya Site URL admin.
 function publicOrigin(req: Request, url: URL): string {
   const fwdHost = (req.headers.get("x-forwarded-host") || "").split(",")[0]!.trim();
   const fwdProto = (req.headers.get("x-forwarded-proto") || "").split(",")[0]!.trim();
@@ -534,4 +542,4 @@ async function handleRequest(req: Request, server: Bun.Server<undefined>): Promi
     return new Response("Client not built. Run: bun run build", { status: 500, headers: SECURITY_HEADERS });
 }
 
-console.log(isInstalled() ? `Suica running on http://localhost:${PORT}` : `Suica not installed yet — open http://localhost:${PORT}/install`);
+console.log(isInstalled() ? `Suica running on http://${HOST}:${PORT}` : `Suica not installed yet — open http://localhost:${PORT}/install (bound to ${HOST})`);

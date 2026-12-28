@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   Actions, googleAuthCallback, googleAuthStart, setGoogleFetchForTests,
+  clearGuestBootstrapCacheForTests,
   SERIES_TYPES, normalizeSeriesType, allowedCandidateCoverUrl, parseNaverCandidates,
   parseWebtoonEnCandidates, enrichWebtoonEnCandidate,
   parseAniListNovelCandidates, parseKitsuNovelCandidates,
@@ -61,7 +62,10 @@ const call = async (action: string, args: unknown) =>
   (Actions as Record<string, any>)[action].handler(ctx, args);
 const act = (token: string, kind: string, payload: unknown) =>
   call("act", { token, kind, payload: JSON.stringify(payload) });
-const boot = async (token = "") => JSON.parse((await call("bootstrap", { token })).data);
+const boot = async (token = "") => {
+  if (!token) clearGuestBootstrapCacheForTests();
+  return JSON.parse((await call("bootstrap", { token })).data);
+};
 const STRONG = "Password-123";
 // Slider captcha: minta challenge server, tunggu minimum fill timing,
 // lalu kirim token + durasi drag yang masuk akal + honeypot kosong.
@@ -864,7 +868,12 @@ await act(bobTok, "block", { name: "alice" });
 sqlite.query("INSERT INTO posts (user_id,channel,body,created_at) VALUES (?,'dm:alice:carol','old secret',?)").run(aliceId, Date.now());
 sqlite.query("INSERT INTO posts (user_id,channel,body,created_at) VALUES (?,'dm:alice:carol','old reply',?)").run(carolId, Date.now());
 sqlite.query("UPDATE users SET username='carol2' WHERE id=?").run(carolId);
-const newCarolTok = await register("carol");
+// Username lama dipakai ulang, email harus beda (email unik sekarang).
+const newCarol = await call("auth", { mode: "register", username: "carol",
+  profileName: "", email: "carol-baru@example.com", password: STRONG,
+  confirmPassword: STRONG, code: "", ...(await solveCaptcha()) });
+if (!newCarol.ok) throw new Error("register carol baru: " + newCarol.message);
+const newCarolTok = newCarol.token as string;
 check("username reuse cannot read legacy DM",
   !(await boot(newCarolTok)).posts.some((p: any) => p.body === "old secret"));
 check("renamed original participant keeps legacy DM",
@@ -2701,6 +2710,287 @@ const kitsu = parseKitsuNovelCandidates({ data: [{
   check("mobile captcha config reports googleEnabled",
     (await mob("captcha")).json.googleEnabled === true);
   setGoogleFetchForTests(null);
+}
+
+
+// --- security batch: revoke kredensial, email unik, Site URL
+// fail-closed, role draft mobile, rate limit, cache bootstrap ---
+{
+  const origIp = ctx.ip;
+  const mob = async (op: string, token = "", payload: unknown = {}) => {
+    const r = await call("mobileApi", { op, token, payload: JSON.stringify(payload) });
+    return { ...r, json: r.data ? JSON.parse(r.data) : null };
+  };
+  const prefVal = (uid: number, key: string) =>
+    (sqlite.query("SELECT value FROM prefs WHERE user_id=? AND key=?")
+      .get(uid, key) as any)?.value as string | undefined;
+  const setPrefRow = (uid: number, key: string, value: string) =>
+    sqlite.query("INSERT INTO prefs (user_id,key,value) VALUES (?,?,?)")
+      .run(uid, key, value);
+  const sessAlive = (token: string) =>
+    !!sqlite.query("SELECT token FROM sessions WHERE token=?").get(token);
+  const sha = async (v: string) => [...new Uint8Array(await crypto.subtle
+    .digest("SHA-256", new TextEncoder().encode(v)))]
+    .map((x) => x.toString(16).padStart(2, "0")).join("");
+  // User langsung di DB (kuota register/IP blok lama sudah habis):
+  // dua sesi web + API key palsu; token mobile diterbitkan login asli.
+  const mkSec = async (username: string, extra = "") => {
+    sqlite.query(`INSERT INTO users (username,profile_name,email,pass_hash,role,hue,exp,created_at ${extra ? ",google_sub" : ""})
+      VALUES (?,?,?,?, 'user',265,100,? ${extra ? ",?" : ""})`)
+      .run(username, username, username + "@example.com",
+        await Bun.password.hash(STRONG, { algorithm: "argon2id" }),
+        Date.now(), ...(extra ? [extra] : []));
+    const uid = userId(username);
+    const tokA = "sec-" + username + "-a", tokB = "sec-" + username + "-b";
+    sqlite.query("INSERT INTO sessions (token,user_id,created_at) VALUES (?,?,?),(?,?,?)")
+      .run(tokA, uid, Date.now(), tokB, uid, Date.now());
+    setPrefRow(uid, "apiKeyHash", "deadbeef");
+    const m = await mob("login", "", { identifier: username, password: STRONG, deviceName: "HP " + username });
+    if (!m.ok) throw new Error("mobile login " + username + ": " + m.message);
+    return { uid, tokA, tokB, mTok: m.json.token as string };
+  };
+  const revokedAll = async (u: { uid: number; tokB: string; mTok: string }) =>
+    !sessAlive(u.tokB) && (await mob("me", u.mTok)).status === 401
+    && !prefVal(u.uid, "mobileTokens") && !prefVal(u.uid, "apiKeyHash");
+
+  // Reset via link: semua kredensial lama mati, sesi baru hidup,
+  // tanda passwordPreVerify bersih.
+  {
+    const u = await mkSec("secreset");
+    const linkToken = "sec-reset-link-token-0123456789abcdef";
+    setPrefRow(u.uid, "resetTokenHash", await sha(linkToken));
+    setPrefRow(u.uid, "resetTokenExp", String(Date.now() + 3600000));
+    setPrefRow(u.uid, "passwordPreVerify", "1");
+    const done = await call("auth", { mode: "resetLink", username: "", email: "",
+      password: "Resetpass-123", confirmPassword: "Resetpass-123", code: "", token: linkToken });
+    check("reset link revokes sessions+mobile+api key, clears pre-verify flag",
+      done.ok && !sessAlive(u.tokA) && await revokedAll(u)
+      && !prefVal(u.uid, "passwordPreVerify")
+      && (await boot(done.token)).me.username === "secreset");
+  }
+  // Ganti password (web): sesi sekarang hidup, sisanya mati,
+  // link reset yang beredar dimatikan.
+  {
+    const u = await mkSec("secchg");
+    setPrefRow(u.uid, "resetTokenHash", "abc123");
+    setPrefRow(u.uid, "resetTokenExp", String(Date.now() + 3600000));
+    const r = await act(u.tokA, "changePassword",
+      { oldPassword: STRONG, newPassword: "Newpass-456", confirmPassword: "Newpass-456" });
+    check("changePassword keeps current session, revokes others+mobile+api+reset link",
+      r.ok && sessAlive(u.tokA) && await revokedAll(u)
+      && !prefVal(u.uid, "resetTokenHash") && !prefVal(u.uid, "resetTokenExp"));
+  }
+  // Ganti password dari app: device yang dipakai tetap hidup,
+  // device kedua mati.
+  {
+    const u = await mkSec("secmobchg");
+    const second = await mob("login", "", { identifier: "secmobchg", password: STRONG, deviceName: "HP kedua" });
+    const r = await mob("act", u.mTok, { kind: "changePassword",
+      payload: { oldPassword: STRONG, newPassword: "Newpass-456", confirmPassword: "Newpass-456" } });
+    check("mobile changePassword keeps current device, revokes other device",
+      r.ok && (await mob("me", u.mTok)).ok
+      && (await mob("me", second.json.token)).status === 401
+      && !sessAlive(u.tokA) && !prefVal(u.uid, "apiKeyHash"));
+  }
+  // Aktifkan TOTP: sesi sekarang hidup, sisanya mati.
+  {
+    const u = await mkSec("sectotp");
+    const setup = await act(u.tokA, "totpSetup", {});
+    const secret = JSON.parse(setup.data).secret as string;
+    const B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+    let bits = 0, val = 0; const bytes: number[] = [];
+    for (const c of secret.toUpperCase().replace(/[^A-Z2-7]/g, "")) {
+      val = (val << 5) | B32.indexOf(c); bits += 5;
+      if (bits >= 8) { bytes.push((val >> (bits - 8)) & 255); bits -= 8; }
+    }
+    const counter = Math.floor(Date.now() / 30000);
+    const msg = new Uint8Array(8); let n = counter;
+    for (let i = 7; i >= 0; i--) { msg[i] = n & 255; n = Math.floor(n / 256); }
+    const key = await crypto.subtle.importKey("raw", new Uint8Array(bytes),
+      { name: "HMAC", hash: "SHA-1" }, false, ["sign"]);
+    const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, msg));
+    const off = (sig[19] ?? 0) & 15;
+    const codeNum = ((((sig[off] ?? 0) & 127) << 24)
+      | ((sig[off + 1] ?? 0) << 16) | ((sig[off + 2] ?? 0) << 8)
+      | (sig[off + 3] ?? 0)) % 1000000;
+    const code = String(codeNum).padStart(6, "0");
+    const r = await act(u.tokA, "totpEnable", { code });
+    check("totpEnable keeps current session, revokes others+mobile+api",
+      r.ok && sessAlive(u.tokA) && await revokedAll(u));
+  }
+  // Lepas Google: sesi sekarang hidup, sisanya mati.
+  {
+    const u = await mkSec("secgoogle", "g-secgoogle");
+    const r = await act(u.tokA, "googleUnlink", {});
+    check("googleUnlink keeps current session, revokes others+mobile+api",
+      r.ok && sessAlive(u.tokA) && await revokedAll(u)
+      && !(sqlite.query("SELECT google_sub FROM users WHERE id=?").get(u.uid) as any).google_sub);
+  }
+  // Ban admin: semua kredensial mati.
+  {
+    const u = await mkSec("secban");
+    const r = await call("admin", { token: adminTok, kind: "userBan",
+      payload: JSON.stringify({ id: u.uid, banned: true }) });
+    check("admin ban revokes sessions+mobile+api",
+      r.ok && !sessAlive(u.tokA) && await revokedAll(u));
+  }
+  // changeEmail: email duplikat (case-insensitive) ditolak; ganti
+  // email mematikan link reset lama.
+  {
+    const u = await mkSec("secmail");
+    setPrefRow(u.uid, "resetTokenHash", "abc123");
+    const dup = await act(u.tokA, "changeEmail",
+      { email: "ALICE@example.com", password: STRONG });
+    const okChange = await act(u.tokA, "changeEmail",
+      { email: "secmail-baru@example.com", password: STRONG });
+    check("changeEmail rejects duplicate email, clears reset link on change",
+      !dup.ok && okChange.ok && !prefVal(u.uid, "resetTokenHash")
+      && (sqlite.query("SELECT email FROM users WHERE id=?").get(u.uid) as any).email
+        === "secmail-baru@example.com");
+  }
+  // Register web + mobile: email duplikat case-insensitive ditolak.
+  ctx.ip = "198.51.100.21";
+  {
+    const dupWeb = await call("auth", { mode: "register", username: "secdupweb",
+      profileName: "", email: "Alice@Example.com", password: STRONG,
+      confirmPassword: STRONG, code: "", ...(await solveCaptcha()) });
+    check("web register rejects duplicate email (case-insensitive)",
+      !dupWeb.ok && /already registered/i.test(dupWeb.message)
+      && !sqlite.query("SELECT id FROM users WHERE username='secdupweb'").get());
+    const cap = await mob("captcha", "", {});
+    await Bun.sleep(850);
+    const dupMob = await mob("register", "", { username: "secdupmob", profileName: "",
+      email: "ALICE@example.com", password: STRONG, confirmPassword: STRONG,
+      captchaId: cap.json.id, captchaHoneypot: "", captchaHoldMs: 600 });
+    check("mobile register rejects duplicate email (case-insensitive)",
+      !dupMob.ok && dupMob.status === 400
+      && /already registered/i.test(dupMob.message)
+      && !sqlite.query("SELECT id FROM users WHERE username='secdupmob'").get());
+  }
+  // Site URL kosong: forgot/verify tidak mengirim link ber-host
+  // request, pesan sama untuk email dikenal/tidak (anti-enumerasi).
+  ctx.ip = "198.51.100.22";
+  {
+    const setSetting = (k: string, v: string) => sqlite.query(
+      "INSERT INTO site_settings (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(k, v);
+    setSetting("emailProvider", "brevo"); setSetting("emailApiKey", "test-key");
+    setSetting("emailSenderEmail", "noreply@example.com");
+    sqlite.query("DELETE FROM site_settings WHERE key='siteUrl'").run();
+    ctx.origin = "https://evil.example.com";
+    const sentMail: any[] = [];
+    const realFetch2 = globalThis.fetch;
+    globalThis.fetch = (async (url: any, init: any) => {
+      sentMail.push({ url: String(url), body: init?.body });
+      return new Response("{}", { status: 201 });
+    }) as any;
+    try {
+      const forgot = async (email: string) => call("auth",
+        { mode: "forgot", username: "", email, password: "", confirmPassword: "",
+          code: "", token: "", ...(await solveCaptcha()) });
+      const known = await forgot("alice@example.com");
+      const unknown = await forgot("nobody2@example.com");
+      check("forgot with empty Site URL sends no link, same answer known/unknown",
+        !known.ok && !unknown.ok && known.message === unknown.message
+        && /Site URL/.test(known.message) && sentMail.length === 0);
+      const verify = await act(aliceTok, "verifySend", {});
+      check("verifySend with empty Site URL sends no link",
+        !verify.ok && /Site URL/.test(verify.message) && sentMail.length === 0);
+    } finally {
+      globalThis.fetch = realFetch2;
+      ctx.origin = undefined;
+      for (const k of ["emailProvider", "emailApiKey", "emailSenderEmail"])
+        sqlite.query("DELETE FROM site_settings WHERE key=?").run(k);
+      setSetting("siteUrl", "https://suica.example.com");
+    }
+  }
+  // Verifikasi email akun berpassword yang belum terverifikasi
+  // menandai passwordPreVerify; user tidak bisa menghapus tanda itu;
+  // akun yang sudah terverifikasi tidak ditandai.
+  {
+    const u = await mkSec("secpre");
+    const vToken = "sec-verify-token-0123456789abcdef0123";
+    setPrefRow(u.uid, "verifyTokenHash", await sha(vToken));
+    setPrefRow(u.uid, "verifyTokenExp", String(Date.now() + 3600000));
+    const v = await call("auth", { mode: "verifyLink", username: "", profileName: "",
+      email: "", password: "", confirmPassword: "", code: "", token: vToken,
+      captchaId: "", captchaHoneypot: "", captchaHoldMs: 0, turnstileToken: "" });
+    const clearTry = await act(u.tokA, "pref", { key: "passwordPreVerify", value: "" });
+    check("verifyLink flags pre-verify password, flag not user-clearable",
+      v.ok && prefVal(u.uid, "emailVerified") === "1"
+      && prefVal(u.uid, "passwordPreVerify") === "1" && !clearTry.ok
+      && prefVal(u.uid, "passwordPreVerify") === "1");
+    const vToken2 = "sec-verify-token-2-0123456789abcdef01";
+    sqlite.query("DELETE FROM prefs WHERE user_id=? AND key IN ('emailVerified','passwordPreVerify')").run(aliceId);
+    setPrefRow(aliceId, "emailVerified", "1");
+    setPrefRow(aliceId, "verifyTokenHash", await sha(vToken2));
+    setPrefRow(aliceId, "verifyTokenExp", String(Date.now() + 3600000));
+    const v2 = await call("auth", { mode: "verifyLink", username: "", profileName: "",
+      email: "", password: "", confirmPassword: "", code: "", token: vToken2,
+      captchaId: "", captchaHoneypot: "", captchaHoldMs: 0, turnstileToken: "" });
+    check("verifyLink on already-verified account sets no pre-verify flag",
+      v2.ok && !prefVal(aliceId, "passwordPreVerify"));
+  }
+  // Mobile: Member biasa tidak bisa baca draft grup, Uploader bisa.
+  {
+    const member = await mkSec("secmember");
+    const uploader = await mkSec("secuploader");
+    const nowMs = Date.now();
+    sqlite.query(`INSERT INTO groups_tbl (id,name,description,hue,type,owner_id,created_at)
+      VALUES (9901,'Sec Scan','',265,'Scanlator',?,?)`).run(aliceId, nowMs);
+    sqlite.query("INSERT INTO group_members (group_id,user_id,role) VALUES (9901,?,'Member'),(9901,?,'Uploader')")
+      .run(member.uid, uploader.uid);
+    sqlite.exec(`INSERT INTO series (id,title,type,status,genres,tags,synopsis,author,artist,year,hue,adult,approved,group_id,created_at,updated_at)
+      VALUES (9901,'Sec Seri','Manga','Ongoing','Action','','Sinopsis','Penulis','',2026,265,0,1,9901,${nowMs},${nowMs})`);
+    sqlite.exec(`INSERT INTO chapters (id,series_id,number,title,pages,content,status,group_id,created_at)
+      VALUES (9901,9901,1,'Draft',1,'RAHASIA-DRAFT','draft',9901,${nowMs}),
+             (9902,9901,2,'Review',1,'RAHASIA-REVIEW','review',9901,${nowMs}),
+             (9903,9901,3,'Terbit',1,'isi terbit','published',9901,${nowMs})`);
+    const memberDraft = await mob("chapter", member.mTok, { chapterId: 9901 });
+    const memberReview = await mob("chapter", member.mTok, { chapterId: 9902 });
+    const memberPub = await mob("chapter", member.mTok, { chapterId: 9903 });
+    const uploaderDraft = await mob("chapter", uploader.mTok, { chapterId: 9901 });
+    check("mobile plain Member cannot read draft/review, Uploader can, published open",
+      memberDraft.status === 404 && memberReview.status === 404
+      && !JSON.stringify(memberDraft).includes("RAHASIA")
+      && memberPub.ok && uploaderDraft.ok
+      && JSON.stringify(uploaderDraft.json).includes("RAHASIA-DRAFT"));
+  }
+  // Mobile login: spraying ke banyak akun dari satu IP kena bucket
+  // per-IP (30 gagal/15 mnt) walau tiap akun di bawah batasnya.
+  ctx.ip = "198.51.100.23";
+  {
+    let lastStatus = 0;
+    for (let i = 0; i < 30; i++)
+      lastStatus = (await mob("login", "",
+        { identifier: "spray" + i, password: "Wrong-12345" })).status;
+    const blocked = await mob("login", "",
+      { identifier: "alice", password: STRONG });
+    check("mobile login per-IP bucket blocks password spraying",
+      lastStatus === 401 && blocked.status === 429);
+  }
+  // Bootstrap guest: cache 30 dtk + rate limit per IP.
+  ctx.ip = "198.51.100.24";
+  {
+    clearGuestBootstrapCacheForTests();
+    const first = await call("bootstrap", { token: "" });
+    const nowMs = Date.now();
+    sqlite.exec(`INSERT INTO series (id,title,type,status,genres,tags,synopsis,author,artist,year,hue,adult,approved,created_at,updated_at)
+      VALUES (9902,'Cache Seri','Manga','Ongoing','Action','','Sinopsis','Penulis','',2026,265,0,1,${nowMs},${nowMs})`);
+    const second = await call("bootstrap", { token: "" });
+    clearGuestBootstrapCacheForTests();
+    const third = await call("bootstrap", { token: "" });
+    check("guest bootstrap cached briefly, fresh after clear",
+      first.data === second.data && !second.data.includes("Cache Seri")
+      && third.data.includes("Cache Seri"));
+    sqlite.exec("DELETE FROM series WHERE id=9902");
+    let threw = false;
+    try {
+      for (let i = 0; i < 305; i++) await call("bootstrap", { token: "" });
+    } catch { threw = true; }
+    check("guest bootstrap rate limited per IP", threw);
+    clearGuestBootstrapCacheForTests();
+  }
+  ctx.ip = origIp;
 }
 
 // --- auth rate limiter (last: locks bob's login) ---

@@ -138,7 +138,7 @@ const appAuthHash=async(v:string)=>{const d=await crypto.subtle.digest("SHA-256"
 const SECRET_PREF_KEYS=new Set(["verifyCode","verifyCodeExp","verifyAttempts",
  "verifyTokenHash","verifyTokenExp",
  "resetCode","resetCodeExp","resetAttempts","resetTokenHash","resetTokenExp","apiKey","apiKeyHash","mobileTokens",
- "totpSecret","twoFactor","passkey"]);
+ "totpSecret","twoFactor","passkey","passwordPreVerify"]);
 // JSON preference blobs (content prefs, home layout, continue-reading) run
 // past the 500-char cap for plain prefs; they get a bigger cap plus a parse
 // check so a truncated blob can never be stored. Content prefs are display
@@ -996,7 +996,9 @@ function emailButtonHtml(site:SiteSettings,intro:string,buttonLabel:string,
 // Token acak 32 byte; yang disimpan hanya hash SHA-256-nya di prefs
 // (resetTokenHash + resetTokenExp), sekali pakai, kedaluwarsa 60 menit.
 // Link membuka /reset-password?token=... yang menampilkan form password
-// baru. Basis URL: Site URL admin bila diisi, selain itu origin request.
+// baru. Basis URL hanya Site URL admin (fail-closed): origin request
+// bisa dipalsukan lewat X-Forwarded-Host, jadi tidak pernah dipakai
+// untuk link email / redirect Google.
 const RESET_TOKEN_TTL_MS=60*60000;
 const resetTokenHash=appAuthHash;
 // Bandingkan dua hash hex dengan waktu konstan (anti timing attack).
@@ -1004,11 +1006,12 @@ function hashEquals(a:string,b:string):boolean{
  if(a.length!==b.length)return false;let diff=0;
  for(let i=0;i<a.length;i++)diff|=a.charCodeAt(i)^b.charCodeAt(i);
  return diff===0;}
-// Basis URL publik untuk link email; kosong bila tidak ada yang valid.
-function resetBaseUrl(site:SiteSettings,ctx:Ctx):string{
- if(site.siteUrl)return site.siteUrl;
- const o=String(ctx.origin||"").replace(/\/+$/,"");
- return /^https:\/\/[^\s/]+$/.test(o)||/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(o)?o:"";}
+// Basis URL publik untuk link email; kosong bila Site URL belum diisi
+// admin, dan pemanggil wajib gagal dengan pesan jelas (jangan kirim
+// link ber-host request). ctx tidak dipakai lagi, dipertahankan di
+// tanda tangan supaya pemanggil lama tidak berubah.
+function resetBaseUrl(site:SiteSettings,_ctx:Ctx):string{
+ return site.siteUrl||"";}
 
 // ---------- Login Google langsung (OAuth 2.0 Authorization Code + PKCE) ----------
 // Tanpa Clerk/SDK: redirect ke Google, tukar code di server, verifikasi
@@ -1158,6 +1161,12 @@ async function resolveGoogleUser(ctx:Ctx,site:SiteSettings,
    return{error:"Akun dengan email ini sudah tertaut ke akun Google lain. Masuk dengan password dulu ya."};
   if(await getPref(ctx,byEmail.id,"emailVerified")!=="1")
    return{error:"Email ini sudah terdaftar tapi belum terverifikasi. Masuk dengan password dulu, verifikasi email kamu, lalu coba login Google lagi."};
+  // Password dibuat sebelum email terverifikasi (mis. akun didaftarkan
+  // orang lain dengan email korban lalu korban klik link verifikasi):
+  // jangan tautkan Google otomatis. Reset password lewat link email
+  // membuktikan kepemilikan mailbox dan membersihkan tanda ini.
+  if(await getPref(ctx,byEmail.id,"passwordPreVerify")==="1")
+   return{error:"Akun dengan email ini dibuat sebelum emailnya terverifikasi, jadi login Google belum bisa ditautkan otomatis. Reset password lewat link email dulu (Sign in → Forgot password), lalu coba login Google lagi ya."};
   await db.update(s.users).set({googleSub:profile.sub})
    .where(eq(s.users.id,byEmail.id));
   return{user:{...byEmail,googleSub:profile.sub}};}
@@ -1391,6 +1400,30 @@ async function getPref(ctx:Ctx,userId:number,key:string):Promise<string>{
   .where(and(eq(s.prefs.userId,userId),eq(s.prefs.key,key)));
  return row?.value||"";
 }
+// Cabut semua kredensial akun: sesi web (kecuali keepSessionToken bila
+// diisi, mis. sesi yang sedang mengganti password), token device
+// mobile (smt_), dan API key. Dipakai reset/ganti password, aktifkan
+// TOTP, lepas Google, dan ban — supaya kredensial lama yang dicuri
+// tidak tetap hidup sesudah pemilik mengamankan akunnya.
+async function revokeCredentials(ctx:Ctx,userId:number,
+ keepSessionToken?:string){
+ const db=ctx.db<typeof s>();
+ const sess=await db.select().from(s.sessions)
+  .where(eq(s.sessions.userId,userId));
+ for(const x of sess)if(x.token!==keepSessionToken)
+  await db.delete(s.sessions).where(eq(s.sessions.token,x.token));
+ await setPref(ctx,userId,"mobileTokens","");
+ await setPref(ctx,userId,"apiKeyHash","");
+ await setPref(ctx,userId,"apiKeyPrefix","");
+ await setPref(ctx,userId,"apiKeyCreated","");
+ await setPref(ctx,userId,"apiKeyLastUsed","");}
+// Matikan link/kode reset password yang masih beredar.
+async function clearResetPrefs(ctx:Ctx,userId:number){
+ await setPref(ctx,userId,"resetTokenHash","");
+ await setPref(ctx,userId,"resetTokenExp","");
+ await setPref(ctx,userId,"resetCode","");
+ await setPref(ctx,userId,"resetCodeExp","");
+ await setPref(ctx,userId,"resetAttempts","");}
 // ---------- Premium benefits (server-enforced) ----------
 // Premium = pref "premium" non-kosong (di-grant admin). Admin ikut dapat
 // benefit fungsional (early/offline/listen/tema/quota/ads-free), tapi flag
@@ -2260,11 +2293,29 @@ function storageCounts(refs:StorageRef[]){
 const ok=z.object({ok:z.boolean(),message:z.string(),token:z.string().optional(),data:z.string().optional()});
 // Rate limit login/komentar mobile (in-memory, reset saat restart).
 const mobileLoginHits=new Map<string,number[]>();
+// Cache payload bootstrap guest 30 detik: bootstrap memuat banyak
+// tabel penuh, jadi tamu berulang tidak boleh memaksa scan yang sama
+// terus-menerus. Payload guest tidak bergantung user/IP, jadi satu
+// salinan cukup; bentuk payload tidak berubah, hanya bisa basi maks
+// 30 detik. User login tidak pernah kena cache ini.
+let guestBootstrapCache:{at:number;data:string}|null=null;
+export function clearGuestBootstrapCacheForTests(){
+ guestBootstrapCache=null;}
 // Akses handler sendiri (mobileApi -> bootstrap/act) lewat alias
 // beranotasi supaya inferensi tipe Actions tidak sirkular.
 const selfActions=():ActionsModule=>Actions;
 export const Actions={
  bootstrap:defineAction({description:"Loads the full Suica catalog and the signed-in user's data.",request:z.object({token:z.string().max(200).default("")}),response:z.object({data:z.string()}),async handler(ctx,args){
+  // Guest: rate limit per IP yang longgar (bootstrap web normal jauh
+  // di bawah ini; app memakai mobile API) + cache singkat di atas.
+  const guest=!args.token;
+  if(guest){
+   const key="bootstrap-guest:"+ipOf(ctx);
+   if(rateExceeded(key,300,60000))
+    throw new Error("Too many requests. Wait a minute and try again.");
+   rateRecord(key,60000);
+   if(guestBootstrapCache&&Date.now()-guestBootstrapCache.at<30000)
+    return{data:guestBootstrapCache.data};}
   await promoteScheduled(ctx);await ensurePublicIds(ctx);const db=ctx.db<typeof s>();const user=await me(ctx,args.token);const site=await getSite(ctx);
   const [allSeries,allChapters,allUsers,allComments,allLists,allItems,allGroups,allChars,allPosts,allMoments,allGroupPosts,allGroupMembers,allGroupEmojis,allCommunityPosts]=await Promise.all([
    db.select().from(s.series).orderBy(desc(s.series.updatedAt)),db.select().from(s.chapters).orderBy(asc(s.chapters.number)),
@@ -2528,7 +2579,7 @@ export const Actions={
   // Chapter novel lama yang mungkin berisi HTML mentah disaring lagi di
   // jalan keluar; teks polos lama dikirim apa adanya untuk reader.
   const novelSeriesIds=new Set(allSeries.filter(x=>x.type==="Novel").map(x=>x.id));
-  return{data:JSON.stringify({me:pubMeUser,site:publicSite(site,viewerPremium),series:seriesOut,
+  const payload=JSON.stringify({me:pubMeUser,site:publicSite(site,viewerPremium),series:seriesOut,
    chapters:allChapters.filter(c=>visibleChapterIds.has(c.id)).map(c=>({...c,
     earlyAccess:c.status==="scheduled"&&site.premiumEnabled,
     // Nama grup pengunggah per chapter untuk badge daftar chapter;
@@ -2572,7 +2623,9 @@ export const Actions={
    moments:await Promise.all((mine.moments||[]).filter((m:any)=>visibleSeriesIds.has(m.seriesId)&&(!m.chapterId||visibleChapterIds.has(m.chapterId))).map(async (m:any)=>({...m,spoiler:!!m.spoiler,
     imageUrl:m.imageBlobKey?await ctx.blobs.getUrl(m.imageBlobKey).catch(()=>null)
      :(m.chapterId&&m.pageIndex!==null&&m.pageIndex!==undefined
-       ?(pageMap.get(m.chapterId)||[])[m.pageIndex]?.url||null:null)})))})};
+       ?(pageMap.get(m.chapterId)||[])[m.pageIndex]?.url||null:null)})))});
+  if(guest&&!user)guestBootstrapCache={at:Date.now(),data:payload};
+  return{data:payload};
  }}),
  captchaChallenge:defineAction({description:"Issues a fresh slider verification challenge for sign-in/register (unused when Turnstile is configured).",request:z.object({}),response:z.object({ok:z.boolean(),message:z.string(),data:z.string().optional()}),async handler(ctx){
   const site=await getSite(ctx);
@@ -2600,6 +2653,10 @@ export const Actions={
    if(captchaProblem)return{ok:false,message:captchaProblem};
    if(!emailConfigured(site))
     return{ok:false,message:"Email is not connected yet, so a reset link cannot be sent. An admin can connect Brevo or Resend in Admin → Email & payment."};
+   // Site URL kosong: fakta situs (sama untuk semua email), bukan
+   // enumerasi akun. Tanpa ini link tidak dikirim sama sekali.
+   if(!site.siteUrl)
+    return{ok:false,message:"The site address for reset links is not set yet. An admin can fill Site URL in Admin → Email & payment."};
    const mailKey="forgot:"+ipOf(ctx)+":"+email;
    const forgotIpKey="forgot:"+ipOf(ctx);
    if(rateExceeded(mailKey,3,60*60000)||rateExceeded(forgotIpKey,10,60*60000))
@@ -2630,6 +2687,13 @@ export const Actions={
    if(!u||u.banned)return invalid;
    const already=await getPref(ctx,u.id,"emailVerified")==="1";
    await setPref(ctx,u.id,"emailVerified","1");
+   // Transisi belum-verifikasi -> terverifikasi pada akun berpassword:
+   // password itu dibuat sebelum kepemilikan email terbukti, jadi
+   // tandai supaya Google tidak auto-link (lihat resolveGoogleUser).
+   // Akun yang sudah terverifikasi sebelumnya tidak ditandai, dan
+   // login password tetap jalan seperti biasa.
+   if(!already&&hasPassword(u))
+    await setPref(ctx,u.id,"passwordPreVerify","1");
    await setPref(ctx,u.id,"verifyCode","");await setPref(ctx,u.id,"verifyCodeExp","");
    await setPref(ctx,u.id,"verifyAttempts","");rateClear(ipKey);
    if(!already)await addExp(ctx,u.id,20);
@@ -2660,7 +2724,11 @@ export const Actions={
    await db.update(s.users).set({passHash:await hashPassword(args.password)}).where(eq(s.users.id,u.id));
    await setPref(ctx,u.id,"resetCode","");await setPref(ctx,u.id,"resetCodeExp","");
    await setPref(ctx,u.id,"resetAttempts","");rateClear(ipKey);
-   await db.delete(s.sessions).where(eq(s.sessions.userId,u.id));
+   // Reset lewat link email membuktikan kepemilikan mailbox: tanda
+   // passwordPreVerify bersih, dan semua kredensial lama dicabut
+   // (sesi web, token mobile, API key) sebelum sesi baru dibuat.
+   await setPref(ctx,u.id,"passwordPreVerify","");
+   await revokeCredentials(ctx,u.id);
    const token=appAuthRandom();await db.insert(s.sessions).values({token,userId:u.id});
    ctx.invalidateQueries();return{ok:true,message:"Password reset. Welcome back, "+displayName(u)+"!",token};
   }
@@ -2683,6 +2751,8 @@ export const Actions={
    if(!site.registrationOpen&&real.length>0)return{ok:false,message:"Sign-ups are closed for now."};
    if(all.some(u=>u.username.toLowerCase()===args.username.toLowerCase()))return{ok:false,message:"That username is taken."};
    if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(args.email.trim()))return{ok:false,message:"Enter a valid email address."};
+   if(all.some(u=>u.email.toLowerCase()===args.email.trim().toLowerCase()))
+    return{ok:false,message:"That email is already registered. Sign in, or reset your password from Sign in → Forgot password."};
    rateRecord(ipKey,60*60000);
    const passHash=await hashPassword(args.password);
    const [u]=await withPublicId(publicId=>db.insert(s.users).values({publicId,username:args.username,profileName,email:args.email,passHash,role:real.length===0?"admin":"user",hue:265,exp:100}).returning());
@@ -4138,7 +4208,7 @@ export const Actions={
    case "dmAttest":{if(p.confirm!==true)return{ok:false,message:"Confirm the direct-message safety notice first."};
      await setPref(ctx,uid,"dmAttested","1");message="Direct messages unlocked.";break;}
    case "pref":{const key=String(p.key||"").slice(0,60);
-     if(["apiKey","apiKeyHash","mobileTokens","apiKeyPrefix","apiKeyCreated","apiKeyLastUsed","twoFactor","passkey","premium","emailVerified","verifyCode","verifyCodeExp","verifyAttempts","verifyTokenHash","verifyTokenExp","resetCode","resetCodeExp","resetAttempts","resetTokenHash","resetTokenExp","adultOptIn","dmAttested","integrations"].includes(key))return{ok:false,message:"That setting is managed by its own secure flow."};
+     if(["apiKey","apiKeyHash","mobileTokens","apiKeyPrefix","apiKeyCreated","apiKeyLastUsed","twoFactor","passkey","premium","emailVerified","verifyCode","verifyCodeExp","verifyAttempts","verifyTokenHash","verifyTokenExp","resetCode","resetCodeExp","resetAttempts","resetTokenHash","resetTokenExp","adultOptIn","dmAttested","integrations","passwordPreVerify"].includes(key))return{ok:false,message:"That setting is managed by its own secure flow."};
      let value=String(p.value??"");
      if(JSON_PREF_KEYS.has(key)){
       if(value.length>6000)return{ok:false,message:"That preference is too large to save."};
@@ -4303,11 +4373,16 @@ export const Actions={
    case "notifDelete":{await db.delete(s.notifications).where(and(eq(s.notifications.id,p.id),eq(s.notifications.userId,uid)));message="Notification dismissed.";break;}
    case "changeEmail":{if(hasPassword(user)&&!await verifyPassword(user.passHash,String(p.password||"")))return{ok:false,message:"Password is incorrect."};
      const email=String(p.email||"").trim();if(!email.includes("@"))return{ok:false,message:"Enter a valid email address."};
+     const allUsers=await db.select().from(s.users);
+     if(allUsers.some(u=>u.id!==uid&&u.email.toLowerCase()===email.toLowerCase()))
+      return{ok:false,message:"That email is already registered to another account."};
      await db.update(s.users).set({email}).where(eq(s.users.id,uid));
      await setPref(ctx,uid,"emailVerified","");
      await setPref(ctx,uid,"verifyCode","");await setPref(ctx,uid,"verifyCodeExp","");
      await setPref(ctx,uid,"verifyAttempts","");
      await setPref(ctx,uid,"verifyTokenHash","");await setPref(ctx,uid,"verifyTokenExp","");
+     // Link reset ke email lama tidak boleh hidup sesudah ganti email.
+     await clearResetPrefs(ctx,uid);
      message="Email updated. Verify the new address to keep developer access.";break;}
    case "changeUsername":{if(hasPassword(user)&&!await verifyPassword(user.passHash,String(p.password||"")))return{ok:false,message:"Password is incorrect."};
      const name=String(p.username||"").trim();if(!USERNAME_RE.test(name))return{ok:false,message:"Username must be 3-30 characters: letters, numbers, dot, dash, or underscore."};
@@ -4323,8 +4398,10 @@ export const Actions={
      if(String(p.confirmPassword||"")!==np)
       return{ok:false,message:"Those passwords don't match."};
      await db.update(s.users).set({passHash:await hashPassword(np)}).where(eq(s.users.id,uid));
-     const sess=await db.select().from(s.sessions).where(eq(s.sessions.userId,uid));
-     for(const x of sess)if(x.token!==args.token)await db.delete(s.sessions).where(eq(s.sessions.token,x.token));
+     // Sesi sekarang dipertahankan; sesi lain, token mobile, dan API
+     // key dicabut, link reset yang beredar dimatikan.
+     await revokeCredentials(ctx,uid,args.token);
+     await clearResetPrefs(ctx,uid);
      message="Password changed. Other sessions were signed out.";break;}
    case "deleteAccount":{if(hasPassword(user)&&!await verifyPassword(user.passHash,String(p.password||"")))return{ok:false,message:"Password is incorrect."};
      await deleteStoredFiles(ctx,(await db.select().from(s.moments).where(eq(s.moments.userId,uid))).map(m=>m.imageBlobKey));
@@ -4508,6 +4585,9 @@ export const Actions={
      if(!hasPassword(user))
       return{ok:false,message:"Atur password dulu di Pengaturan, baru tautan Google bisa dilepas. Tanpa password kamu tidak bisa masuk lagi."};
      await db.update(s.users).set({googleSub:null}).where(eq(s.users.id,uid));
+     // Sesi/token yang mungkin diterbitkan lewat Google ikut dicabut;
+     // sesi sekarang (yang melepas tautan) dipertahankan.
+     await revokeCredentials(ctx,uid,args.token);
      message="Tautan Google dilepas. Masuk berikutnya pakai username dan password ya.";break;}
    case "totpSetup":{
      if(user.totpEnabled)return{ok:false,message:"Two-factor authentication is already on. Turn it off first to re-set it up."};
@@ -4524,6 +4604,9 @@ export const Actions={
       return{ok:false,message:"That code does not match. Check your authenticator app and try the next code."};}
      rateClear(totpKey);
      await db.update(s.users).set({totpEnabled:1}).where(eq(s.users.id,uid));
+     // Kredensial lama tidak melewati faktor kedua: cabut sesi lain,
+     // token mobile, dan API key; sesi sekarang dipertahankan.
+     await revokeCredentials(ctx,uid,args.token);
      await notify(ctx,uid,"Two-factor authentication was turned on for your account.","Account");
      message="Two-factor authentication is on. You will need your authenticator code at sign-in.";break;}
    case "totpDisable":{
@@ -4985,7 +5068,7 @@ export const Actions={
     if(target.id===user.id)return{ok:false,message:"You can't ban yourself."};
     if(target.role==="admin")return{ok:false,message:"Demote this admin before banning them."};
     await db.update(s.users).set({banned:p.banned?1:0}).where(eq(s.users.id,p.id));
-    if(p.banned)await db.delete(s.sessions).where(eq(s.sessions.userId,p.id));
+    if(p.banned)await revokeCredentials(ctx,p.id);
     return done(p.banned?"user.ban":"user.unban",target.username,displayName(target)+(p.banned?" banned. Their content is hidden and sessions ended.":" unbanned."));}
    case "userResetLink":
    case "userResetCode":{ // nama lama diterima, isinya sekarang link email
@@ -5055,7 +5138,7 @@ export const Actions={
      else if(r.targetType==="user"){
       const [target]=await db.select().from(s.users).where(eq(s.users.id,r.targetId));
       if(target&&target.role!=="admin"){await db.update(s.users).set({banned:1}).where(eq(s.users.id,r.targetId));
-       await db.delete(s.sessions).where(eq(s.sessions.userId,r.targetId));}}
+       await revokeCredentials(ctx,r.targetId);}}
      await db.update(s.reports).set({status:"resolved"}).where(eq(s.reports.id,p.id));
      return done("report.deleteContent","Report #"+p.id+" ("+r.targetType+" #"+r.targetId+")",
       r.targetType==="user"?"User banned and report resolved.":"Content deleted and report resolved.");}
@@ -5312,6 +5395,8 @@ export const Actions={
     return fail(400,"That username is taken.");
    if(email.length>120||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
     return fail(400,"Enter a valid email address.");
+   if(all.some(u=>u.email.toLowerCase()===email.toLowerCase()))
+    return fail(400,"That email is already registered. Sign in, or reset your password from Sign in → Forgot password.");
    rateRecord(ipKey,60*60000);
    const passHash=await hashPassword(password);
    const [u]=await withPublicId(publicId=>db.insert(s.users).values({publicId,username,profileName,email,passHash,role:real.length===0?"admin":"user",hue:265,exp:100}).returning());
@@ -5339,6 +5424,8 @@ export const Actions={
    if(captchaProblem)return fail(400,captchaProblem);
    if(!emailConfigured(site))
     return fail(400,"Email is not connected yet, so a reset link cannot be sent. An admin can connect Brevo or Resend in Admin → Email & payment.");
+   if(!site.siteUrl)
+    return fail(400,"The site address for reset links is not set yet. An admin can fill Site URL in Admin → Email & payment.");
    const mailKey="forgot:"+ipOf(ctx)+":"+email;
    const forgotIpKey="forgot:"+ipOf(ctx);
    if(rateExceeded(mailKey,3,60*60000)||rateExceeded(forgotIpKey,10,60*60000))
@@ -5354,18 +5441,25 @@ export const Actions={
    const password=String(p.password||"");
    if(!ident||!password)return fail(400,"Enter your username/email and password.");
    const rlKey="mobile-login:"+ident;
+   // Bucket per-IP juga, supaya password spraying ke banyak akun dari
+   // satu IP tetap kena batas (web: 30 gagal/15 menit per IP).
+   const ipKey="mobile-login-ip:"+ipOf(ctx);
    const hits=(mobileLoginHits.get(rlKey)||[]).filter(t=>now-t<15*60000);
-   if(hits.length>=10)return fail(429,"Too many sign-in attempts. Wait 15 minutes and try again.");
+   const ipHits=(mobileLoginHits.get(ipKey)||[]).filter(t=>now-t<15*60000);
+   if(hits.length>=10||ipHits.length>=30)
+    return fail(429,"Too many sign-in attempts. Wait 15 minutes and try again.");
+   const recordFail=()=>{hits.push(now);mobileLoginHits.set(rlKey,hits);
+    ipHits.push(now);mobileLoginHits.set(ipKey,ipHits);};
    const all=await db.select().from(s.users);
    const u=all.find(x=>x.username.toLowerCase()===ident||x.email.toLowerCase()===ident);
    if(!u||u.passHash==="seeded-no-login"||!await verifyPassword(u.passHash,password)){
-    hits.push(now);mobileLoginHits.set(rlKey,hits);
+    recordFail();
     return fail(401,"Wrong username/email or password.");}
    if(u.banned)return fail(403,"This account has been banned by an admin.");
    if(u.totpEnabled&&u.totpSecret){
     if(!String(p.code||"").trim())return fail(401,"Enter the 6-digit code from your authenticator app.",{totpRequired:true});
     if(!await verifyTotp(u.totpSecret,String(p.code))){
-     hits.push(now);mobileLoginHits.set(rlKey,hits);
+     recordFail();
      return fail(401,"That authenticator code is not valid. Try the next code.",{totpRequired:true});}}
    mobileLoginHits.delete(rlKey);
    const issued=await issueDev(u);
@@ -5433,11 +5527,15 @@ export const Actions={
    if(ch.status==="published")return true;
    if(user&&(user.role==="admin"||ch.uploaderId===user.id))return true;
    if(user&&ch.groupId!=null){
-    const [mem]=await db.select().from(s.groupMembers)
-     .where(and(eq(s.groupMembers.groupId,ch.groupId),eq(s.groupMembers.userId,user.id)));
-    if(mem)return true;
+    // Sama seperti canViewChapter web: hanya grup upload/scanlator,
+    // dan hanya owner atau role Uploader ke atas. Member biasa tidak
+    // boleh membaca draft/review/rejected lewat app.
     const [g]=await db.select().from(s.groups).where(eq(s.groups.id,ch.groupId));
-    if(g&&g.ownerId===user.id)return true;}
+    if(g&&UPLOAD_GROUP_TYPES.includes(g.type)){
+     if(g.ownerId===user.id)return true;
+     const [mem]=await db.select().from(s.groupMembers)
+      .where(and(eq(s.groupMembers.groupId,ch.groupId),eq(s.groupMembers.userId,user.id)));
+     if(mem&&roleRank(normRole(mem.role))>=2)return true;}}
    if(ch.status==="scheduled"){
     if(ch.scheduledAt&&ch.scheduledAt.getTime()<=now)return true;
     if(!site.premiumEnabled)return true;
@@ -6461,7 +6559,13 @@ export const Actions={
      // premium reader
      "offlineDownload","listen"];
     if(!ALLOW.includes(kind))return fail(400,"That action is not available in the app.");
+    // Ganti password / aktifkan TOTP / lepas Google mencabut semua
+    // kredensial lain; device yang sedang dipakai dari app ini adalah
+    // "sesi sekarang", jadi entri device-nya dipertahankan sendiri.
+    const keepDev=devId&&["changePassword","totpEnable","googleUnlink"]
+     .includes(kind)?(await loadDevs(user!.id)).find(d=>d.id===devId):null;
     const r=await actAs(kind,p.payload||{});
+    if(r.ok&&keepDev)await saveDevs(user!.id,[keepDev]);
     return r.ok?done(r.data,r.message):fail(400,r.message,r.data);}
    default:return fail(400,"Unknown mobile op.");
   }

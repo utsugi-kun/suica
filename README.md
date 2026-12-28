@@ -103,6 +103,23 @@ Lalu buka `http://localhost:3000/install`.
 Data (database, upload gambar, config) tersimpan di folder `data/`
 (atau `SUICA_DATA_DIR`). Port diatur lewat env `PORT`.
 
+Bind address diatur lewat env `HOST`. Sebelum terinstall, default-nya
+`127.0.0.1` saja — installer pertama belum punya auth, jadi jangan
+diekspos ke jaringan sebelum selesai install. Sesudah terinstall
+default-nya `0.0.0.0` supaya deployment lama tidak putus. Untuk akses
+publik, taruh reverse proxy TLS (Caddy/Nginx/Cloudflare Tunnel) di
+depan dan set `HOST=127.0.0.1` bila proxy-nya di mesin yang sama;
+Docker Compose sudah bind `127.0.0.1:3000` dengan cara yang sama.
+Isi Site URL di Admin → Email & payment dengan alamat publik situs —
+link reset password/verifikasi email dan login Google hanya memakai
+alamat itu.
+
+Catatan upgrade Docker: container sekarang jalan sebagai user
+non-root `bun`. Volume `suica-data` lama yang file-nya milik root
+perlu di-chown sekali, misalnya
+`docker compose run --rm --user root suica chown -R bun:bun /app/data`,
+baru `docker compose up -d` lagi.
+
 ## English
 
 Suica is a manga, manhwa, manhua, and novel reading site you host
@@ -182,3 +199,12 @@ account in the installer wizard, so everything on the site is yours.
 
 Install: requires Bun 1.x — `bun install && bun run build && bun run start`,
 then open `http://localhost:3000/install`. Or `docker compose up -d --build`.
+Before installation the server binds `127.0.0.1` only (the first-run
+installer has no auth yet); after installation it defaults to
+`0.0.0.0`. Set `HOST` to override, and put a TLS reverse proxy in
+front for public access (Compose already publishes loopback-only).
+Set Site URL in Admin → Email & payment to the public address —
+password-reset/verification email links and Google sign-in use only
+that address. Docker now runs as the non-root `bun` user; an existing
+root-owned `suica-data` volume needs a one-time
+`docker compose run --rm --user root suica chown -R bun:bun /app/data`.

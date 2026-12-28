@@ -1,0 +1,12 @@
+# Data lokal & rahasia tidak boleh masuk image.
+data/
+.env
+.env.*
+!.env.example
+.git/
+node_modules/
+client/dist/
+*.db
+*.db-shm
+*.db-wal
+.tsbuildinfo
