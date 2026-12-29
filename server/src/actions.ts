@@ -138,7 +138,7 @@ const appAuthHash=async(v:string)=>{const d=await crypto.subtle.digest("SHA-256"
 const SECRET_PREF_KEYS=new Set(["verifyCode","verifyCodeExp","verifyAttempts",
  "verifyTokenHash","verifyTokenExp",
  "resetCode","resetCodeExp","resetAttempts","resetTokenHash","resetTokenExp","apiKey","apiKeyHash","mobileTokens",
- "totpSecret","twoFactor","passkey","passwordPreVerify"]);
+ "totpSecret","twoFactor","passkey","passwordPreVerify","pushTokens"]);
 // JSON preference blobs (content prefs, home layout, continue-reading) run
 // past the 500-char cap for plain prefs; they get a bigger cap plus a parse
 // check so a truncated blob can never be stored. Content prefs are display
@@ -491,9 +491,9 @@ function imageSize(b:Uint8Array,mime:string):{width:number;height:number}|null{
     return{height:((b[o+5]??0)<<8)|(b[o+6]??0),width:((b[o+7]??0)<<8)|(b[o+8]??0)};
    o+=2+len;}}
  return null;}
-async function notify(ctx:Ctx,userId:number,text:string,category="General",force=false){
+async function notify(ctx:Ctx,userId:number,text:string,category="General",force=false,link=""){
+ const site=await getSite(ctx);
  if(!force){
-  const site=await getSite(ctx);
   if(!site.notificationsEnabled)return;
   const bucket=category==="New Chapters"?"notifNewChaptersEnabled"
    :category==="Upload Reviews"?"notifUploadReviewsEnabled"
@@ -501,7 +501,10 @@ async function notify(ctx:Ctx,userId:number,text:string,category="General",force
    :category==="Account"||category==="Moderation"?"notifAccountEnabled"
    :"notifSocialEnabled";
   if(!site[bucket])return;}
- await ctx.db<typeof s>().insert(s.notifications).values({userId,text,category});}
+ await ctx.db<typeof s>().insert(s.notifications).values({userId,text,category});
+ // Push FCM best-effort: gagal push tidak pernah menggagalkan notifikasi
+ // in-app / aksi pemicunya. Tanpa kredensial admin = no-op jujur.
+ await sendPush(ctx,site,userId,text,category,link).catch(()=>undefined);}
 // ---------- Upload workflow: draft -> ready -> review/scheduled -> published ----------
 const EDITIONS=["Standard","Color","Volume","Uncensored"];
 const isTrustedUploader=(u:typeof s.users.$inferSelect)=>u.role==="admin"||!!u.trustedUploader;
@@ -521,7 +524,7 @@ async function publishChapterRow(ctx:Ctx,ch:typeof s.chapters.$inferSelect){
  if(!ser||!ser.approved)return;
  const marks=await db.select().from(s.bookmarks).where(eq(s.bookmarks.seriesId,ch.seriesId));
  for(const m of marks)if(m.userId!==ch.uploaderId)
-  await notify(ctx,m.userId,"New chapter: "+ser.title+" Ch. "+ch.number,"New Chapters");}
+  await notify(ctx,m.userId,"New chapter: "+ser.title+" Ch. "+ch.number,"New Chapters",false,"suica://series/"+ser.id+"/chapter/"+ch.id);}
 async function promoteScheduled(ctx:Ctx){
  const db=ctx.db<typeof s>();const now=Date.now();
  const due=(await db.select().from(s.chapters)).filter(c=>c.status==="scheduled"&&c.scheduledAt&&c.scheduledAt.getTime()<=now);
@@ -677,6 +680,9 @@ type SiteSettings={
  // Clerk): secret server-only, admin hanya lihat masked has/last4,
  // client/app hanya menerima flag googleEnabled dari publicSite.
  googleAuthEnabled:boolean;googleClientId:string;googleClientSecret:string;
+ // Push FCM app: service account JSON server-only (masked di admin),
+ // project id publik-ish. Tanpa keduanya push no-op, in-app tetap jalan.
+ pushEnabled:boolean;fcmProjectId:string;fcmServiceAccount:string;
  // Kunci GIPHY untuk pencarian GIF di composer: server-only seperti
  // secret Turnstile, client hanya menerima flag giphyEnabled.
  giphyApiKey:string;
@@ -717,6 +723,7 @@ const SITE_DEFAULTS:SiteSettings={
  storageBunnyPathPrefix:"",
  turnstileSiteKey:"",turnstileSecretKey:"",giphyApiKey:"",
  googleAuthEnabled:false,googleClientId:"",googleClientSecret:"",
+ pushEnabled:false,fcmProjectId:"",fcmServiceAccount:"",
 };
 // Must match HOME_SECTIONS in the client.
 const HOME_RAIL_IDS=["continue","updatesForYou","bookmarks","hotUpdates","updated","popular","rising","hotArrivals","mostBookmarked","recommended","because","community","spotlight","listsForYou","topLists","talked","added","rated","hotLists","hiddenGems","newLists","binge","oneSitting","polarizing"];
@@ -821,6 +828,9 @@ async function getSite(ctx:Ctx):Promise<SiteSettings>{
   googleAuthEnabled:bool("googleAuthEnabled",false),
   googleClientId:str("googleClientId","").trim(),
   googleClientSecret:str("googleClientSecret",""),
+  pushEnabled:bool("pushEnabled",false),
+  fcmProjectId:str("fcmProjectId","").trim(),
+  fcmServiceAccount:str("fcmServiceAccount",""),
  };
 }
 async function setSite(ctx:Ctx,key:string,value:string){
@@ -828,6 +838,78 @@ async function setSite(ctx:Ctx,key:string,value:string){
  await db.delete(s.siteSettings).where(eq(s.siteSettings.key,key));
  await db.insert(s.siteSettings).values({key,value});
 }
+// ---------- Push FCM (HTTP v1, service account admin) ----------
+// Token device app di pref pushTokens (JSON, maks 10, secret pref).
+// Kirim hanya bila pushEnabled + project id + service account valid;
+// selain itu no-op. OAuth2 JWT RS256 via WebCrypto (hosted/self-host sama).
+type PushDev={token:string;platform:string;updatedAt:number};
+const fcmConfigured=(site:SiteSettings)=>site.pushEnabled&&!!site.fcmProjectId.trim()&&!!site.fcmServiceAccount.trim();
+async function loadPushDevs(ctx:Ctx,userId:number):Promise<PushDev[]>{
+ try{const v=JSON.parse(await getPref(ctx,userId,"pushTokens")||"[]");
+  return Array.isArray(v)?v.filter(d=>d&&typeof d.token==="string"&&d.token):[];}
+ catch{return[];}}
+async function savePushDevs(ctx:Ctx,userId:number,devs:PushDev[]){
+ await setPref(ctx,userId,"pushTokens",devs.length?JSON.stringify(devs.slice(-10)):"");}
+const b64url=(b:Uint8Array)=>btoa(String.fromCharCode(...b)).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+let fcmTokenCache:{key:string;token:string;exp:number}|null=null;
+async function fcmAccessToken(site:SiteSettings):Promise<string|null>{
+ let sa:any;try{sa=JSON.parse(site.fcmServiceAccount);}catch{return null;}
+ if(!sa?.client_email||!sa?.private_key)return null;
+ const cacheKey=String(sa.client_email);
+ if(fcmTokenCache&&fcmTokenCache.key===cacheKey&&fcmTokenCache.exp>Date.now()+60000)
+  return fcmTokenCache.token;
+ const nowS=Math.floor(Date.now()/1000);
+ const head=b64url(new TextEncoder().encode(JSON.stringify({alg:"RS256",typ:"JWT"})));
+ const body=b64url(new TextEncoder().encode(JSON.stringify({
+  iss:sa.client_email,scope:"https://www.googleapis.com/auth/firebase.messaging",
+  aud:"https://oauth2.googleapis.com/token",iat:nowS,exp:nowS+3600})));
+ const pem=String(sa.private_key).replace(/-----BEGIN PRIVATE KEY-----/,"")
+  .replace(/-----END PRIVATE KEY-----/,"").replace(/\s/g,"");
+ const der=Uint8Array.from(atob(pem),c=>c.charCodeAt(0));
+ const key=await crypto.subtle.importKey("pkcs8",der,
+  {name:"RSASSA-PKCS1-v1_5",hash:"SHA-256"},false,["sign"]);
+ const sig=new Uint8Array(await crypto.subtle.sign("RSASSA-PKCS1-v1_5",key,
+  new TextEncoder().encode(head+"."+body)));
+ const jwt=head+"."+body+"."+b64url(sig);
+ const ctl=new AbortController();const tm=setTimeout(()=>ctl.abort(),8000);
+ try{
+  const r=await fetch("https://oauth2.googleapis.com/token",{method:"POST",
+   signal:ctl.signal,headers:{"content-type":"application/x-www-form-urlencoded"},
+   body:new URLSearchParams({grant_type:"urn:ietf:params:oauth:grant-type:jwt-bearer",assertion:jwt})});
+  if(!r.ok)return null;
+  const j:any=await r.json().catch(()=>null);
+  if(!j?.access_token)return null;
+  fcmTokenCache={key:cacheKey,token:String(j.access_token),
+   exp:Date.now()+(Number(j.expires_in)||3600)*1000};
+  return fcmTokenCache.token;
+ }finally{clearTimeout(tm);}}
+async function sendPush(ctx:Ctx,site:SiteSettings,userId:number,text:string,
+ category:string,link=""):Promise<{configured:boolean;sent:number;failed:number}>{
+ if(!fcmConfigured(site))return{configured:false,sent:0,failed:0};
+ const devs=await loadPushDevs(ctx,userId);
+ if(!devs.length)return{configured:true,sent:0,failed:0};
+ const access=await fcmAccessToken(site).catch(()=>null);
+ if(!access)return{configured:true,sent:0,failed:devs.length};
+ const url="https://fcm.googleapis.com/v1/projects/"
+  +encodeURIComponent(site.fcmProjectId.trim())+"/messages:send";
+ const dead=new Set<string>();let sent=0,failed=0;
+ await Promise.all(devs.map(async d=>{
+  const ctl=new AbortController();const tm=setTimeout(()=>ctl.abort(),8000);
+  try{
+   const r=await fetch(url,{method:"POST",signal:ctl.signal,
+    headers:{authorization:"Bearer "+access,"content-type":"application/json"},
+    body:JSON.stringify({message:{token:d.token,
+     notification:{title:site.siteName||"Suica",body:text.slice(0,240)},
+     data:{url:link||"suica://notifications",category},
+     android:{priority:"high",notification:{channel_id:"suica-default"}}}})});
+   if(r.ok){sent++;return;}
+   failed++;
+   const j:any=await r.json().catch(()=>null);
+   const code=String(j?.error?.details?.[0]?.errorCode||j?.error?.status||"");
+   if(r.status===404||code==="UNREGISTERED")dead.add(d.token);
+  }catch{failed++;}finally{clearTimeout(tm);}}));
+ if(dead.size)await savePushDevs(ctx,userId,devs.filter(d=>!dead.has(d.token)));
+ return{configured:true,sent,failed};}
 // viewerPremium (Premium atau admin): isi iklan tidak ikut dikirim sama
 // sekali, bukan hanya disembunyikan client. adminData memakai default
 // false supaya form Admin > Ads tetap melihat nilai tersimpan.
@@ -886,7 +968,9 @@ function publicSite(site:SiteSettings,viewerPremium=false){
   // Hanya flag-nya; kunci GIPHY tidak pernah keluar ke client.
   giphyEnabled:!!site.giphyApiKey.trim(),
   // Tombol Google hanya bila toggle on + Client ID + secret terisi.
-  googleEnabled:googleConfigured(site)};
+  googleEnabled:googleConfigured(site),
+  // Flag push saja; service account tidak pernah keluar ke client.
+  pushEnabled:fcmConfigured(site)};
 }
 async function audit(ctx:Ctx,adminId:number,action:string,detail:string){
  await ctx.db<typeof s>().insert(s.auditLog).values({adminId,action,detail:detail.slice(0,500)});
@@ -1413,6 +1497,7 @@ async function revokeCredentials(ctx:Ctx,userId:number,
  for(const x of sess)if(x.token!==keepSessionToken)
   await db.delete(s.sessions).where(eq(s.sessions.token,x.token));
  await setPref(ctx,userId,"mobileTokens","");
+ await setPref(ctx,userId,"pushTokens","");
  await setPref(ctx,userId,"apiKeyHash","");
  await setPref(ctx,userId,"apiKeyPrefix","");
  await setPref(ctx,userId,"apiKeyCreated","");
@@ -4226,7 +4311,7 @@ export const Actions={
    case "dmAttest":{if(p.confirm!==true)return{ok:false,message:"Confirm the direct-message safety notice first."};
      await setPref(ctx,uid,"dmAttested","1");message="Direct messages unlocked.";break;}
    case "pref":{const key=String(p.key||"").slice(0,60);
-     if(["apiKey","apiKeyHash","mobileTokens","apiKeyPrefix","apiKeyCreated","apiKeyLastUsed","twoFactor","passkey","premium","emailVerified","verifyCode","verifyCodeExp","verifyAttempts","verifyTokenHash","verifyTokenExp","resetCode","resetCodeExp","resetAttempts","resetTokenHash","resetTokenExp","adultOptIn","dmAttested","integrations","passwordPreVerify"].includes(key))return{ok:false,message:"That setting is managed by its own secure flow."};
+     if(["apiKey","apiKeyHash","mobileTokens","apiKeyPrefix","apiKeyCreated","apiKeyLastUsed","twoFactor","passkey","premium","emailVerified","verifyCode","verifyCodeExp","verifyAttempts","verifyTokenHash","verifyTokenExp","resetCode","resetCodeExp","resetAttempts","resetTokenHash","resetTokenExp","adultOptIn","dmAttested","integrations","passwordPreVerify","pushTokens"].includes(key))return{ok:false,message:"That setting is managed by its own secure flow."};
      let value=String(p.value??"");
      if(JSON_PREF_KEYS.has(key)){
       if(value.length>6000)return{ok:false,message:"That preference is too large to save."};
@@ -4727,7 +4812,9 @@ export const Actions={
    turnstileSiteKey:site.turnstileSiteKey,turnstileSecretKey:mask(site.turnstileSecretKey),
    giphyApiKey:mask(site.giphyApiKey),
    googleAuthEnabled:site.googleAuthEnabled,googleClientId:site.googleClientId,
-   googleClientSecret:mask(site.googleClientSecret)};
+   googleClientSecret:mask(site.googleClientSecret),
+   pushEnabled:site.pushEnabled,fcmProjectId:site.fcmProjectId,
+   fcmServiceAccount:mask(site.fcmServiceAccount)};
   const storageRefs=await collectStorageRefs(ctx);
   const lastTest=async(key:string)=>{try{
    const [row]=await db.select().from(s.siteSettings).where(eq(s.siteSettings.key,key));
@@ -4817,7 +4904,7 @@ export const Actions={
      storageProvider:10,storageS3Endpoint:300,storageS3Region:60,storageS3Bucket:120,
      storageS3PublicBaseUrl:500,storageS3PathPrefix:120,storageBunnyZoneName:120,
      storageBunnyRegionEndpoint:300,storageBunnyCdnHostname:300,storageBunnyPathPrefix:120,
-     footerText:500,rulesText:8000,defaultTheme:30,premiumPriceText:200,turnstileSiteKey:200,googleClientId:200,adText:300,adLink:500,
+     footerText:500,rulesText:8000,defaultTheme:30,premiumPriceText:200,turnstileSiteKey:200,googleClientId:200,fcmProjectId:120,adText:300,adLink:500,
      adMode:10,adImageUrl:500,adCode:8000,adJsCode:20000,
      logoUrl:500,faviconUrl:500,footerLinks:2000,guideText:8000,premiumPerksText:2000};
     const boolKeys=["announcementOn","maintenance","registrationOpen","uploadApproval","commentsOpen",
@@ -4827,7 +4914,7 @@ export const Actions={
      "scheduledReleasesEnabled","seriesRequestsEnabled","groupCreationEnabled",
      "notificationsEnabled","notifNewChaptersEnabled","notifUploadReviewsEnabled",
      "notifGroupsEnabled","notifSocialEnabled","notifAccountEnabled",
-     "emailVerificationRequired","googleAuthEnabled"];
+     "emailVerificationRequired","googleAuthEnabled","pushEnabled"];
     const numKeys:Record<string,[number,number,number]>={chapterMaxPages:[200,1,1000],
      chapterPageMaxMb:[4,1,25],chapterMaxTotalMb:[300,1,2000],
      newUploaderDailyCap:[5,0,100],trustedAutoApprovedChapters:[0,0,1000],
@@ -4876,6 +4963,16 @@ export const Actions={
     if(patch.googleClientId!==undefined){const v=String(patch.googleClientId).trim();
      if(v&&!/^[A-Za-z0-9._-]+$/.test(v))
       return{ok:false,message:"Google Client ID may only contain letters, numbers, dot, dash, and underscore."};}
+    if(patch.fcmProjectId!==undefined){const v=String(patch.fcmProjectId).trim();
+     if(v&&!/^[a-z0-9][a-z0-9-]*$/.test(v))
+      return{ok:false,message:"FCM Project ID may only contain lowercase letters, numbers, and dashes."};}
+    if(typeof patch.fcmServiceAccount==="string"&&patch.fcmServiceAccount.trim()){
+     let sa:any=null;try{sa=JSON.parse(patch.fcmServiceAccount);}catch{/* below */}
+     if(!sa?.client_email||!sa?.private_key)
+      return{ok:false,message:"FCM service account must be the full JSON file content from Firebase (with client_email and private_key). Paste it in Admin only, never in chat."};
+     const proj=String(patch.fcmProjectId??siteNow.fcmProjectId).trim();
+     if(sa.project_id&&proj&&String(sa.project_id)!==proj)
+      return{ok:false,message:"FCM service account project_id does not match the FCM Project ID field."};}
     if(patch.storageProvider!==undefined&&!["local","s3","bunny"].includes(String(patch.storageProvider)))
      return{ok:false,message:"Storage provider must be Local, S3-compatible, or Bunny Storage."};
     for(const k of["storageS3Endpoint","storageS3PublicBaseUrl","storageBunnyRegionEndpoint","storageBunnyCdnHostname"])
@@ -4913,9 +5010,9 @@ export const Actions={
       if(HOME_RAIL_IDS.includes(id)&&!seen.has(id)){seen.add(id);rails.push({id,on:x?.on!==false});}}
      await setSite(ctx,"homeRailsDefault",JSON.stringify(rails));changed.push("homeRailsDefault");}
     // Secrets: only overwritten when a new value is typed, or explicitly cleared.
-    for(const k of["emailApiKey","emailResendApiKey","smtpPass","paymentSecretKey","storageS3AccessKey","storageS3SecretKey","storageBunnyZonePassword","turnstileSecretKey","giphyApiKey","googleClientSecret"]){
+    for(const k of["emailApiKey","emailResendApiKey","smtpPass","paymentSecretKey","storageS3AccessKey","storageS3SecretKey","storageBunnyZonePassword","turnstileSecretKey","giphyApiKey","googleClientSecret","fcmServiceAccount"]){
      if(patch[k+"Clear"]){await setSite(ctx,k,"");changed.push(k+" (cleared)");}
-     else if(typeof patch[k]==="string"&&patch[k].trim()){await setSite(ctx,k,patch[k].trim().slice(0,500));changed.push(k);}}
+     else if(typeof patch[k]==="string"&&patch[k].trim()){await setSite(ctx,k,patch[k].trim().slice(0,k==="fcmServiceAccount"?12000:500));changed.push(k);}}
     if(!changed.length)return{ok:false,message:"Nothing to save."};
     // Lowering a threshold applies to existing content/uploaders right away.
     let extra="";
@@ -4926,6 +5023,19 @@ export const Actions={
      const hiddenNow=await sweepAutoHide(ctx);
      if(hiddenNow)extra+=" "+hiddenNow+" reported item(s) were auto-hidden.";}
     return done("settings.update","Changed: "+changed.join(", "),"Settings saved and applied to the site."+extra);}
+   case "pushTest":{
+    const site=await getSite(ctx);
+    if(!fcmConfigured(site))
+     return{ok:false,message:"Push FCM belum aktif: nyalakan toggle, isi Project ID + service account JSON di Admin → Email & payment → Push FCM, lalu simpan."};
+    const devs=await loadPushDevs(ctx,user.id);
+    if(!devs.length)
+     return{ok:false,message:"Belum ada device terdaftar untuk akun admin ini. Buka app (build native dengan expo-notifications + google-services.json), masuk, izinkan notifikasi, lalu coba lagi."};
+    const r=await sendPush(ctx,site,user.id,"Test push dari Suica. Tap untuk membuka notifikasi.","Account","suica://notifications");
+    await audit(ctx,user.id,"push.test","sent "+r.sent+" failed "+r.failed);
+    ctx.invalidateQueries();
+    return{ok:r.sent>0,message:r.sent>0
+     ?"Test push terkirim ke "+r.sent+" device."+(r.failed?" "+r.failed+" gagal.":"")
+     :"Test push gagal terkirim ("+r.failed+" device). Cek service account + google-services.json satu project Firebase yang sama."};}
    case "emailTest":{
     const site=await getSite(ctx);
     const to=String(p.to||user.email).trim();
@@ -5333,7 +5443,7 @@ export const Actions={
  // REST /api/mobile/* (index.ts). Token device "smt_..." disimpan HASH di
  // pref mobileTokens (JSON, maks 10 device, expiry 90 hari, lastUsed).
  // API key read-only sk-suica- (publicApi) tidak disentuh.
- mobileApi:defineAction({description:"Mobile app API: device-token login (password+TOTP), Google sign-in exchange (googleExchange/googleTotp), slider-captcha register/forgot (Turnstile sites stay on the web), rich series/chapter/comments/reviews/moments, explore filters, badges, themes, composer (mention/emoji/poll/GIF/image), group management via whitelisted web act kinds.",request:z.object({op:z.string().max(40),token:z.string().max(300).default(""),payload:z.string().max(6000000).default("{}")}),response:z.object({ok:z.boolean(),message:z.string(),status:z.number(),data:z.string()}),async handler(ctx,args){
+ mobileApi:defineAction({description:"Mobile app API: device-token login (password+TOTP), Google sign-in exchange (googleExchange/googleTotp), slider-captcha register/forgot (Turnstile sites stay on the web), rich series/chapter/comments/reviews/moments, explore filters, badges, themes, composer (mention/emoji/poll/GIF/image), push FCM register/unregister, bookmark export/import, group management via whitelisted web act kinds.",request:z.object({op:z.string().max(40),token:z.string().max(300).default(""),payload:z.string().max(6000000).default("{}")}),response:z.object({ok:z.boolean(),message:z.string(),status:z.number(),data:z.string()}),async handler(ctx,args){
   const db=ctx.db<typeof s>();const site=await getSite(ctx);
   let p:any={};try{p=JSON.parse(args.payload||"{}");}catch{return{ok:false,message:"Bad request.",status:400,data:""};}
   const done=(data:any,message="")=>({ok:true,message,status:200,data:JSON.stringify(data)});
@@ -5532,7 +5642,7 @@ export const Actions={
   else if(args.token){user=await me(ctx,args.token);
    if(!user)return fail(401,"Invalid or expired session. Sign in again.");}
   if(user?.banned)return fail(403,"This account has been banned by an admin.");
-  const WRITE_OPS=["logout","revokeDevice","bookmarkSet","progressSet","commentPost","commentDelete","commentLike","commentDislike","reviewSet","reviewDelete","act"];
+  const WRITE_OPS=["logout","revokeDevice","bookmarkSet","progressSet","commentPost","commentDelete","commentLike","commentDislike","reviewSet","reviewDelete","act","notificationRead","notificationDelete","pushRegister","pushUnregister","bookmarkImport"];
   if(WRITE_OPS.includes(args.op)&&!user)return fail(401,"Sign in first.");
   if(site.maintenance&&user?.role!=="admin"&&args.op!=="logout")
    return fail(503,site.maintenanceMessage||"Suica is under maintenance.");
@@ -5774,6 +5884,9 @@ export const Actions={
   switch(args.op){
    case "logout":{
     if(devId&&user)await saveDevs(user.id,(await loadDevs(user.id)).filter(d=>d.id!==devId));
+    const pt=String(p.pushToken||"");
+    if(user&&pt)await savePushDevs(ctx,user.id,
+     (await loadPushDevs(ctx,user.id)).filter(d=>d.token!==pt));
     return done({},"Signed out.");}
    case "devices":{
     if(!user)return fail(401,"Sign in first.");
@@ -5785,6 +5898,68 @@ export const Actions={
     if(next.length===devs.length)return fail(404,"Device not found.");
     await saveDevs(user.id,next);ctx.invalidateQueries();
     return done({devices:next.map(d=>({...pubDev(d),current:d.id===devId}))},"Device signed out.");}
+   case "pushRegister":{
+    if(!user)return fail(401,"Sign in first.");
+    const token=String(p.pushToken||p.token||"").trim();
+    if(!/^[A-Za-z0-9_:.-]{20,512}$/.test(token))
+     return fail(400,"Invalid push token.");
+    const platform=["android","ios","web"].includes(String(p.platform))?String(p.platform):"android";
+    // Satu device = satu akun: token yang sama dicabut dari akun lain
+    // (ganti akun di HP yang sama tidak mengirim push akun lama).
+    const rows=await db.select().from(s.prefs).where(eq(s.prefs.key,"pushTokens"));
+    for(const row of rows)if(row.userId!==user.id){
+     let devs:PushDev[]=[];try{devs=JSON.parse(row.value||"[]");}catch{continue;}
+     if(Array.isArray(devs)&&devs.some(d=>d?.token===token))
+      await savePushDevs(ctx,row.userId,devs.filter(d=>d?.token!==token));}
+    const mine=(await loadPushDevs(ctx,user.id)).filter(d=>d.token!==token);
+    mine.push({token,platform,updatedAt:now});
+    await savePushDevs(ctx,user.id,mine);
+    return done({registered:true,devices:Math.min(mine.length,10),
+     pushEnabled:fcmConfigured(site)},
+     fcmConfigured(site)?"Push notifications registered."
+      :"Device registered. Push sends once an admin connects Firebase in Admin settings.");}
+   case "pushUnregister":{
+    if(!user)return fail(401,"Sign in first.");
+    const token=String(p.pushToken||p.token||"").trim();
+    const mine=await loadPushDevs(ctx,user.id);
+    const next=token?mine.filter(d=>d.token!==token):[];
+    await savePushDevs(ctx,user.id,next);
+    return done({registered:false,devices:next.length},"Push notifications unregistered.");}
+   case "pushStatus":{
+    if(!user)return fail(401,"Sign in first.");
+    return done({pushEnabled:fcmConfigured(site),
+     devices:(await loadPushDevs(ctx,user.id)).length});}
+   case "bookmarkImport":{
+    // Impor bookmark JSON (format export app v1): hanya seri yang
+    // terlihat akun ini, status dikenal, maks 500 entri. Merge:
+    // entri baru ditambah, yang sudah ada diperbarui status/catatan
+    // hanya bila file membawa nilai; tidak pernah menghapus.
+    if(!user)return fail(401,"Sign in first.");
+    const items=Array.isArray(p.bookmarks)?p.bookmarks.slice(0,500):null;
+    if(!items)return fail(400,"Invalid bookmark file: expected {bookmarks:[...]}.");
+    const READ=["Reading","Plan to Read","Completed","On Hold","Dropped","Favorite"];
+    const vis=new Map((await visibleSeries()).map(x=>[x.id,x]));
+    const byTitle=new Map<string,number>();
+    for(const x of vis.values()){
+     byTitle.set(x.title.trim().toLowerCase(),x.id);
+     for(const a of splitList(x.altTitles))byTitle.set(a.trim().toLowerCase(),x.id);}
+    let added=0,updated=0,skipped=0;
+    for(const it of items){
+     const sid=Number(it?.seriesId)||byTitle.get(String(it?.title||"").trim().toLowerCase())||0;
+     const status=READ.includes(String(it?.status))?String(it.status):"Reading";
+     if(!sid||!vis.has(sid)){skipped++;continue;}
+     const note=String(it?.note||"").slice(0,500);
+     const [prev]=await db.select().from(s.bookmarks)
+      .where(and(eq(s.bookmarks.userId,user.id),eq(s.bookmarks.seriesId,sid)));
+     if(prev&&prev.status===status&&(!note||prev.note===note)){skipped++;continue;}
+     await db.delete(s.bookmarks)
+      .where(and(eq(s.bookmarks.userId,user.id),eq(s.bookmarks.seriesId,sid)));
+     await db.insert(s.bookmarks).values({userId:user.id,seriesId:sid,status,
+      note:note||prev?.note||""});
+     if(prev)updated++;else added++;}
+    ctx.invalidateQueries();
+    return done({added,updated,skipped},
+     "Import selesai: "+added+" ditambah, "+updated+" diperbarui, "+skipped+" dilewati.");}
    case "me":{
     if(!user)return fail(401,"Sign in first.");
     return done({user:await meOut(user)});}
@@ -6110,11 +6285,18 @@ export const Actions={
     const rows=await db.select().from(s.bookmarks).where(eq(s.bookmarks.userId,user.id))
      .orderBy(desc(s.bookmarks.updatedAt));
     const all=new Map((await visibleSeries()).map(x=>[x.id,x]));
+    const wantStatus=String(p.status||"");
     const out=[];
-    for(const b of rows){const ser=all.get(b.seriesId);if(!ser)continue;
+    for(const b of rows){if(wantStatus&&b.status!==wantStatus)continue;
+     const ser=all.get(b.seriesId);if(!ser)continue;
      out.push({status:b.status,note:b.note,updatedAt:b.updatedAt.toISOString(),
       series:await card(ser,b.status)});}
-    return done({bookmarks:out});}
+    // Tanpa limit = semua (kontrak lama); dengan limit = halaman.
+    const total=out.length;
+    const offset=Math.max(0,Number(p.offset)||0);
+    const lim=Number(p.limit)>0?Math.min(500,Number(p.limit)):total;
+    return done({bookmarks:out.slice(offset,offset+lim),total,
+     limit:lim,offset});}
    case "bookmarkSet":{
     const seriesId=Number(p.seriesId)||0;
     const status=String(p.status||"");
@@ -6534,6 +6716,56 @@ export const Actions={
      invites:invites.map(i=>({id:i.id,groupId:i.groupId,
       fromUserId:i.fromUserId,toUserId:i.toUserId,role:normRole(i.role),
       status:i.status,createdAt:i.createdAt.toISOString()}))});}
+   case "notifications":{
+    // Granular pengganti extras untuk permukaan utama: hanya notifikasi
+    // akun ini, bentuk sama bootstrap (kode akun disensor persis web).
+    if(!user)return fail(401,"Sign in first.");
+    const {limit,offset}=pageParam();
+    const rows=await db.select().from(s.notifications)
+     .where(eq(s.notifications.userId,user.id))
+     .orderBy(desc(s.notifications.createdAt));
+    const clean=(x:typeof s.notifications.$inferSelect)=>
+     /\b(?:verification|reset) code is \d{6}\b/i.test(x.text)
+      ?{...x,text:"An account code was sent to your email. Codes are never shown in notifications.",
+        createdAt:x.createdAt.toISOString()}
+      :{...x,createdAt:x.createdAt.toISOString()};
+    return done({notifications:rows.slice(offset,offset+limit).map(clean),
+     unread:rows.filter(x=>!x.isRead).length,total:rows.length,limit,offset});}
+   case "notificationRead":{
+    const id=Number(p.id)||0;
+    if(id)await db.update(s.notifications).set({isRead:1})
+     .where(and(eq(s.notifications.id,id),eq(s.notifications.userId,user!.id)));
+    else await db.update(s.notifications).set({isRead:1})
+     .where(eq(s.notifications.userId,user!.id));
+    ctx.invalidateQueries();
+    return done({},"Notifications updated.");}
+   case "notificationDelete":{
+    await db.delete(s.notifications).where(and(
+     eq(s.notifications.id,Number(p.id)||0),eq(s.notifications.userId,user!.id)));
+    ctx.invalidateQueries();
+    return done({},"Notification dismissed.");}
+   case "recentComments":{
+    // Komentar seri/chapter publik terbaru untuk rail home app, tanpa
+    // extras blob. Guest boleh: hanya seri terlihat (18+ opt-in/hidden/
+    // belum approved tersaring serVisible), chapter harus readable
+    // (draft/early Premium tidak bocor), komentar hidden hanya pemilik/
+    // admin, penulis banned dibuang commentOut.
+    const {limit,offset}=pageParam();
+    const visIds=new Set((await visibleSeries()).map(x=>x.id));
+    const rows=(await db.select().from(s.comments)
+     .orderBy(desc(s.comments.createdAt)).limit(400))
+     .filter(c=>c.seriesId&&visIds.has(c.seriesId)&&!c.momentId
+      &&(!c.hidden||c.userId===user?.id||user?.role==="admin"));
+    const checked:any[]=[];
+    for(const c of rows){
+     if(checked.length>=offset+limit)break;
+     if(c.chapterId){
+      const [ch]=await db.select().from(s.chapters)
+       .where(eq(s.chapters.id,c.chapterId));
+      if(!ch||!await chapterReadable(ch))continue;}
+     checked.push(c);}
+    return done({comments:await commentOut(checked.slice(offset,offset+limit)),
+     limit,offset});}
    case "extras":{
     // Data fitur app di luar baca/bookmark: diambil dari bootstrap web
     // yang sama (sudah terfilter visibilitas 18+/premium/grup/DM per

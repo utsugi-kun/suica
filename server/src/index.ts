@@ -427,6 +427,12 @@ async function handleRequest(req: Request, server: Bun.Server<undefined>): Promi
         "devices": "devices", "devices/revoke": "revokeDevice",
         "google/exchange": "googleExchange", "google/totp": "googleTotp",
         "extras": "extras", "act": "act",
+        "notifications": "notifications",
+        "notifications/read": "notificationRead",
+        "notifications/delete": "notificationDelete",
+        "recent-comments": "recentComments",
+        "push/register": "pushRegister", "push/unregister": "pushUnregister",
+        "push/status": "pushStatus", "bookmarks/import": "bookmarkImport",
       };
       const op = OPS[route];
       if (!op) return json({ ok: false, message: "Unknown mobile endpoint." }, 404);

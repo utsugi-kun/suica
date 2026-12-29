@@ -2779,7 +2779,7 @@ export function App(){
   if(parsed.stats?.byType)parsed.stats.byType=TYPES.map(t=>({type:t,count:parsed.stats.byType.filter((x:D)=>seriesType(x.type)===t).reduce((n:number,x:D)=>n+(x.count||0),0)}));
   return parsed;}catch{return null;}},[adminQy.data]);
  useEffect(()=>{if(adminData&&!siteForm)setSiteForm({...adminData.settings,
-   emailApiKey:"",emailResendApiKey:"",smtpPass:"",paymentSecretKey:"",turnstileSecretKey:"",giphyApiKey:"",googleClientSecret:"",
+   emailApiKey:"",emailResendApiKey:"",smtpPass:"",paymentSecretKey:"",turnstileSecretKey:"",giphyApiKey:"",googleClientSecret:"",fcmServiceAccount:"",
    storageS3AccessKey:"",storageS3SecretKey:"",storageBunnyZonePassword:""});},[adminData]); // eslint-disable-line
  useEffect(()=>{if(data.site&&localStorage.getItem("suica-safe")===null&&!safeTouchedRef.current)
    setSafeMode(site.defaultContent!=="adult");},[data.site]); // eslint-disable-line
@@ -10495,6 +10495,45 @@ export function App(){
         <p className="mt-2">Simpan Client ID + Client Secret dari Google ke field di atas, nyalakan toggle, lalu Save Google settings. Bila Site URL di Email &amp; payment kosong, redirect URI memakai alamat situs saat ini — pastikan sama persis dengan yang didaftarkan di Google.</p>
        </div>
       <form onSubmit={e=>{e.preventDefault();adminAct("saveSettings",{patch:{googleAuthEnabled:!!f.googleAuthEnabled,googleClientId:f.googleClientId??"",googleClientSecret:f.googleClientSecret??""}});}}><button className="btn mt-4 !px-6" disabled={adminMut.isPending} aria-busy={adminMut.isPending}>{adminMut.isPending&&<Spinner/>} Save Google settings</button></form>
+     </section>
+     <section className="panel p-4">
+      <h3 className="font-bold">Push FCM (app Android)</h3>
+      <p className="text-sm leading-relaxed" style={{color:"var(--dim)"}}>
+       Status: {set.pushEnabled&&set.fcmProjectId&&set.fcmServiceAccount?.has
+        ?<b className="text-emerald-300">Push FCM aktif</b>
+        :<b className="text-amber-300">Push FCM belum aktif</b>}
+       {" "}— notifikasi in-app tetap jalan tanpa ini. Push terkirim hanya bila
+       toggle menyala, Project ID terisi, dan service account JSON tersimpan.
+       Service account disimpan di server saja dan ditampilkan masked; jangan
+       pernah kirim isinya lewat chat.</p>
+      <div className="divide-y" style={{borderColor:"var(--border-soft)"}}>
+       {toggle("Aktifkan push FCM","App mendaftarkan token device (FCM) sesudah masuk + izin notifikasi; server mengirim push untuk notifikasi yang sama dengan in-app (chapter baru, balasan, DM, akun). Tap push membuka seri/chapter atau halaman notifikasi.",!!f.pushEnabled,v=>upd({pushEnabled:v}))}
+      </div>
+      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+       {field("FCM Project ID",<input className="inp font-mono text-sm" aria-label="FCM Project ID"
+        placeholder="suica-12345" value={f.fcmProjectId??""}
+        onChange={e=>upd({fcmProjectId:e.target.value})}/>)}
+       {field("FCM service account JSON",<div className="flex gap-2">
+        <textarea className="inp flex-1 font-mono text-xs" rows={3} autoComplete="off" aria-label="FCM service account JSON"
+         placeholder={set.fcmServiceAccount?.has?"Saved ••••"+set.fcmServiceAccount.last4+" — paste to replace":"Paste isi file JSON service account dari Firebase"}
+         value={f.fcmServiceAccount||""} onChange={e=>upd({fcmServiceAccount:e.target.value})}/>
+        {set.fcmServiceAccount?.has&&<button type="button" className="ghost shrink-0 text-sm text-red-300"
+         onClick={()=>askConfirm("Clear FCM service account?","The saved service account will be removed and push will turn off.",
+          ()=>adminAct("saveSettings",{patch:{fcmServiceAccountClear:true}}))}>Clear</button>}
+       </div>)}
+      </div>
+      <div className="mt-3 rounded-xl border p-3 text-sm leading-relaxed" style={{borderColor:"var(--border-soft)",color:"var(--dim)"}}>
+       <b style={{color:"var(--text)"}}>Cara setup Firebase:</b>
+       <ol className="mt-1 list-decimal space-y-1 pl-5">
+        <li>Di Firebase Console buat project, tambah app Android dengan package <code data-no-i18n>id.suica.app</code>, unduh <code data-no-i18n>google-services.json</code> (untuk build native app, bukan di sini).</li>
+        <li>Project settings → Service accounts → Generate new private key; paste isi file JSON-nya ke field di atas + Project ID yang sama, nyalakan toggle, simpan.</li>
+        <li>Install build app native terbaru, masuk, izinkan notifikasi, lalu Send test push.</li>
+       </ol>
+      </div>
+      <form onSubmit={e=>{e.preventDefault();adminAct("saveSettings",{patch:{pushEnabled:!!f.pushEnabled,fcmProjectId:f.fcmProjectId??"",fcmServiceAccount:f.fcmServiceAccount??""}});}}><button className="btn mt-4 !px-6" disabled={adminMut.isPending} aria-busy={adminMut.isPending}>{adminMut.isPending&&<Spinner/>} Save push settings</button></form>
+      <form className="mt-3" onSubmit={e=>{e.preventDefault();adminAct("pushTest",{});}}>
+       <button className="ghost" disabled={adminMut.isPending}>Send test push to my devices</button>
+      </form>
      </section>
      <section className="panel p-4">
       <h3 className="flex items-center gap-2 font-bold"><span className="text-sky-300"><Icon n="crown" size={18}/></span>Payment</h3>

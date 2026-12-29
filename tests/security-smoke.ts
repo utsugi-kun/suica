@@ -233,6 +233,36 @@ check("profile name defaults/backfills to username",
   check("mobile series lists early chapter locked without content",
     serDetail.json.chapters.some((c: any) => c.id === 9002 && c.locked && c.early));
   check("mobile extras without token 401", (await mob("extras", "")).status === 401);
+  // Guest + granular (tahap 2): baca publik tanpa token, tulis 401,
+  // early/18+ tidak bocor, notifications/recentComments ganti extras.
+  check("guest home/search/series/chapter public ok",
+    (await mob("home", "")).ok
+    && (await mob("search", "", { query: "Mobile Tes" })).json.series
+      .some((x: any) => x.id === 9001)
+    && (await mob("series", "", { seriesId: 9001 })).json.chapters
+      .some((c: any) => c.id === 9002 && c.locked)
+    && (await mob("chapter", "", { chapterId: 9001 })).ok);
+  check("guest early chapter + notifications + bookmarks blocked",
+    (await mob("chapter", "", { chapterId: 9002 })).status === 404
+    && (await mob("notifications", "")).status === 401
+    && (await mob("bookmarks", "")).status === 401
+    && (await mob("notificationRead", "", {})).status === 401);
+  const guestRecent = await mob("recentComments", "", { limit: 20 });
+  check("guest recentComments public only, no early leak",
+    guestRecent.ok && guestRecent.json.comments
+      .some((c: any) => c.seriesId === 9001)
+    && !JSON.stringify(guestRecent.json).includes("RAHASIA-EARLY"));
+  const notifs = await mob("notifications", mTok, { limit: 5 });
+  check("granular notifications shape + unread",
+    notifs.ok && Array.isArray(notifs.json.notifications)
+    && typeof notifs.json.unread === "number" && notifs.json.limit === 5);
+  check("granular notificationRead all",
+    (await mob("notificationRead", mTok, {})).ok
+    && (await mob("notifications", mTok)).json.unread === 0);
+  check("granular bookmarks status filter + total",
+    (await mob("bookmarks", mTok, { status: "Reading", limit: 10 })).json
+      .bookmarks.every((b: any) => b.status === "Reading")
+    && typeof (await mob("bookmarks", mTok)).json.total === "number");
   const extras = await mob("extras", mTok);
   check("mobile extras has notifications/users/groups/lists/forum/leaderboard",
     extras.ok && Array.isArray(extras.json.notifications)
@@ -253,6 +283,39 @@ check("profile name defaults/backfills to username",
     && (await mob("act", mTok, { kind: "deleteAccount", payload: {} })).status === 400);
   check("mobile act without token 401",
     (await mob("act", "", { kind: "followUser", payload: { id: bobId } })).status === 401);
+  // Tahap 3: push register/unregister + bookmark import.
+  const pushTok = "fcm-test-token-1234567890:APA91b";
+  check("push guest blocked + invalid token rejected",
+    (await mob("pushRegister", "", { pushToken: pushTok })).status === 401
+    && (await mob("pushRegister", mTok, { pushToken: "x" })).status === 400);
+  const pushReg = await mob("pushRegister", mTok, { pushToken: pushTok, platform: "android" });
+  check("push register ok, server FCM off jujur (pushEnabled false)",
+    pushReg.ok && pushReg.json.registered === true && pushReg.json.pushEnabled === false
+    && (await mob("pushStatus", mTok)).json.devices === 1);
+  check("push token tidak bocor ke extras/prefs",
+    !JSON.stringify((await mob("extras", mTok)).json).includes(pushTok));
+  // Token sama pindah akun (device ganti akun): alice kehilangan token.
+  check("push token moves to other account",
+    (await mob("pushRegister", bobLogin.json.token, { pushToken: pushTok })).ok
+    && (await mob("pushStatus", mTok)).json.devices === 0
+    && (await mob("pushStatus", bobLogin.json.token)).json.devices === 1);
+  check("push unregister",
+    (await mob("pushUnregister", bobLogin.json.token, { pushToken: pushTok })).ok
+    && (await mob("pushStatus", bobLogin.json.token)).json.devices === 0);
+  const imp = await mob("bookmarkImport", mTok, { bookmarks: [
+    { seriesId: 9001, title: "Mobile Tes", status: "Favorite", note: "impor" },
+    { seriesId: 424242, title: "Tidak Ada", status: "Reading" },
+    { title: "Mobile Tes", status: "Favorite", note: "impor" },
+  ] });
+  check("bookmark import merge + skip unknown/dup",
+    imp.ok && imp.json.added + imp.json.updated === 1 && imp.json.skipped === 2
+    && (await mob("bookmarks", mTok)).json.bookmarks
+      .some((x: any) => x.series.id === 9001 && x.status === "Favorite" && x.note === "impor"));
+  // Pulihkan bookmark alice (assert detail di bawah mengharap Reading).
+  await mob("bookmarkSet", mTok, { seriesId: 9001, status: "Reading" });
+  check("bookmark import guest blocked + bad shape",
+    (await mob("bookmarkImport", "", { bookmarks: [] })).status === 401
+    && (await mob("bookmarkImport", mTok, {})).status === 400);
   check("mobile search genre+sort filter",
     (await mob("search", mTok, { query: "", genre: "Action", sort: "popular" }))
       .json.series.some((x: any) => x.id === 9001));

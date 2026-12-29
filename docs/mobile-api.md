@@ -137,7 +137,15 @@ mengikuti tier; app tinggal memetakan nama ikon ke ikonnya sendiri.
 | GET | `/api/mobile/badges` | Katalog badge + keadaan saya (wajib login) |
 | GET | `/api/mobile/profile?userId=` atau `?username=` | Profil publik |
 | GET | `/api/mobile/group?groupId=` | Detail grup + member/posting/rilis/emoji/invite |
-| GET | `/api/mobile/bookmarks` | Bookmark saya + status + catatan |
+| GET | `/api/mobile/bookmarks?status=&limit=&offset=` | Bookmark saya + status + catatan + `total` (tanpa limit = semua) |
+| GET | `/api/mobile/notifications?limit=&offset=` | Notifikasi saya + `unread,total` (wajib login; granular, ganti extras) |
+| POST | `/api/mobile/notifications/read` `{id?}` | Tandai dibaca (tanpa id = semua) |
+| POST | `/api/mobile/notifications/delete` `{id}` | Hapus notifikasi |
+| GET | `/api/mobile/recent-comments?limit=&offset=` | Komentar seri/chapter publik terbaru (guest boleh; 18+/hidden/early tersaring) |
+| POST | `/api/mobile/push/register` `{pushToken,platform}` | Daftarkan token FCM device (wajib login; token sama pindah akun; maks 10 device) |
+| POST | `/api/mobile/push/unregister` `{pushToken}` | Cabut token FCM device ini |
+| GET | `/api/mobile/push/status` | `{pushEnabled,devices}` — pushEnabled true hanya bila admin mengisi FCM di Admin |
+| POST | `/api/mobile/bookmarks/import` `{bookmarks:[{seriesId,title,status,note}]}` | Impor bookmark JSON export app (merge, maks 500, tidak menghapus) |
 | GET | `/api/mobile/progress` | Riwayat / lanjut membaca |
 | GET | `/api/mobile/extras` | Bootstrap web terfilter (lihat bawah) |
 
