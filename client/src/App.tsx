@@ -206,34 +206,71 @@ const parseChapterMeta=(name:string)=>{
  const title=base.replace(/^.*?\b(?:chapter|chap|ch|episode|ep)\.?\s*#?\s*\d+(?:\.\d+)?\s*[-–—:]?\s*/i,"").trim();
  return{number:ch?Number(ch[1]):null,volume:vol?Number(vol[1]):null,
   title:title&&title.toLowerCase()!==base.toLowerCase()&&!/^\d+$/.test(title)?title.slice(0,120):""};};
+/* Data lokal per akun (offline, draft upload, riwayat lokal) terikat
+   ownerId: akun berikutnya di browser yang sama tidak boleh melihat
+   milik akun sebelumnya. Guest punya scope sendiri ("guest"). Key
+   legacy tanpa owner tidak bisa dibuktikan pemiliknya, jadi dibersihkan
+   (bukan direstore ke akun mana pun). */
+const scopedLocalKey=(base:string,ownerId?:number|null)=>
+ base+"-"+(ownerId?String(ownerId):"guest");
+function loadScopedLocal<T>(base:string,ownerId:number|null|undefined,fallback:T):T{
+ try{const v=JSON.parse(localStorage.getItem(scopedLocalKey(base,ownerId))||"null");
+  if(Array.isArray(fallback)&&!Array.isArray(v))return fallback;
+  if(fallback&&typeof fallback==="object"&&!Array.isArray(fallback)
+   &&(!v||typeof v!=="object"||Array.isArray(v)))return fallback;
+  return (v??fallback) as T;}catch{return fallback;}}
+function clearLegacyLocalData(){
+ try{
+  for(const k of["suica-recent-searches","suica-read-chapters","suica-comm-seen","suica-upload-meta"])
+   localStorage.removeItem(k);
+  const legacy:string[]=[];
+  for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);
+   if(k&&/^suica-chapter-draft-\d+$/.test(k))legacy.push(k);}
+  legacy.forEach(k=>localStorage.removeItem(k));
+ }catch{/* private mode */}}
 /* Draft autosave store: queued chapter batches incl. page blobs in
-   IndexedDB, keyed by series, so a reload restores the full queue. */
+   IndexedDB, keyed "<ownerId>:<seriesId>", so a reload restores the
+   full queue only for the account that queued it. Legacy entries keyed
+   by bare seriesId (number) are deleted, never restored. */
 const draftDb=()=>new Promise<IDBDatabase>((resolve,reject)=>{
  const req=indexedDB.open("suica-upload-drafts",1);
  req.onupgradeneeded=()=>{req.result.createObjectStore("batches");};
  req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});
-async function saveDraftBatches(seriesId:number,batches:D[]){
+async function clearLegacyDraftBatches(){
+ try{const db=await draftDb();
+  await new Promise<void>((resolve,reject)=>{
+   const tx=db.transaction("batches","readwrite");const store=tx.objectStore("batches");
+   const req=store.getAllKeys();
+   req.onsuccess=()=>{for(const k of req.result)if(typeof k==="number")store.delete(k);};
+   tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);});
+  db.close();}catch{/* noop */}}
+async function saveDraftBatches(ownerId:number,seriesId:number,batches:D[]){
+ if(!ownerId)return;
  try{const db=await draftDb();
   await new Promise<void>((resolve,reject)=>{
    const tx=db.transaction("batches","readwrite");
    tx.objectStore("batches").put(batches.map(b=>({id:b.id,name:b.name,number:b.number,title:b.title,
-    volume:b.volume,edition:b.edition,pages:b.pages.map((x:D)=>({id:x.id,name:x.name,blob:x.blob,size:x.size}))})),seriesId);
+    volume:b.volume,edition:b.edition,pages:b.pages.map((x:D)=>({id:x.id,name:x.name,blob:x.blob,size:x.size}))})),ownerId+":"+seriesId);
    tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);});
   db.close();}catch{/* IndexedDB unavailable: metadata autosave still applies */}}
-async function loadDraftBatches(seriesId:number):Promise<D[]>{
+async function loadDraftBatches(ownerId:number,seriesId:number):Promise<D[]>{
+ if(!ownerId)return[];
  try{const db=await draftDb();
   const rows=await new Promise<D[]>((resolve,reject)=>{
-   const req=db.transaction("batches").objectStore("batches").get(seriesId);
+   const tx=db.transaction("batches","readwrite");const store=tx.objectStore("batches");
+   store.delete(seriesId); // legacy tanpa owner: jangan restore
+   const req=store.get(ownerId+":"+seriesId);
    req.onsuccess=()=>resolve(req.result||[]);req.onerror=()=>reject(req.error);});
   db.close();
   return rows.map((b:D)=>({...b,expanded:false,
    pages:(b.pages||[]).map((x:D)=>({...x,url:URL.createObjectURL(x.blob),status:"ready"}))}));
  }catch{return[];}}
-async function clearDraftBatches(seriesId:number){
+async function clearDraftBatches(ownerId:number,seriesId:number){
  try{const db=await draftDb();
   await new Promise<void>((resolve,reject)=>{
-   const tx=db.transaction("batches","readwrite");
-   tx.objectStore("batches").delete(seriesId);
+   const tx=db.transaction("batches","readwrite");const store=tx.objectStore("batches");
+   if(ownerId)store.delete(ownerId+":"+seriesId);
+   store.delete(seriesId); // legacy tanpa owner ikut dibersihkan
    tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);});
   db.close();}catch{/* noop */}}
 /* Offline library (Premium): metadata + novel text in IndexedDB, page
@@ -255,13 +292,30 @@ async function saveOfflineChapter(entry:D){
    await Promise.all(entry.pageUrls.map(async(url:string)=>{
     try{const res=await fetch(url);if(res.ok)await cache.put(url,res);}catch{/* page stays remote-only */}}));
   }catch{/* Cache Storage unavailable: metadata/text still saved */}}}
-async function loadOfflineChapters():Promise<D[]>{
+async function loadOfflineChapters(ownerId?:number|null):Promise<D[]>{
  try{const db=await offlineDb();
   const rows=await new Promise<D[]>((resolve,reject)=>{
    const req=db.transaction("chapters").objectStore("chapters").getAll();
    req.onsuccess=()=>resolve(req.result||[]);req.onerror=()=>reject(req.error);});
+  // Entry legacy tanpa ownerId tidak bisa dibuktikan pemiliknya: hapus
+  // metadata + cache halamannya (kecuali URL yang masih dipakai entry
+  // ber-owner lain), jangan tampilkan ke akun mana pun.
+  const legacy=rows.filter(r=>!r.ownerId);
+  if(legacy.length){
+   const keptUrls=new Set(rows.filter(r=>r.ownerId)
+    .flatMap(r=>r.pageUrls||[]));
+   await new Promise<void>((resolve,reject)=>{
+    const tx=db.transaction("chapters","readwrite");const store=tx.objectStore("chapters");
+    for(const r of legacy)store.delete(r.chapterId);
+    tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);});
+   if("caches" in window){try{const cache=await caches.open("suica-offline-pages");
+    await Promise.all(legacy.flatMap(r=>r.pageUrls||[])
+     .filter((url:string)=>!keptUrls.has(url))
+     .map((url:string)=>cache.delete(url).catch(()=>false)));}catch{/* noop */}}}
   db.close();
-  return rows.sort((a,b)=>String(b.downloadedAt).localeCompare(String(a.downloadedAt)));
+  if(!ownerId)return[];
+  return rows.filter(r=>r.ownerId===ownerId)
+   .sort((a,b)=>String(b.downloadedAt).localeCompare(String(a.downloadedAt)));
  }catch{return[];}}
 async function deleteOfflineChapter(chapterId:number,pageUrls:string[]=[]){
  try{const db=await offlineDb();
@@ -1048,7 +1102,7 @@ export function App(){
  const [dragX,setDragX]=useState(0); const [trackAnim,setTrackAnim]=useState(false);
  const [zoom,setZoom]=useState({scale:1,x:0,y:0}); const [indicatorOn,setIndicatorOn]=useState(false);
  const [clockNow,setClockNow]=useState(""); const [batteryPct,setBatteryPct]=useState<number|null>(null);
- const [readChapters,setReadChapters]=useState<number[]>(()=>{try{return JSON.parse(localStorage.getItem("suica-read-chapters")||"[]");}catch{return[];}});
+ const [readChapters,setReadChapters]=useState<number[]>(()=>loadScopedLocal("suica-read-chapters",null,[]));
  const gestureRef=useRef<D>(null); const lastTapRef=useRef(0); const tapTimerRef=useRef<number|undefined>(undefined);
  const indicatorTimerRef=useRef<number|undefined>(undefined); const longPressRef=useRef<number|undefined>(undefined);
  const momentumRef=useRef<number|undefined>(undefined); const readerKeyRef=useRef<((e:KeyboardEvent)=>void)|null>(null); const viewportRef=useRef<HTMLDivElement|null>(null);
@@ -1079,7 +1133,7 @@ export function App(){
  const commChatAtBottomRef=useRef(true);
  const [commDmPicker,setCommDmPicker]=useState(false);
  const [commDmQ,setCommDmQ]=useState("");
- const [commSeen,setCommSeen]=useState<Record<string,number>>(()=>{try{return JSON.parse(localStorage.getItem("suica-comm-seen")||"{}");}catch{return{};}});
+ const [commSeen,setCommSeen]=useState<Record<string,number>>(()=>loadScopedLocal("suica-comm-seen",null,{}));
  const [commFormOpen,setCommFormOpen]=useState(false);
  const [commImage,setCommImage]=useState<D>(null); const [commImageBusy,setCommImageBusy]=useState(false);
  const [commImageError,setCommImageError]=useState("");
@@ -1204,7 +1258,7 @@ export function App(){
  const contentLoadedFor=useRef("");
  const [notifOpen,setNotifOpen]=useState(false); const [contentDraft,setContentDraft]=useState<D>(null); const [pushOn,setPushOn]=useState(()=>localStorage.getItem("suica-push")==="1"); const [notifTab,setNotifTab]=useState("All"); const [notifShown,setNotifShown]=useState(8);
  const [appBannerGone,setAppBannerGone]=useState(()=>localStorage.getItem("suica-app-banner")==="1");
- const [recentSearches,setRecentSearches]=useState<string[]>(()=>{try{return JSON.parse(localStorage.getItem("suica-recent-searches")||"[]");}catch{return[];}});
+ const [recentSearches,setRecentSearches]=useState<string[]>(()=>loadScopedLocal("suica-recent-searches",null,[]));
  const [themeName,setThemeName]=useState(()=>{const saved=localStorage.getItem("suica-theme");return isTheme(saved)?saved!:"Classic";});
  const [lang,setLang]=useState<Lang>(()=>initialLang());
  const [themePickerOpen,setThemePickerOpen]=useState(false);
@@ -1256,6 +1310,74 @@ export function App(){
  const [readerChrome,setReaderChrome]=useState(true); const [readerProgress,setReaderProgress]=useState(0);
  const lastScrollY=useRef(0);
  const loadMoreRef=useRef<HTMLDivElement|null>(null);
+ // Bersihkan state secret/draft milik akun yang sedang aktif. Dipanggil
+ // saat sign-out dan saat akun berganti (effect me?.id), supaya akun
+ // berikutnya di SPA yang sama tidak melihat API key/TOTP/draft/composer
+ // akun sebelumnya. Data persisten per akun (offline/draft tersimpan/
+ // riwayat scoped) TIDAK dihapus di sini — itu terikat ownerId dan utuh
+ // saat akun yang sama masuk lagi.
+ const clearAccountState=()=>{
+  setApiKeyShown("");setApiTest({key:"",resource:"series",query:"",id:"",result:"",busy:false});
+  setMobileDevs(null);setTotpSetup(null);setTotpCode("");
+  setTotpDisableForm({password:"",code:""});
+  setGooglePending("");setGoogleTotpCode("");setResetToken("");
+  setAuthForm(f=>({...f,password:"",confirmPassword:"",code:""}));
+  setSetForm({email:null,emailPw:"",username:null,userPw:"",oldPw:"",newPw:"",confirmPw:"",deletePw:"",deleteOpen:false});
+  setSiteForm(null);setEmailTestTo("");setStorageTestResult(null);setStorageMigrate(null);
+  setLinksForm(null);setSocialForm({discord:"",twitter:"",website:""});
+  setProfileForm({bio:"",profileName:""});
+  setCommentBody("");setReplyTo(null);
+  setCommComment("");setCommCommentReplyTo(null);setCommCommentReplyBody("");
+  setDmBody("");setDmUser("");setPostBody("");setChatBody("");
+  setWallBody("");setWallReplyTo(null);setWallReplyBody("");setPostReply("");
+  setCommForm({category:"General",title:"",body:"",adult:false,tags:[]});
+  setCommTagInput("");setCommFormOpen(false);setCommReplyTo(null);
+  setForumForm({category:"Discussion",title:"",body:""});setForumOpen(false);
+  setComposerPolls({});setPingBody("");setPingOpen(false);
+  setFbForm({category:"Bug",message:"",name:"",email:"",website:""});
+  for(const img of[commentImage,commImage,chatImage])
+   if(img?.url)URL.revokeObjectURL(img.url);
+  setCommentImage(null);setCommentImageError("");setCommentImageBusy(false);
+  setCommImage(null);setCommImageError("");setCommImageBusy(false);
+  setChatImage(null);setChatImageError("");setChatImageBusy(false);
+  setOfflineChapters([]);setOfflineOpen(null);setOfflineBusy(0);
+  chapterBatches.forEach((b:D)=>b.pages?.forEach((x:D)=>{if(x.url)URL.revokeObjectURL(x.url);}));
+  setChapterBatches([]);setDraftSavedAt("");
+  // uploadStep/chapterForm direset sekalian supaya autosave draft tidak
+  // menimpa draft tersimpan akun lama dengan isi kosong setelah clear.
+  setUploadStep("hub");
+  setChapterForm({seriesId:0,number:1,title:"",pages:10,content:"",groupId:0,sourceType:"group",sourceName:"",edition:"Standard",volume:"",scheduledAt:""});
+  setUploadForm(f=>({...f,title:"",altTitles:"",tags:"",synopsis:"",author:"",artist:"",sourceName:"",candidateCoverUrl:"",externalSource:"Manual",externalId:""}));
+  setMomentForm({seriesId:0,note:""});setMomentDraft(null);
+  setBmNoteFor(null);setBmNoteDraft("");
+  setListForm({name:"",description:"",isPublic:true});
+  setGroupForm({name:"",description:"",type:"Friends",tag:"",link:""});
+  setStartGroupForm({name:"",link:"",description:""});
+  setSeriesRequestForm({format:"Comic",type:"Manga",link:"",note:"",altTitles:"",author:"",year:"",genres:""});
+  for(const img of[avatarCrop,bannerCrop,artCrop,newCover,charForm.image])
+   if(img?.url)URL.revokeObjectURL(img.url);
+  setAvatarCrop(null);setBannerCrop(null);setArtCrop(null);setNewCover(null);
+  setCharForm({id:0,name:"",role:"Supporting",image:null,removeImage:false});
+  emojiStage.forEach((e:D)=>{if(e.url)URL.revokeObjectURL(e.url);});
+  siteEmojiStage.forEach((e:D)=>{if(e.url)URL.revokeObjectURL(e.url);});
+  setEmojiStage([]);setSiteEmojiStage([]);setEmojiProgress(null);setSiteEmojiError("");setEmojiError("");
+  setSeriesEdit(null);setEditForm(null);setGroupEdit(null);setQueueEdit(null);setReleaseEdit(null);
+  setConfirmBox(null);setReportFor(null);setReportReason("");
+  setContentDraft(null);setContPrefs(CONT_DEFAULT);contLoadedFor.current="";
+  commViewedRef.current.clear();viewedPostsRef.current.clear();notifSeenRef.current=null;};
+ // Secret dibersihkan juga saat meninggalkan halamannya: API key/test/
+ // device list hanya hidup selama di Developers, TOTP setup + password
+ // Settings hanya selama di Settings.
+ useEffect(()=>{
+  if(!(view.name==="profile"&&view.section==="Developers")){
+   setApiKeyShown("");setMobileDevs(null);
+   setApiTest({key:"",resource:"series",query:"",id:"",result:"",busy:false});}
+ },[view.name,view.section]);
+ useEffect(()=>{
+  if(!(view.name==="profile"&&view.section==="Settings")){
+   setTotpSetup(null);setTotpCode("");setTotpDisableForm({password:"",code:""});
+   setSetForm((f:D)=>({...f,emailPw:"",userPw:"",oldPw:"",newPw:"",confirmPw:"",deletePw:"",deleteOpen:false}));}
+ },[view.name,view.section]);
 
  // Toast selalu berikon sesuai jenis: sukses centang, gagal silang,
  // peringatan segitiga, info lingkaran i. Pemanggil hasil server
@@ -1591,9 +1713,11 @@ export function App(){
   try{
    const prepared=await (await loadLazyTools()).compressPageImage(file);
    if(prepared.blob.size>2500000)throw new Error("That image is still too big after compression (max 2.5 MB). Pick a smaller one.");
+   const dataBase64=await blobToBase64(prepared.blob);
+   if(localStorage.getItem("suica-token")!==token)return; // sign-out/ganti akun selagi proses
    if(commentImage?.url)URL.revokeObjectURL(commentImage.url);
    setCommentImage({name:file.name,url:URL.createObjectURL(prepared.blob),
-    dataBase64:await blobToBase64(prepared.blob),mimeType:prepared.mime});
+    dataBase64,mimeType:prepared.mime});
   }catch(e){setCommentImageError(e instanceof Error?e.message:"We couldn't read that image. Try a different file.");}
   setCommentImageBusy(false);};
 
@@ -1721,12 +1845,18 @@ export function App(){
  const openChapterUpload=(seriesId:number)=>{
   const last=data.chapters.filter((c:D)=>c.seriesId===seriesId&&(!c.status||c.status==="published"||c.status==="scheduled"))
    .sort((a:D,b:D)=>a.number-b.number).slice(-1)[0];
+  // Draft hanya direstore untuk pemiliknya; key legacy tanpa owner
+  // dibersihkan, bukan ditampilkan ke akun yang sedang aktif.
+  const ownerId=token?data.me?.id||0:0;
+  clearLegacyLocalData();
   let savedContent="";
-  try{savedContent=localStorage.getItem("suica-chapter-draft-"+seriesId)||"";}catch{/* private mode */}
+  try{if(ownerId)savedContent=localStorage.getItem("suica-chapter-draft-"+ownerId+"-"+seriesId)||"";}catch{/* private mode */}
   setChapterForm(f=>({...f,seriesId,number:(last?.number||0)+1,title:"",content:savedContent,volume:"",scheduledAt:""}));
   setChapterBatches([]);setChapterError("");setChapterProgress(null);
   setUploadStep("chapter");go({name:"upload"});
-  void loadDraftBatches(seriesId).then(rows=>{
+  if(ownerId)void loadDraftBatches(ownerId,seriesId).then(rows=>{
+   // Akun berganti selagi draft dimuat: jangan restore ke akun baru.
+   if(dataRef.current.me?.id!==ownerId)return;
    if(rows.length){setChapterBatches(rows);
     showToast("Restored "+rows.length+" autosaved draft chapter"+(rows.length>1?"s":"")+" for this series.");}});};
  const searchDuplicates=async()=>{
@@ -1772,21 +1902,24 @@ export function App(){
   setUploadForm(f=>({...f,title:dupQ.trim(),altTitles:"",synopsis:"",author:"",artist:"",
    candidateCoverUrl:"",externalSource:"",externalId:""}));
   clearNewCover();setNewSeriesError("");setUploadStep("manual");};
- // Draft autosave: chapter metadata + novel text survive a reload on this device.
+ // Draft autosave: chapter metadata + novel text survive a reload on
+ // this device, scoped to the owning account. Guest/tanpa owner tidak
+ // menyimpan draft sama sekali.
  useEffect(()=>{
-  if(uploadStep!=="chapter"||!chapterForm.seriesId)return;
+  const ownerId=token?data.me?.id||0:0;
+  if(uploadStep!=="chapter"||!chapterForm.seriesId||!ownerId)return;
   const timer=window.setTimeout(()=>{
    try{
-    localStorage.setItem("suica-chapter-draft-"+chapterForm.seriesId,chapterForm.content);
-    localStorage.setItem("suica-upload-meta",JSON.stringify({seriesId:chapterForm.seriesId,
+    localStorage.setItem("suica-chapter-draft-"+ownerId+"-"+chapterForm.seriesId,chapterForm.content);
+    localStorage.setItem(scopedLocalKey("suica-upload-meta",ownerId),JSON.stringify({seriesId:chapterForm.seriesId,
      edition:chapterForm.edition,batches:chapterBatches.map((b:D)=>({name:b.name,number:b.number,
       title:b.title,volume:b.volume,edition:b.edition,pages:b.pages.length}))}));
     setDraftSavedAt(new Date().toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}));
    }catch{/* storage full/blocked */}
-   if(chapterBatches.length)void saveDraftBatches(chapterForm.seriesId,chapterBatches);
+   if(chapterBatches.length)void saveDraftBatches(ownerId,chapterForm.seriesId,chapterBatches);
   },700);
   return()=>window.clearTimeout(timer);
- },[uploadStep,chapterForm,chapterBatches]);
+ },[uploadStep,chapterForm,chapterBatches,data.me?.id]);
  // ----- chapter batches: each .cbz/.zip/folder becomes one queued chapter -----
  const addChapterFiles=async(fileList:FileList|File[])=>{
   const files=Array.from(fileList);if(!files.length)return;
@@ -1838,7 +1971,7 @@ export function App(){
   const gone=prev.find((b:D)=>b.id===id);
   gone?.pages.forEach((x:D)=>URL.revokeObjectURL(x.url));
   const next=prev.filter((b:D)=>b.id!==id);
-  if(!next.length&&chapterForm.seriesId)void clearDraftBatches(chapterForm.seriesId);
+  if(!next.length&&chapterForm.seriesId)void clearDraftBatches(data.me?.id||0,chapterForm.seriesId);
   return next;});
  const moveBatchPage=(batchId:string,pageId:string,dir:number)=>setChapterBatches(prev=>prev.map((b:D)=>{
   if(b.id!==batchId)return b;
@@ -1875,7 +2008,7 @@ export function App(){
     if(!r.ok)throw new Error(r.message);
     setChapterProgress({percent:100,status:r.message});showToast(r.message,r.ok?"success":"error");
     qc.invalidateQueries({queryKey:["suica"]});
-    try{localStorage.removeItem("suica-chapter-draft-"+chapterForm.seriesId);}catch{/* noop */}
+    try{if(data.me?.id)localStorage.removeItem("suica-chapter-draft-"+data.me.id+"-"+chapterForm.seriesId);}catch{/* noop */}
     setChapterForm(f=>({...f,number:f.number+1,title:"",content:"",scheduledAt:""}));
     window.setTimeout(()=>{setChapterProgress(null);setChapterIntent(null);},3200);
    }catch(e){setChapterProgress(null);setChapterIntent(null);setChapterError(e instanceof Error?e.message:"Saving failed. Try again.");}
@@ -1917,7 +2050,7 @@ export function App(){
    showToast(results.length===1?results[0]!:results.length+" chapters processed. "+results.join(" "));
    qc.invalidateQueries({queryKey:["suica"]});
    batches.forEach((b:D)=>b.pages.forEach((x:D)=>URL.revokeObjectURL(x.url)));
-   setChapterBatches([]);void clearDraftBatches(chapterForm.seriesId);
+   setChapterBatches([]);void clearDraftBatches(data.me?.id||0,chapterForm.seriesId);
    setChapterForm(f=>({...f,scheduledAt:""}));
    window.setTimeout(()=>{setChapterProgress(null);setChapterIntent(null);},4200);
   }catch(e){
@@ -2282,17 +2415,37 @@ export function App(){
      showToast("Text-to-speech could not start in this browser. Try Listen again.");}}
    else idleTicks=0;},5000);};
  const downloadOffline=async(chapterId:number)=>{
-  if(!token){setAuthOpen(true);showToast("Offline library is a Premium perk. Sign in first.");return;}
+  const ownerId=data.me?.id||0;
+  if(!token||!ownerId){setAuthOpen(true);showToast("Offline library is a Premium perk. Sign in first.");return;}
   if(offlineBusy)return;setOfflineBusy(chapterId);
   try{const r=await api.act({token,kind:"offlineDownload",payload:JSON.stringify({chapterId})});
    if(!r.ok){showToast(r.message,r.ok?"success":"error");return;}
    const entry=JSON.parse(r.data||"{}");
+   entry.ownerId=ownerId; // terikat akun pengunduh, bukan browser ini
    await saveOfflineChapter(entry);
-   setOfflineChapters(await loadOfflineChapters());
+   if(dataRef.current.me?.id===ownerId)
+    setOfflineChapters(await loadOfflineChapters(ownerId));
    showToast(r.message,r.ok?"success":"error");}
   catch{showToast("Download failed. Check your connection and storage, then try again.");}
   finally{setOfflineBusy(0);}};
- useEffect(()=>{void loadOfflineChapters().then(setOfflineChapters);},[]);
+ // Akun aktif berganti (login/sign-out/ganti akun): muat data lokal
+ // scope akun itu (offline, recent searches, read chapters, comm-seen),
+ // bersihkan legacy tanpa owner, dan kosongkan state secret/draft akun
+ // sebelumnya. Scope akun lama tetap tersimpan untuk akun itu sendiri.
+ const prevOwnerRef=useRef<number|null|undefined>(undefined);
+ useEffect(()=>{
+  const ownerId=data.me?.id??null;
+  clearLegacyLocalData();void clearLegacyDraftBatches();
+  setRecentSearches(loadScopedLocal("suica-recent-searches",ownerId,[]));
+  setReadChapters(loadScopedLocal("suica-read-chapters",ownerId,[]));
+  setCommSeen(loadScopedLocal("suica-comm-seen",ownerId,{}));
+  let alive=true;
+  void loadOfflineChapters(ownerId).then(rows=>{if(alive)setOfflineChapters(rows);});
+  if(prevOwnerRef.current!==undefined&&prevOwnerRef.current!==ownerId)
+   clearAccountState();
+  prevOwnerRef.current=ownerId;
+  return()=>{alive=false;};
+ },[data.me?.id]); // eslint-disable-line
  useEffect(()=>{
   if(!appLoginState)return;
   if(!token){setAuthMode("login");setAuthOpen(true);return;}
@@ -2309,7 +2462,21 @@ export function App(){
    }catch{appReturnTriedRef.current=false;}
   })();
  },[appLoginState,token]); // eslint-disable-line
- const signOut=()=>{localStorage.removeItem("suica-token");setToken("");setAvatarMenu(false);setView({name:"home"});
+ const signOut=()=>{
+  const oldToken=token;
+  // Cabut sesi di server (best-effort) sebelum token lokal dihapus,
+  // supaya salinan token lama tidak bisa dipakai lagi setelah sign-out.
+  if(oldToken)void api.act({token:oldToken,kind:"logout",payload:"{}"}).catch(()=>{});
+  clearAccountState();
+  clearLegacyLocalData();void clearLegacyDraftBatches();
+  // Riwayat lokal langsung pindah ke scope guest; scope akun lama tetap
+  // tersimpan dan dimuat lagi saat akun yang sama masuk kembali.
+  setRecentSearches(loadScopedLocal("suica-recent-searches",null,[]));
+  setReadChapters(loadScopedLocal("suica-read-chapters",null,[]));
+  setCommSeen(loadScopedLocal("suica-comm-seen",null,{}));
+  localStorage.removeItem("suica-token");setToken("");setAvatarMenu(false);setView({name:"home"});
+  if(oldToken){qc.removeQueries({queryKey:["suica",oldToken]});
+   qc.removeQueries({queryKey:["suica-admin",oldToken]});}
   // Keluar akun selalu kembali ke beranda, termasuk URL-nya.
   if(window.location.pathname!=="/"||window.location.hash)window.history.pushState(null,"","/");
   window.scrollTo({top:0,behavior:"instant" as ScrollBehavior});showToast("Signed out.");};
@@ -2848,7 +3015,7 @@ export function App(){
   if(label==="For You"){setExBrowse("");go({name:"foryou"});return;}
   if(label==="Random")setExRandomSeed(Math.floor(Math.random()*1e9)+1);
   setExBrowse(label);setExAdv(false);setExFiltersOpen(false);go({name:"explore"});};
- const rememberSearch=(q:string)=>{const t=q.trim();if(!t)return;const next=[t,...recentSearches.filter(x=>x.toLowerCase()!==t.toLowerCase())].slice(0,8);setRecentSearches(next);localStorage.setItem("suica-recent-searches",JSON.stringify(next));};
+ const rememberSearch=(q:string)=>{const t=q.trim();if(!t)return;const next=[t,...recentSearches.filter(x=>x.toLowerCase()!==t.toLowerCase())].slice(0,8);setRecentSearches(next);localStorage.setItem(scopedLocalKey("suica-recent-searches",token?me?.id:null),JSON.stringify(next));};
  const saveContentPrefs=(next:D)=>{const n=normalizeContentPrefs(next);setContentPrefs(n);
   try{localStorage.setItem("suica-content-prefs",JSON.stringify(n));}catch{/* private mode */}
   if(token)actMut.mutate({kind:"pref",payload:{key:"contentPrefs",value:JSON.stringify(n)}});};
@@ -3324,7 +3491,7 @@ export function App(){
      {!searchQ.trim()&&<div className="px-1.5 pb-1 pt-0.5">
       {recentSearches.length>0&&<>
        <div className="mb-2 flex items-center justify-between gap-2"><h4 className="text-sm font-bold">Recent searches</h4>
-        <button className="shrink-0 text-sm font-semibold text-sky-300" onClick={()=>{setRecentSearches([]);localStorage.removeItem("suica-recent-searches");}}>Clear</button></div>
+        <button className="shrink-0 text-sm font-semibold text-sky-300" onClick={()=>{setRecentSearches([]);localStorage.removeItem(scopedLocalKey("suica-recent-searches",token?me?.id:null));}}>Clear</button></div>
        <div className="mb-4 flex flex-wrap gap-1.5">{recentSearches.map(r=>(
         <button key={r} className="chip inline-flex max-w-full items-center gap-1.5" onClick={()=>{setSearchQ(r);setSearchActive(0);}}>
          <Icon n="clock" size={13}/><span className="max-w-[220px] truncate">{r}</span></button>))}</div></>}
@@ -5756,7 +5923,7 @@ export function App(){
   const readCount=chs.filter((c:D)=>readSet.has(c.id)).length;
   const allRead=chs.length>0&&readCount===chs.length;
   const saveReadChapters=(next:number[])=>{setReadChapters(next);
-   localStorage.setItem("suica-read-chapters",JSON.stringify(next));};
+   localStorage.setItem(scopedLocalKey("suica-read-chapters",token?me?.id:null),JSON.stringify(next));};
   const toggleReadChapter=(cid:number)=>saveReadChapters(
    readChapters.includes(cid)?readChapters.filter(x=>x!==cid):[...readChapters,cid]);
   const toggleAllRead=()=>{const ids=chs.map((c:D)=>c.id);
@@ -7142,7 +7309,7 @@ export function App(){
     case "chapters":{const groups:D[]=[];
      for(let i=0;i<chs.length;i+=10)groups.push(chs.slice(i,i+10));
      const toggleRead=(id:number)=>{const next=readChapters.includes(id)?readChapters.filter(x=>x!==id):[...readChapters,id];
-      setReadChapters(next);localStorage.setItem("suica-read-chapters",JSON.stringify(next));};
+      setReadChapters(next);localStorage.setItem(scopedLocalKey("suica-read-chapters",token?me?.id:null),JSON.stringify(next));};
      return <div>{sheetTitle("Chapters",true)}
       {groups.map((grp:D,gi:number)=>(
        <div key={gi} className="mb-3">
@@ -7413,7 +7580,7 @@ export function App(){
   const detailRaw=detailId?(data.communityPosts||[]).find((x:D)=>x.id===detailId):null;
   const detail=detailRaw&&!(detailRaw.adult&&safeMode&&me?.role!=="admin"&&detailRaw.userId!==me?.id)?detailRaw:null;
   const markSeen=(key:string)=>{const next={...commSeen,[key]:Date.now()};
-   setCommSeen(next);try{localStorage.setItem("suica-comm-seen",JSON.stringify(next));}catch{/* abaikan */}};
+   setCommSeen(next);try{localStorage.setItem(scopedLocalKey("suica-comm-seen",token?me?.id:null),JSON.stringify(next));}catch{/* abaikan */}};
   const roomUnread=(id:string)=>{const last=roomMsgs(id)[0];
    return !!last&&last.userId!==me?.id&&new Date(last.createdAt).getTime()>(commSeen["room:"+id]||0);};
   const forumUnread=(cat?:string)=>allForum.filter((x:D)=>(!cat||x.category===cat)
@@ -7429,8 +7596,10 @@ export function App(){
    setBusy(true);
    try{const prepared=await (await loadLazyTools()).compressPageImage(file);
     if(prepared.blob.size>2500000)throw new Error("That image is still too big after compression (max 2.5 MB).");
+    const dataBase64=await blobToBase64(prepared.blob);
+    if(localStorage.getItem("suica-token")!==token)return; // sign-out/ganti akun selagi proses
     set({name:file.name,url:URL.createObjectURL(prepared.blob),
-     dataBase64:await blobToBase64(prepared.blob),mimeType:prepared.mime});
+     dataBase64,mimeType:prepared.mime});
    }catch(e){setErr(e instanceof Error?e.message:"We couldn't read that image. Try a different file.");}
    setBusy(false);};
   const imgPayload=(img:D)=>img?{imageBase64:img.dataBase64,imageMimeType:img.mimeType}:{};
@@ -11497,6 +11666,7 @@ export function App(){
        :<><p className="mt-1 text-sm leading-relaxed" style={{color:"var(--dim)"}}>Add a second step at sign-in with an authenticator app (TOTP). The QR code is generated on your device; the secret never leaves {siteName}.</p>
          <button className="btn mt-3" onClick={async()=>{
           try{const r=await api.act({token,kind:"totpSetup",payload:"{}"});
+           if(localStorage.getItem("suica-token")!==token)return;
            if(r.ok&&r.data)setTotpSetup(JSON.parse(r.data));else showToast(r.message,r.ok?"success":"error");}
           catch(err){showToast(String(err));}}}>Set up 2FA</button></>}
     </div>
@@ -11630,6 +11800,7 @@ export function App(){
     if(!site.publicApiKeysEnabled){showToast("Public API keys are off for now.");return;}
     try{const r=await api.act({token,kind:"apiKeyCreate",payload:"{}"});
      showToast(r.message,r.ok?"success":"error");
+     if(localStorage.getItem("suica-token")!==token)return;
      if(r.ok&&r.data){setApiKeyShown(r.data);setApiTest({...apiTest,key:r.data});qc.invalidateQueries({queryKey:["suica"]});}}
     catch(err){showToast(String(err));}};
    content=<div className="space-y-5">
@@ -11676,7 +11847,7 @@ export function App(){
       {mobileDevs===null
        ?<button className="ghost mt-3 text-sm" onClick={async()=>{
           try{const r=await api.mobileApi({op:"devices",token,payload:"{}"});
-           setMobileDevs(r.ok?JSON.parse(r.data||"{}").devices||[]:[]);
+           if(localStorage.getItem("suica-token")===token)setMobileDevs(r.ok?JSON.parse(r.data||"{}").devices||[]:[]);
            if(!r.ok)showToast(r.message,"error");}catch(err){showToast(String(err),"error");}}}>Show devices</button>
        :mobileDevs.length===0
         ?<p className="mt-3 text-sm" style={{color:"var(--dim)"}}>No mobile devices signed in yet.</p>
@@ -11854,7 +12025,7 @@ export function App(){
          </span>
          <button className="btn !py-1.5 text-sm" onClick={()=>setOfflineOpen(x)}>Read offline</button>
          <button className="ghost !py-1.5 text-sm text-red-300" aria-label={`Remove ${x.seriesTitle} chapter ${x.number} from offline library`}
-          onClick={()=>askConfirm("Remove offline chapter?","The downloaded pages will be deleted from this device. You can download them again anytime.",async()=>{await deleteOfflineChapter(x.chapterId,x.pageUrls||[]);setOfflineChapters(await loadOfflineChapters());showToast("Removed from offline library.");})}>Remove</button>
+          onClick={()=>askConfirm("Remove offline chapter?","The downloaded pages will be deleted from this device. You can download them again anytime.",async()=>{await deleteOfflineChapter(x.chapterId,x.pageUrls||[]);setOfflineChapters(await loadOfflineChapters(me?.id));showToast("Removed from offline library.");})}>Remove</button>
         </div>))}</div>
       :<div className="panel mt-4 p-6 text-center">
         <span className="text-sky-300"><Icon n="download" size={36}/></span>

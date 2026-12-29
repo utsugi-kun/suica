@@ -128,6 +128,28 @@ check("profile name defaults/backfills to username",
     !(await call("appAuthExchange", { code: issued2.data, state })).ok);
 }
 
+// --- logout web: sesi yang dipresentasikan dicabut, sesi lain tetap hidup ---
+// (Pakai akun existing + dua login: register baru akan menghabiskan
+// bucket rate-limit register per IP yang dipakai test berikutnya.)
+{
+  const first = await login("carol");
+  const firstTok = first.token as string;
+  const second = await login("carol");
+  check("second web session for same account works",
+    first.ok && second.ok && second.token && second.token !== firstTok
+    && (await boot(second.token)).me.username === "carol");
+  check("web logout ok", (await act(firstTok, "logout", {})).ok);
+  check("logged-out token rejected by bootstrap (me null)",
+    (await boot(firstTok)).me === null);
+  check("other session of same account stays alive after logout",
+    (await boot(second.token)).me.username === "carol"
+    && (await boot(carolTok)).me.username === "carol");
+  check("web logout idempotent for revoked/empty/wrong token",
+    (await act(firstTok, "logout", {})).ok
+    && (await act("", "logout", {})).ok
+    && (await act("token-yang-salah", "logout", {})).ok);
+}
+
 // --- mobile API: token device, bookmark/progress/komentar, early ---
 {
   const mob = async (op: string, token = "", payload: unknown = {}) => {

@@ -2840,6 +2840,15 @@ export const Actions={
   return{ok:true,message:"Selamat datang, "+displayName(r.user)+"!",token};
  }}),
  act:defineAction({description:"Performs a signed-in Suica interaction such as bookmarking, rating, commenting, listing, uploading, or joining a group. seriesView/chapterView also work for guests.",request:z.object({token:z.string().max(200),kind:z.string().max(60),payload:z.string().max(40000000)}),response:ok,async handler(ctx,args){
+  // Logout web: hapus baris sesi untuk token yang dipresentasikan saja
+  // (sesi lain akun yang sama tetap hidup). Idempoten — token kosong,
+  // salah, atau sudah dicabut tetap ok, dan jalan juga saat maintenance
+  // atau akun banned supaya sign-out selalu bisa mengakhiri sesi.
+  if(args.kind==="logout"){
+   if(args.token)await ctx.db<typeof s>().delete(s.sessions)
+    .where(eq(s.sessions.token,args.token));
+   ctx.invalidateQueries();
+   return{ok:true,message:"Signed out."};}
   const user=await me(ctx,args.token);
   // View counts jalan juga buat guest (kartu seri nunjukin views, jadi
   // pembaca tanpa akun tetap kehitung). Hanya konten yang memang bisa
