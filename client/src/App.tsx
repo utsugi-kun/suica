@@ -10,6 +10,7 @@ import { SynopsisText } from "./synopsis";
 import { isHttpsImageSrc, normalizeNovelContent, novelBlocks, novelContentToText, sanitizeNovelHtml } from "../../server/src/novel-html";
 import { AdBody, ReaderAdSlot } from "./ad-slot";
 import { Icon } from "./icons";
+import suicaIcon from "./assets/suica-icon";
 import { BufferedPageImage } from "./reader-preload";
 import { AGE_ACK_KEY, ageGateDecision, normalizeCharacterRole, badgeCatalog, badgeTierIcon, badgeTierColor, parseEquippedBadges, badgeSlotLimit, isAnimatedImage } from "../../server/src/shared-rules";
 const coverSrc=(s:any):string|undefined=>s?.coverUrl?.startsWith("./")?s.coverUrl.slice(1):s?.coverUrl;
@@ -2824,11 +2825,10 @@ export function App(){
   setMeta("property","og:title",siteName);
   setMeta("property","og:description",site.seoDescription||site.tagline||"");
   setMeta("property","og:type","website");
-  if(site.logoUrl)setMeta("property","og:image",site.logoUrl);
-  if(site.faviconUrl){
-   let link=document.head.querySelector('link[rel="icon"]') as HTMLLinkElement|null;
+  setMeta("property","og:image",site.logoUrl||suicaIcon);
+  {let link=document.head.querySelector('link[rel="icon"]') as HTMLLinkElement|null;
    if(!link){link=document.createElement("link");link.rel="icon";document.head.appendChild(link);}
-   link.href=site.faviconUrl;}
+   link.href=site.faviconUrl||suicaIcon;}
  },[data.site,siteName]); // eslint-disable-line
  // In-app push alerts: while Suica is open, new notifications raise a browser
  // notification (background web push needs a service worker + push server,
@@ -3306,7 +3306,7 @@ export function App(){
       ?"absolute left-1/2 shrink-0 -translate-x-1/2 whitespace-nowrap text-[17px] font-black tracking-[0.12em] sm:text-xl md:static md:translate-x-0"
       :"shrink-0 whitespace-nowrap text-lg font-black tracking-[0.14em] sm:text-xl"}
      onClick={()=>go({name:"home"})} aria-label={`${siteName} home`}>
-     {site.logoUrl?<span className="inline-flex items-center gap-2"><img src={site.logoUrl} alt="" className="h-8 w-auto max-w-[120px] object-contain"/>{siteName.toUpperCase()}</span>:siteName.toUpperCase()}</button>
+     <span className="inline-flex items-center gap-2"><img src={site.logoUrl||suicaIcon} alt="" className="h-8 w-8 rounded-lg object-contain"/>{siteName.toUpperCase()}</span></button>
     <button className="inp mx-auto hidden max-w-md flex-1 items-center gap-2 text-left text-sm md:flex" style={{color:"var(--dim)"}} onClick={()=>setSearchOpen(true)} aria-label="Search">
      <Icon n="search" size={16}/><span className="flex-1">Search series, users, groups…</span><kbd className="rounded border px-1.5 text-[11px]" style={{borderColor:"var(--border-strong)"}}>Ctrl K</kbd>
     </button>
@@ -4446,7 +4446,7 @@ export function App(){
     </span></button>
     <span className="flex items-center gap-4 px-1.5 pb-1 pt-2.5 text-[13px]" style={{color:"var(--text-soft)"}}>
      <span className="inline-flex items-center gap-1.5" title="Views"><Icon n="eye" size={16}/>{(l.views||0).toLocaleString("en-US")}</span>
-     <span className="inline-flex items-center gap-1.5" title="Likes"><Icon n="thumb" size={15}/>{(l.likes||0).toLocaleString("en-US")}</span>
+     <span className="inline-flex items-center gap-1.5" title="Score"><Icon n="arrowUp" size={15}/>{(l.likes||0).toLocaleString("en-US")}</span>
      <span className="inline-flex items-center gap-1.5" title="Series in this list"><Icon n="book" size={15}/>{items.length}</span>
      <span className="ml-auto inline-flex min-w-0 items-center gap-1.5 rounded-[7px] py-0.5 pl-0.5 pr-2.5" style={{background:"var(--input)"}}>
       {userAvatarLink(owner,20)}{userLink(owner,{className:"max-w-[130px] truncate font-medium text-white"})}
@@ -4533,7 +4533,7 @@ export function App(){
      </ul>
     </div>
     <div className="mt-5 grid grid-cols-2 gap-x-4 gap-y-4 border-t pt-4 sm:grid-cols-3 lg:grid-cols-6" style={{borderColor:"var(--border)"}}>
-     {[["Views",fmt(l.views||0)],["Upvotes",(l.likes||0).toLocaleString("en-US")],["Series",String(items.length)],["Avg. rating",items.length?avgRating.toFixed(1):"—"],["Bookmarks",(l.saves||0).toLocaleString("en-US")],["Created",createdLabel]].map(([label,value])=>(
+     {[["Views",fmt(l.views||0)],["Score",(l.likes||0).toLocaleString("en-US")],["Series",String(items.length)],["Avg. rating",items.length?avgRating.toFixed(1):"—"],["Bookmarks",(l.saves||0).toLocaleString("en-US")],["Created",createdLabel]].map(([label,value])=>(
       <div key={label}><div className="text-[11px] font-bold uppercase tracking-wider" style={{color:"var(--dim)"}}>{label}</div>
        <div className="mt-0.5 text-[15px] font-semibold sm:text-base">{value}</div></div>))}
     </div>
@@ -4542,8 +4542,8 @@ export function App(){
     {genres.map(([g,n])=><button key={g} className="chip shrink-0 !px-3.5 !py-1.5 !text-sm" onClick={()=>preset({genre:g})} aria-label={`Explore ${g} series`}>{g} <span style={{color:"var(--dim)"}}>· {n}</span></button>)}
    </div>}
    <div className="mt-4 flex flex-wrap gap-2">
-    <button className="inline-flex items-center gap-2 rounded-[10px] border px-4 py-2 text-sm font-semibold transition-transform active:scale-95" style={actionBtn(liked)} aria-pressed={liked} onClick={()=>act("likeList",{id})}><Icon n="thumb" size={16}/>Like</button>
-    <button className="inline-flex items-center rounded-[10px] border px-3 py-2 transition-transform active:scale-95" style={actionBtn(disliked)} aria-pressed={disliked} aria-label="Dislike this list" onClick={()=>act("dislikeList",{id})}><Icon n="thumbDown" size={16}/></button>
+    <button className="inline-flex items-center gap-2 rounded-[10px] border px-4 py-2 text-sm font-semibold transition-transform active:scale-95" style={actionBtn(liked)} aria-pressed={liked} aria-label="Upvote this list" onClick={()=>act("likeList",{id})}><Icon n="arrowUp" size={16}/>Upvote</button>
+    <button className="inline-flex items-center gap-2 rounded-[10px] border px-4 py-2 text-sm font-semibold transition-transform active:scale-95" style={actionBtn(disliked)} aria-pressed={disliked} aria-label="Downvote this list" onClick={()=>act("dislikeList",{id})}><Icon n="arrowDown" size={16}/>Downvote</button>
     <button className="inline-flex items-center gap-2 rounded-[10px] border px-4 py-2 text-sm font-semibold transition-transform active:scale-95" style={actionBtn(saved)} aria-pressed={saved} onClick={()=>act("saveList",{id})}><Icon n="heart" size={16}/>{saved?"Saved":"Save"}</button>
     <button className="ghost inline-flex items-center gap-2 text-sm font-semibold" onClick={shareList}><Icon n="share" size={16}/>Share</button>
     {!mine&&<button className="ghost inline-flex items-center gap-2 text-sm font-semibold" onClick={()=>act("forkList",{id})}><Icon n="fork" size={16}/>Fork</button>}
@@ -5099,14 +5099,43 @@ export function App(){
   </div>;};
  const likedCommentIds=(data.prefs.likedComments||"").split(",").filter(Boolean);
  const dislikedCommentIds=(data.prefs.dislikedComments||"").split(",").filter(Boolean);
+ // Upvote/downvote: panah atas/bawah + skor net di tengah (kolom likes
+ // lama). Label terlihat di tombol besar (list), aria-label+title di
+ // kontrol ringkas. Pref liked*/disliked* lama tetap sumber state.
+ const prefIdSet=(key:string)=>new Set((data.prefs[key]||"").split(",").filter(Boolean));
+ const voteControl=(score:number,up:boolean,down:boolean,onUp:()=>void,onDown:()=>void,
+  upLabel:string,downLabel:string,size=15)=>(
+  <span className="inline-flex items-center gap-1">
+   <button aria-label={upLabel} title="Upvote" aria-pressed={up}
+    style={up?{color:"var(--accent2)"}:{}} onClick={onUp}><Icon n="arrowUp" size={size}/></button>
+   <b style={{color:"var(--text-soft)"}}>{fmt(score)}</b>
+   <button aria-label={downLabel} title="Downvote" aria-pressed={down}
+    style={down?{color:"#f87171"}:{}} onClick={onDown}><Icon n="arrowDown" size={size}/></button>
+  </span>);
+ const commentVote=(c:D,size=13)=>voteControl(c.likes||0,
+  likedCommentIds.includes(String(c.id)),dislikedCommentIds.includes(String(c.id)),
+  ()=>me?act("likeComment",{id:c.id}):setAuthOpen(true),
+  ()=>me?act("dislikeComment",{id:c.id}):setAuthOpen(true),
+  c.kind==="review"?"Upvote review":"Upvote comment",
+  c.kind==="review"?"Downvote review":"Downvote comment",size);
+ const postVote=(x:D,size=13)=>voteControl(x.likes||0,
+  prefIdSet("likedPosts").has(String(x.id)),prefIdSet("dislikedPosts").has(String(x.id)),
+  ()=>me?act("likePost",{id:x.id}):setAuthOpen(true),
+  ()=>me?act("dislikePost",{id:x.id}):setAuthOpen(true),
+  "Upvote post","Downvote post",size);
+ const momentVote=(m:D,size=14)=>voteControl(m.likes||0,
+  prefIdSet("likedMoments").has(String(m.id)),prefIdSet("dislikedMoments").has(String(m.id)),
+  ()=>me?act("likeMoment",{id:m.id}):setAuthOpen(true),
+  ()=>me?act("dislikeMoment",{id:m.id}):setAuthOpen(true),
+  "Upvote moment","Downvote moment",size);
  const sortComments=(rows:D[],sort:string)=>[...rows].sort((a:D,b:D)=>
   sort==="Newest"?new Date(b.createdAt).getTime()-new Date(a.createdAt).getTime()
   :sort==="Oldest"?new Date(a.createdAt).getTime()-new Date(b.createdAt).getTime()
-  :sort==="Most liked"?b.likes-a.likes
+  :sort==="Most upvoted"||sort==="Most liked"?b.likes-a.likes
   :(b.likes-a.likes)||(new Date(b.createdAt).getTime()-new Date(a.createdAt).getTime()));
  const commentSortRow=(sort:string,set:(v:string)=>void,label:string)=>(<div className="mt-4 flex items-center gap-2">
    <Select className="inp !w-auto !rounded-xl font-medium" aria-label={label} value={sort} onChange={e=>set(e.target.value)}>
-    {["Relevant","Newest","Oldest","Most liked"].map(o=><option key={o} value={o}>{o}</option>)}</Select>
+    {["Relevant","Newest","Oldest","Most upvoted"].map(o=><option key={o} value={o}>{o}</option>)}</Select>
    <button className="ghost !rounded-xl !px-3" aria-pressed={showReplies}
     aria-label={showReplies?"Hide replies":"Show replies"} title={showReplies?"Hide replies":"Show replies"}
     style={showReplies?{borderColor:"var(--accent)",color:"var(--accent-soft)"}:{}}
@@ -5628,6 +5657,7 @@ export function App(){
          </div>
          {x.body&&<p data-no-i18n className="mt-0.5 whitespace-pre-wrap break-words text-[15px] leading-relaxed">{richText(x.body,g.id)}</p>}
          {pollView("post",x.id)}
+         <div className="mt-1 text-xs" style={{color:"var(--dim)"}}>{postVote(x)}</div>
         </div>
        </div>);})
       :<p className="py-8 text-center text-sm" style={{color:"var(--dim)"}}>
@@ -5876,7 +5906,7 @@ export function App(){
    {c.imageUrl&&<img src={c.imageUrl} alt={`Image attached to ${dname(u)}'s comment`} loading="lazy"
      className="mt-2.5 block max-h-[420px] w-auto max-w-full rounded-xl border object-contain" style={{borderColor:"var(--border)"}}/>}
    <div className="mt-2 flex gap-3 text-xs" style={{color:"var(--dim)"}}>
-    <button className="inline-flex items-center gap-1 hover:text-sky-300" onClick={()=>act("likeComment",{id:c.id})}><Icon n="heart" size={13}/>{c.likes}</button>
+    {commentVote(c)}
     <button className="hover:text-sky-300" aria-pressed={(data.prefs.savedComments||"").split(",").includes(String(c.id))}
      onClick={()=>{const cur=(data.prefs.savedComments||"").split(",").filter(Boolean);const has=cur.includes(String(c.id));
       act("pref",{key:"savedComments",value:(has?cur.filter((x:string)=>x!==String(c.id)):[...cur,String(c.id)]).join(",")});}}>
@@ -5890,7 +5920,8 @@ export function App(){
      {r.body&&<p data-no-i18n className="mt-1 whitespace-pre-wrap break-words text-sm">{richText(r.body,r.groupId||c.groupId||undefined)}</p>}
      {pollView("comment",r.id)}
      {r.imageUrl&&<img src={r.imageUrl} alt={`Image attached to ${dname(ru)}'s reply`} loading="lazy"
-       className="mt-2 block max-h-[300px] w-auto max-w-full rounded-xl border object-contain" style={{borderColor:"var(--border)"}}/>}</div>;})}
+       className="mt-2 block max-h-[300px] w-auto max-w-full rounded-xl border object-contain" style={{borderColor:"var(--border)"}}/>}
+     <div className="mt-1.5 text-xs" style={{color:"var(--dim)"}}>{commentVote(r)}</div></div>;})}
   </div>);};
  const commentForm=(seriesId:number|null,chapterId:number|null,kind="comment",listId:number|null=null)=>(
   !site.commentsOpen&&me?.role!=="admin"
@@ -6164,7 +6195,7 @@ export function App(){
           onClick={()=>scrollToDiscussion("Reviews")}
           aria-label={`Review by ${dname(u)}: ${String(r.body).slice(0,60)}`}>
           <span className="flex items-baseline gap-2">
-           <b className="inline-flex items-center gap-1 text-sky-300"><Icon n="heart" size={13}/>{r.likes}</b>
+           <b className="inline-flex items-center gap-1 text-sky-300" title="Score"><Icon n="arrowUp" size={13}/>{r.likes}</b>
            <b className="min-w-0 flex-1 truncate">{String(r.body).split(".")[0]||"Review"}</b></span>
           <span className="mt-1.5 block text-sm leading-relaxed line-clamp-3" style={{color:"var(--dim)"}}>{r.body}</span>
           {r.imageUrl&&<img src={r.imageUrl} alt="" loading="lazy"
@@ -6314,7 +6345,6 @@ export function App(){
             .sort((a:D,b:D)=>momentSort==="Top"
              ?(b.likes||0)-(a.likes||0)||new Date(b.createdAt).getTime()-new Date(a.createdAt).getTime()
              :new Date(b.createdAt).getTime()-new Date(a.createdAt).getTime());
-           const likedMomentIds=(data.prefs.likedMoments||"").split(",").filter(Boolean);
            return <>
            <div className="flex flex-wrap items-center gap-2">
             <span className="text-sm" style={{color:"var(--dim)"}}>
@@ -6340,7 +6370,7 @@ export function App(){
            {shownMoments.length?<div className="columns-2 gap-3 md:columns-3">
             {shownMoments.map((m:D)=>{const u=userById(m.userId);
              const ch=m.chapterId?chs.find((c:D)=>c.id===m.chapterId):undefined;
-             const src=m.imageUrl||coverSrc(s);const liked=likedMomentIds.includes(String(m.id));
+             const src=m.imageUrl||coverSrc(s);
              return(
             <article key={m.id} className="panel mb-3 break-inside-avoid overflow-hidden !rounded-2xl">
              <div className="relative">
@@ -6363,11 +6393,7 @@ export function App(){
                {userAvatarLink(u,24)}
                <span className="min-w-0 flex-1 truncate text-xs" style={{color:"var(--dim)"}}>
                 {authorName(u)} · {ago(m.createdAt)}</span>
-               <button className="inline-flex shrink-0 items-center gap-1 rounded-lg px-1.5 py-1 text-xs font-bold"
-                style={{color:liked?"#f472b6":"var(--dim)"}} aria-pressed={liked}
-                aria-label={liked?"Unlike this moment":"Like this moment"}
-                onClick={()=>me?act("likeMoment",{id:m.id}):setAuthOpen(true)}>
-                <Icon n="heart" size={14}/>{m.likes||0}</button>
+               <span className="shrink-0 text-xs font-bold">{momentVote(m)}</span>
                {momentDeleteBtn(m)}
               </div>
              </div>
@@ -7755,6 +7781,7 @@ export function App(){
         {p.imageUrl&&<img src={p.imageUrl} alt="Chat attachment" loading="lazy"
          className="mt-1.5 max-h-72 w-auto max-w-full rounded-xl border object-contain" style={{borderColor:"var(--border)"}}/>}
         <div className="mt-1 flex flex-wrap items-center gap-1.5">
+         <span className="text-xs" style={{color:"var(--dim)"}}>{postVote(p)}</span>
          {reacts.map(([emoji,ids]:D)=><button key={emoji}
           className="flex h-6 items-center rounded-[7px] border px-2 text-xs transition hover:bg-white/5"
           style={me&&ids.includes(me.id)?{borderColor:"var(--accent)",background:"color-mix(in srgb,var(--accent) 18%,transparent)"}:{borderColor:"var(--border)"}}
@@ -8129,9 +8156,7 @@ export function App(){
       {c.imageUrl&&<img src={c.imageUrl} alt="Comment attachment" loading="lazy"
        className="mt-2 max-h-72 w-auto max-w-full rounded-xl border object-contain" style={{borderColor:"var(--border)"}}/>}
       <div className="mt-1 flex flex-wrap gap-3 text-[13px]" style={{color:"var(--dim)"}}>
-       <button aria-pressed={likedCommentIds.includes(String(c.id))}
-        style={likedCommentIds.includes(String(c.id))?{color:"var(--accent-soft)"}:{}}
-        onClick={()=>me?act("likeComment",{id:c.id}):setAuthOpen(true)}><span className="inline-flex items-center gap-1"><Icon n="arrowUp" size={13}/>{fmt(c.likes||0)}</span></button>
+       {commentVote(c)}
        {me&&(!detail.closed||me.role==="admin")&&<button className="font-medium hover:text-sky-300"
         onClick={()=>{setCommCommentReplyTo(commCommentReplyTo===c.id?null:c.id);setCommCommentReplyBody("");}}>Reply</button>}
        {me&&(c.userId===me.id||me.role==="admin")&&<button className="text-red-300"
@@ -9445,7 +9470,7 @@ export function App(){
 
  const DOCS:Record<string,[string,string][]>={
   Rules:[["Be kind","Be decent to each other — readers, uploaders, and translators alike. Harassment, hate speech, and picking on someone gets removed, and repeat offenders can be banned."],["No spam","Posting the same thing over and over, dropping scam links, or promoting yourself outside the places meant for it gets removed."],["Spoilers","Keep big reveals in the #spoilers channel, or mark them clearly. Unmarked major spoilers in general areas will be taken down."],["Uploads","Uploading is only for admins and for members with the Uploader role or higher in a verified uploader/scanlator group. Only share series and chapters you actually have the right to share. And before you publish, check the duplicate warning — duplicate series should be merged into one."],["Adult content","If a series is 18+, tag it that way. Unmarked adult content gets hidden, and doing it repeatedly costs you your upload access."],["Enforcement","Depending on how serious it is and whether it's happened before, that can mean a warning, having content removed, a temporary restriction, or a permanent ban. You can check where you stand under Account standing in your profile."]],
-  Guide:[["Finding something to read","Head to Explore to filter by genre, type, tag, and status, or hit Ctrl+K and search across series, users, groups, lists, and characters."],["Tracking your library","On any series page, set where you are with it — Reading, Plan to Read, Completed, On Hold, Dropped, or Favorite — and it'll show up under Your Bookmarks."],["The reader","Open a chapter and the floating toolbar has the rest: settings for width, gap, mode, and auto-scroll, plus the chapter list, comments, likes, bookmarks, and your saved moments."],["Lists and groups","Make public or private lists from any series page, browse what other readers have put together, and join a group to find people with taste like yours."],["Uploading","Uploading is for admins and for members with the Uploader role or higher in a verified uploader or scanlator group. Every chapter is tied to a translation source — your uploader group, or Official / a translator credit if you're an admin — and the same chapter number can exist once per source. Adding a new series starts with a duplicate check (the Suica catalog, plus outside candidates); if it's already here, add your chapters to the existing series instead. A new series opens in Edit Series first, where you can finish its details and add its characters (name, role, and an optional image) before uploading chapters; characters show on the series page, and the section stays hidden while there are none. Chapters can be dropped in as .cbz/.zip archives or folders, with numbers picked up from the file names, then saved as drafts, queued as Ready, scheduled, or published with one button. New uploaders go through admin review and have a daily cap; trusted uploaders publish straight away. Not in a group yet? You can request a series or start an uploader group from Upload."],["Scanlator groups & sources","Scanlator groups are verified teams an admin has approved, based on their name, external link, and what they translate. Inside a group the roles are Leader, Administrator, Uploader, and Member, and only Uploader and above can publish under the group's name. Follow a group to hear about new releases; joining is by invite, and you can switch invites off in Profile → Preferences. On a series page you can filter chapters by source, see how complete each source is in the Uploaders tab, vote for the translation you prefer, and switch source mid-read without losing your chapter. Uploader points grow as readers finish chapters."],["Leveling up","Reputation grows from likes on your comments and posts, commenting, posting, chatting, forum threads, and groups, up to 10,000. Your level and rank live on the Leaderboard."]],
+  Guide:[["Finding something to read","Head to Explore to filter by genre, type, tag, and status, or hit Ctrl+K and search across series, users, groups, lists, and characters."],["Tracking your library","On any series page, set where you are with it — Reading, Plan to Read, Completed, On Hold, Dropped, or Favorite — and it'll show up under Your Bookmarks."],["The reader","Open a chapter and the floating toolbar has the rest: settings for width, gap, mode, and auto-scroll, plus the chapter list, comments, likes, bookmarks, and your saved moments."],["Lists and groups","Make public or private lists from any series page, browse what other readers have put together, and join a group to find people with taste like yours."],["Uploading","Uploading is for admins and for members with the Uploader role or higher in a verified uploader or scanlator group. Every chapter is tied to a translation source — your uploader group, or Official / a translator credit if you're an admin — and the same chapter number can exist once per source. Adding a new series starts with a duplicate check (the Suica catalog, plus outside candidates); if it's already here, add your chapters to the existing series instead. A new series opens in Edit Series first, where you can finish its details and add its characters (name, role, and an optional image) before uploading chapters; characters show on the series page, and the section stays hidden while there are none. Chapters can be dropped in as .cbz/.zip archives or folders, with numbers picked up from the file names, then saved as drafts, queued as Ready, scheduled, or published with one button. New uploaders go through admin review and have a daily cap; trusted uploaders publish straight away. Not in a group yet? You can request a series or start an uploader group from Upload."],["Scanlator groups & sources","Scanlator groups are verified teams an admin has approved, based on their name, external link, and what they translate. Inside a group the roles are Leader, Administrator, Uploader, and Member, and only Uploader and above can publish under the group's name. Follow a group to hear about new releases; joining is by invite, and you can switch invites off in Profile → Preferences. On a series page you can filter chapters by source, see how complete each source is in the Uploaders tab, vote for the translation you prefer, and switch source mid-read without losing your chapter. Uploader points grow as readers finish chapters."],["Leveling up","Reputation grows from upvotes on your comments and posts, commenting, posting, chatting, forum threads, and groups, up to 10,000. Your level and rank live on the Leaderboard."]],
   Privacy:[["What we store","The basics the site needs to work: your username, email, profile, bookmarks, ratings, lists, comments, posts, reading history, and preferences."],["What we never do","We don't sell your data, and your email is never shown to other readers."],["Safe mode","Safe mode only shows series that aren't 18+. 18+ mode only shows series tagged 18+, and only after you've confirmed your age. Your choice is saved on your account and your device."],["Direct messages","Only you and the person you're talking to can see your messages."],["Deleting data","You can delete your own comments, lists, and bookmarks from your profile whenever you like. To remove your account altogether, ask an admin."]],
   Changelog:[["December 18, 2026 — Scanlator groups & translation sources","Verified scanlator/uploader groups with Leader, Administrator, Uploader, and Member roles; invite-only membership with an Allow group invites toggle and a 50-group cap; per-chapter sources (group, individual, Official, translator credit) with multi-source chapter numbers, source filtering, coverage, translation votes, and a reader source switcher; group Releases tabs, leader pings, thread pin/tag/close moderation, role-labeled profile chips, and uploader points from finished reads."],["December 18, 2026 — Reader & home refresh","The novel reader gained serif columns, themes, font choices, paragraph comments, listen mode, find-in-chapter, and saved passages. Home became customizable: reorder or hide any rail, and dismiss the announcement banner for good. Premium was rebuilt with gifting, and direct messages gained requests with a safety attestation."],["December 17, 2026 — Blue tone & motion","Suica's accent moved to blue across sliders, toggles, progress bars, and charts. Rails gained hover arrows, the hero became a swipeable carousel, modals and drawers animate in, and the reader chrome auto-hides while you scroll."],["December 16, 2026 — Community update","Browse Lists arrived with cover collages, alongside Groups, the Leaderboard, and a three-column Community with channels and direct messages. Uploads gained duplicate detection and follower notifications."],["December 15, 2026 — Account update","The full profile shell landed: statistics with charts and a reading heatmap, a notification preferences matrix, badges, moments, history, liked chapters, favorite characters, and blocked users."],["December 13, 2026 — Suica 1.0 launch","Home with Continue Reading, bookmarks, and trending; Explore with full filters and 18 sort orders; series pages with chapters, reviews, characters, and similar titles; and a black reader with settings, chapters, and comments drawers."]],
   Install:[["Add to home screen","Open Suica in your phone's browser, open the browser menu, and choose Add to Home Screen / Install app. After that it opens full-screen, like any other app."],["Desktop","In Chrome or Edge, click the install icon in the address bar, or use menu → Install Suica."],["Offline reading","Premium members can download chapters from the reader toolbar and read them offline."],["Trouble installing?","Make sure your browser is up to date and JavaScript is on, then reload the page and give it another go."]]};
@@ -10187,7 +10212,7 @@ export function App(){
        <div key={c.id} className="panel flex items-start gap-3 p-3">
         <div className="min-w-0 flex-1">
          {userLink(c.username,{className:"text-sm font-bold"})}
-         <span className="text-xs" style={{color:"var(--dim)"}}> · {c.kind}{c.seriesTitle?" · "+c.seriesTitle:""} · {ago(c.createdAt)} · <span className="inline-flex items-center gap-0.5"><Icon n="heart" size={11}/>{c.likes}</span></span>
+         <span className="text-xs" style={{color:"var(--dim)"}}> · {c.kind}{c.seriesTitle?" · "+c.seriesTitle:""} · {ago(c.createdAt)} · <span className="inline-flex items-center gap-0.5"><Icon n="arrowUp" size={11}/>{c.likes}</span></span>
          {c.hidden?<span className="ml-1.5 rounded bg-red-500/20 px-1.5 py-0.5 text-[10px] font-bold text-red-300">HIDDEN</span>:null}
          <p className="mt-1 line-clamp-3 text-sm">{c.body}</p></div>
         <button className="ghost shrink-0 !py-1.5 text-sm text-red-300" onClick={()=>askConfirm("Delete comment?","This comment and its replies will be deleted.",()=>adminAct("commentDelete",{id:c.id}))}>Delete</button>
@@ -10199,7 +10224,7 @@ export function App(){
        <div key={post.id} className="panel flex items-start gap-3 p-3">
         <div className="min-w-0 flex-1">
          {userLink(post.username,{className:"text-sm font-bold"})}
-         <span className="text-xs" style={{color:"var(--dim)"}}> · #{post.channel} · {ago(post.createdAt)} · <span className="inline-flex items-center gap-0.5"><Icon n="heart" size={11}/>{post.likes}</span></span>
+         <span className="text-xs" style={{color:"var(--dim)"}}> · #{post.channel} · {ago(post.createdAt)} · <span className="inline-flex items-center gap-0.5"><Icon n="arrowUp" size={11}/>{post.likes}</span></span>
          {post.hidden?<span className="ml-1.5 rounded bg-red-500/20 px-1.5 py-0.5 text-[10px] font-bold text-red-300">HIDDEN</span>:null}
          <p className="mt-1 line-clamp-3 text-sm">{post.body}</p></div>
         <button className="ghost shrink-0 !py-1.5 text-sm text-red-300" onClick={()=>askConfirm("Delete post?","This community post will be deleted.",()=>adminAct("postDelete",{id:post.id}))}>Delete</button>
@@ -11027,7 +11052,7 @@ export function App(){
        {pollView("comment",c.id)}
        <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs"
         style={{color:"var(--dim)"}}>
-        <span>{ago(c.createdAt)} · <span className="inline-flex items-center gap-0.5"><Icon n="heart" size={11}/>{c.likes||0}</span>{c.kind==="review"?" · Review":""}</span>
+        <span>{ago(c.createdAt)} · <span className="inline-flex items-center gap-0.5"><Icon n="arrowUp" size={11}/>{c.likes||0}</span>{c.kind==="review"?" · Review":""}</span>
         {ser&&<button className="min-w-0 truncate font-semibold text-sky-300 hover:underline"
          onClick={()=>openSeries(ser.id)}>{ser.title}</button>}
        </p></article>;})}</div>
@@ -11524,13 +11549,14 @@ export function App(){
      {wallPosts.length?wallPosts.map((p:D)=>{const u=userById(p.userId);return(
       <article key={p.id} className={"panel p-4"+freshCls(p)}><div className="flex items-center gap-2">{userAvatarLink(u,32)}
        <span>{authorName(u)}
-       <span className="block text-xs" style={{color:"var(--dim)"}}>{ago(p.createdAt)} · <span className="inline-flex items-center gap-0.5"><Icon n="heart" size={11}/>{p.likes}</span></span></span></div>
+       <span className="block text-xs" style={{color:"var(--dim)"}}>{ago(p.createdAt)}</span></span></div>
        {p.body&&<p data-no-i18n className="mt-2 whitespace-pre-wrap break-words text-sm">{richText(p.body)}</p>}
-       {pollView("post",p.id)}</article>);})
+       {pollView("post",p.id)}
+       <div className="mt-2 text-xs" style={{color:"var(--dim)"}}>{postVote(p)}</div></article>);})
       :emptyCard("msg","Your wall is quiet","Posts visitors leave here will collect on your wall.")}
     </div>}
     {pubTab==="Posts"&&(myPosts.length?<div className="space-y-3">{myPosts.map((p:D)=>(
-      <article key={p.id} className="panel p-4"><span className="text-xs" style={{color:"var(--dim)"}}>#{p.channel} · {ago(p.createdAt)} · <span className="inline-flex items-center gap-0.5"><Icon n="heart" size={11}/>{p.likes}</span></span>
+      <article key={p.id} className="panel p-4"><span className="text-xs" style={{color:"var(--dim)"}}>#{p.channel} · {ago(p.createdAt)} · <span className="inline-flex items-center gap-0.5"><Icon n="arrowUp" size={11}/>{p.likes}</span></span>
        {p.body&&<p data-no-i18n className="mt-1 whitespace-pre-wrap break-words text-sm">{richText(p.body)}</p>}
        {pollView("post",p.id)}</article>))}</div>
      :emptyCard("msg","No posts yet","Posts and reviews you write in the forums will collect here."))}
@@ -12178,9 +12204,10 @@ export function App(){
       {prefToggle("commentBadges","Show badges in comments","Display reader badges next to usernames.",true)}
      </div>
      <label className="mt-3 block text-sm font-medium">Default comment sort
-      <Select className="inp mt-1" aria-label="Default comment sort" value={data.prefs.commentSort||"Latest"}
+      <Select className="inp mt-1" aria-label="Default comment sort"
+       value={data.prefs.commentSort==="Most liked"?"Most upvoted":data.prefs.commentSort||"Latest"}
        onChange={e=>act("pref",{key:"commentSort",value:e.target.value})}>
-       {["Latest","Oldest","Most liked"].map(o=><option key={o}>{o}</option>)}
+       {["Latest","Oldest","Most upvoted"].map(o=><option key={o}>{o}</option>)}
       </Select></label>
     </div>}
     {prefTab==="Bookmarks"&&<div className="panel p-4">
@@ -12864,7 +12891,7 @@ export function App(){
       </span>
       <span className="flex items-center gap-4 px-1.5 pb-1 pt-2.5 text-[13px]" style={{color:"var(--text-soft)"}}>
        <span className="inline-flex items-center gap-1.5"><Icon n="eye" size={16}/>0</span>
-       <span className="inline-flex items-center gap-1.5"><Icon n="thumb" size={15}/>0</span>
+       <span className="inline-flex items-center gap-1.5" title="Score"><Icon n="arrowUp" size={15}/>0</span>
        <span className="inline-flex items-center gap-1.5"><Icon n="book" size={15}/>{items.length}</span>
        <span className="ml-auto inline-flex items-center gap-1.5 rounded-[7px] py-0.5 pl-0.5 pr-2.5" style={{background:"var(--input)"}}>
         <Avatar u={me} size={20}/><span data-no-i18n className="max-w-[130px] truncate font-medium text-white">{dname(me)}</span></span>
@@ -12981,7 +13008,7 @@ export function App(){
      {savedTab==="Posts"&&(savedPosts.length&&savedKind!=="Reviews"?<div className="space-y-3">{savedPosts.map((x:D)=>{const u=userById(x.userId);return(
        <article key={x.id} className="panel p-4"><div className="flex items-center gap-2">{userAvatarLink(u,32)}
         <span className="min-w-0 flex-1">{authorName(u)}
-        <span className="block text-xs" style={{color:"var(--dim)"}}>#{x.channel} · {ago(x.createdAt)} · <span className="inline-flex items-center gap-0.5"><Icon n="heart" size={11}/>{x.likes}</span></span></span>
+        <span className="block text-xs" style={{color:"var(--dim)"}}>#{x.channel} · {ago(x.createdAt)} · <span className="inline-flex items-center gap-0.5"><Icon n="arrowUp" size={11}/>{x.likes}</span></span></span>
         <button className="ghost text-xs" onClick={()=>act("pref",{key:"savedPosts",value:savedPostIds.filter((id:string)=>id!==String(x.id)).join(",")})}>Unsave</button></div>
         {x.body&&<p data-no-i18n className="mt-2 whitespace-pre-wrap break-words text-sm leading-relaxed">{richText(x.body)}</p>}
         {pollView("post",x.id)}</article>);})}</div>
@@ -13010,6 +13037,7 @@ export function App(){
      <div className="min-w-0 flex-1">
       <div className="flex items-center gap-2">{userAvatarLink(u,22)}
        <span className="min-w-0 flex-1 truncate text-xs" style={{color:"var(--dim)"}}>{m.userId===me.id?userLink(me,{label:"You"}):userLink(u)} · {ago(m.createdAt)}</span>
+       <span className="shrink-0 text-xs" style={{color:"var(--dim)"}}>{momentVote(m)}</span>
        {momentDeleteBtn(m)}</div>
       <b data-no-i18n className="mt-1 block truncate">{s.title}</b>
       {momentMedia(m,m.imageUrl)}
@@ -13231,7 +13259,7 @@ export function App(){
    const repliesReceived=data.comments.filter((c:D)=>c.parentId&&myComments.some((m:D)=>m.id===c.parentId)).length;
    content=<div>
     <div className="grid grid-cols-4 gap-2 text-center">
-     {[[String(myComments.length),"Comments"],[String(likes),"Upvotes"],["0","Downvotes"],[String(repliesReceived),"Replies Received"]].map(([v,l])=>(
+     {[[String(myComments.length),"Comments"],[String(likes),"Score"],[String(myComments.filter((c:D)=>c.kind==="review").length),"Reviews"],[String(repliesReceived),"Replies Received"]].map(([v,l])=>(
       <div key={l} className="panel px-1 py-3">
        <div className="text-lg font-bold">{v}</div>
        <div className="mt-0.5 text-[11px] leading-tight" style={{color:"var(--dim)"}}>{l}</div></div>))}
@@ -13267,7 +13295,7 @@ export function App(){
       .map(([t="",icon=""])=>({value:t,icon}))}/>
     <div className="mt-4 space-y-3">
      {posts.map((p:D)=>(
-      <article key={"p"+p.id} className="panel p-4"><span className="text-xs" style={{color:"var(--dim)"}}>#{p.channel} · {ago(p.createdAt)} · <span className="inline-flex items-center gap-0.5"><Icon n="heart" size={11}/>{p.likes}</span></span>
+      <article key={"p"+p.id} className="panel p-4"><span className="text-xs" style={{color:"var(--dim)"}}>#{p.channel} · {ago(p.createdAt)} · <span className="inline-flex items-center gap-0.5"><Icon n="arrowUp" size={11}/>{p.likes}</span></span>
        {p.body&&<p data-no-i18n className="mt-1 whitespace-pre-wrap break-words text-sm">{richText(p.body)}</p>}
        {pollView("post",p.id)}</article>))}
      {revs.map((c:D)=>commentBlock(c,true))}

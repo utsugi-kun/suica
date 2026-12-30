@@ -50,7 +50,7 @@ export type BadgeDef={id:string;cat:string;name:string;desc:string;icon:string;c
 // tidak bisa di-farm dari bookmark/rating/baca/upload seperti EXP dulu).
 // Skala poinnya diperbesar dari rumus awal supaya angkanya terasa,
 // dengan cap harian per aktivitas yang sama (persis hosted):
-// - like diterima di komentar/post/forum/grup/momen: +5 per like
+// - upvote diterima di komentar/post/forum/grup/momen: +5 per skor net positif
 // - komentar & balasan forum: +5 (maks +50/hari), review +10 ekstra (maks +30/hari)
 // - thread forum & post forum grup: +15 (maks +45/hari), post wall: +5 (maks +15/hari)
 // - chat komunitas & chat grup: +5 per 5 pesan (maks +20/hari)
@@ -104,7 +104,7 @@ export const BADGE_GENRE_DEFS:[string,string,string,string[]][]=[
  ["Slice of Life","coffee","#34d399",["coffee","sofa","sun","heart"]],
  ["Supernatural","eye","#c084fc",["eye","moon","ghost","sparkle"]]];
 export const BADGE_CATALOG:BadgeDef[]=[
- {id:"reputation",cat:"REPUTATION",name:"Reputation",desc:"Earned, never given. Likes, comments, posts, chat, forum, and groups add up to 10,000 at most.",
+ {id:"reputation",cat:"REPUTATION",name:"Reputation",desc:"Earned, never given. Upvotes, comments, posts, chat, forum, and groups add up to 10,000 at most.",
   icon:"feather",color:"#a78bfa",stat:"reputation",unit:"reputation",
   icons:["sprout","feather","wind","gem","planet","infinity"],
   steps:[[25,"Awakened"],[100,"Ascended"],[300,"Transcended"],[1000,"Mythic"],[2500,"Celestial"],[5000,"Eternal"]]},

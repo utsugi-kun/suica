@@ -780,6 +780,15 @@ check("moment capture saves page + note + spoiler, image resolves to page",
     && (await act(carolTok, "likeMoment", { id: m.id })).ok
     && (sqlite.query("SELECT likes FROM moments WHERE id=?").get(m.id) as any).likes === 0
     && !(await act("", "likeMoment", { id: m.id })).ok);
+  check("moment downvote net score, upvote replaces, alias score/myVote",
+    (await act(carolTok, "dislikeMoment", { id: m.id })).ok
+    && (sqlite.query("SELECT likes FROM moments WHERE id=?").get(m.id) as any).likes === -1
+    && (await boot(carolTok)).allMoments.find((x: any) => x.id === m.id)?.score === -1
+    && (await boot(carolTok)).allMoments.find((x: any) => x.id === m.id)?.myVote === -1
+    && (await act(carolTok, "likeMoment", { id: m.id })).ok
+    && (sqlite.query("SELECT likes FROM moments WHERE id=?").get(m.id) as any).likes === 1
+    && (await act(carolTok, "likeMoment", { id: m.id })).ok
+    && (sqlite.query("SELECT likes FROM moments WHERE id=?").get(m.id) as any).likes === 0);
   check("only owner (or admin) deletes a moment",
     !(await act(carolTok, "momentDelete", { id: m.id })).ok
     && (await act(bobTok, "momentDelete", { id: m.id })).ok
@@ -970,6 +979,15 @@ await act(aliceTok, "createList", { name: "Alice list", isPublic: true, seriesId
 const listId = (sqlite.query("SELECT id FROM lists WHERE name='Alice list'").get() as any).id;
 check("non-owner toggleListItem rejected", !(await act(bobTok, "toggleListItem", { listId, seriesId: 2 })).ok);
 check("non-owner deleteList rejected", !(await act(bobTok, "deleteList", { id: listId })).ok);
+check("list downvote net score, upvote replaces, alias score/myVote",
+  (await act(bobTok, "dislikeList", { id: listId })).ok
+  && (sqlite.query("SELECT likes FROM lists WHERE id=?").get(listId) as any).likes === -1
+  && (await boot(bobTok)).lists.find((x: any) => x.id === listId)?.score === -1
+  && (await boot(bobTok)).lists.find((x: any) => x.id === listId)?.myVote === -1
+  && (await act(bobTok, "likeList", { id: listId })).ok
+  && (sqlite.query("SELECT likes FROM lists WHERE id=?").get(listId) as any).likes === 1
+  && (await act(bobTok, "likeList", { id: listId })).ok
+  && (sqlite.query("SELECT likes FROM lists WHERE id=?").get(listId) as any).likes === 0);
 check("list items intact after IDOR attempts",
   (sqlite.query("SELECT COUNT(*) n FROM list_items WHERE list_id=?").get(listId) as any).n === 1);
 // Picker "Add series" di halaman list memakai aksi toggleListItem yang
@@ -1965,6 +1983,9 @@ const kitsu = parseKitsuNovelCandidates({ data: [{
         "SELECT likes,dislikes FROM community_posts WHERE id=?").get(safePost.id) as any;
       return row.likes === 0 && row.dislikes === 1; })()
     && (await boot(aliceTok)).communityPosts.find((x: any) => x.id === safePost.id)?.score === -1
+    && (await boot(aliceTok)).communityPosts.find((x: any) => x.id === safePost.id)?.upvotes === 0
+    && (await boot(aliceTok)).communityPosts.find((x: any) => x.id === safePost.id)?.downvotes === 1
+    && (await boot(aliceTok)).communityPosts.find((x: any) => x.id === safePost.id)?.myVote === -1
     && !(((await boot(aliceTok)).prefs.likedCommunityPosts || "").split(",").includes(String(safePost.id)))
     && ((await boot(aliceTok)).prefs.dislikedCommunityPosts || "").split(",").includes(String(safePost.id)));
   check("downvote toggles off, upvote via vote restores score",
@@ -3281,6 +3302,17 @@ const kitsu = parseKitsuNovelCandidates({ data: [{
     ownMoment.ok && ownMoment.json.moment.author.emailVerified === true
     && (await mob("momentLike", bTok, { momentId: ownMoment.json.moment.id })).ok
     && (await mob("momentDelete", aTok, { momentId: ownMoment.json.moment.id })).ok);
+  const voteWall = await mob("postCreate", aTok,
+    { channel: "wall:alice", body: "Vote wall tes" });
+  const voteDown = await mob("postDownvote", bTok,
+    { postId: voteWall.json.post.id });
+  const voteUp = await mob("postUpvote", bTok,
+    { postId: voteWall.json.post.id });
+  check("mobile post downvote/upvote net score + alias, delete sendiri",
+    voteWall.ok && voteDown.ok && voteDown.json.score === -1
+    && voteDown.json.likes === -1 && voteDown.json.myVote === -1
+    && voteUp.ok && voteUp.json.score === 1 && voteUp.json.myVote === 1
+    && (await mob("postDelete", aTok, { postId: voteWall.json.post.id })).ok);
   check("mobile gifSearch tanpa kunci error jujur, guest 401",
     !(await mob("gifSearch", aTok, { query: "kucing" })).ok
     && (await mob("gifSearch", "", { query: "kucing" })).status === 401

@@ -2629,9 +2629,23 @@ export const Actions={
   const groupEmojisOut=await Promise.all(allGroupEmojis.filter(e=>groupVisible(e.groupId)).map(async e=>({id:e.id,groupId:e.groupId,
    name:e.name,url:await ctx.blobs.getUrl(e.blobKey).catch(()=>null),mime:e.mime,
    width:e.width,height:e.height,animated:!!e.animated,createdBy:e.createdBy,createdAt:e.createdAt.toISOString()})));
+  // Alias vote semantik: likes lama = skor net (komentar/list/post/
+  // forum grup/moment), communityPosts punya likes+dislikes terpisah.
+  // Field lama tetap dikirim; score/myVote (+upvotes/downvotes di
+  // komunitas) hanya tambahan, app lama tidak berubah perilakunya.
+  const voteSet=(key:string)=>new Set(String(mine.prefs?.[key]||"").split(",").filter(Boolean));
+  const myVoteOf=(up:Set<string>,down:Set<string>,id:number)=>
+   up.has(String(id))?1:down.has(String(id))?-1:0;
+  const vComments=[voteSet("likedComments"),voteSet("dislikedComments")] as const;
+  const vLists=[voteSet("likedLists"),voteSet("dislikedLists")] as const;
+  const vGroupPosts=[voteSet("likedGroupPosts"),voteSet("dislikedGroupPosts")] as const;
+  const vPosts=[voteSet("likedPosts"),voteSet("dislikedPosts")] as const;
+  const vCommunity=[voteSet("likedCommunityPosts"),voteSet("dislikedCommunityPosts")] as const;
+  const vMoments=[voteSet("likedMoments"),voteSet("dislikedMoments")] as const;
   const commentsOut=await Promise.all(allComments
    .filter(c=>commentVisible(c)&&(!c.listId||visibleListIds.has(c.listId)))
-   .map(async c=>({...c,imageUrl:c.imageBlobKey?await ctx.blobs.getUrl(c.imageBlobKey).catch(()=>null):null})));
+   .map(async c=>({...c,score:c.likes,myVote:myVoteOf(vComments[0],vComments[1],c.id),
+    imageUrl:c.imageBlobKey?await ctx.blobs.getUrl(c.imageBlobKey).catch(()=>null):null})));
   // Emoji situs: semua tampil untuk semua viewer (shortcode global).
   const [allSiteEmojis,allPolls,allPollVotes]=await Promise.all([
    db.select().from(s.siteEmojis).orderBy(asc(s.siteEmojis.name)),
@@ -2695,17 +2709,22 @@ export const Actions={
     pageUrls:(pageMap.get(c.id)||[]).map(x=>x.url),
     pageIdxs:(pageMap.get(c.id)||[]).map(x=>x.idx)})),users:pubUsers,userFollows:userFollowsOut,
    comments:commentsOut,
-   lists:visibleLists.filter(l=>!bannedIds.has(l.userId)),listItems:allItems.filter(i=>visibleListIds.has(i.listId)&&visibleSeriesIds.has(i.seriesId)),
-   groups:groupsOut,groupEmojis:groupEmojisOut,siteEmojis:siteEmojisOut,polls:pollsOut,groupPosts:allGroupPosts.filter(x=>!bannedIds.has(x.userId)&&groupVisible(x.groupId)),groupMembers:allGroupMembers.filter(m=>!bannedIds.has(m.userId)).map(m=>({...m,role:normRole(m.role)})),characters:await Promise.all(allChars.filter(c=>visibleSeriesIds.has(c.seriesId))
+   lists:visibleLists.filter(l=>!bannedIds.has(l.userId))
+    .map(l=>({...l,score:l.likes,myVote:myVoteOf(vLists[0],vLists[1],l.id)})),listItems:allItems.filter(i=>visibleListIds.has(i.listId)&&visibleSeriesIds.has(i.seriesId)),
+   groups:groupsOut,groupEmojis:groupEmojisOut,siteEmojis:siteEmojisOut,polls:pollsOut,groupPosts:allGroupPosts.filter(x=>!bannedIds.has(x.userId)&&groupVisible(x.groupId))
+    .map(x=>({...x,score:x.likes,myVote:myVoteOf(vGroupPosts[0],vGroupPosts[1],x.id)})),groupMembers:allGroupMembers.filter(m=>!bannedIds.has(m.userId)).map(m=>({...m,role:normRole(m.role)})),characters:await Promise.all(allChars.filter(c=>visibleSeriesIds.has(c.seriesId))
     .sort((a,b)=>a.id-b.id).map(async c=>({id:c.id,seriesId:c.seriesId,name:c.name,role:normalizeCharacterRole(c.role),description:c.description||"",hue:c.hue,
      imageUrl:c.imageBlobKey?await ctx.blobs.getUrl(c.imageBlobKey).catch(()=>null):null}))),
    posts:await Promise.all(allPosts.filter(postVisible).map(async x=>{const{imageBlobKey,...rest}=x;
-    return{...rest,reactions:parseReactions(x.reactions),
+    return{...rest,score:x.likes,myVote:myVoteOf(vPosts[0],vPosts[1],x.id),
+     reactions:parseReactions(x.reactions),
      imageUrl:imageBlobKey?await ctx.blobs.getUrl(imageBlobKey).catch(()=>null):null};})),
    communityPosts:await Promise.all(allCommunityPosts.filter(communityVisible)
     .map(async x=>{const{imageBlobKey,...rest}=x;
      return{...rest,adult:!!x.adult,pinned:!!x.pinned,closed:!!x.closed,hidden:!!x.hidden,
       tags:cleanForumTags(x.tags),score:(x.likes||0)-(x.dislikes||0),
+      upvotes:x.likes||0,downvotes:x.dislikes||0,
+      myVote:myVoteOf(vCommunity[0],vCommunity[1],x.id),
       // Body rich text disaring lagi di jalan keluar; teks polos lama utuh.
       body:isNovelHtml(x.body)?sanitizeNovelHtml(x.body,communityHtmlOpts(site)):x.body,
       commentCount:allComments.filter(c=>c.communityPostId===x.id&&commentVisible(c)).length,
@@ -2713,7 +2732,7 @@ export const Actions={
    // Gambar moment: unggahan sendiri, atau halaman chapter yang
    // ditangkap di reader (pageIndex) — dirujuk, tidak diduplikasi,
    // supaya menghapus moment tidak ikut menghapus halaman chapter.
-   allMoments:await Promise.all(allMoments.filter(m=>!bannedIds.has(m.userId)&&visibleSeriesIds.has(m.seriesId)&&(!m.chapterId||visibleChapterIds.has(m.chapterId))).map(async m=>({...m,spoiler:!!m.spoiler,
+   allMoments:await Promise.all(allMoments.filter(m=>!bannedIds.has(m.userId)&&visibleSeriesIds.has(m.seriesId)&&(!m.chapterId||visibleChapterIds.has(m.chapterId))).map(async m=>({...m,score:m.likes,myVote:myVoteOf(vMoments[0],vMoments[1],m.id),spoiler:!!m.spoiler,
     imageUrl:m.imageBlobKey?await ctx.blobs.getUrl(m.imageBlobKey).catch(()=>null)
      :(m.chapterId&&m.pageIndex!==null&&m.pageIndex!==undefined
        ?(pageMap.get(m.chapterId)||[])[m.pageIndex]?.url||null:null)}))),
@@ -2722,7 +2741,7 @@ export const Actions={
    ratings:(mine.ratings||[]).filter((r:any)=>visibleSeriesIds.has(r.seriesId)),
    history:(mine.history||[]).filter((h:any)=>visibleSeriesIds.has(h.seriesId)),
    likedChapterIds:(mine.likedChapterIds||[]).filter((id:number)=>visibleChapterIds.has(id)),
-   moments:await Promise.all((mine.moments||[]).filter((m:any)=>visibleSeriesIds.has(m.seriesId)&&(!m.chapterId||visibleChapterIds.has(m.chapterId))).map(async (m:any)=>({...m,spoiler:!!m.spoiler,
+   moments:await Promise.all((mine.moments||[]).filter((m:any)=>visibleSeriesIds.has(m.seriesId)&&(!m.chapterId||visibleChapterIds.has(m.chapterId))).map(async (m:any)=>({...m,score:m.likes,myVote:myVoteOf(vMoments[0],vMoments[1],m.id),spoiler:!!m.spoiler,
     imageUrl:m.imageBlobKey?await ctx.blobs.getUrl(m.imageBlobKey).catch(()=>null)
      :(m.chapterId&&m.pageIndex!==null&&m.pageIndex!==undefined
        ?(pageMap.get(m.chapterId)||[])[m.pageIndex]?.url||null:null)})))});
@@ -3188,15 +3207,18 @@ export const Actions={
      await db.update(s.comments).set({body}).where(eq(s.comments.id,c.id));
      message=(c.kind==="review"?"Review":"Comment")+" updated.";break;}
    case "listView":{const [lst]=await db.select().from(s.lists).where(eq(s.lists.id,p.id));if(lst&&(lst.isPublic||lst.userId===uid))await db.update(s.lists).set({views:lst.views+1}).where(eq(s.lists.id,p.id));message="View counted.";break;}
+   // Upvote/downvote list: kolom likes lama = skor net (tanpa migrasi);
+   // pref likedLists/dislikedLists lama tetap dipakai apa adanya.
    case "likeList":{const [lst]=await db.select().from(s.lists).where(eq(s.lists.id,p.id));if(!lst||(!lst.isPublic&&lst.userId!==uid))return{ok:false,message:"That list no longer exists."};
-     const on=await toggleIdPref(ctx,uid,"likedLists",p.id);
-     if(on)await removeIdPref(ctx,uid,"dislikedLists",p.id);
-     await db.update(s.lists).set({likes:Math.max(0,lst.likes+(on?1:-1))}).where(eq(s.lists.id,p.id));
-     message=on?"List liked.":"Like removed.";break;}
+     const on=await toggleIdPref(ctx,uid,"likedLists",p.id);let delta=on?1:-1;
+     if(on&&await removeIdPref(ctx,uid,"dislikedLists",p.id))delta+=1;
+     await db.update(s.lists).set({likes:lst.likes+delta}).where(eq(s.lists.id,p.id));
+     message=on?"Upvoted.":"Upvote removed.";break;}
    case "dislikeList":{const [lst]=await db.select().from(s.lists).where(eq(s.lists.id,p.id));if(!lst||(!lst.isPublic&&lst.userId!==uid))return{ok:false,message:"That list no longer exists."};
-     const on=await toggleIdPref(ctx,uid,"dislikedLists",p.id);
-     if(on&&await removeIdPref(ctx,uid,"likedLists",p.id))await db.update(s.lists).set({likes:Math.max(0,lst.likes-1)}).where(eq(s.lists.id,p.id));
-     message=on?"List disliked.":"Dislike removed.";break;}
+     const on=await toggleIdPref(ctx,uid,"dislikedLists",p.id);let delta=on?-1:1;
+     if(on&&await removeIdPref(ctx,uid,"likedLists",p.id))delta-=1;
+     await db.update(s.lists).set({likes:lst.likes+delta}).where(eq(s.lists.id,p.id));
+     message=on?"Downvoted.":"Downvote removed.";break;}
    case "saveList":{const [lst]=await db.select().from(s.lists).where(eq(s.lists.id,p.id));if(!lst||(!lst.isPublic&&lst.userId!==uid))return{ok:false,message:"That list no longer exists."};
      const on=await toggleIdPref(ctx,uid,"savedLists",p.id);
      await db.update(s.lists).set({saves:Math.max(0,lst.saves+(on?1:-1))}).where(eq(s.lists.id,p.id));
@@ -4323,14 +4345,22 @@ export const Actions={
       return{ok:false,message:"Only an admin can pin chat messages."};
      await db.update(s.posts).set({pinned:x.pinned?0:1}).where(eq(s.posts.id,x.id));
      message=x.pinned?"Message unpinned.":"Message pinned.";break;}
-   case "likePost":{const [x]=await db.select().from(s.posts).where(eq(s.posts.id,p.id));
+   // Upvote/downvote post (wall/chat): likes lama = skor net, toggle
+   // per akun lewat pref likedPosts/dislikedPosts (dulu likePost +1
+   // tanpa batas/toggle). DM privat tidak bisa divote.
+   case "likePost":case "dislikePost":{const [x]=await db.select().from(s.posts).where(eq(s.posts.id,p.id));
      if(!x||(x.hidden&&user.role!=="admin"&&x.userId!==uid))return{ok:false,message:"That post no longer exists."};
-     if(x.channel.startsWith("dm:")){const pair=parseDmChannel(x.channel);
-      if(!pair||!pair.includes(uid))return{ok:false,message:"That post no longer exists."};}
-     else if(x.channel.startsWith("group:")){
+     if(x.channel.startsWith("dm:"))return{ok:false,message:"That post no longer exists."};
+     if(x.channel.startsWith("group:")){
       const [lg]=await db.select().from(s.groups).where(eq(s.groups.id,Number(x.channel.slice(6))));
       if(!lg||!await canViewGroupContent(ctx,user,lg))return{ok:false,message:"That post no longer exists."};}
-     await db.update(s.posts).set({likes:x.likes+1}).where(eq(s.posts.id,p.id));message="Liked.";break;}
+     const up=args.kind==="likePost";
+     const on=await toggleIdPref(ctx,uid,up?"likedPosts":"dislikedPosts",x.id);
+     let delta=up?(on?1:-1):(on?-1:1);
+     if(on&&await removeIdPref(ctx,uid,up?"dislikedPosts":"likedPosts",x.id))
+      delta+=up?1:-1;
+     await db.update(s.posts).set({likes:x.likes+delta}).where(eq(s.posts.id,x.id));
+     message=on?(up?"Upvoted.":"Downvoted."):(up?"Upvote removed.":"Downvote removed.");break;}
    case "likeChapter":{const [lch]=await db.select().from(s.chapters).where(eq(s.chapters.id,p.id));
      if(!lch||!await canViewChapter(ctx,user,lch))return{ok:false,message:"That chapter is not available."};
      const [ex]=await db.select().from(s.likedChapters).where(and(eq(s.likedChapters.userId,uid),eq(s.likedChapters.chapterId,p.id)));if(ex){await db.delete(s.likedChapters).where(eq(s.likedChapters.id,ex.id));message="Chapter unliked.";}else{await db.insert(s.likedChapters).values({userId:uid,chapterId:p.id});message="Chapter liked.";}break;}
@@ -4419,17 +4449,21 @@ export const Actions={
      if(m.imageBlobKey)await ctx.blobs.delete(m.imageBlobKey).catch(()=>undefined);
      await db.delete(s.moments).where(eq(s.moments.id,m.id));
      message="Saved moment deleted.";break;}
-   // Like moment (sortir Top): toggle per akun lewat pref likedMoments,
-   // pola yang sama dengan likeComment.
-   case "likeMoment":{const [m]=await db.select().from(s.moments).where(eq(s.moments.id,Number(p.id)));
+   // Upvote/downvote moment (sortir Top): likes lama = skor net,
+   // toggle per akun lewat pref likedMoments/dislikedMoments.
+   case "likeMoment":case "dislikeMoment":{const [m]=await db.select().from(s.moments).where(eq(s.moments.id,Number(p.id)));
      if(!m)return{ok:false,message:"That saved moment no longer exists."};
      const [ser]=await db.select().from(s.series).where(eq(s.series.id,m.seriesId));
      if(!ser||!await canViewSeries(ctx,user,ser))
       return{ok:false,message:"That saved moment no longer exists."};
-     const on=await toggleIdPref(ctx,uid,"likedMoments",m.id);
-     await db.update(s.moments).set({likes:Math.max(0,(m.likes||0)+(on?1:-1))})
+     const up=args.kind==="likeMoment";
+     const on=await toggleIdPref(ctx,uid,up?"likedMoments":"dislikedMoments",m.id);
+     let delta=up?(on?1:-1):(on?-1:1);
+     if(on&&await removeIdPref(ctx,uid,up?"dislikedMoments":"likedMoments",m.id))
+      delta+=up?1:-1;
+     await db.update(s.moments).set({likes:(m.likes||0)+delta})
       .where(eq(s.moments.id,m.id));
-     message=on?"Moment liked.":"Moment unliked.";break;}
+     message=on?(up?"Upvoted.":"Downvoted."):(up?"Upvote removed.":"Downvote removed.");break;}
    case "block":{const [ex]=await db.select().from(s.blocked).where(and(eq(s.blocked.userId,uid),eq(s.blocked.name,String(p.name))));if(ex){await db.delete(s.blocked).where(eq(s.blocked.id,ex.id));message="Unblocked "+p.name+".";}else{await db.insert(s.blocked).values({userId:uid,name:String(p.name).slice(0,60)});
      // Block memutus follow dua arah supaya feed Following dan angka
      // followers langsung bersih.
@@ -4912,9 +4946,9 @@ export const Actions={
     counts.set(g,(counts.get(g)||0)+1);
    return[...counts.entries()].map(([name,count])=>({name,count})).sort((a,b)=>b.count-a.count);};
   return{ok:true,message:"",data:JSON.stringify({stats,settings,storage,users,series,reports,
-   comments:allComments.map(c=>({id:c.id,username:nameOf(c.userId),profileName:displayOf(c.userId),kind:c.kind,body:c.body,likes:c.likes,hidden:c.hidden,
+   comments:allComments.map(c=>({id:c.id,username:nameOf(c.userId),profileName:displayOf(c.userId),kind:c.kind,body:c.body,likes:c.likes,score:c.likes,hidden:c.hidden,
     seriesTitle:c.seriesId?allSeries.find(x=>x.id===c.seriesId)?.title||"":"",createdAt:c.createdAt.toISOString()})),
-   posts:allPosts.filter(p=>!p.channel.startsWith("dm:")).map(p=>({id:p.id,username:nameOf(p.userId),profileName:displayOf(p.userId),channel:p.channel,body:p.body,likes:p.likes,hidden:p.hidden,createdAt:p.createdAt.toISOString()})),
+   posts:allPosts.filter(p=>!p.channel.startsWith("dm:")).map(p=>({id:p.id,username:nameOf(p.userId),profileName:displayOf(p.userId),channel:p.channel,body:p.body,likes:p.likes,score:p.likes,hidden:p.hidden,createdAt:p.createdAt.toISOString()})),
    groups:allGroups.map(g=>({id:g.id,name:g.name,description:g.description,link:g.link||"",members:g.members,owner:nameOf(g.ownerId),ownerProfileName:displayOf(g.ownerId),type:g.type,tag:g.tag||"",verified:!!g.verified,translates:g.translates||""})),
    uploaderApplications:allGroupApps.map(a=>({id:a.id,username:nameOf(a.userId),profileName:displayOf(a.userId),name:a.name,link:a.link,description:a.description,
     status:a.status,groupId:a.groupId,group:allGroups.find(g=>g.id===a.groupId)?.name||"",
@@ -5708,7 +5742,9 @@ export const Actions={
   else if(args.token){user=await me(ctx,args.token);
    if(!user)return fail(401,"Invalid or expired session. Sign in again.");}
   if(user?.banned)return fail(403,"This account has been banned by an admin.");
-  const WRITE_OPS=["logout","revokeDevice","bookmarkSet","progressSet","commentPost","commentDelete","commentLike","commentDislike","commentEdit","reviewSet","reviewDelete","act","notificationRead","notificationDelete","pushRegister","pushUnregister","bookmarkImport","unreadMark","report","pollVote","gifSearch","postCreate","postDelete","postReact","postLike","postPin","communityPin","communityClose","groupPostPin","groupPostClose","momentCreate","momentDelete","momentLike"];
+  const WRITE_OPS=["logout","revokeDevice","bookmarkSet","progressSet","commentPost","commentDelete","commentLike","commentDislike","commentEdit","reviewSet","reviewDelete","act","notificationRead","notificationDelete","pushRegister","pushUnregister","bookmarkImport","unreadMark","report","pollVote","gifSearch","postCreate","postDelete","postReact","postLike","postPin","communityPin","communityClose","groupPostPin","groupPostClose","momentCreate","momentDelete","momentLike","momentDislike","postDislike",
+   "commentUpvote","commentDownvote","momentUpvote","momentDownvote",
+   "postUpvote","postDownvote"];
   if(WRITE_OPS.includes(args.op)&&!user)return fail(401,"Sign in first.");
   if(site.maintenance&&user?.role!=="admin"&&args.op!=="logout")
    return fail(503,site.maintenanceMessage||"Suica is under maintenance.");
@@ -5827,7 +5863,7 @@ export const Actions={
      totalVotes:mine.length});}
    return out;};
   // Komentar/review kaya: author+badge, gambar, poll, rating penulis
-  // (review), jumlah balasan, like/dislike saya.
+  // (review), jumlah balasan, vote saya (likes lama = skor net).
   const commentOut=async(rows:(typeof s.comments.$inferSelect)[])=>{
    const authors=await usersById(rows.map(c=>c.userId));
    const polls=await pollMap("comment",rows.map(c=>c.id));
@@ -5852,7 +5888,8 @@ export const Actions={
      listId:c.listId,groupId:c.groupId,groupPostId:c.groupPostId,
      communityPostId:c.communityPostId,
      imageUrl:c.imageBlobKey?await ctx.blobs.getUrl(c.imageBlobKey).catch(()=>null):null,
-     poll:polls.get(c.id)||null,likes:c.likes,
+     poll:polls.get(c.id)||null,likes:c.likes,score:c.likes,
+     myVote:liked.has(String(c.id))?1:disliked.has(String(c.id))?-1:0,
      likedByMe:liked.has(String(c.id)),dislikedByMe:disliked.has(String(c.id)),
      replyCount:replyCounts.get(c.id)||0,
      authorRating:c.kind==="review"&&c.seriesId
@@ -5869,6 +5906,7 @@ export const Actions={
     .where(inArray(s.chapters.id,[...new Set(rows.map(m=>m.chapterId).filter(Boolean) as number[])])):[];
    const chById=new Map(chRows.map(x=>[x.id,x]));
    const liked=new Set(user?(await getPref(ctx,user.id,"likedMoments")).split(",").filter(Boolean):[]);
+   const disliked=new Set(user?(await getPref(ctx,user.id,"dislikedMoments")).split(",").filter(Boolean):[]);
    const commentCounts=new Map<number,number>();
    if(rows.length){
     const cs=await db.select({momentId:s.comments.momentId}).from(s.comments)
@@ -5892,7 +5930,9 @@ export const Actions={
      coverUrl:ser.coverBlobKey?await ctx.blobs.getUrl(ser.coverBlobKey).catch(()=>null):null,
      chapterId:m.chapterId,chapterNumber:m.chapterId?chById.get(m.chapterId)?.number??null:null,
      note:m.note,quote:m.quote,pageIndex:m.pageIndex,spoiler:!!m.spoiler,
-     imageUrl,likes:m.likes,likedByMe:liked.has(String(m.id)),
+     imageUrl,likes:m.likes,score:m.likes,
+     myVote:liked.has(String(m.id))?1:disliked.has(String(m.id))?-1:0,
+     likedByMe:liked.has(String(m.id)),dislikedByMe:disliked.has(String(m.id)),
      commentCount:commentCounts.get(m.id)||0,
      createdAt:m.createdAt.toISOString(),author:await userOut(a),
      mine:m.userId===user?.id});}
@@ -6056,6 +6096,8 @@ export const Actions={
     let homeLayout=null;
     if(user){try{homeLayout=JSON.parse(await getPref(ctx,user.id,"homeLayout")||"null");}
      catch{homeLayout=null;}}
+    const vUp=new Set(user?(await getPref(ctx,user.id,"likedLists")).split(",").filter(Boolean):[]);
+    const vDown=new Set(user?(await getPref(ctx,user.id,"dislikedLists")).split(",").filter(Boolean):[]);
     return done({site:site.siteName,
      latest:await Promise.all(byUpdated.map(x=>card(x,bm.get(x.id)??null))),
      popular:await Promise.all(byViews.map(x=>card(x,bm.get(x.id)??null))),
@@ -6063,7 +6105,8 @@ export const Actions={
      catalog:await Promise.all(all.slice(0,500).map(x=>card(x,bm.get(x.id)??null))),
      homeLayout,
      lists:listRows.map(l=>({id:l.id,name:l.name,description:l.description,
-      isPublic:!!l.isPublic,userId:l.userId,likes:l.likes,views:l.views,
+      isPublic:!!l.isPublic,userId:l.userId,likes:l.likes,score:l.likes,
+      myVote:vUp.has(String(l.id))?1:vDown.has(String(l.id))?-1:0,views:l.views,
       createdAt:l.createdAt.toISOString(),
       seriesIds:itemRows.filter(i=>i.listId===l.id).map(i=>i.seriesId)}))});}
    case "filters":{
@@ -6358,7 +6401,7 @@ export const Actions={
     const featuredIn=featuredLists
      .filter(l=>featuredItems.some(i=>i.listId===l.id)).slice(0,4)
      .map(l=>({id:l.id,name:l.name,description:l.description,
-      isPublic:!!l.isPublic,userId:l.userId,likes:l.likes,views:l.views}));
+      isPublic:!!l.isPublic,userId:l.userId,likes:l.likes,score:l.likes,views:l.views}));
     const momentRows=(await db.select().from(s.moments)
      .where(eq(s.moments.seriesId,ser.id))
      .orderBy(desc(s.moments.likes),desc(s.moments.createdAt)).limit(60))
@@ -6448,7 +6491,7 @@ export const Actions={
      featuredIn.push({id:l.id,name:l.name,description:l.description,
       ownerName:owner?displayName(owner):"reader",ownerId:l.userId,
       owner:owner&&!owner.banned?await userOut(owner):null,
-      itemCount:items.length,isPublic:true,likes:l.likes,views:l.views,
+      itemCount:items.length,isPublic:true,likes:l.likes,score:l.likes,views:l.views,
       cover:firstCover?.coverBlobKey
        ?await ctx.blobs.getUrl(firstCover.coverBlobKey).catch(()=>null):null});}
     return done({characters,moments:await momentOut(readableMoments),
@@ -6749,8 +6792,10 @@ export const Actions={
      await ctx.blobs.delete(r.imageBlobKey).catch(()=>undefined);
     ctx.invalidateQueries();
     return done({commentId:c.id},"Comment deleted.");}
-   case "commentLike":case "commentDislike":{
-    const kind=args.op==="commentLike"?"likeComment":"dislikeComment";
+   case "commentLike":case "commentDislike":
+   case "commentUpvote":case "commentDownvote":{
+    const kind=args.op==="commentLike"||args.op==="commentUpvote"
+     ?"likeComment":"dislikeComment";
     const commentId=Number(p.commentId)||0;
     const r=await actAs(kind,{id:commentId});
     if(!r.ok)return fail(404,r.message);
@@ -6758,7 +6803,10 @@ export const Actions={
     const liked=new Set((await getPref(ctx,user!.id,"likedComments")).split(",").filter(Boolean));
     const disliked=new Set((await getPref(ctx,user!.id,"dislikedComments")).split(",").filter(Boolean));
     return done({commentId,liked:liked.has(String(commentId)),
-     disliked:disliked.has(String(commentId)),likes:c?.likes??0},r.message);}
+     disliked:disliked.has(String(commentId)),likes:c?.likes??0,
+     score:c?.likes??0,
+     myVote:liked.has(String(commentId))?1:disliked.has(String(commentId))?-1:0},
+     r.message);}
    case "moments":{
     const seriesId=Number(p.seriesId)||0,chapterId=Number(p.chapterId)||0;
     const scope=String(p.scope||"all");
@@ -6864,6 +6912,8 @@ export const Actions={
      .orderBy(desc(s.moments.createdAt)).limit(20);
     const blockedNames=user?(await db.select().from(s.blocked)
      .where(eq(s.blocked.userId,user.id))).map(b=>b.name.toLowerCase()):[];
+    const vUp=new Set(user?(await getPref(ctx,user.id,"likedLists")).split(",").filter(Boolean):[]);
+    const vDown=new Set(user?(await getPref(ctx,user.id,"dislikedLists")).split(",").filter(Boolean):[]);
     return done({user:await userOut(target),
      followerCount:follows.filter(f=>f.targetUserId===target.id).length,
      followingCount:follows.filter(f=>f.userId===target.id).length,
@@ -6874,7 +6924,9 @@ export const Actions={
       ...(await groupOut(g)),
       role:normRole(memberRows.find(m=>m.groupId===g.id)?.role||"Member")}))),
      lists:lists.map(l=>({id:l.id,name:l.name,description:l.description,
-      isPublic:!!l.isPublic,likes:l.likes,saves:l.saves,views:l.views,
+      isPublic:!!l.isPublic,likes:l.likes,score:l.likes,
+      myVote:vUp.has(String(l.id))?1:vDown.has(String(l.id))?-1:0,
+      saves:l.saves,views:l.views,
       createdAt:l.createdAt.toISOString()})),
      moments:await momentOut(momentRows)});}
    case "group":{
@@ -6891,6 +6943,8 @@ export const Actions={
      .orderBy(desc(s.groupPosts.pinned),desc(s.groupPosts.createdAt))
      .limit(50):[];
     const postAuthors=await usersById(posts.map(x=>x.userId));
+    const vUp=new Set(user?(await getPref(ctx,user.id,"likedGroupPosts")).split(",").filter(Boolean):[]);
+    const vDown=new Set(user?(await getPref(ctx,user.id,"dislikedGroupPosts")).split(",").filter(Boolean):[]);
     const postPolls=await pollMap("groupPost",posts.map(x=>x.id));
     const postCommentCounts=new Map<number,number>();
     if(posts.length){
@@ -6927,7 +6981,8 @@ export const Actions={
       .filter(x=>postAuthors.has(x.userId)&&!postAuthors.get(x.userId)!.banned)
       .map(async x=>({id:x.id,publicId:x.publicId,groupId:x.groupId,
        category:x.category,title:x.title,body:x.body,tag:x.tag,
-       pinned:!!x.pinned,closed:!!x.closed,likes:x.likes,views:x.views,
+       pinned:!!x.pinned,closed:!!x.closed,likes:x.likes,score:x.likes,
+       myVote:vUp.has(String(x.id))?1:vDown.has(String(x.id))?-1:0,views:x.views,
        commentCount:postCommentCounts.get(x.id)||0,
        poll:postPolls.get(x.id)||null,
        createdAt:x.createdAt.toISOString(),
@@ -7093,7 +7148,8 @@ export const Actions={
       title:cp.title,preview:previewOf(cp.body),tags,
       adult:!!cp.adult,pinned:!!cp.pinned,closed:!!cp.closed,
       imageUrl:cp.imageBlobKey?await ctx.blobs.getUrl(cp.imageBlobKey).catch(()=>null):null,
-      likes:cp.likes,dislikes:cp.dislikes,score:cp.likes-cp.dislikes,
+      likes:cp.likes,dislikes:cp.dislikes,upvotes:cp.likes,downvotes:cp.dislikes,
+      score:cp.likes-cp.dislikes,
       myVote:liked.has(String(cp.id))?1:disliked.has(String(cp.id))?-1:0,
       savedByMe:saved.has(String(cp.id)),views:cp.views||0,
       commentCount:commentCounts.get(cp.id)||0,
@@ -7260,12 +7316,12 @@ export const Actions={
      "rate","likeChapter","createList","editList","deleteList","toggleListItem","saveList",
      "likeList","dislikeList","forkList","listView","requestSeries","communityPost",
      "communityPostSave","communityPostVote","communityPostLike","communityPostView",
-     "communityPostDelete","communityPostPin","communityPostClose","communityImageUpload","moment","momentDelete","likeMoment",
+     "communityPostDelete","communityPostPin","communityPostClose","communityImageUpload","moment","momentDelete","likeMoment","dislikeMoment",
      "profile","pref","adultOptIn","changePassword","changeEmail","changeUsername","googleUnlink",
      "apiKeyCreate","apiKeyRevoke","feedback","clearHistory","deleteHistory",
      "bookmark","bookmarkNote","block","totpSetup","totpEnable","totpDisable",
      "avatarUpload","avatarRemove","profileBannerUpload","profileBannerRemove",
-     "post","postDeleteOwn","postReact","likePost","postPin","report","verifySend",
+     "post","postDeleteOwn","postReact","likePost","dislikePost","postPin","report","verifySend",
      "favChar","sourceVote","dmAttest",
      // composer kaya
      "comment","commentEdit","deleteComment","likeComment","dislikeComment",
@@ -7311,17 +7367,22 @@ export const Actions={
     const r=await actAs("gifSearch",{query:String(p.query||"")});
     return r.ok?done(r.data||{results:[]},r.message):fail(400,r.message);}
    case "postCreate":case "postDelete":case "postReact":case "postLike":
+   case "postDislike":case "postUpvote":case "postDownvote":
    case "postPin":case "communityPin":case "communityClose":
    case "groupPostPin":case "groupPostClose":
-   case "momentCreate":case "momentDelete":case "momentLike":{
+   case "momentCreate":case "momentDelete":case "momentLike":
+   case "momentDislike":case "momentUpvote":case "momentDownvote":{
     // Op khusus permukaan post/wall/chat/DM/forum/moment: delegasi ke
     // handler act web yang sama (validasi, visibilitas, poll, gambar,
     // GIF, mention, reply, gate admin/leader persis web).
     const MAP:Record<string,string>={postCreate:"post",postDelete:"postDeleteOwn",
-     postReact:"postReact",postLike:"likePost",postPin:"postPin",
+     postReact:"postReact",postLike:"likePost",postUpvote:"likePost",
+     postDislike:"dislikePost",postDownvote:"dislikePost",postPin:"postPin",
      communityPin:"communityPostPin",communityClose:"communityPostClose",
      groupPostPin:"groupPostPin",groupPostClose:"groupPostClose",
-     momentCreate:"moment",momentDelete:"momentDelete",momentLike:"likeMoment"};
+     momentCreate:"moment",momentDelete:"momentDelete",momentLike:"likeMoment",
+     momentUpvote:"likeMoment",momentDislike:"dislikeMoment",
+     momentDownvote:"dislikeMoment"};
     const payload:any={...p};
     if(payload.id===undefined)
      payload.id=Number(p.postId)||Number(p.momentId)||Number(p.communityPostId)
@@ -7337,12 +7398,28 @@ export const Actions={
       .where(eq(s.posts.userId,user!.id)).orderBy(desc(s.posts.id)).limit(1);
      const x=rows[0];
      return done({post:x?{id:x.id,userId:x.userId,channel:x.channel,body:x.body,
-      parentId:x.parentId,likes:x.likes,pinned:!!x.pinned,
+      parentId:x.parentId,likes:x.likes,score:x.likes,myVote:0,pinned:!!x.pinned,
       reactions:parseReactions(x.reactions),
       imageUrl:x.imageBlobKey?await ctx.blobs.getUrl(x.imageBlobKey).catch(()=>null):null,
       poll:(await pollMap("post",[x.id])).get(x.id)||null,
       author:await userOut(user!),mine:true,
       createdAt:x.createdAt.toISOString()}:null},r.message);}
+    // Vote post/moment: kembalikan skor + vote saya (field lama likes
+    // tetap ada) supaya app baru tidak perlu refetch.
+    if(["postLike","postDislike","postUpvote","postDownvote"].includes(args.op)){
+     const [x]=await db.select().from(s.posts).where(eq(s.posts.id,Number(payload.id)||0));
+     const up=new Set((await getPref(ctx,user!.id,"likedPosts")).split(",").filter(Boolean));
+     const down=new Set((await getPref(ctx,user!.id,"dislikedPosts")).split(",").filter(Boolean));
+     return done({postId:Number(payload.id)||0,likes:x?.likes??0,score:x?.likes??0,
+      liked:up.has(String(payload.id)),disliked:down.has(String(payload.id)),
+      myVote:up.has(String(payload.id))?1:down.has(String(payload.id))?-1:0},r.message);}
+    if(["momentLike","momentDislike","momentUpvote","momentDownvote"].includes(args.op)){
+     const [m]=await db.select().from(s.moments).where(eq(s.moments.id,Number(payload.id)||0));
+     const up=new Set((await getPref(ctx,user!.id,"likedMoments")).split(",").filter(Boolean));
+     const down=new Set((await getPref(ctx,user!.id,"dislikedMoments")).split(",").filter(Boolean));
+     return done({momentId:Number(payload.id)||0,likes:m?.likes??0,score:m?.likes??0,
+      liked:up.has(String(payload.id)),disliked:down.has(String(payload.id)),
+      myVote:up.has(String(payload.id))?1:down.has(String(payload.id))?-1:0},r.message);}
     return done(r.data||{},r.message);}
    default:return fail(400,"Unknown mobile op.");
   }
