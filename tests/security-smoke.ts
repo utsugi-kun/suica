@@ -3195,6 +3195,97 @@ const kitsu = parseKitsuNovelCandidates({ data: [{
     lbAlice.json.myRank?.rank >= 1
     && typeof lbAlice.json.myRank.reputation === "number"
     && lbAlice.json.users.length === 2 && lbAlice.json.total >= 2);
+  // --- series-extras + emailVerified + op komentar/post khusus ---
+  sqlite.query("DELETE FROM prefs WHERE key='emailVerified' AND user_id IN (?,?)").run(aliceId, bobId);
+  sqlite.query("INSERT INTO prefs (user_id,key,value) VALUES (?,'emailVerified','1')").run(aliceId);
+  sqlite.exec("DELETE FROM characters WHERE series_id=9001");
+  sqlite.exec("INSERT INTO characters (series_id,name,role,description,hue) VALUES (9001,'Hero Tes','Main','Pahlawan tes.',200)");
+  sqlite.exec(`INSERT INTO series (id,title,type,status,genres,tags,synopsis,author,artist,year,hue,adult,approved,created_at,updated_at)
+    VALUES (9903,'Mirip Tes','Manga','Ongoing','Action','','Sinopsis mirip','Lain','',2026,200,0,1,${nowMs},${nowMs})`);
+  sqlite.query(`INSERT INTO lists (id,user_id,name,description,is_public,created_at)
+    VALUES (9901,?,'List Publik Tes','',1,?)`).run(bobId, nowMs);
+  sqlite.exec("INSERT INTO list_items (list_id,series_id) VALUES (9901,9001),(9901,9903)");
+  sqlite.query(`INSERT INTO lists (id,user_id,name,description,is_public,created_at)
+    VALUES (9902,?,'List Privat Tes','',0,?)`).run(bobId, nowMs);
+  sqlite.exec("INSERT INTO list_items (list_id,series_id) VALUES (9902,9001)");
+  await mob("reviewSet", bTok, { seriesId: 9001, score: 5, body: "Review bob biasa" });
+  const extrasGuest = await mob("seriesExtras", "", { seriesId: 9001 });
+  check("series-extras guest karakter+description+image",
+    extrasGuest.ok && extrasGuest.json.characters.some((c: any) => c.name === "Hero Tes"
+      && c.description === "Pahlawan tes." && c.seriesId === 9001
+      && "image" in c && c.role === "Main"));
+  check("series-extras guest moments+author emailVerified",
+    extrasGuest.json.moments.some((m: any) => m.note === "Moment tes api1"
+      && m.author.username === "bob" && m.author.emailVerified === false));
+  check("series-extras topReviews rating tertinggi+verified",
+    extrasGuest.json.topReviews[0]?.author.username === "alice"
+    && extrasGuest.json.topReviews[0]?.authorRating === 9
+    && extrasGuest.json.topReviews[0]?.author.emailVerified === true);
+  check("series-extras similar genre/type",
+    extrasGuest.json.similar.some((x: any) => x.id === 9903));
+  check("series-extras featuredIn list publik saja",
+    extrasGuest.json.featuredIn.some((l: any) => l.id === 9901
+      && l.ownerName && l.ownerId === bobId && l.itemCount === 2 && "cover" in l)
+    && !extrasGuest.json.featuredIn.some((l: any) => l.id === 9902));
+  check("series-extras seri tak terlihat 404",
+    (await mob("seriesExtras", "", { seriesId: 999999 })).status === 404);
+  const meAlice = await mob("me", aTok);
+  const bootAlice = await boot(aliceTok);
+  check("emailVerified boolean di me/bootstrap users+me/leaderboard/feed/profile",
+    meAlice.json.user.emailVerified === true
+    && bootAlice.me.emailVerified === true
+    && bootAlice.users.find((u: any) => u.username === "alice")?.emailVerified === true
+    && bootAlice.users.find((u: any) => u.username === "bob")?.emailVerified === false
+    && lb.json.users.every((x: any) => typeof x.user.emailVerified === "boolean")
+    && feedGuest.json.items.every((x: any) => typeof x.author.emailVerified === "boolean")
+    && (await mob("profile", "", { username: "alice" })).json.user.emailVerified === true
+    && (await mob("group", "", { groupId: 9001 })).json.members
+      .every((m: any) => typeof m.user.emailVerified === "boolean"));
+  // Edit komentar khusus: sendiri ok, orang lain 403.
+  const ownComment = await mob("commentPost", aTok, { seriesId: 9001, body: "Komentar edit tes" });
+  const edited = await mob("commentEdit", aTok,
+    { commentId: ownComment.json.comment.id, body: "Komentar sudah diedit" });
+  check("mobile commentEdit sendiri ok + orang lain 403 + guest 401",
+    edited.ok && edited.json.comment.body === "Komentar sudah diedit"
+    && edited.json.comment.author.emailVerified === true
+    && (await mob("commentEdit", bTok,
+      { commentId: ownComment.json.comment.id, body: "bajak" })).status === 403
+    && (await mob("commentEdit", "",
+      { commentId: ownComment.json.comment.id, body: "x" })).status === 401);
+  // Report groupPost + moment (targetType baru), sendiri ditolak.
+  const gpRow = sqlite.query("SELECT id FROM group_posts WHERE group_id=9001 ORDER BY id DESC").get() as { id: number };
+  const momentRow = sqlite.query("SELECT id FROM moments WHERE series_id=9001 ORDER BY id DESC").get() as { id: number };
+  check("mobile report groupPost+moment ok, report sendiri ditolak",
+    (await mob("report", aTok, { targetType: "groupPost", targetId: gpRow.id, reason: "tes" })).ok
+    && (await mob("report", aTok, { targetType: "moment", targetId: momentRow.id, reason: "tes" })).ok
+    && !(await mob("report", bTok, { targetType: "moment", targetId: momentRow.id, reason: "sendiri" })).ok);
+  // Pin forum/chat: non-admin ditolak handler web, admin via act whitelist.
+  const adminMobTok = (await mob("login", "", { identifier: "admin1", password: STRONG, deviceName: "extras admin" })).json.token;
+  check("mobile pin forum admin ok, non-admin ditolak",
+    !(await mob("communityPin", aTok, { postId: bobThread.id })).ok
+    && (await mob("communityPin", adminMobTok, { postId: bobThread.id })).ok
+    && (await mob("communityPin", adminMobTok, { postId: bobThread.id })).ok
+    && (await mob("act", adminMobTok,
+      { kind: "communityPostPin", payload: { id: bobThread.id } })).ok
+    && (await mob("act", adminMobTok,
+      { kind: "communityPostPin", payload: { id: bobThread.id } })).ok);
+  // Post khusus (wall/chat) + moment khusus + pollVote/gifSearch gate.
+  const wallPost = await mob("postCreate", aTok,
+    { channel: "wall:alice", body: "Halo wall @bob" });
+  check("mobile postCreate wall + author emailVerified + delete sendiri",
+    wallPost.ok && wallPost.json.post.author.emailVerified === true
+    && (await mob("postDelete", aTok, { postId: wallPost.json.post.id })).ok);
+  const ownMoment = await mob("momentCreate", aTok,
+    { seriesId: 9001, note: "Moment alice tes", spoiler: false });
+  check("mobile momentCreate/like/delete khusus",
+    ownMoment.ok && ownMoment.json.moment.author.emailVerified === true
+    && (await mob("momentLike", bTok, { momentId: ownMoment.json.moment.id })).ok
+    && (await mob("momentDelete", aTok, { momentId: ownMoment.json.moment.id })).ok);
+  check("mobile gifSearch tanpa kunci error jujur, guest 401",
+    !(await mob("gifSearch", aTok, { query: "kucing" })).ok
+    && (await mob("gifSearch", "", { query: "kucing" })).status === 401
+    && (await mob("pollVote", "", { pollId: 1, optionIdx: 0 })).status === 401);
+
   // Timeframe: view tercatat per hari, rating ber-timestamp.
   const viewer = "api1-viewer-12345678";
   await act("", "seriesView", { id: 9001, viewer });
@@ -3370,6 +3461,9 @@ try {
   const restLb = await (await fetch(base + "/api/mobile/leaderboard?limit=5")).json() as any;
   const restUnread = await fetch(base + "/api/mobile/unread");
   const restTf = await (await fetch(base + "/api/mobile/search?sort=Most%20Viewed&timeframe=week")).json() as any;
+  const restExtras404 = await fetch(base + "/api/mobile/series-extras?seriesId=999999");
+  check("REST series-extras guest route hidup (404 seri kosong)",
+    restExtras404.status === 404);
   check("REST api1 feed/leaderboard guest + unread 401 + timeframe",
     restFeed.ok === true && Array.isArray(restFeed.data.items)
     && restLb.ok === true && Array.isArray(restLb.data.users)

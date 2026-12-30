@@ -120,6 +120,11 @@ const reputationOf=(u:D)=>Number(u?.reputation??u?.badgeStats?.reputation??0)||0
 const initials=(t:string)=>t.split(/\s+/).filter(Boolean).slice(0,2).map(w=>w[0]).join("").toUpperCase();
 // Nama tampil: profile name bila ada, selain itu username (handle unik).
 const dname=(u:D)=>u?.profileName?.trim()||u?.username||"reader";
+// Ikon email terverifikasi di samping nama (field emailVerified dari
+// server, pref emailVerified="1"); bukan badge equip, selalu tampil.
+const verifiedMark=(u:D,size=14)=>u?.emailVerified
+ ?<span className="inline-flex shrink-0 text-sky-400" title="Email verified"
+   aria-label="Email verified"><Icon n="check2" size={size}/></span>:null;
 // Aturan password baru, cerminan server (register/reset/change).
 const passwordChecks=(pw:string)=>[
  {label:"At least 8 characters",ok:pw.length>=8},
@@ -1271,7 +1276,7 @@ export function App(){
  const [editForm,setEditForm]=useState<D>(null); const [editFormForId,setEditFormForId]=useState(0);
  const [editBusy,setEditBusy]=useState(false); const [editError,setEditError]=useState("");
  const [editLoadingId,setEditLoadingId]=useState(0);
- const [charForm,setCharForm]=useState<D>({id:0,name:"",role:"Supporting",image:null,removeImage:false});
+ const [charForm,setCharForm]=useState<D>({id:0,name:"",role:"Supporting",description:"",image:null,removeImage:false});
  const [charBusy,setCharBusy]=useState(false); const [charError,setCharError]=useState("");
  const charFileRef=useRef<HTMLInputElement|null>(null);
  const [chapterSeriesId,setChapterSeriesId]=useState(0); const [chapterEdit,setChapterEdit]=useState<D>(null);
@@ -2281,7 +2286,7 @@ export function App(){
    return{...f,image:null,removeImage:!!f.id};});};
  const resetCharacterForm=()=>{
   setCharForm((f:D)=>{if(f.image?.url)URL.revokeObjectURL(f.image.url);
-   return{id:0,name:"",role:"Supporting",image:null,removeImage:false};});
+   return{id:0,name:"",role:"Supporting",description:"",image:null,removeImage:false};});
   setCharError("");};
  // Tambah/ubah satu karakter (nama wajib, gambar opsional).
  const submitCharacter=async(seriesId:number)=>{
@@ -2291,7 +2296,7 @@ export function App(){
   setCharBusy(true);setCharError("");
   try{
    const r=await api.act({token,kind:"seriesCharacterSave",payload:JSON.stringify(
-    {seriesId,characterId:charForm.id||undefined,name:charForm.name.trim(),role:charForm.role,
+    {seriesId,characterId:charForm.id||undefined,name:charForm.name.trim(),role:charForm.role,description:(charForm.description||"").trim(),
      imageDataBase64:charForm.image?.dataBase64||"",imageMimeType:charForm.image?.mimeType||"",
      removeImage:!!charForm.removeImage&&!charForm.image})});
    if(!r.ok){setCharError(r.message);setCharBusy(false);return;}
@@ -3330,7 +3335,7 @@ export function App(){
      {me?<div className="relative hidden md:block">
        <button aria-label="Account menu" onClick={()=>{setAvatarMenu(!avatarMenu);setBellMenu(false);}}><Avatar u={me} size={36}/></button>
        {avatarMenu&&<div className="panel dropdown-pop absolute right-0 top-12 z-50 w-56 p-2 shadow-2xl">
-        <div className="px-2 py-2"><div className="font-bold">{dname(me)} <span className="font-normal" style={{color:"var(--dim)"}}>@{me.username}</span> {me.role==="admin"&&<span className="ml-1 rounded bg-red-500/20 px-1.5 py-0.5 text-[10px] font-bold text-red-300">ADMIN</span>}</div>
+        <div className="px-2 py-2"><div className="flex items-center gap-1 font-bold">{dname(me)}{verifiedMark(me)} <span className="font-normal" style={{color:"var(--dim)"}}>@{me.username}</span> {me.role==="admin"&&<span className="ml-1 rounded bg-red-500/20 px-1.5 py-0.5 text-[10px] font-bold text-red-300">ADMIN</span>}</div>
         <div className="text-xs" style={{color:"var(--dim)"}}>{fmt(reputationOf(me))} Reputation</div></div>
         {[["Overview","home"],["Bookmarks","bookmark"],["My lists","list"],["History","clock"],["Notifications","bell"],["Settings","settings"],["Upload","upload"]].map(([label,icon])=>(
          <button key={label} className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm hover:bg-white/5" onClick={()=>label==="Upload"?go({name:"upload"}):go({name:"profile",section:label})}><Icon n={icon||"home"} size={16}/>{label}</button>))}
@@ -3758,7 +3763,7 @@ export function App(){
      {burgerHead("Account")}
      {me?<>
        <button className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left text-[14.5px] hover:bg-white/5 sm:gap-3.5 sm:rounded-xl sm:py-2.5 sm:text-[16px]" onClick={()=>go({name:"profile",section:"Overview"})}>
-        <Avatar u={me} size={30}/><span data-no-i18n className="min-w-0 flex-1 truncate font-medium">{dname(me)}</span>
+        <Avatar u={me} size={30}/><span data-no-i18n className="flex min-w-0 flex-1 items-center gap-1 truncate font-medium">{dname(me)}{verifiedMark(me)}</span>
         <span className="text-xs" style={{color:"var(--dim)"}}>{fmt(reputationOf(me))} Reputation</span></button>
        {burgerRow("Bookmarks","bookmark",()=>go({name:"profile",section:"Bookmarks"}))}
        {burgerRow("Saved lists","heart",()=>go({name:"profile",section:"Saved lists"}))}
@@ -4789,7 +4794,7 @@ export function App(){
    {!hidePill&&repPill(u)}
   </span>;};
  const authorName=(u:D,colored=false)=>(<span className="inline-flex min-w-0 flex-wrap items-center gap-x-[3px] gap-y-0.5">
-   {userLink(u,{className:"truncate text-sm font-bold",style:colored&&u?{color:`hsl(${u.hue??212} 85% 74%)`}:{}})}{userBadges(u)}</span>);
+   {userLink(u,{className:"truncate text-sm font-bold",style:colored&&u?{color:`hsl(${u.hue??212} 85% 74%)`}:{}})}{verifiedMark(u)}{userBadges(u)}</span>);
  // Badge yang sudah dibuka user ini saja (bootstrap earnedBadges:
  // daftar id; nilai stat badge earned ikut di badgeStats). Equip
  // tampil duluan, sisanya tier tertinggi dulu. Badge terkunci tidak
@@ -4915,7 +4920,7 @@ export function App(){
      <span className="relative z-10 -mt-10 shrink-0 rounded-full" style={{boxShadow:"0 0 0 4px var(--surface-deep)"}}>
       <Avatar u={u} size={76}/></span>
      <div className="min-w-0 flex-1 pt-2.5">
-      <h3 data-no-i18n className="break-words text-xl font-extrabold leading-tight">{dname(u)}</h3>
+      <h3 data-no-i18n className="flex items-center gap-1.5 break-words text-xl font-extrabold leading-tight">{dname(u)}{verifiedMark(u,18)}</h3>
       <p className="mt-0.5 flex flex-wrap items-center gap-x-[3px] gap-y-0.5 text-sm" style={{color:"var(--dim)"}}>
        <span data-no-i18n>@{u.username}</span>{repPill(u)}
        <span>· Lv {level(reputationOf(u))}</span></p>
@@ -5699,7 +5704,7 @@ export function App(){
        <span className="min-w-0 flex-1">
         <span className="flex flex-wrap items-center gap-x-[3px] gap-y-0.5">
          {userLink(m.user,{className:"truncate font-bold",style:{color:`hsl(${m.user.hue??212} 85% 74%)`},suffix:me&&m.user.id===me.id?" (you)":""})}
-         {userBadges(m.user)}
+         {verifiedMark(m.user)}{userBadges(m.user)}
         </span>
         <span className="mt-0.5 block text-[13px]" style={{color:"var(--dim)"}}>{normGroupRole(m.role)}
          {isUploadGroup&&normGroupRole(m.role)!=="Member"?" · can publish under this group":""}
@@ -5796,7 +5801,7 @@ export function App(){
          onClick={()=>{setPostMenuOpen(false);act("groupPostClose",{id:x.id});}}>
          <Icon n="lock" size={15}/>{x.closed?"Reopen thread":"Close thread"}</button>}
         {me&&x.userId!==me.id&&<button className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm hover:bg-white/5"
-         onClick={()=>{setPostMenuOpen(false);openReport("post",x.id,"forum post “"+x.title+"”");}}>
+         onClick={()=>{setPostMenuOpen(false);openReport("groupPost",x.id,"forum post “"+x.title+"”");}}>
          <Icon n="shield" size={15}/>Report post</button>}
         {me&&(x.userId===me.id||canModerate)&&<button className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm text-red-300 hover:bg-white/5"
          onClick={()=>{setPostMenuOpen(false);
@@ -5845,7 +5850,7 @@ export function App(){
   const row=(u:D,i:number,sticky=false)=>(
    <div key={u.id} className="flex items-center gap-3 rounded-xl px-3 py-2.5" style={{background:me&&u.id===me.id?"color-mix(in srgb,var(--accent) 18%,transparent)":"transparent",border:sticky?"1px solid var(--accent)":"1px solid transparent"}}>
     <span className="w-8 text-center font-black" style={{color:i===0?"#fbbf24":i===1?"var(--text-soft)":i===2?"#d97706":"var(--dim)"}}>{i+1}</span>
-    {userAvatarLink(u,36)}<span className="min-w-0 flex-1"><span className="flex flex-wrap items-center gap-x-[3px] gap-y-0.5">{userLink(u,{className:"truncate font-bold",suffix:me&&u.id===me.id?" (you)":""})}{userBadges(u,true,true)}</span>
+    {userAvatarLink(u,36)}<span className="min-w-0 flex-1"><span className="flex flex-wrap items-center gap-x-[3px] gap-y-0.5">{userLink(u,{className:"truncate font-bold",suffix:me&&u.id===me.id?" (you)":""})}{verifiedMark(u)}{userBadges(u,true,true)}</span>
     <span className="text-xs" style={{color:"var(--dim)"}}>@{u.username}</span></span>
     <b className="shrink-0 font-mono">{fmt(u.score)} <span className="text-xs font-normal" style={{color:"var(--dim)"}}>{lbTab==="Uploaders"?"pts":lbTab==="Commenters"?"comments":"reputation"}</span></b></div>);
   return <main className="mx-auto max-w-[1170px] px-4 pb-4 sm:px-4">
@@ -6251,6 +6256,7 @@ export function App(){
            ?{borderColor:"rgba(96,165,250,.55)",background:"rgba(59,130,246,.14)",color:"#93c5fd"}
            :{borderColor:"var(--border-strong)",background:"var(--input)",color:"var(--dim)"}}>
           {normalizeCharacterRole(c.role)}</span>
+         {!!c.description&&<p className="mt-1 text-xs leading-relaxed line-clamp-3" style={{color:"var(--dim)"}}>{c.description}</p>}
         </div>);})}
         </div>
        </div>;})}
@@ -8080,7 +8086,7 @@ export function App(){
       style={dmUser===u.username?{background:"color-mix(in srgb,var(--accent) 18%,transparent)"}:{}}
       onClick={()=>openDm(u.username)}>
       <Avatar u={u} size={32}/>
-      <span className="min-w-0 flex-1"><span data-no-i18n className="block truncate font-semibold">{dname(u)}</span>
+      <span className="min-w-0 flex-1"><span data-no-i18n className="flex items-center gap-1 truncate font-semibold">{dname(u)}{verifiedMark(u,13)}</span>
        <span className="block truncate text-xs" style={{color:"var(--dim)"}}>@{u.username} · {fmt(reputationOf(u))} Reputation</span></span>
       {dmRequests.includes(u.username)&&purpleBadge(1)}</button>))}
    </div></div>;
@@ -8095,7 +8101,7 @@ export function App(){
         <div className="space-y-1">{data.users.filter((u:D)=>u.id!==me.id&&!data.blocked.includes(u.username)).slice(0,12).map((u:D)=>(
          <button key={u.id} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-white/5"
           style={dmUser===u.username?{background:"color-mix(in srgb,var(--accent) 18%,transparent)"}:{}} onClick={()=>openDm(u.username)}>
-          <Avatar u={u} size={28}/><span data-no-i18n className="min-w-0 flex-1 truncate">{dname(u)}</span>
+          <Avatar u={u} size={28}/><span data-no-i18n className="flex min-w-0 flex-1 items-center gap-1 truncate">{dname(u)}{verifiedMark(u,13)}</span>
           {dmRequests.includes(u.username)&&purpleBadge(1)}</button>))}</div>
         {dmThread}</div>}
     </>;
@@ -8545,13 +8551,13 @@ export function App(){
        {charThumb(c)}
        <span className="min-w-0 flex-1">
         <b className="block text-sm leading-snug line-clamp-2 [overflow-wrap:anywhere]">{c.name}</b>
-        <span data-no-i18n className="block text-xs" style={{color:"var(--dim)"}}>{normalizeCharacterRole(c.role)}</span>
+        <span data-no-i18n className="block text-xs" style={{color:"var(--dim)"}}>{normalizeCharacterRole(c.role)}{c.description?" · "+c.description:""}</span>
        </span>
        <button type="button" className="ghost shrink-0 !px-3 !py-1.5 text-sm" disabled={charBusy}
         aria-label={`Edit character ${c.name}`}
         onClick={()=>{setCharError("");
          setCharForm((f:D)=>{if(f.image?.url)URL.revokeObjectURL(f.image.url);
-          return{id:c.id,name:c.name,role:normalizeCharacterRole(c.role),image:null,removeImage:false};});}}>Edit</button>
+          return{id:c.id,name:c.name,role:normalizeCharacterRole(c.role),description:c.description||"",image:null,removeImage:false};});}}>Edit</button>
        <button type="button" className="ghost shrink-0 !px-3 !py-1.5 text-sm text-red-300" disabled={charBusy}
         aria-label={`Remove character ${c.name}`}
         onClick={()=>askConfirm("Remove character?",
@@ -8570,6 +8576,9 @@ export function App(){
      {field("Character name",<input className="inp" aria-label="Character name" maxLength={80}
        placeholder="e.g. Aria Thornvale" value={charForm.name}
        onChange={e=>setCharForm({...charForm,name:e.target.value})} required/>)}
+     <div className="sm:col-span-2">{field("Description (optional)",<textarea className="inp" aria-label="Character description" maxLength={1000} rows={3}
+       placeholder="Who are they in this series?" value={charForm.description||""}
+       onChange={e=>setCharForm({...charForm,description:e.target.value})}/>)}</div>
      {field("Role",<Select className="inp" aria-label="Character role" value={charForm.role}
        onChange={e=>setCharForm({...charForm,role:e.target.value})}>
        {["Main","Supporting"].map(r=><option key={r}>{r}</option>)}</Select>)}
@@ -10941,8 +10950,8 @@ export function App(){
     <span className="relative z-10 -mt-12 shrink-0 rounded-full"
      style={{boxShadow:"0 0 0 4px var(--bg)"}}><Avatar u={u} size={84}/></span>
     <div className="min-w-0 flex-1">
-     <h1 className="break-words text-2xl font-black leading-tight">
-      <span data-no-i18n className="min-w-0 break-words">{dname(u)}</span>
+     <h1 className="flex items-center gap-1.5 break-words text-2xl font-black leading-tight">
+      <span data-no-i18n className="min-w-0 break-words">{dname(u)}</span>{verifiedMark(u,20)}
      </h1>
      {/* Urutan sama di semua permukaan: @username ikon badge pill reputasi. */}
      <p className="mt-0.5 flex flex-wrap items-center gap-x-[3px] gap-y-0.5 text-sm" style={{color:"var(--dim)"}}>
@@ -11152,7 +11161,7 @@ export function App(){
     <div className="profile-box flex items-center gap-4 p-4 sm:p-5">
      <span className="shrink-0"><Avatar u={me} size={88}/></span>
      <div className="min-w-0 flex-1">
-      <h2 className="truncate text-[26px] font-semibold leading-tight">{dname(me)}</h2>
+      <h2 className="flex items-center gap-1.5 truncate text-[26px] font-semibold leading-tight">{dname(me)}{verifiedMark(me,20)}</h2>
       {/* @username + tanggal bergabung, lalu badge pill di bawahnya. */}
       <p className="mt-1 flex flex-wrap items-center gap-x-[3px] gap-y-0.5 text-[15px] leading-snug" style={{color:"var(--dim)"}}>
        <span data-no-i18n className="break-all">@{me.username}</span>{userBadges(me,true)}

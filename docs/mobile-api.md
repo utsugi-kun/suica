@@ -16,7 +16,8 @@ siap gambar di samping username:
 ```json
 {"id":1,"publicId":"…","username":"alice","profileName":"Alice","role":"user",
  "bio":"…","hue":265,"avatarUrl":"…|null","bannerUrl":"…|null",
- "premium":false,"reputation":120,"equippedBadges":["keyboard-warrior"],
+ "premium":false,"emailVerified":true,"reputation":120,
+ "equippedBadges":["keyboard-warrior"],
  "badges":[{"id":"keyboard-warrior","name":"Keyboard Warrior","icon":"pencil",
    "color":"…","baseColor":"#f59e0b","tier":1,"tierName":"First Words","value":3}],
  "showNameBadges":true,"createdAt":"…"}
@@ -24,6 +25,15 @@ siap gambar di samping username:
 
 `badges` kosong bila user mematikan `showNameBadges`. Ikon/warna sudah
 mengikuti tier; app tinggal memetakan nama ikon ke ikonnya sendiri.
+`emailVerified` boolean selalu ada di semua payload user ringkas
+(`me` login/register/Google, `author` komentar/review/moment/forum,
+`user` profil/leaderboard/mention, `members[].user` grup, `uploader`
+seri/chapter, `users[]`/`leaderboard[]`/`me` di extras/bootstrap web):
+`true` hanya bila pref `emailVerified="1"` (verifikasi link email atau
+login Google). Web menggambar ikon centang biru di samping nama dari
+field yang sama (komentar/review/forum/DM/grup/profil/leaderboard/
+header). Bootstrap web: komentar/post/DM/forum membawa `userId`, field
+ini ada di `users[]`/`me` yang di-join client.
 
 ## Auth
 
@@ -127,6 +137,7 @@ mengikuti tier; app tinggal memetakan nama ikon ke ikonnya sendiri.
 | GET | `/api/mobile/filters` | `{filters}` opsi explore (lihat search) |
 | GET | `/api/mobile/search?…` | Explore lengkap (lihat bawah) |
 | GET | `/api/mobile/series?id=` | Detail seri lengkap (lihat bawah) |
+| GET | `/api/mobile/series-extras?seriesId=` | Ekstra seri buat app native, guest boleh (lihat bawah) |
 | GET | `/api/mobile/chapter?id=` | Reader lengkap (lihat bawah) |
 | GET | `/api/mobile/comments?…` | Komentar satu scope (lihat bawah) |
 | GET | `/api/mobile/reviews?seriesId=&sort=top\|newest\|oldest&limit=&offset=` | `{reviews,total,limit,offset,myRating,myReview,rating,ratingCount}` |
@@ -234,7 +245,8 @@ custom admin ikut walau count 0). Op `filters` mengembalikan
    "sourceType":"group|user|official|credit","sourceName":"",
    "groupId":1,"groupName":"…|null","uploaderId":2,"createdAt":"…"}],
  "characters":[{"id":1,"seriesId":1,"name":"…","role":"Main|Supporting",
-   "hue":200,"imageUrl":"…|null","favCount":0,"favByMe":false}],
+   "description":"…","hue":200,"image":"…|null","imageUrl":"…|null",
+   "favCount":0,"favByMe":false}],
  "sources":[{"key":"group:1|user:2|official|credit:nama","type":"group",
    "label":"…","groupId":1,"userId":null,"chapterCount":10,"coverage":80,
    "range":"Ch. 1–10","votes":3,"totalVotes":5,"voted":false}],
@@ -250,6 +262,36 @@ custom admin ikut walau count 0). Op `filters` mengembalikan
  "moments":[moment teratas seri ini, maks 20],
  "commentsOpen":true, "commentMaxLength":2000}
 ```
+
+### Series extras
+
+`GET /api/mobile/series-extras?seriesId=<id>` (guest boleh; op hosted
+`seriesExtras` payload `{seriesId}`; seri tidak terlihat = 404) membalas
+persis:
+
+```json
+{"characters":[{"id":1,"name":"…","role":"Main|Supporting",
+   "image":"…|null","imageUrl":"…|null","description":"…","seriesId":1,
+   "hue":200,"favCount":0,"favByMe":false}],
+ "moments":[{…bentuk moment di bawah, "author":{…,"emailVerified":true}}],
+ "topReviews":[{…bentuk review di bawah, "author":{…,"emailVerified":true}}],
+ "similar":[{…kartu seri}],
+ "featuredIn":[{"id":1,"name":"…","description":"…","ownerName":"…",
+   "ownerId":2,"owner":{user ringkas}|null,"itemCount":3,"isPublic":true,
+   "likes":0,"views":0,"cover":"…|null"}]}
+```
+
+Sumber data existing semua: `characters` = tabel karakter seri
+(`description` kolom baru migrasi `0035_character_description.sql`,
+diisi pengelola seri di Edit Series web, maks 1.000 karakter, kosong
+untuk baris lama — tidak dikarang); `moments` = moment seri ini
+teratas (likes, maks 20, chapter early/18+ tersaring sama detail);
+`topReviews` = review seri urut rating penulis tertinggi lalu likes
+(maks 10, `authorRating` ikut); `similar` = seri terlihat lain skor
+genre sama (×2) + type sama (×1), maks 12 kartu; `featuredIn` = hanya
+list **publik** yang memuat seri (maks 12, urut likes/views),
+`itemCount` = jumlah item list, `cover` = cover seri terlihat pertama
+di list itu atau `null`.
 
 Sinopsis dikirim apa adanya; terjemahan otomatis sinopsis di web itu
 client-side (MyMemory/Google, pref `expSynopsisTranslate` di extras
@@ -325,6 +367,17 @@ Tulis:
 | POST | `/api/mobile/comments/like` / `dislike` | `{commentId}` toggle → `{commentId,liked,disliked,likes}` |
 | POST | `/api/mobile/reviews` | `{seriesId, score?, body?, imageBase64?, imageMimeType?, poll?}` tulis/edit review saya + rating |
 | POST | `/api/mobile/reviews/delete` | `{seriesId}` atau `{commentId}` hanya review sendiri (403 punya orang lain); rating bintang tetap, sama web |
+| POST | `/api/mobile/comments/edit` | `{commentId, body}` edit komentar/review/wall/forum sendiri (403 punya orang lain) → `{comment}`; body saja, poll/gambar tidak berubah |
+| POST | `/api/mobile/report` | `{targetType, targetId, reason?}` targetType `comment\|post\|series\|user\|communityPost\|groupPost\|moment` |
+| POST | `/api/mobile/polls/vote` | `{pollId, optionIdx}` (alias `optionIndex`) |
+| POST | `/api/mobile/gif/search` | `{query}` proxy GIPHY server → `{results:[…]}`; tanpa kunci admin = error jujur |
+| POST | `/api/mobile/posts` | `{channel, body, parentId?, poll?, imageBase64?, imageMimeType?}` chat/DM/wall sendiri/grup, reply+mention+poll+GIF/gambar sama web → `{post}` |
+| POST | `/api/mobile/posts/delete` / `react` / `like` | `{postId}` (+`emoji` untuk react) |
+| POST | `/api/mobile/posts/pin` | `{postId}` pin chat, **admin saja** (handler web) |
+| POST | `/api/mobile/community/pin` / `community/close` | `{postId}` pin/close forum komunitas, **admin saja** |
+| POST | `/api/mobile/group-posts/pin` / `group-posts/close` | `{postId}` leader/administrator grup |
+| POST | `/api/mobile/moments` (alias `moments/create`) | `{seriesId, chapterId?, pageIndex?, quote?, note?, spoiler?, imageBase64?, imageMimeType?}` → `{moment}` |
+| POST | `/api/mobile/moments/delete` / `moments/like` | `{momentId}` |
 
 `POST comments` mendelegasikan penuh ke logika `comment` web:
 @mention divalidasi + notifikasi (nama tidak dikenal diabaikan, maks
@@ -336,8 +389,25 @@ gambar base64 JPG/PNG/WebP/GIF maks 2,5 MB (magic bytes dicek, gate
 berulir mewarisi scope induk, `kind:"review"` hanya di scope seri.
 Body boleh kosong bila ada poll/gambar valid. Rate limit 10/menit.
 Balasan `{comment}` bentuk di atas. Edit komentar/review sendiri:
-act `commentEdit {id, body}` (body saja; poll/gambar tidak berubah,
-mention baru di edit tidak dinotifikasi ulang).
+`POST comments/edit` atau act `commentEdit {id, body}` (body saja;
+poll/gambar tidak berubah, mention baru di edit tidak dinotifikasi
+ulang). Report: `POST report` / act `report`; `groupPost` dan
+`moment` target baru (sebelumnya report post forum grup web salah
+mengirim `post` = tabel chat, sudah diperbaiki; auto-hide ambang
+report hanya untuk target berkolom `hidden` — comment/post/
+communityPost/series — groupPost/moment tidak punya kolom itu, jadi
+report-nya masuk antrean moderasi admin tanpa auto-hide, dan admin
+bisa delete-content keduanya dari Moderation).
+
+Audit web vs mobile (komentar/wall/post/review): semua permukaan web
+— komentar seri/chapter/list/wall grup/forum grup/forum komunitas/
+moment, review, chat/DM/wall (`posts`), thread forum grup +
+komunitas, moment — punya create/reply (parentId), edit (komentar/
+review; post/thread/moment memang tidak bisa diedit di web), hapus,
+like/dislike/react/vote, report, pin/close (chat+forum komunitas
+admin, forum grup leader/administrator), poll + vote, GIF GIPHY,
+mention + autocomplete, gambar base64 — lewat op khusus di atas
+dan/atau act whitelist di bawah, handler web yang sama persis.
 
 ### Moments
 
@@ -351,11 +421,11 @@ Bentuk moment:
  "author":{user ringkas},"mine":false}
 ```
 
-Buat/like/hapus lewat act web: `moment {seriesId, chapterId?,
-pageIndex?, quote?, note?, spoiler?, imageBase64?, imageMimeType?}`
-(gambar maks 2,5 MB; kuota saved-media sama web), `likeMoment {id}`,
-`momentDelete {id}` (hanya sendiri/admin; komentar moment ikut
-terhapus). Komentar moment: `POST comments {momentId, body, …}` dan
+Buat/like/hapus lewat op khusus `POST moments`,
+`POST moments/like`, `POST moments/delete` (atau act web `moment`,
+`likeMoment {id}`, `momentDelete {id}`; gambar maks 2,5 MB, kuota
+saved-media sama web, hapus hanya sendiri/admin dan komentar moment
+ikut terhapus). Komentar moment: `POST comments {momentId, body, …}` dan
 `GET comments?momentId=`. Moment chapter early/seri 18+ tidak tampil
 dan tidak bisa dikomentari akun yang tidak berhak.
 
@@ -492,9 +562,10 @@ untuk kind yang memang mengembalikan data di web (`gifSearch`,
 - Forum komunitas: `communityPost` (termasuk poll/gambar/GIF/mention),
   `communityPostSave, communityPostVote, communityPostLike,
   communityPostView, communityPostDelete` (sendiri/admin),
+  `communityPostPin, communityPostClose` (admin saja, handler web),
   `communityImageUpload`
 - Chat/DM: `post` (channel umum/grup/DM/wall, gambar/poll/mention/
-  balas), `postDeleteOwn, postReact, likePost`
+  balas), `postDeleteOwn, postReact, likePost, postPin` (admin saja)
 - Moments: `moment, momentDelete, likeMoment`
 - Grup: `joinGroup, followGroup, createGroup` (Friends saja;
   uploader/scanlator tetap lewat approval), `requestUploaderGroup,
@@ -513,9 +584,9 @@ Tidak dibuka dari app (400): publish/upload/edit seri & chapter
 (`createSeries, createChapter, chapterPageUpload, updateUploadChapter,
 publishReady, deleteSeries, updateSeries, coverUpload, bannerUpload,
 seriesCharacterSave/Delete, searchCandidates`), admin
-(`siteEmojiUpload/Delete, communityPostPin/Close, postPin`, semua
-kind admin), `deleteAccount`, `premium/giftPremium` (checkout memang
-belum ada di web), `integrationsSave`.
+(`siteEmojiUpload/Delete`, semua kind admin selain pin/close di atas),
+`deleteAccount`, `premium/giftPremium` (checkout memang belum ada di
+web), `integrationsSave`.
 
 Balasan REST: `{ok, message, data}` dengan HTTP status dari `status`
 action (200/400/401/403/404/429/503).
