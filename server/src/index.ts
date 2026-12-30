@@ -431,6 +431,8 @@ async function handleRequest(req: Request, server: Bun.Server<undefined>): Promi
         "notifications/read": "notificationRead",
         "notifications/delete": "notificationDelete",
         "recent-comments": "recentComments",
+        "community-feed": "communityFeed", "unread": "unreadCounts",
+        "unread/mark": "unreadMark", "leaderboard": "leaderboard",
         "push/register": "pushRegister", "push/unregister": "pushUnregister",
         "push/status": "pushStatus", "bookmarks/import": "bookmarkImport",
       };

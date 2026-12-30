@@ -138,16 +138,28 @@ mengikuti tier; app tinggal memetakan nama ikon ke ikonnya sendiri.
 | GET | `/api/mobile/profile?userId=` atau `?username=` | Profil publik |
 | GET | `/api/mobile/group?groupId=` | Detail grup + member/posting/rilis/emoji/invite |
 | GET | `/api/mobile/bookmarks?status=&limit=&offset=` | Bookmark saya + status + catatan + `total` (tanpa limit = semua) |
-| GET | `/api/mobile/notifications?limit=&offset=` | Notifikasi saya + `unread,total` (wajib login; granular, ganti extras) |
+| GET | `/api/mobile/notifications?limit=&offset=` | Notifikasi saya + `unread,total` (wajib login; granular, ganti extras); tiap baris membawa `target` (lihat bawah) |
 | POST | `/api/mobile/notifications/read` `{id?}` | Tandai dibaca (tanpa id = semua) |
 | POST | `/api/mobile/notifications/delete` `{id}` | Hapus notifikasi |
 | GET | `/api/mobile/recent-comments?limit=&offset=` | Komentar seri/chapter publik terbaru (guest boleh; 18+/hidden/early tersaring) |
+| GET | `/api/mobile/community-feed?sort=newest\|hot&category=&cursor=&limit=` | Feed Komunitas terpadu (API-1, guest boleh; lihat bawah) |
+| GET | `/api/mobile/unread` | Unread per saluran Forum/DM/Grup/Moments (wajib login; lihat bawah) |
+| POST | `/api/mobile/unread/mark` `{channel}` | Tandai saluran dibuka (`forum\|dm\|group\|moments\|all`) |
+| GET | `/api/mobile/leaderboard?limit=&offset=` | Peringkat user by reputasi total (guest boleh; lihat bawah) |
 | POST | `/api/mobile/push/register` `{pushToken,platform}` | Daftarkan token FCM device (wajib login; token sama pindah akun; maks 10 device) |
 | POST | `/api/mobile/push/unregister` `{pushToken}` | Cabut token FCM device ini |
 | GET | `/api/mobile/push/status` | `{pushEnabled,devices}` — pushEnabled true hanya bila admin mengisi FCM di Admin |
 | POST | `/api/mobile/bookmarks/import` `{bookmarks:[{seriesId,title,status,note}]}` | Impor bookmark JSON export app (merge, maks 500, tidak menghapus) |
 | GET | `/api/mobile/progress` | Riwayat / lanjut membaca |
 | GET | `/api/mobile/extras` | Bootstrap web terfilter (lihat bawah) |
+
+Target notifikasi: tiap baris notifikasi (op `notifications`, bootstrap/extras
+`notifications`) membawa `target` — deep link tujuan tap, `""` bila tidak ada
+tujuan khusus (notifikasi lama, kategori akun/admin/moderasi). Format:
+`suica://series/<id>`, `suica://chapter/<id>`, `suica://forum/<id>` (post forum
+komunitas), `suica://dm/<userId>` (pengirim), `suica://group/<id>`,
+`suica://profile/<username>`. Push FCM memakai nilai yang sama di `data.url`
+(fallback `suica://notifications` bila `target` kosong).
 
 Kartu seri (home/search/relations/similar/bookmarks/progress):
 
@@ -181,6 +193,24 @@ chapter di web (tidak ada kolomnya), jadi tidak ada di sini.
 `Rating: Low to High`, `Views: Low to High`, `Follows: Low to High`,
 `Random`; plus alias lama `popular|rating|updated|newest|title`.
 Default `Recently Updated`.
+
+Parameter `timeframe=day|week|month|all` (alias `hari|minggu|bulan|semua`,
+default `all`; nilai lain = 400) mengubah urutan sort keluarga
+Dilihat (`Most Viewed`/`Most Popular`/`Views: Low to High`/`popular`),
+Rating (`Highest Rated`/`Rating: Low to High`/`rating`), dan Update
+(`Recently Updated`/`updated`) ke jendela kalender UTC inklusif hari
+ini (1/7/30 hari). Total/filter tidak berubah: seri tanpa aktivitas
+periode tetap tampil di urutan bawah. Views periode dari tabel
+`series_view_days` (mulai tercatat migrasi 0034 saat `claimView`
+lulus, tanpa backfill historis), rating periode dari
+`ratings.created_at` (rating lama NULL tidak ikut), update periode
+dari chapter terbit + `series.updatedAt`. Tiap kartu membawa
+`periodViews`, `periodRating` (null bila tidak ada rating periode),
+`periodRatingCount`, `periodUpdatedAt` (untuk `all` = nilai total).
+Balasan membawa `timeframe:{value,family,windowStart,recordedSince,
+sufficientData}`; `sufficientData:false` = pencatatan belum menutupi
+seluruh jendela (angka tetap apa adanya, bukan perkiraan) — UI
+timeframe sebaiknya menunggu flag ini true untuk minggu/bulan.
 
 Balasan `{series:[kartu], total, limit, offset, filters}` dengan
 `filters = {types, statuses, genres:[{name,count}], tags:[{name,count}],
@@ -368,6 +398,49 @@ dan tidak bisa dikomentari akun yang tidak berhak.
     createdAt}]}`. Grup uploader/scanlator: konten (post/rilis/emoji)
   hanya untuk member; `invites` hanya yang relevan buat user ini
   (manager grup melihat semua pending grup itu).
+
+### Feed Komunitas, unread per saluran, leaderboard (API-1)
+
+`GET community-feed?sort=newest|hot&category=&cursor=&limit=` (guest
+boleh; limit default 20 maks 50; sort/category/cursor tidak dikenal =
+400). `newest` = Terbaru, `hot` = Ramai (rumus hot web: skor*3 +
+komentar*2 + views*0.1 + bonus following 6, dibagi umur jam^1.2);
+pin selalu di atas. Visibilitas persis web (hidden, penulis banned,
+post 18+ hanya akun forum-18+, penulis diblokir tersaring). Balasan
+`{items,sort,category,limit,total,nextCursor,hasMore,categories}`;
+cursor opaque buat halaman berikutnya (cursor `hot` best-effort
+karena skor berubah seiring waktu). Item:
+`{id,publicId,category,title,preview,tags,adult,pinned,closed,
+imageUrl,likes,dislikes,score,myVote,savedByMe,views,commentCount,
+poll,series:{id,publicId,title,type,coverUrl}|null,createdAt,
+updatedAt,author,mine}`. `series` hanya terisi bila tag post sama
+persis dengan judul/alt-title seri yang terlihat (post forum tidak
+punya kolom seriesId; tidak ada tebakan lain).
+
+`GET unread` (wajib login; guest 401) →
+`{forum,dm,group,moments,total,notificationsUnread,seenAt}`.
+Semantik: jumlah item orang lain yang terlihat akun ini dan dibuat
+setelah penanda terakhir saluran itu dibuka. Penanda disimpan server
+per akun (pref `commSeenAt`) dan diisi `POST unread/mark
+{channel:"forum"|"dm"|"group"|"moments"|"all"}` saat app membuka
+saluran; balasan `unread/mark` = bentuk `unread` terbaru. Belum
+pernah dibuka = penanda kosong, semua riwayat terhitung (sama badge
+web). `forum` = thread forum komunitas terlihat; `dm` = pesan DM
+masuk (channel `dm:<id>:<id>`); `group` = chat grup + thread forum
+grup dari grup yang diikuti/dimiliki; `moments` = moment orang lain
+yang seri+chapternya terbaca. Ini bukan jumlah notifikasi —
+`notificationsUnread` dikirim terpisah.
+
+`GET leaderboard?limit=&offset=` (guest boleh; limit default 50 maks
+100) → `{enabled,total,limit,offset,deltaAvailable:false,myRank,
+users:[{rank,reputation,periodDelta:null,comments,chaptersRead,
+user}]}` urut reputasi total desc (seri: username asc). `myRank`
+null untuk guest. Delta periode tidak dikirim (`periodDelta:null`)
+karena data like/aktivitas lama tidak punya timestamp yang cukup
+buat delta jujur. Admin mematikan leaderboard → `enabled:false`,
+`users:[]`.
+
+Rate limit op API-1: 120/menit per akun (guest: per IP).
 
 ### Extras
 

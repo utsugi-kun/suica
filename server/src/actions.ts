@@ -125,6 +125,16 @@ const viewerKeyOf=(p:any,user:{id:number}|null,ctx:Ctx)=>{
  if(/^[A-Za-z0-9-]{8,64}$/.test(v))return "v:"+v;
  return user?"u:"+user.id:"ip:"+ipOf(ctx);};
 const ipOf=(ctx:Ctx)=>ctx.ip||"unknown";
+// Pencatatan views per hari (batch API-1) buat sort timeframe: dipanggil
+// hanya saat claimView lulus, jadi angkanya persis view yang terhitung
+// ke series.views. Hari = tanggal UTC. Tidak ada backfill: periode
+// sebelum migrasi 0034 memang tidak tercatat (flag sufficientData).
+async function recordSeriesViewDay(ctx:Ctx,seriesId:number){
+ const day=new Date().toISOString().slice(0,10);
+ await ctx.db<typeof s>().insert(s.seriesViewDays)
+  .values({seriesId,day,views:1})
+  .onConflictDoUpdate({target:[s.seriesViewDays.seriesId,s.seriesViewDays.day],
+   set:{views:sql`${s.seriesViewDays.views}+1`}});}
 // Login app Android lewat web: web (yang lolos Turnstile) minta kode
 // sekali pakai 2 menit terikat state acak dari app, deep link
 // suica://auth membawa kode+state, app menukarnya jadi sesi sendiri.
@@ -501,7 +511,7 @@ async function notify(ctx:Ctx,userId:number,text:string,category="General",force
    :category==="Account"||category==="Moderation"?"notifAccountEnabled"
    :"notifSocialEnabled";
   if(!site[bucket])return;}
- await ctx.db<typeof s>().insert(s.notifications).values({userId,text,category});
+ await ctx.db<typeof s>().insert(s.notifications).values({userId,text,category,target:link});
  // Push FCM best-effort: gagal push tidak pernah menggagalkan notifikasi
  // in-app / aksi pemicunya. Tanpa kredensial admin = no-op jujur.
  await sendPush(ctx,site,userId,text,category,link).catch(()=>undefined);}
@@ -524,12 +534,12 @@ async function publishChapterRow(ctx:Ctx,ch:typeof s.chapters.$inferSelect){
  if(!ser||!ser.approved)return;
  const marks=await db.select().from(s.bookmarks).where(eq(s.bookmarks.seriesId,ch.seriesId));
  for(const m of marks)if(m.userId!==ch.uploaderId)
-  await notify(ctx,m.userId,"New chapter: "+ser.title+" Ch. "+ch.number,"New Chapters",false,"suica://series/"+ser.id+"/chapter/"+ch.id);}
+  await notify(ctx,m.userId,"New chapter: "+ser.title+" Ch. "+ch.number,"New Chapters",false,"suica://chapter/"+ch.id);}
 async function promoteScheduled(ctx:Ctx){
  const db=ctx.db<typeof s>();const now=Date.now();
  const due=(await db.select().from(s.chapters)).filter(c=>c.status==="scheduled"&&c.scheduledAt&&c.scheduledAt.getTime()<=now);
  for(const ch of due){await publishChapterRow(ctx,ch);
-  if(ch.uploaderId)await notify(ctx,ch.uploaderId,"Your scheduled chapter "+ch.number+" is now published.","Upload Reviews");}}
+  if(ch.uploaderId)await notify(ctx,ch.uploaderId,"Your scheduled chapter "+ch.number+" is now published.","Upload Reviews",false,"suica://chapter/"+ch.id);}}
 // Where a publish intent lands for this uploader.
 function publishLanding(user:typeof s.users.$inferSelect,scheduledAt:Date|null,site?:SiteSettings){
  if(!isTrustedUploader(user))return "review";
@@ -1836,7 +1846,7 @@ const communityHtmlOpts=(site:SiteSettings)=>({allowedImageSrc:(src:string)=>
 // exclude = user yang sudah dapat notif reply/komentar untuk aksi sama.
 async function notifyMentions(ctx:Ctx,sender:typeof s.users.$inferSelect,
  body:string,label:string,exclude:Set<number>,
- visibleTo?:(target:typeof s.users.$inferSelect)=>Promise<boolean>){
+ visibleTo?:(target:typeof s.users.$inferSelect)=>Promise<boolean>,link=""){
  const text=body.replace(/<[^>]*>/g," ");
  const names:string[]=[];const seen=new Set<string>();
  for(const m of text.matchAll(/(?<![A-Za-z0-9_.\-])@([A-Za-z0-9_.\-]{3,30})/g)){
@@ -1855,7 +1865,7 @@ async function notifyMentions(ctx:Ctx,sender:typeof s.users.$inferSelect,
   if(blocks.some(b=>b.name.toLowerCase()===sender.username.toLowerCase()))continue;
   if(visibleTo&&!await visibleTo(target))continue;
   await notify(ctx,target.id,
-   displayName(sender)+" mentioned you "+label+".","Social");}}
+   displayName(sender)+" mentioned you "+label+".","Social",false,link);}}
 // Visibility owner poll untuk satu viewer (bootstrap + pollVote):
 // memakai aturan yang sama dengan bootstrap, termasuk guest.
 async function pollOwnerVisible(ctx:Ctx,
@@ -2952,8 +2962,9 @@ export const Actions={
     const [ser]=await db.select().from(s.series).where(eq(s.series.id,id));
     if(!ser||!seriesVisibleTo(user,await adultOptedIn(ctx,user),ser))
      return{ok:true,message:"View not counted."};
-    if(claimView("series:"+id+":"+viewer))
+    if(claimView("series:"+id+":"+viewer)){
      await db.update(s.series).set({views:sql`${s.series.views}+1`}).where(eq(s.series.id,id));
+     await recordSeriesViewDay(ctx,id);}
     return{ok:true,message:"View counted."};}
    const [ch]=await db.select().from(s.chapters).where(eq(s.chapters.id,id));
    if(!ch)return{ok:true,message:"View not counted."};
@@ -2970,9 +2981,10 @@ export const Actions={
      .where(eq(s.chapters.id,id));
     // Baca chapter = view seri juga, kecuali seri yang sama baru saja
     // kehitung dari halaman serinya (claim yang sama, tidak dobel).
-    if(claimView("series:"+ch.seriesId+":"+viewer))
+    if(claimView("series:"+ch.seriesId+":"+viewer)){
      await db.update(s.series).set({views:sql`${s.series.views}+1`})
-      .where(eq(s.series.id,ch.seriesId));}
+      .where(eq(s.series.id,ch.seriesId));
+     await recordSeriesViewDay(ctx,ch.seriesId);}}
    return{ok:true,message:"View counted."};}
   // Feedback: guest boleh kirim tanpa akun (nama/email kontak opsional,
   // member yang login otomatis terikat akunnya). Anti-spam: honeypot
@@ -3039,7 +3051,9 @@ export const Actions={
      const [prevRating]=await db.select().from(s.ratings)
       .where(and(eq(s.ratings.userId,uid),eq(s.ratings.seriesId,p.seriesId)));
      await db.delete(s.ratings).where(and(eq(s.ratings.userId,uid),eq(s.ratings.seriesId,p.seriesId)));
-     await db.insert(s.ratings).values({userId:uid,seriesId:p.seriesId,score});
+     // created_at buat sort rating per timeframe (API-1); rating lama
+     // NULL = periode tidak diketahui, tidak ikut hitungan periode.
+     await db.insert(s.ratings).values({userId:uid,seriesId:p.seriesId,score,createdAt:new Date()});
      if(!prevRating)await addExp(ctx,uid,3);
      message="Rated "+score+"/10.";break;}
    case "comment":{if(!site.commentsOpen&&user.role!=="admin")return{ok:false,message:"Comments are off for now."};
@@ -3136,18 +3150,24 @@ export const Actions={
      if(newComment)await insertPoll(ctx,"comment",newComment.id,pollParsed.poll);
      await addExp(ctx,uid,10);
      const notified=new Set<number>();
+     // Target navigasi notifikasi dari scope komentar (list/moment tanpa
+     // format sendiri: moment jatuh ke series-nya, list kosong).
+     const commentTarget=communityPostId?"suica://forum/"+communityPostId
+      :chapterId?"suica://chapter/"+chapterId
+      :groupId?"suica://group/"+groupId
+      :seriesId?"suica://series/"+seriesId:"";
      if(communityPostId&&!p.parentId){const [cp]=await db.select().from(s.communityPosts)
        .where(eq(s.communityPosts.id,communityPostId));
       if(cp&&cp.userId!==uid){await notify(ctx,cp.userId,
-       displayName(user)+" commented on your forum post “"+cp.title+"”.","Social");
+       displayName(user)+" commented on your forum post “"+cp.title+"”.","Social",false,commentTarget);
        notified.add(cp.userId);}}
-     if(p.parentId){const [parent]=await db.select().from(s.comments).where(eq(s.comments.id,p.parentId));if(parent&&parent.userId!==uid){await notify(ctx,parent.userId,displayName(user)+" replied to your comment.","Social");notified.add(parent.userId);}}
+     if(p.parentId){const [parent]=await db.select().from(s.comments).where(eq(s.comments.id,p.parentId));if(parent&&parent.userId!==uid){await notify(ctx,parent.userId,displayName(user)+" replied to your comment.","Social",false,commentTarget);notified.add(parent.userId);}}
      if(momentId&&!p.parentId){const [m]=await db.select().from(s.moments).where(eq(s.moments.id,momentId));
-      if(m&&m.userId!==uid){await notify(ctx,m.userId,displayName(user)+" commented on your moment.","Social");
+      if(m&&m.userId!==uid){await notify(ctx,m.userId,displayName(user)+" commented on your moment.","Social",false,commentTarget);
        notified.add(m.userId);}}
      if(listId){const [lst]=await db.select().from(s.lists).where(eq(s.lists.id,listId));if(lst&&lst.userId!==uid){await notify(ctx,lst.userId,displayName(user)+" commented on your list “"+lst.name+"”.","Social");notified.add(lst.userId);}}
      if(newComment)await notifyMentions(ctx,user,commentBody,"in a comment",
-      notified,async target=>canViewComment(ctx,target,newComment));
+      notified,async target=>canViewComment(ctx,target,newComment),commentTarget);
      message=(kind==="review"?"Review":"Comment")+" posted."+imageNote;break;}
    case "commentEdit":{const [c]=await db.select().from(s.comments).where(eq(s.comments.id,Number(p.id)||0));
      if(!c||c.userId!==uid)return{ok:false,message:"You can only edit your own comments."};
@@ -3614,7 +3634,7 @@ export const Actions={
      else if(await groupCountOf(ctx,uid)>=site.groupCapPerUser){
       return{ok:false,message:"You are already in "+site.groupCapPerUser+" groups, the maximum. Leave one before joining another."};}
      else{await db.insert(s.groupMembers).values({groupId:p.id,userId:uid,role:g.ownerId===uid?"Leader":"Member",joinedAt:new Date()});await db.update(s.groups).set({members:g.members+1}).where(eq(s.groups.id,p.id));await addExp(ctx,uid,5);
-      if(g.ownerId&&g.ownerId!==uid)await notify(ctx,g.ownerId,displayName(user)+" joined your group "+g.name+".","Group Joins");
+      if(g.ownerId&&g.ownerId!==uid)await notify(ctx,g.ownerId,displayName(user)+" joined your group "+g.name+".","Group Joins",false,"suica://group/"+g.id);
       message="Joined "+g.name+".";}break;}
    case "followGroup":{const [g]=await db.select().from(s.groups).where(eq(s.groups.id,p.id));
      if(!g)return{ok:false,message:"That group no longer exists."};
@@ -3709,7 +3729,7 @@ export const Actions={
      await db.insert(s.groupInvites).values({groupId:g.id,fromUserId:uid,toUserId:target.id,role});
      await notify(ctx,target.id,displayName(user)+" invited you to join "+g.name+" as "+role
       +(UPLOAD_GROUP_TYPES.includes(g.type)&&roleRank(role)>=2?". Accepting lets you upload series and chapters under this group.":".")
-      +" Accept or decline it from Groups or My groups.","Group Invitations");
+      +" Accept or decline it from Groups or My groups.","Group Invitations",false,"suica://group/"+g.id);
      message="Invite sent to "+displayName(target)+" ("+role+"). They join once they accept.";break;}
    case "groupInviteRespond":{
      const [inv]=await db.select().from(s.groupInvites).where(eq(s.groupInvites.id,p.id));
@@ -3728,9 +3748,9 @@ export const Actions={
       await db.update(s.groups).set({members:g.members+1}).where(eq(s.groups.id,g.id));
       await db.update(s.groupInvites).set({status:"accepted"}).where(eq(s.groupInvites.id,inv.id));
       await addExp(ctx,uid,5);
-      if(g.ownerId&&g.ownerId!==uid)await notify(ctx,g.ownerId,displayName(user)+" accepted the invite and joined "+g.name+" as "+normRole(inv.role)+".","Group Joins");
+      if(g.ownerId&&g.ownerId!==uid)await notify(ctx,g.ownerId,displayName(user)+" accepted the invite and joined "+g.name+" as "+normRole(inv.role)+".","Group Joins",false,"suica://group/"+g.id);
       if(inv.fromUserId!==uid&&inv.fromUserId!==g.ownerId)
-       await notify(ctx,inv.fromUserId,displayName(user)+" accepted your invite to "+g.name+".","Group Joins");
+       await notify(ctx,inv.fromUserId,displayName(user)+" accepted your invite to "+g.name+".","Group Joins",false,"suica://group/"+g.id);
       message="Joined "+g.name+" as "+normRole(inv.role)+"."
        +(UPLOAD_GROUP_TYPES.includes(g.type)&&roleRank(inv.role)>=2?" You can now upload under this group.":"");
      }else{
@@ -3740,7 +3760,7 @@ export const Actions={
       await db.update(s.groupInvites).set({status:inv.toUserId===uid?"declined":"cancelled"})
        .where(eq(s.groupInvites.id,inv.id));
       if(inv.toUserId===uid&&inv.fromUserId!==uid)
-       await notify(ctx,inv.fromUserId,displayName(user)+" declined the invite to "+g.name+".","Group Invitations");
+       await notify(ctx,inv.fromUserId,displayName(user)+" declined the invite to "+g.name+".","Group Invitations",false,"suica://group/"+g.id);
       message=inv.toUserId===uid?"Invite to "+g.name+" declined.":"Invite cancelled.";
      }break;}
    case "groupRemoveMember":{
@@ -3757,7 +3777,7 @@ export const Actions={
      const [target]=await db.select().from(s.users).where(eq(s.users.id,Number(p.userId)));
      await db.delete(s.groupMembers).where(eq(s.groupMembers.id,ex.id));
      await db.update(s.groups).set({members:Math.max(0,g.members-1)}).where(eq(s.groups.id,g.id));
-     if(target)await notify(ctx,target.id,"You were removed from "+g.name+".");
+     if(target)await notify(ctx,target.id,"You were removed from "+g.name+".","General",false,"suica://group/"+g.id);
      message=(target?displayName(target):"Member")+" kicked from "+g.name+".";break;}
    case "groupPing":{
      const [g]=await db.select().from(s.groups).where(eq(s.groups.id,p.groupId));
@@ -3772,7 +3792,7 @@ export const Actions={
      const targets=new Set([...members.map(m=>m.userId),...followers.map(f=>f.userId)]);
      targets.delete(uid);
      for(const targetId of targets)
-      await notify(ctx,targetId,"📣 "+g.name+": "+body,"Group Pings");
+      await notify(ctx,targetId,"📣 "+g.name+": "+body,"Group Pings",false,"suica://group/"+g.id);
      await db.insert(s.posts).values({userId:uid,channel:"group:"+g.id,body:"📣 "+body});
      message="Ping sent to "+targets.size+" member"+(targets.size===1?"":"s")+" and follower"+(targets.size===1?"":"s")+" of "+g.name+".";break;}
    case "sourceVote":{
@@ -3973,7 +3993,7 @@ export const Actions={
      const [newGroupPost]=await withPublicId(publicId=>db.insert(s.groupPosts).values({publicId,groupId:p.groupId,userId:uid,category,title,body,tag:String(p.tag||"").trim().slice(0,24)}).returning());
      if(newGroupPost)await insertPoll(ctx,"groupPost",newGroupPost.id,pollParsed.poll);
      await notifyMentions(ctx,user,body,"in a group post",new Set(),
-      async target=>canViewGroupContent(ctx,target,g));
+      async target=>canViewGroupContent(ctx,target,g),"suica://group/"+g.id);
      await addExp(ctx,uid,10);message="Forum post published.";break;}
    case "groupPostLike":{const [post]=await db.select().from(s.groupPosts).where(eq(s.groupPosts.id,p.id));
      if(!post)return{ok:false,message:"That forum post no longer exists."};
@@ -4066,7 +4086,8 @@ export const Actions={
      if(newCommunityPost){
       await insertPoll(ctx,"communityPost",newCommunityPost.id,pollParsed.poll);
       await notifyMentions(ctx,user,body,"in a forum post",new Set(),
-       async target=>canViewCommunityPost(ctx,target,newCommunityPost));}
+       async target=>canViewCommunityPost(ctx,target,newCommunityPost),
+       "suica://forum/"+newCommunityPost.id);}
      await addExp(ctx,uid,10);message="Forum post published."+img.note;break;}
    // Vote forum: up (like lama) / down, saling eksklusif per user.
    // Skor tampil = likes - dislikes; toggle arah yang sama = batal.
@@ -4116,7 +4137,7 @@ export const Actions={
      if(ex){await db.delete(s.userFollows).where(eq(s.userFollows.id,ex.id));
       message="Unfollowed "+displayName(target)+".";}
      else{await db.insert(s.userFollows).values({userId:uid,targetUserId:target.id});
-      await notify(ctx,target.id,displayName(user)+" started following you.","Social");
+      await notify(ctx,target.id,displayName(user)+" started following you.","Social",false,"suica://profile/"+user.username);
       message="Following "+displayName(target)+".";}
      break;}
    case "communityPostSave":{const [cp]=await db.select().from(s.communityPosts)
@@ -4176,7 +4197,7 @@ export const Actions={
      await db.update(s.groupMembers).set({role}).where(eq(s.groupMembers.id,ex.id));
      const [target]=await db.select().from(s.users).where(eq(s.users.id,Number(p.userId)));
      if(target&&target.id!==uid)await notify(ctx,target.id,"Your role in "+g.name+" is now "+role
-      +(UPLOAD_GROUP_TYPES.includes(g.type)?roleRank(role)>=2?". You can upload series and chapters under this group.":". You can no longer upload under this group.":"."),"Group Invitations");
+      +(UPLOAD_GROUP_TYPES.includes(g.type)?roleRank(role)>=2?". You can upload series and chapters under this group.":". You can no longer upload under this group.":"."),"Group Invitations",false,"suica://group/"+g.id);
      message="Member role updated to "+role+".";break;}
    case "post":{let channel=String(p.channel||"general").slice(0,80);
      if(channel.startsWith("dm:")&&!site.dmEnabled&&user.role!=="admin")
@@ -4236,7 +4257,10 @@ export const Actions={
        return{ok:false,message:"That message no longer exists in this room."};
       parentId=parent.id;
       if(parent.userId!==uid){await notify(ctx,parent.userId,
-       displayName(user)+" replied to your message in #"+channel+".","Social");
+       displayName(user)+" replied to your message in #"+channel+".","Social",false,
+       channel.startsWith("dm:")?"suica://dm/"+uid
+        :channel.startsWith("group:")?"suica://group/"+channel.slice(6)
+        :channel.startsWith("wall:")?"suica://profile/"+channel.slice(5):"");
        notified.add(parent.userId);}}
      const img=await storeCommunityImage(ctx,uid,p,"community-chat-images");
      if("error" in img)return{ok:false,message:img.error};
@@ -4252,7 +4276,9 @@ export const Actions={
         if(!channel.startsWith("group:"))return true;
         const [mg]=await db.select().from(s.groups)
          .where(eq(s.groups.id,Number(channel.slice(6))));
-        return !!mg&&await canViewGroupContent(ctx,target,mg);});
+        return !!mg&&await canViewGroupContent(ctx,target,mg);},
+       channel.startsWith("group:")?"suica://group/"+channel.slice(6)
+        :channel.startsWith("wall:")?"suica://profile/"+channel.slice(5):"");
      await addExp(ctx,uid,8);
      message="Posted."+img.note;break;}
    case "postReact":{const [x]=await db.select().from(s.posts).where(eq(s.posts.id,Number(p.id)));
@@ -5120,7 +5146,7 @@ export const Actions={
     if(f.hidden!==undefined)set.hidden=f.hidden?1:0;
     set.updatedAt=new Date();
     await db.update(s.series).set(set).where(eq(s.series.id,p.id));
-    if(f.approved&&!ser.approved&&ser.uploaderId)await notify(ctx,ser.uploaderId,"Your series “"+ser.title+"” was approved and is now public.","Upload Reviews");
+    if(f.approved&&!ser.approved&&ser.uploaderId)await notify(ctx,ser.uploaderId,"Your series “"+ser.title+"” was approved and is now public.","Upload Reviews",false,"suica://series/"+ser.id);
     return done("series.update","#"+p.id+" "+ser.title+" ("+Object.keys(set).join(", ")+")","Series updated.");}
    case "seriesDelete":{
     const [ser]=await db.select().from(s.series).where(eq(s.series.id,p.id));
@@ -5341,7 +5367,7 @@ export const Actions={
      .set({status:"approved",groupId:g.id,reviewedBy:user.id,reviewedAt:new Date()})
      .where(eq(s.uploaderGroupApplications.id,app.id));
     await addExp(ctx,applicant.id,50);
-    await notify(ctx,applicant.id,"Your uploader group “"+g.name+"” was approved. You are its leader and can now upload series and chapters under it.","Group Applications");
+    await notify(ctx,applicant.id,"Your uploader group “"+g.name+"” was approved. You are its leader and can now upload series and chapters under it.","Group Applications",false,"suica://group/"+g.id);
     return done("uploaderGroup.approve",g.name+" led by "+displayName(applicant),
      "Approved. "+displayName(applicant)+" now leads uploader group “"+g.name+"” and can upload.");}
    case "seriesRequestReview":{
@@ -5376,7 +5402,7 @@ export const Actions={
      scheduledAt:scheduled?ch.scheduledAt:null}).where(eq(s.chapters.id,ch.id));
     if(!scheduled)await publishChapterRow(ctx,ch);
     if(ch.uploaderId)await notify(ctx,ch.uploaderId,"Your upload "+(ser?.title||"")+" Ch. "+ch.number
-     +(scheduled?" was approved and is scheduled for "+ch.scheduledAt!.toLocaleString()+".":" was approved and is now published."),"Upload Reviews");
+     +(scheduled?" was approved and is scheduled for "+ch.scheduledAt!.toLocaleString()+".":" was approved and is now published."),"Upload Reviews",false,scheduled?"":"suica://chapter/"+ch.id);
     return done("chapterReview.approve",(ser?.title||"")+" Ch. "+ch.number,
      (scheduled?"Approved and scheduled ":"Approved and published ")+(ser?.title||"")+" Ch. "+ch.number+".");}
    case "trustedUploader":{
@@ -5443,7 +5469,7 @@ export const Actions={
  // REST /api/mobile/* (index.ts). Token device "smt_..." disimpan HASH di
  // pref mobileTokens (JSON, maks 10 device, expiry 90 hari, lastUsed).
  // API key read-only sk-suica- (publicApi) tidak disentuh.
- mobileApi:defineAction({description:"Mobile app API: device-token login (password+TOTP), Google sign-in exchange (googleExchange/googleTotp), slider-captcha register/forgot (Turnstile sites stay on the web), rich series/chapter/comments/reviews/moments, explore filters, badges, themes, composer (mention/emoji/poll/GIF/image), push FCM register/unregister, bookmark export/import, group management via whitelisted web act kinds.",request:z.object({op:z.string().max(40),token:z.string().max(300).default(""),payload:z.string().max(6000000).default("{}")}),response:z.object({ok:z.boolean(),message:z.string(),status:z.number(),data:z.string()}),async handler(ctx,args){
+ mobileApi:defineAction({description:"Mobile app API: device-token login (password+TOTP), Google sign-in exchange (googleExchange/googleTotp), slider-captcha register/forgot (Turnstile sites stay on the web), rich series/chapter/comments/reviews/moments, explore filters, badges, themes, composer (mention/emoji/poll/GIF/image), push FCM register/unregister, bookmark export/import, community feed + per-channel unread + reputation leaderboard + search timeframe, group management via whitelisted web act kinds.",request:z.object({op:z.string().max(40),token:z.string().max(300).default(""),payload:z.string().max(6000000).default("{}")}),response:z.object({ok:z.boolean(),message:z.string(),status:z.number(),data:z.string()}),async handler(ctx,args){
   const db=ctx.db<typeof s>();const site=await getSite(ctx);
   let p:any={};try{p=JSON.parse(args.payload||"{}");}catch{return{ok:false,message:"Bad request.",status:400,data:""};}
   const done=(data:any,message="")=>({ok:true,message,status:200,data:JSON.stringify(data)});
@@ -5642,7 +5668,7 @@ export const Actions={
   else if(args.token){user=await me(ctx,args.token);
    if(!user)return fail(401,"Invalid or expired session. Sign in again.");}
   if(user?.banned)return fail(403,"This account has been banned by an admin.");
-  const WRITE_OPS=["logout","revokeDevice","bookmarkSet","progressSet","commentPost","commentDelete","commentLike","commentDislike","reviewSet","reviewDelete","act","notificationRead","notificationDelete","pushRegister","pushUnregister","bookmarkImport"];
+  const WRITE_OPS=["logout","revokeDevice","bookmarkSet","progressSet","commentPost","commentDelete","commentLike","commentDislike","reviewSet","reviewDelete","act","notificationRead","notificationDelete","pushRegister","pushUnregister","bookmarkImport","unreadMark"];
   if(WRITE_OPS.includes(args.op)&&!user)return fail(401,"Sign in first.");
   if(site.maintenance&&user?.role!=="admin"&&args.op!=="logout")
    return fail(503,site.maintenanceMessage||"Suica is under maintenance.");
@@ -5674,7 +5700,7 @@ export const Actions={
   let aggCache:any=null;
   const aggData=async()=>{if(aggCache)return aggCache;
    const [ratingRows,bmRows,chRows]=await Promise.all([
-    db.select({seriesId:s.ratings.seriesId,score:s.ratings.score}).from(s.ratings),
+    db.select({seriesId:s.ratings.seriesId,score:s.ratings.score,createdAt:s.ratings.createdAt}).from(s.ratings),
     db.select({seriesId:s.bookmarks.seriesId}).from(s.bookmarks),
     db.select({seriesId:s.chapters.seriesId,status:s.chapters.status}).from(s.chapters)]);
    const rating=new Map<number,{sum:number;n:number}>();
@@ -5685,7 +5711,7 @@ export const Actions={
    const chapters=new Map<number,number>();
    for(const r of chRows)if(r.status==="published"||r.status==="scheduled")
     chapters.set(r.seriesId,(chapters.get(r.seriesId)||0)+1);
-   aggCache={rating,bookmarks,chapters};return aggCache;};
+   aggCache={rating,bookmarks,chapters,ratingRows};return aggCache;};
   const splitList=(v:string)=>String(v||"").split(",").map(x=>x.trim()).filter(Boolean);
   const card=async(x:typeof s.series.$inferSelect,bm?:string|null)=>{
    const agg=await aggData();const r=agg.rating.get(x.id);
@@ -6062,14 +6088,108 @@ export const Actions={
      "Follows: Low to High":(a,b)=>(agg.bookmarks.get(a.id)||0)-(agg.bookmarks.get(b.id)||0),
      "Random":(a,b)=>((a.id*2654435761)%997)-((b.id*2654435761)%997),
      popular:(a,b)=>b.views-a.views,rating:(a,b)=>ratingOf(b)-ratingOf(a),
+     "Top Rated":(a,b)=>ratingOf(b)-ratingOf(a)
+      ||(agg.rating.get(b.id)?.n||0)-(agg.rating.get(a.id)?.n||0)||b.views-a.views,
      updated:(a,b)=>b.updatedAt.getTime()-a.updatedAt.getTime(),
      newest:(a,b)=>b.createdAt.getTime()-a.createdAt.getTime(),
      title:(a,b)=>a.title.localeCompare(b.title)};
     filtered.sort(by[sortName]||by["Recently Updated"]);
+    // Timeframe (API-1): day|week|month|all (alias hari|minggu|bulan|
+    // semua), jendela kalender UTC inklusif hari ini (1/7/30 hari).
+    // Hanya mengubah urutan sort keluarga views/rating/update; total
+    // dan filter tidak berubah (seri tanpa aktivitas periode tetap
+    // tampil di urutan bawah). Views periode dari series_view_days
+    // (mulai tercatat migrasi 0034, tanpa backfill), rating periode
+    // dari ratings.created_at (rating lama NULL tidak ikut), update
+    // periode dari chapter terbit + series.updatedAt. sufficientData
+    // false = pencatatan belum menutupi seluruh jendela; angka yang
+    // dikirim tetap apa adanya, bukan perkiraan.
+    const TF:Record<string,string>={day:"day",today:"day",hari:"day",
+     week:"week",weekly:"week",minggu:"week",month:"month",
+     monthly:"month",bulan:"month",all:"all",semua:"all"};
+    const tfRaw=String(p.timeframe||"all").trim().toLowerCase();
+    const tf=TF[tfRaw];
+    if(!tf)return fail(400,"Unknown timeframe. Use day, week, month, or all.");
+    const family=["Most Viewed","Most Popular","Views: Low to High","popular"].includes(sortName)?"views"
+     :["Highest Rated","Top Rated","Rating: Low to High","rating"].includes(sortName)?"rating"
+     :["Recently Updated","updated"].includes(sortName)?"updated":null;
+    const tfDays=tf==="day"?1:tf==="week"?7:tf==="month"?30:0;
+    const startDayMs=tfDays?Math.floor(now/DAY_MS)*DAY_MS-(tfDays-1)*DAY_MS:0;
+    const startDay=tfDays?new Date(startDayMs).toISOString().slice(0,10):"";
+    const periodViews=new Map<number,number>();
+    const periodRating=new Map<number,{sum:number;n:number}>();
+    const periodUpdated=new Map<number,number>();
+    let recordedSince:string|null=null,sufficientData=true;
+    if(tf!=="all"){
+     {
+      const rows=await db.select().from(s.seriesViewDays);
+      for(const r of rows){
+       if(family==="views"&&(!recordedSince||r.day<recordedSince))recordedSince=r.day;
+       if(r.day>=startDay)periodViews.set(r.seriesId,(periodViews.get(r.seriesId)||0)+r.views);}
+      if(family==="views")sufficientData=!!recordedSince&&recordedSince<=startDay;}
+     {
+      let first:number|null=null;
+      for(const r of agg.ratingRows as any[]){
+       const at=r.createdAt?new Date(r.createdAt).getTime():0;
+       if(!at)continue;
+       if(first===null||at<first)first=at;
+       if(at>=startDayMs){const c=periodRating.get(r.seriesId)||{sum:0,n:0};
+        c.sum+=r.score;c.n++;periodRating.set(r.seriesId,c);}}
+      if(family==="rating"){recordedSince=first?new Date(first).toISOString():null;
+       sufficientData=first!==null&&first<=startDayMs;}}
+     {
+      const chRows=await db.select({seriesId:s.chapters.seriesId,
+       status:s.chapters.status,createdAt:s.chapters.createdAt,
+       scheduledAt:s.chapters.scheduledAt}).from(s.chapters);
+      for(const c of chRows){
+       const due=c.status==="published"
+        ||(c.status==="scheduled"&&c.scheduledAt&&c.scheduledAt.getTime()<=now);
+       const at=c.createdAt.getTime();
+       if(due&&at>=startDayMs)
+        periodUpdated.set(c.seriesId,Math.max(periodUpdated.get(c.seriesId)||0,at));}
+      for(const x of all){const at=x.updatedAt.getTime();
+       if(at>=startDayMs)
+        periodUpdated.set(x.id,Math.max(periodUpdated.get(x.id)||0,at));}}
+     // Urutan periode; seri tanpa data periode di bawah (bukan hilang).
+     if(family==="views"){
+      const low=sortName==="Views: Low to High";
+      filtered.sort((a,b)=>(low
+        ?(periodViews.get(a.id)||0)-(periodViews.get(b.id)||0)
+        :(periodViews.get(b.id)||0)-(periodViews.get(a.id)||0))
+       ||b.views-a.views||a.id-b.id);}
+     else if(family==="rating"){
+      const low=sortName==="Rating: Low to High";
+      const avg=(x:any)=>{const c=periodRating.get(x.id);
+       return c?c.sum/c.n:null;};
+      filtered.sort((a,b)=>{const ra=avg(a),rb=avg(b);
+       if(ra===null&&rb===null)return ratingOf(b)-ratingOf(a)||a.id-b.id;
+       if(ra===null)return 1;if(rb===null)return-1;
+       return(low?ra-rb:rb-ra)
+        ||(periodRating.get(b.id)?.n||0)-(periodRating.get(a.id)?.n||0)
+        ||a.id-b.id;});}
+     else if(family==="updated"){
+      filtered.sort((a,b)=>(periodUpdated.get(b.id)||0)-(periodUpdated.get(a.id)||0)
+       ||b.updatedAt.getTime()-a.updatedAt.getTime()||a.id-b.id);}}
+    const periodOf=(x:any)=>{
+     if(tf==="all"){const r=agg.rating.get(x.id);
+      return{periodViews:x.views,
+       periodRating:r?Math.round(r.sum/r.n*10)/10:null,
+       periodRatingCount:r?.n||0,
+       periodUpdatedAt:x.updatedAt.toISOString()};}
+     const pr=periodRating.get(x.id);
+     return{periodViews:periodViews.get(x.id)||0,
+      periodRating:pr?Math.round(pr.sum/pr.n*10)/10:null,
+      periodRatingCount:pr?.n||0,
+      periodUpdatedAt:periodUpdated.get(x.id)
+       ?new Date(periodUpdated.get(x.id)!).toISOString():null};};
     const {limit,offset}=pageParam();
     const out=filtered.slice(offset,offset+(p.limit?limit:60));
-    return done({series:await Promise.all(out.map(x=>card(x,bm.get(x.id)??null))),
+    return done({series:await Promise.all(out.map(async x=>({
+      ...(await card(x,bm.get(x.id)??null)),...periodOf(x)}))),
      total:filtered.length,limit:p.limit?limit:60,offset,
+     timeframe:{value:tf,family,
+      windowStart:tfDays?new Date(startDayMs).toISOString():null,
+      recordedSince,sufficientData:tf==="all"?true:family?sufficientData:false},
      filters:filtersOut(all)});}
    case "series":{
     const [ser]=await db.select().from(s.series).where(eq(s.series.id,Number(p.seriesId)||0));
@@ -6766,6 +6886,226 @@ export const Actions={
      checked.push(c);}
     return done({comments:await commentOut(checked.slice(offset,offset+limit)),
      limit,offset});}
+   case "communityFeed":{
+    // Feed Komunitas terpadu (API-1): thread forum komunitas berpaging
+    // cursor, sort newest (Terbaru) / hot (Ramai, rumus hot web).
+    // Guest boleh (pola op baca); visibilitas persis web: hidden,
+    // penulis banned, post 18+ hanya forumAdultOk, penulis diblokir
+    // disaring. Pin selalu di atas (sama sortPosts web).
+    const rlKey="mobile-feed:"+(user?"u:"+user.id:"ip:"+ipOf(ctx));
+    if(rateExceeded(rlKey,120,60000))
+     return fail(429,"Too many requests. Wait a minute and try again.");
+    rateRecord(rlKey,60000);
+    const sortRaw=String(p.sort||"newest").trim().toLowerCase();
+    const sort=["newest","latest","terbaru","new"].includes(sortRaw)?"newest"
+     :["hot","ramai","trending"].includes(sortRaw)?"hot":null;
+    if(!sort)return fail(400,"Unknown sort. Use newest or hot.");
+    const category=String(p.category||"").trim();
+    if(category&&!FORUM_CATEGORIES.includes(category))
+     return fail(400,"Unknown forum category.");
+    const limit=Math.max(1,Math.min(50,Number(p.limit)||20));
+    let cursorKey:number[]|null=null;
+    if(p.cursor){
+     try{const v=JSON.parse(atob(String(p.cursor).replace(/-/g,"+").replace(/_/g,"/")));
+      if(!v||v.s!==sort||!Array.isArray(v.k)||!v.k.every((n:any)=>Number.isFinite(n)))
+       throw new Error("bad cursor");
+      cursorKey=v.k;}
+     catch{return fail(400,"Invalid cursor. Start again without a cursor.");}}
+    const allUsers=await db.select().from(s.users);
+    const bannedIds=new Set(allUsers.filter(u=>u.banned).map(u=>u.id));
+    const blockedNames=new Set(user?(await db.select().from(s.blocked)
+     .where(eq(s.blocked.userId,user.id))).map(b=>b.name.toLowerCase()):[]);
+    const nameOf=new Map(allUsers.map(u=>[u.id,u.username.toLowerCase()]));
+    const forumAdult=await forumAdultOk(ctx,user);
+    let rows=(await db.select().from(s.communityPosts))
+     .filter(cp=>(!category||cp.category===category)
+      &&communityPostVisible(user,forumAdult,cp,bannedIds)
+      &&!blockedNames.has(nameOf.get(cp.userId)||""));
+    const commentCounts=new Map<number,number>();
+    if(rows.length){
+     const cs=await db.select({communityPostId:s.comments.communityPostId,
+      hidden:s.comments.hidden,userId:s.comments.userId}).from(s.comments)
+      .where(inArray(s.comments.communityPostId,rows.map(x=>x.id)));
+     for(const c of cs)if(c.communityPostId&&!bannedIds.has(c.userId)
+       &&(!c.hidden||c.userId===user?.id||user?.role==="admin"))
+      commentCounts.set(c.communityPostId,
+       (commentCounts.get(c.communityPostId)||0)+1);}
+    const followingIds=new Set(user?(await db.select().from(s.userFollows)
+     .where(eq(s.userFollows.userId,user.id))).map(f=>f.targetUserId):[]);
+    // Rumus hot persis web (score*3 + komentar*2 + views*0.1 + bonus
+    // following 6, dibagi umur jam^1.2). Skor berubah seiring waktu,
+    // jadi cursor hot best-effort: item bisa bergeser antar halaman.
+    const hotOf=(cp:typeof s.communityPosts.$inferSelect)=>
+     ((cp.likes-cp.dislikes)*3+(commentCounts.get(cp.id)||0)*2
+      +(cp.views||0)*0.1+(followingIds.has(cp.userId)?6:0))
+     /Math.pow(Math.max(1,(now-cp.createdAt.getTime())/3600000)+2,1.2);
+    const keyOf=(cp:typeof s.communityPosts.$inferSelect):number[]=>sort==="hot"
+     ?[cp.pinned?1:0,hotOf(cp),cp.createdAt.getTime(),cp.id]
+     :[cp.pinned?1:0,cp.createdAt.getTime(),cp.id];
+    const cmpKey=(a:number[],b:number[])=>{
+     for(let i=0;i<Math.max(a.length,b.length);i++){
+      const d=(b[i]||0)-(a[i]||0);if(d)return d;}return 0;};
+    rows.sort((a,b)=>cmpKey(keyOf(a),keyOf(b)));
+    const total=rows.length;
+    if(cursorKey)rows=rows.filter(cp=>cmpKey(keyOf(cp),cursorKey!)>0);
+    const page=rows.slice(0,limit);
+    const hasMore=rows.length>limit;
+    const nextCursor=hasMore&&page.length
+     ?btoa(JSON.stringify({s:sort,k:keyOf(page[page.length-1]!)}))
+       .replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,""):null;
+    const authors=await usersById(page.map(x=>x.userId));
+    const polls=await pollMap("communityPost",page.map(x=>x.id));
+    const liked=new Set(user?(await getPref(ctx,user.id,"likedCommunityPosts")).split(",").filter(Boolean):[]);
+    const disliked=new Set(user?(await getPref(ctx,user.id,"dislikedCommunityPosts")).split(",").filter(Boolean):[]);
+    const saved=new Set(user?(await getPref(ctx,user.id,"savedCommunityPosts")).split(",").filter(Boolean):[]);
+    // Series terkait: hanya bila tag post sama persis (case-insensitive)
+    // dengan judul/alt-title seri yang terlihat user ini. Tanpa kolom
+    // seriesId di post forum, tebakan lain tidak dibuat.
+    const serByTitle=new Map<string,typeof s.series.$inferSelect>();
+    for(const x of await visibleSeries()){
+     serByTitle.set(x.title.trim().toLowerCase(),x);
+     for(const a of splitList(x.altTitles))
+      if(!serByTitle.has(a.trim().toLowerCase()))
+       serByTitle.set(a.trim().toLowerCase(),x);}
+    const previewOf=(body:string)=>{
+     const text=(isNovelHtml(body)?novelContentToText(body):body)
+      .replace(/!\[[^\]]*\]\([^)]*\)/g," ")
+      .replace(/\[([^\]]+)\]\([^)]*\)/g,"$1")
+      .replace(/[*_~`#>]/g,"").replace(/\s+/g," ").trim();
+     return text.length>200?text.slice(0,200).trimEnd()+"…":text;};
+    const items:any[]=[];
+    for(const cp of page){const a=authors.get(cp.userId);if(!a)continue;
+     const tags=cleanForumTags(cp.tags);
+     const ser=tags.map(tg=>serByTitle.get(tg.trim().toLowerCase()))
+      .find(Boolean)||null;
+     items.push({id:cp.id,publicId:cp.publicId,category:cp.category,
+      title:cp.title,preview:previewOf(cp.body),tags,
+      adult:!!cp.adult,pinned:!!cp.pinned,closed:!!cp.closed,
+      imageUrl:cp.imageBlobKey?await ctx.blobs.getUrl(cp.imageBlobKey).catch(()=>null):null,
+      likes:cp.likes,dislikes:cp.dislikes,score:cp.likes-cp.dislikes,
+      myVote:liked.has(String(cp.id))?1:disliked.has(String(cp.id))?-1:0,
+      savedByMe:saved.has(String(cp.id)),views:cp.views||0,
+      commentCount:commentCounts.get(cp.id)||0,
+      poll:polls.get(cp.id)||null,
+      series:ser?{id:ser.id,publicId:ser.publicId,title:ser.title,
+       type:normalizeSeriesType(ser.type),
+       coverUrl:ser.coverBlobKey?await ctx.blobs.getUrl(ser.coverBlobKey).catch(()=>null):null}:null,
+      createdAt:cp.createdAt.toISOString(),
+      updatedAt:cp.updatedAt.toISOString(),
+      author:await userOut(a),mine:cp.userId===user?.id});}
+    return done({items,sort,category:category||null,limit,total,
+     nextCursor,hasMore,categories:FORUM_CATEGORIES});}
+   case "unreadCounts":case "unreadMark":{
+    // Unread per saluran (API-1), wajib login. Semantik jujur: jumlah
+    // item orang lain yang terlihat akun ini dan dibuat SETELAH penanda
+    // terakhir saluran itu dibuka (pref akun commSeenAt, diisi op
+    // unreadMark saat app membuka saluran). Belum pernah dibuka =
+    // penanda 0, jadi semua riwayat terhitung (sama badge web lokal).
+    // Bukan jumlah notifikasi: notificationsUnread dikirim terpisah.
+    // forum = thread forum komunitas; dm = pesan DM masuk (channel
+    // dm:<id>:<id> saja); group = chat grup + thread forum grup dari
+    // grup yang diikuti/dimiliki; moments = moment orang lain yang
+    // seri+chapternya terbaca akun ini.
+    if(!user)return fail(401,"Sign in first.");
+    const rlKey="mobile-unread:u:"+user.id;
+    if(rateExceeded(rlKey,120,60000))
+     return fail(429,"Too many requests. Wait a minute and try again.");
+    rateRecord(rlKey,60000);
+    const CHANNELS=["forum","dm","group","moments"];
+    let seen:Record<string,number>={};
+    try{const v=JSON.parse(await getPref(ctx,user.id,"commSeenAt")||"{}");
+     if(v&&typeof v==="object")for(const c of CHANNELS)
+      if(Number.isFinite(v[c]))seen[c]=Number(v[c]);}catch{seen={};}
+    if(args.op==="unreadMark"){
+     const ch=String(p.channel||"").trim().toLowerCase();
+     if(ch!=="all"&&!CHANNELS.includes(ch))
+      return fail(400,"Unknown channel. Use forum, dm, group, moments, or all.");
+     for(const c of ch==="all"?CHANNELS:[ch])seen[c]=now;
+     await setPref(ctx,user.id,"commSeenAt",JSON.stringify(seen));
+     ctx.invalidateQueries();}
+    const allUsers=await db.select().from(s.users);
+    const bannedIds=new Set(allUsers.filter(u=>u.banned).map(u=>u.id));
+    const forumAdult=await forumAdultOk(ctx,user);
+    const forum=(await db.select().from(s.communityPosts))
+     .filter(cp=>cp.userId!==user.id
+      &&cp.createdAt.getTime()>(seen.forum||0)
+      &&communityPostVisible(user,forumAdult,cp,bannedIds)).length;
+    const memberGroupIds=new Set<number>([
+     ...(await db.select().from(s.groupMembers)
+      .where(eq(s.groupMembers.userId,user.id))).map(m=>m.groupId),
+     ...(await db.select().from(s.groups)
+      .where(eq(s.groups.ownerId,user.id))).map(g=>g.id)]);
+    let dm=0,group=0;
+    // shortcut: scan channel posts di JS (pola bootstrap yang sama);
+    // upgrade ke query per channel bila tabel posts sangat besar.
+    for(const x of await db.select({userId:s.posts.userId,
+      channel:s.posts.channel,hidden:s.posts.hidden,
+      createdAt:s.posts.createdAt}).from(s.posts)){
+     if(x.userId===user.id||x.hidden||bannedIds.has(x.userId))continue;
+     const at=x.createdAt.getTime();
+     if(x.channel.startsWith("dm:")){
+      const pair=parseDmChannel(x.channel);
+      if(pair&&pair.includes(user.id)&&at>(seen.dm||0))dm++;}
+     else if(x.channel.startsWith("group:")
+       &&memberGroupIds.has(Number(x.channel.slice(6)))
+       &&at>(seen.group||0))group++;}
+    if(memberGroupIds.size)
+     group+=(await db.select().from(s.groupPosts)
+      .where(inArray(s.groupPosts.groupId,[...memberGroupIds])))
+      .filter(x=>x.userId!==user.id&&!bannedIds.has(x.userId)
+       &&x.createdAt.getTime()>(seen.group||0)).length;
+    let moments=0;
+    const momentRows=(await db.select().from(s.moments))
+     .filter(m=>m.userId!==user.id&&!bannedIds.has(m.userId)
+      &&m.createdAt.getTime()>(seen.moments||0));
+    if(momentRows.length){
+     const visIds=new Set((await visibleSeries()).map(x=>x.id));
+     for(const m of momentRows){
+      if(!visIds.has(m.seriesId))continue;
+      if(m.chapterId){const [mch]=await db.select().from(s.chapters)
+        .where(eq(s.chapters.id,m.chapterId));
+       if(!mch||!await chapterReadable(mch))continue;}
+      moments++;}}
+    const notificationsUnread=(await db.select({isRead:s.notifications.isRead})
+     .from(s.notifications).where(eq(s.notifications.userId,user.id)))
+     .filter(n=>!n.isRead).length;
+    return done({forum,dm,group,moments,
+     total:forum+dm+group+moments,notificationsUnread,
+     seenAt:Object.fromEntries(CHANNELS.map(c=>[c,
+      seen[c]?new Date(seen[c]!).toISOString():null]))});}
+   case "leaderboard":{
+    // Peringkat user by reputasi total (API-1). Reputasi diturunkan
+    // live dari aktivitas (loadBadgeData, sama bootstrap/extras);
+    // delta periode TIDAK dikirim karena like/aktivitas lama tidak
+    // punya timestamp yang cukup buat delta jujur (deltaAvailable
+    // false, bukan angka karangan). Guest boleh (reputasi publik di
+    // bootstrap); admin mematikan leaderboard = enabled false.
+    const rlKey="mobile-leaderboard:"+(user?"u:"+user.id:"ip:"+ipOf(ctx));
+    if(rateExceeded(rlKey,120,60000))
+     return fail(429,"Too many requests. Wait a minute and try again.");
+    rateRecord(rlKey,60000);
+    if(!site.leaderboardEnabled)
+     return done({enabled:false,users:[],total:0,limit:0,offset:0,
+      myRank:null,deltaAvailable:false});
+    const {limit,offset}=pageParam();
+    const allUsers=(await db.select().from(s.users)).filter(u=>!u.banned);
+    await badgeFor(allUsers);
+    const ranked=allUsers.map(u=>({u,
+      reputation:badgeCache.get(u.id)?.stats.reputation||0,
+      comments:badgeCache.get(u.id)?.stats.comments||0,
+      chaptersRead:badgeCache.get(u.id)?.stats.chaptersRead||0}))
+     .sort((a,b)=>b.reputation-a.reputation
+      ||a.u.username.localeCompare(b.u.username));
+    const myIdx=user?ranked.findIndex(r=>r.u.id===user.id):-1;
+    const page=ranked.slice(offset,offset+limit);
+    return done({enabled:true,total:ranked.length,limit,offset,
+     deltaAvailable:false,
+     myRank:myIdx>=0?{rank:myIdx+1,
+      reputation:ranked[myIdx]!.reputation}:null,
+     users:await Promise.all(page.map(async(r,i)=>({
+      rank:offset+i+1,reputation:r.reputation,periodDelta:null,
+      comments:r.comments,chaptersRead:r.chaptersRead,
+      user:await userOut(r.u)})))});}
    case "extras":{
     // Data fitur app di luar baca/bookmark: diambil dari bootstrap web
     // yang sama (sudah terfilter visibilitas 18+/premium/grup/DM per

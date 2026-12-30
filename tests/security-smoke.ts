@@ -253,8 +253,9 @@ check("profile name defaults/backfills to username",
       .some((c: any) => c.seriesId === 9001)
     && !JSON.stringify(guestRecent.json).includes("RAHASIA-EARLY"));
   const notifs = await mob("notifications", mTok, { limit: 5 });
-  check("granular notifications shape + unread",
+  check("granular notifications shape + unread + target string",
     notifs.ok && Array.isArray(notifs.json.notifications)
+    && notifs.json.notifications.every((n: any) => typeof n.target === "string")
     && typeof notifs.json.unread === "number" && notifs.json.limit === 5);
   check("granular notificationRead all",
     (await mob("notificationRead", mTok, {})).ok
@@ -2479,6 +2480,10 @@ const kitsu = parseKitsuNovelCandidates({ data: [{
   check("mention notifies mentioned user, not the sender",
     await mentionCount(bobTok) === bobMentions0 + 1
     && await mentionCount(aliceTok) === aliceMentions0);
+  check("mention notification target is the series deep link",
+    (await boot(bobTok)).notifications
+      .find((n: any) => /mentioned you/.test(n.text))?.target
+      === "suica://series/2");
   const carolMentions0 = await mentionCount(carolTok);
   await act(carolTok, "block", { name: "alice" });
   await act(aliceTok, "comment", { seriesId: 2, body: "hey @carol" });
@@ -2494,6 +2499,10 @@ const kitsu = parseKitsuNovelCandidates({ data: [{
     { parentId: parent.id, body: "@bob agreed!" });
   check("reply mention does not double-notify the parent author",
     (await boot(bobTok)).notifications.length === bobNotifs0 + 1);
+  check("reply notification target is the series deep link",
+    (await boot(bobTok)).notifications
+      .find((n: any) => /replied to your comment/.test(n.text))?.target
+      === "suica://series/2");
 
   // GIF markdown: hanya host GIPHY / blob sendiri; link biasa bebas.
   check("markdown image from non-giphy host rejected",
@@ -3078,6 +3087,164 @@ const kitsu = parseKitsuNovelCandidates({ data: [{
   ctx.ip = origIp;
 }
 
+// --- batch API-1: feed komunitas, unread per saluran, leaderboard,
+// sort timeframe (views/rating/update dari data tercatat) ---
+{
+  const mob = async (op: string, token = "", payload: unknown = {}) => {
+    const r = await call("mobileApi", { op, token, payload: JSON.stringify(payload) });
+    return { ...r, json: r.data ? JSON.parse(r.data) : null };
+  };
+  const aTok = (await mob("login", "", { identifier: "alice", password: STRONG, deviceName: "api1 alice" })).json.token;
+  const bTok = (await mob("login", "", { identifier: "bob", password: STRONG, deviceName: "api1 bob" })).json.token;
+  // Thread forum: bob (tag = judul seri 9001), alice, + pin/adult/hidden SQL.
+  check("api1 forum post create via act",
+    (await mob("act", bTok, { kind: "communityPost", payload: {
+      category: "General", title: "Thread API1 Bob",
+      body: "Halo **semua**, ini thread tes feed.", tags: ["Mobile Tes"] } })).ok
+    && (await mob("act", aTok, { kind: "communityPost", payload: {
+      category: "Theories", title: "Thread API1 Alice",
+      body: "Teori dari alice.", tags: [] } })).ok);
+  const nowMs = Date.now();
+  sqlite.query(`INSERT INTO community_posts (user_id,category,title,body,tags,pinned,created_at,updated_at)
+    VALUES (?,'General','Thread Pin API1','Isi pin.','',1,?,?)`).run(bobId, nowMs - 3600000, nowMs - 3600000);
+  sqlite.query(`INSERT INTO community_posts (user_id,category,title,body,tags,adult,created_at,updated_at)
+    VALUES (?,'General','Thread Adult API1','RAHASIA-ADULT','',1,?,?)`).run(bobId, nowMs, nowMs);
+  sqlite.query(`INSERT INTO community_posts (user_id,category,title,body,tags,hidden,created_at,updated_at)
+    VALUES (?,'General','Thread Hidden API1','RAHASIA-HIDDEN','',1,?,?)`).run(bobId, nowMs, nowMs);
+  const feedGuest = await mob("communityFeed", "", { sort: "newest", limit: 50 });
+  check("api1 feed guest ok, pin first, adult/hidden tidak bocor",
+    feedGuest.ok && feedGuest.json.items[0].title === "Thread Pin API1"
+    && feedGuest.json.items[0].pinned === true
+    && !JSON.stringify(feedGuest.json).includes("RAHASIA-ADULT")
+    && !JSON.stringify(feedGuest.json).includes("RAHASIA-HIDDEN"));
+  const bobThread = feedGuest.json.items.find((x: any) => x.title === "Thread API1 Bob");
+  check("api1 feed item shape: author/category/preview/vote/series terkait",
+    !!bobThread && bobThread.author.username === "bob"
+    && bobThread.category === "General"
+    && bobThread.preview.includes("Halo semua")
+    && bobThread.score === bobThread.likes - bobThread.dislikes
+    && bobThread.myVote === 0 && typeof bobThread.commentCount === "number"
+    && bobThread.series?.id === 9001);
+  const page1 = await mob("communityFeed", "", { sort: "newest", limit: 1 });
+  const page2 = await mob("communityFeed", "",
+    { sort: "newest", limit: 1, cursor: page1.json.nextCursor });
+  check("api1 feed cursor paging tanpa dobel",
+    page1.json.hasMore === true && !!page1.json.nextCursor
+    && page2.ok && page2.json.items.length === 1
+    && page2.json.items[0].id !== page1.json.items[0].id);
+  check("api1 feed hot + category filter + invalid ditolak",
+    (await mob("communityFeed", "", { sort: "hot", limit: 5 })).ok
+    && (await mob("communityFeed", "", { category: "Theories" })).json.items
+      .every((x: any) => x.category === "Theories")
+    && (await mob("communityFeed", "", { sort: "acak" })).status === 400
+    && (await mob("communityFeed", "", { category: "Ngawur" })).status === 400
+    && (await mob("communityFeed", "", { cursor: "bukan-cursor" })).status === 400);
+  await mob("act", aTok, { kind: "communityPostVote",
+    payload: { id: bobThread.id, dir: 1 } });
+  const feedAlice = await mob("communityFeed", aTok, { limit: 50 });
+  check("api1 feed myVote setelah vote",
+    feedAlice.json.items.find((x: any) => x.id === bobThread.id)?.myVote === 1);
+  // Unread per saluran: DM + grup + moment dari bob buat alice.
+  sqlite.query(`INSERT INTO posts (user_id,channel,body,created_at) VALUES (?,?,?,?)`)
+    .run(bobId, `dm:${Math.min(aliceId, bobId)}:${Math.max(aliceId, bobId)}`,
+      "DM tes api1", nowMs);
+  sqlite.query(`INSERT INTO groups_tbl (id,name,description,hue,type,owner_id,created_at)
+    VALUES (9001,'Grup API1','',200,'Friends',?,?)`).run(bobId, nowMs);
+  sqlite.query(`INSERT INTO group_members (group_id,user_id,role) VALUES (9001,?,'Member')`).run(aliceId);
+  sqlite.query(`INSERT INTO posts (user_id,channel,body,created_at) VALUES (?,?,?,?)`)
+    .run(bobId, "group:9001", "Chat grup tes api1", nowMs);
+  sqlite.query(`INSERT INTO group_posts (group_id,user_id,category,title,body,created_at)
+    VALUES (9001,?,'Discussion','Thread Grup API1','Isi',?)`).run(bobId, nowMs);
+  sqlite.query(`INSERT INTO moments (user_id,series_id,note,created_at) VALUES (?,9001,'Moment tes api1',?)`)
+    .run(bobId, nowMs);
+  check("api1 unread guest 401", (await mob("unreadCounts", "")).status === 401);
+  const un0 = await mob("unreadCounts", aTok);
+  check("api1 unread per saluran dari data nyata",
+    un0.ok && un0.json.forum >= 2 && un0.json.dm >= 1
+    && un0.json.group >= 2 && un0.json.moments >= 1
+    && un0.json.total === un0.json.forum + un0.json.dm
+      + un0.json.group + un0.json.moments
+    && typeof un0.json.notificationsUnread === "number");
+  const unMark = await mob("unreadMark", aTok, { channel: "forum" });
+  check("api1 unreadMark forum -> forum 0, saluran lain tetap",
+    unMark.ok && unMark.json.forum === 0 && unMark.json.dm >= 1
+    && !!unMark.json.seenAt.forum);
+  await mob("act", bTok, { kind: "communityPost", payload: {
+    category: "General", title: "Thread API1 Baru", body: "Baru lagi.", tags: [] } });
+  check("api1 unread forum naik lagi setelah post baru",
+    (await mob("unreadCounts", aTok)).json.forum === 1);
+  // Account-scoping: mark milik bob tidak menyentuh penanda alice.
+  await mob("unreadMark", bTok, { channel: "all" });
+  check("api1 unreadMark akun lain tidak bocor (batch A)",
+    (await mob("unreadCounts", aTok)).json.dm >= 1);
+  const unAll = await mob("unreadMark", aTok, { channel: "all" });
+  check("api1 unreadMark all -> semua 0 + channel invalid 400",
+    unAll.ok && unAll.json.total === 0
+    && (await mob("unreadMark", aTok, { channel: "ngawur" })).status === 400
+    && (await mob("unreadMark", "", { channel: "all" })).status === 401);
+  // Leaderboard reputasi total, tanpa delta karangan.
+  const lb = await mob("leaderboard", "", { limit: 50 });
+  check("api1 leaderboard guest ok, urut reputasi desc, delta jujur",
+    lb.ok && lb.json.enabled === true && lb.json.users.length > 0
+    && lb.json.users.every((x: any, i: number) =>
+      x.rank === i + 1 && x.periodDelta === null
+      && (i === 0 || lb.json.users[i - 1].reputation >= x.reputation))
+    && lb.json.deltaAvailable === false && lb.json.myRank === null);
+  const lbAlice = await mob("leaderboard", aTok, { limit: 2 });
+  check("api1 leaderboard myRank + paging",
+    lbAlice.json.myRank?.rank >= 1
+    && typeof lbAlice.json.myRank.reputation === "number"
+    && lbAlice.json.users.length === 2 && lbAlice.json.total >= 2);
+  // Timeframe: view tercatat per hari, rating ber-timestamp.
+  const viewer = "api1-viewer-12345678";
+  await act("", "seriesView", { id: 9001, viewer });
+  await act("", "seriesView", { id: 9001, viewer });
+  const viewDays = sqlite.query(
+    "SELECT COALESCE(SUM(views),0) AS n FROM series_view_days WHERE series_id=9001")
+    .get() as { n: number };
+  check("api1 seriesView tercatat sekali per viewer di series_view_days",
+    viewDays.n === 1);
+  const tfDay = await mob("search", "", {
+    sort: "Most Viewed", timeframe: "day", limit: 50 });
+  const tfWeek = await mob("search", "", {
+    sort: "Most Viewed", timeframe: "week", limit: 50 });
+  check("api1 timeframe views: periodViews nyata + flag cukup jujur",
+    tfDay.ok && tfDay.json.timeframe.value === "day"
+    && tfDay.json.timeframe.family === "views"
+    && tfDay.json.series.find((x: any) => x.id === 9001)?.periodViews === 1
+    && tfDay.json.timeframe.sufficientData === true
+    && tfWeek.json.timeframe.sufficientData === false
+    && !!tfWeek.json.timeframe.recordedSince);
+  check("api1 rate menulis ratings.created_at",
+    (await act(aliceTok, "rate", { seriesId: 9001, score: 9 })).ok
+    && !!(sqlite.query(
+      "SELECT created_at FROM ratings WHERE user_id=? AND series_id=9001")
+      .get(aliceId) as any)?.created_at);
+  const tfRating = await mob("search", "", {
+    sort: "Highest Rated", timeframe: "week", limit: 50 });
+  const periodAgg = sqlite.query(
+    "SELECT COUNT(*) AS n, AVG(score) AS avg FROM ratings WHERE series_id=9001 AND created_at IS NOT NULL")
+    .get() as { n: number; avg: number };
+  check("api1 timeframe rating dari rating ber-timestamp saja",
+    tfRating.ok && tfRating.json.timeframe.family === "rating"
+    && tfRating.json.series.find((x: any) => x.id === 9001)?.periodRating
+      === Math.round(periodAgg.avg * 10) / 10
+    && tfRating.json.series.find((x: any) => x.id === 9001)?.periodRatingCount
+      === periodAgg.n
+    && tfRating.json.timeframe.sufficientData === false);
+  const tfUpdate = await mob("search", "", {
+    sort: "Recently Updated", timeframe: "month", limit: 50 });
+  check("api1 timeframe update + all + invalid",
+    tfUpdate.ok && tfUpdate.json.timeframe.family === "updated"
+    && tfUpdate.json.timeframe.sufficientData === true
+    && !!tfUpdate.json.series.find((x: any) => x.id === 9001)?.periodUpdatedAt
+    && (await mob("search", "", { sort: "Most Viewed", timeframe: "all" }))
+      .json.series.find((x: any) => x.id === 9001)?.periodViews
+      === (await mob("search", "", { sort: "Most Viewed" }))
+        .json.series.find((x: any) => x.id === 9001)?.views
+    && (await mob("search", "", { timeframe: "tahun" })).status === 400);
+}
+
 // --- auth rate limiter (last: locks bob's login) ---
 for (let i = 0; i < 10; i++)
   await login("bob", "Wrong-password-1");
@@ -3197,6 +3364,17 @@ try {
     { email: "restreg@example.com" });
   check("REST mobile forgot without captcha rejected",
     restForgot.status === 400 && restForgot.json.ok === false);
+  // Batch API-1 REST: feed/leaderboard guest, unread wajib token,
+  // search timeframe.
+  const restFeed = await (await fetch(base + "/api/mobile/community-feed?sort=hot&limit=5")).json() as any;
+  const restLb = await (await fetch(base + "/api/mobile/leaderboard?limit=5")).json() as any;
+  const restUnread = await fetch(base + "/api/mobile/unread");
+  const restTf = await (await fetch(base + "/api/mobile/search?sort=Most%20Viewed&timeframe=week")).json() as any;
+  check("REST api1 feed/leaderboard guest + unread 401 + timeframe",
+    restFeed.ok === true && Array.isArray(restFeed.data.items)
+    && restLb.ok === true && Array.isArray(restLb.data.users)
+    && restUnread.status === 401
+    && restTf.ok === true && restTf.data.timeframe.value === "week");
 } finally {
   proc.kill();
   rmSync(dataDir, { recursive: true, force: true });
