@@ -4600,6 +4600,22 @@ export const Actions={
      message="Account deleted.";break;}
    case "deleteHistory":{await db.delete(s.history).where(and(eq(s.history.id,p.id),eq(s.history.userId,uid)));message="Removed from history.";break;}
    case "clearHistory":{await db.delete(s.history).where(eq(s.history.userId,uid));message="History cleared.";break;}
+   case "unmarkChapter":{const chapterId=Number(p.chapterId)||Number(p.id)||0;
+     if(!Number.isInteger(chapterId)||chapterId<=0)
+      return{ok:false,message:"That chapter is not available."};
+     // Unmark web selama ini cuma localStorage readChapters; act ini
+     // padanan servernya buat app: hapus tanda selesai (chapter_reads)
+     // + progress/history chapter itu, hanya milik sendiri. Tanpa gate
+     // visibilitas: baris sendiri selalu boleh dihapus (seri jadi
+     // hidden/18+ tidak mengunci unread), chapter tak dikenal pun
+     // idempoten ok. History seri yang menunjuk chapter lain utuh;
+     // like/bookmark/EXP tidak disentuh (poin uploader + badge
+     // chaptersRead turunan chapter_reads ikut turun sendiri).
+     await db.delete(s.chapterReads)
+      .where(and(eq(s.chapterReads.userId,uid),eq(s.chapterReads.chapterId,chapterId)));
+     await db.delete(s.history)
+      .where(and(eq(s.history.userId,uid),eq(s.history.chapterId,chapterId)));
+     message="Chapter marked as unread.";break;}
    case "report":{const targetType=["comment","post","series","user","communityPost","groupPost","moment"].includes(p.targetType)?p.targetType:"comment";
      if(targetType==="communityPost"){const [cp]=await db.select().from(s.communityPosts)
        .where(eq(s.communityPosts.id,Number(p.targetId)));
@@ -5540,7 +5556,7 @@ export const Actions={
  // REST /api/mobile/* (index.ts). Token device "smt_..." disimpan HASH di
  // pref mobileTokens (JSON, maks 10 device, expiry 90 hari, lastUsed).
  // API key read-only sk-suica- (publicApi) tidak disentuh.
- mobileApi:defineAction({description:"Mobile app API: device-token login (password+TOTP), Google sign-in exchange (googleExchange/googleTotp), slider-captcha register/forgot (Turnstile sites stay on the web), rich series/chapter/comments/reviews/moments, explore filters, badges, themes, composer (mention/emoji/poll/GIF/image), push FCM register/unregister, bookmark export/import + unread count/note/personal rating (bookmarkUnread/bookmarkNote/ratingSet, API-2), community feed + per-channel unread + reputation leaderboard + search timeframe/cursor/trending/facets + searchEntities (list/user/group/character publik), group management via whitelisted web act kinds, group-only upload (uploadInfo/uploadCreateSeries/uploadPage/uploadCreateChapter/uploadUpdateChapter/uploadPublishReady/uploadDeleteChapter delegating to the web upload handlers).",request:z.object({op:z.string().max(40),token:z.string().max(300).default(""),payload:z.string().max(6000000).default("{}")}),response:z.object({ok:z.boolean(),message:z.string(),status:z.number(),data:z.string()}),async handler(ctx,args){
+ mobileApi:defineAction({description:"Mobile app API: device-token login (password+TOTP), Google sign-in exchange (googleExchange/googleTotp), slider-captcha register/forgot (Turnstile sites stay on the web), rich series/chapter/comments/reviews/moments, explore filters, badges, themes, composer (mention/emoji/poll/GIF/image), push FCM register/unregister, bookmark export/import + unread count/note/personal rating (bookmarkUnread/bookmarkNote/ratingSet, API-2), reader-plus (chapterUnmark + translation sources with switch target in chapter payload), community feed + per-channel unread + reputation leaderboard + search timeframe/cursor/trending/facets + searchEntities (list/user/group/character publik), activity/reading stats + calendar/streak + my comments/posts + saved + liked chapters (profileStats/myComments/myPosts/saved/likedChapters, API-3) + profile activity, group management via whitelisted web act kinds, group-only upload (uploadInfo/uploadCreateSeries/uploadPage/uploadCreateChapter/uploadUpdateChapter/uploadPublishReady/uploadDeleteChapter delegating to the web upload handlers).",request:z.object({op:z.string().max(40),token:z.string().max(300).default(""),payload:z.string().max(6000000).default("{}")}),response:z.object({ok:z.boolean(),message:z.string(),status:z.number(),data:z.string()}),async handler(ctx,args){
   const db=ctx.db<typeof s>();const site=await getSite(ctx);
   let p:any={};try{p=JSON.parse(args.payload||"{}");}catch{return{ok:false,message:"Bad request.",status:400,data:""};}
   const done=(data:any,message="")=>({ok:true,message,status:200,data:JSON.stringify(data)});
@@ -5742,7 +5758,7 @@ export const Actions={
   else if(args.token){user=await me(ctx,args.token);
    if(!user)return fail(401,"Invalid or expired session. Sign in again.");}
   if(user?.banned)return fail(403,"This account has been banned by an admin.");
-  const WRITE_OPS=["logout","revokeDevice","bookmarkSet","bookmarkNote","ratingSet","progressSet","commentPost","commentDelete","commentLike","commentDislike","commentEdit","reviewSet","reviewDelete","act","notificationRead","notificationDelete","pushRegister","pushUnregister","bookmarkImport","unreadMark","report","pollVote","gifSearch","postCreate","postDelete","postReact","postLike","postPin","communityPin","communityClose","groupPostPin","groupPostClose","momentCreate","momentDelete","momentLike","momentDislike","postDislike",
+  const WRITE_OPS=["logout","revokeDevice","bookmarkSet","bookmarkNote","ratingSet","progressSet","chapterUnmark","commentPost","commentDelete","commentLike","commentDislike","commentEdit","reviewSet","reviewDelete","act","notificationRead","notificationDelete","pushRegister","pushUnregister","bookmarkImport","unreadMark","report","pollVote","gifSearch","postCreate","postDelete","postReact","postLike","postPin","communityPin","communityClose","groupPostPin","groupPostClose","momentCreate","momentDelete","momentLike","momentDislike","postDislike",
    "commentUpvote","commentDownvote","momentUpvote","momentDownvote",
    "postUpvote","postDownvote","uploadInfo","uploadCreateSeries","uploadPage","uploadCreateChapter","uploadUpdateChapter","uploadPublishReady","uploadDeleteChapter"];
   if(WRITE_OPS.includes(args.op)&&!user)return fail(401,"Sign in first.");
@@ -6039,6 +6055,409 @@ export const Actions={
     genres,tags,demographics:DEMOGRAPHICS,contentRatings:CONTENT_RATINGS,
     sorts:SORTS,yearMin:years.length?Math.min(...years):null,
     yearMax:years.length?Math.max(...years):null};};
+  // Sumber translasi per chapter + agregat per seri, satu aturan
+  // key/label buat payload series maupun chapter (reader ganti
+  // sumber): official / credit:<nama> / group:<id> / user:<id>
+  // legacy. `of(c)` = sumber satu chapter; `sources` = bentuk yang
+  // sama seperti sources detail seri (coverage/range/votes).
+  const sourceInfo=async(seriesId:number,
+   rows:(typeof s.chapters.$inferSelect)[])=>{
+   const gIds=[...new Set(rows.map(c=>c.groupId).filter(Boolean) as number[])];
+   const uIds=[...new Set(rows.map(c=>c.uploaderId).filter(Boolean) as number[])];
+   const [gRows,uRows,votes]=await Promise.all([
+    gIds.length?db.select().from(s.groups).where(inArray(s.groups.id,gIds)):[],
+    uIds.length?db.select().from(s.users).where(inArray(s.users.id,uIds)):[],
+    db.select().from(s.sourceVotes).where(eq(s.sourceVotes.seriesId,seriesId))]);
+   const groupById=new Map(gRows.map(g=>[g.id,g]));
+   const userById=new Map(uRows.map(u=>[u.id,u]));
+   const of=(c:typeof s.chapters.$inferSelect)=>{
+    if(c.sourceType==="official")
+     return{key:"official",type:"official",label:"Official",groupId:null,userId:null};
+    if(c.sourceType==="credit"&&c.sourceName)
+     return{key:"credit:"+c.sourceName.toLowerCase(),type:"credit",
+      label:c.sourceName,groupId:null,userId:null};
+    if(c.groupId&&groupById.has(c.groupId)&&(c.sourceType==="group"||!c.sourceType))
+     return{key:"group:"+c.groupId,type:"group",
+      label:groupById.get(c.groupId)!.name,groupId:c.groupId,userId:null};
+    if(c.uploaderId){const uu=userById.get(c.uploaderId);
+     return{key:"user:"+c.uploaderId,type:"user",
+      label:uu?displayName(uu):"Suica team",groupId:null,userId:c.uploaderId};}
+    if(c.sourceName)
+     return{key:"credit:"+c.sourceName.toLowerCase(),type:"credit",
+      label:c.sourceName,groupId:null,userId:null};
+    return{key:"user:0",type:"user",label:"Suica team",groupId:null,userId:null};};
+   const totalNumbers=new Set(rows.map(c=>c.number)).size;
+   const map=new Map<string,any>();
+   for(const c of rows){const src=of(c);
+    const cur=map.get(src.key)||{...src,numbers:new Set<number>(),chapterCount:0};
+    cur.numbers.add(c.number);cur.chapterCount++;map.set(src.key,cur);}
+   const myVote=user?votes.find(v=>v.userId===user.id):undefined;
+   const sources=[...map.values()].map(src=>{
+    const nums=[...src.numbers].sort((a:number,b:number)=>a-b);
+    return{key:src.key,type:src.type,label:src.label,groupId:src.groupId,
+     userId:src.userId,chapterCount:src.chapterCount,
+     coverage:totalNumbers?Math.round(nums.length/totalNumbers*100):0,
+     range:nums.length?(nums.length===1?"Ch. "+nums[0]
+      :"Ch. "+nums[0]+"–"+nums[nums.length-1]):"",
+     votes:votes.filter(v=>v.sourceKey===src.key).length,
+     totalVotes:votes.length,voted:!!myVote&&myVote.sourceKey===src.key};})
+    .sort((a,b)=>b.votes-a.votes||b.chapterCount-a.chapterCount);
+   return{sources,of,groupById};};
+  // --- fase4 API-3: aktivitas/statistik profil, my comments/posts,
+  // saved, liked chapters. Visibilitas cermin bootstrap web
+  // (commentVisible/postVisible/chapterVisible): scope hidden/18+/
+  // grup invite/DM orang lain tidak bocor lewat op baru; guest hanya
+  // activity publik di payload profile. Angka statistik cermin
+  // halaman Statistics web (dihitung client dari bootstrap): sumber
+  // sama, tapi query baris sendiri langsung (tanpa jendela bootstrap
+  // 600 komentar/400 post global) dan tersaring visibilitas yang sama.
+  const previewText=(body:string)=>{
+   const text=(isNovelHtml(body)?novelContentToText(body):body)
+    .replace(/!\[[^\]]*\]\([^)]*\)/g," ")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g,"$1")
+    .replace(/[*_~`#>]/g,"").replace(/\s+/g," ").trim();
+   return text.length>200?text.slice(0,200).trimEnd()+"…":text;};
+  const fase4Rate=()=>{
+   const key="mobile-fase4:"+(user?"u:"+user.id:"ip:"+ipOf(ctx));
+   if(rateExceeded(key,120,60000))return true;
+   rateRecord(key,60000);return false;};
+  let visCache:any=null;
+  const visCtx=async()=>{
+   if(visCache)return visCache;
+   const [allSeries,allGroups,allUsers,memberRows]=await Promise.all([
+    db.select().from(s.series),db.select().from(s.groups),
+    db.select({id:s.users.id,banned:s.users.banned}).from(s.users),
+    user?db.select().from(s.groupMembers)
+     .where(eq(s.groupMembers.userId,user.id)):[]]);
+   const groupById=new Map(allGroups.map(g=>[g.id,g]));
+   const uploadGroupIds=new Set<number>();
+   if(user)for(const g of allGroups)
+    if(UPLOAD_GROUP_TYPES.includes(g.type)&&(g.ownerId===user.id
+     ||memberRows.some(m=>m.groupId===g.id
+      &&roleRank(normRole(m.role))>=2)))uploadGroupIds.add(g.id);
+   visCache={serById:new Map(allSeries.filter(serVisible)
+     .map(x=>[x.id,x])),
+    groupById,memberGroupIds:new Set(memberRows.map(m=>m.groupId)),
+    uploadGroupIds,forumAdult:await forumAdultOk(ctx,user),
+    bannedIds:new Set(allUsers.filter(u=>u.banned).map(u=>u.id)),
+    premium:user?await hasPremium(ctx,user):false};
+   return visCache;};
+  // Aturan chapterReadable yang sama, versi batch (tanpa query per bab).
+  const readableChapter=(vc:any,ch:typeof s.chapters.$inferSelect)=>
+   vc.serById.has(ch.seriesId)&&(ch.status==="published"
+    ||!!(user&&(user.role==="admin"||ch.uploaderId===user.id
+     ||(ch.groupId!=null&&vc.uploadGroupIds.has(ch.groupId))))
+    ||(ch.status==="scheduled"
+     &&((!!ch.scheduledAt&&ch.scheduledAt.getTime()<=now)
+      ||!site.premiumEnabled||vc.premium)));
+  const groupVisibleOf=(vc:any,gid:number)=>{
+   const g=vc.groupById.get(gid);
+   return !!g&&groupContentVisible(user,g,vc.memberGroupIds);};
+  const filterComments=async(rows:(typeof s.comments.$inferSelect)[])=>{
+   if(!rows.length)return rows;
+   const vc=await visCtx();
+   const ids=(k:"momentId"|"chapterId"|"listId"|"groupPostId"|"communityPostId")=>
+    [...new Set(rows.map(c=>c[k]).filter(Boolean) as number[])];
+   const [moments,chapters,lists,groupPosts,community]=await Promise.all([
+    ids("momentId").length?db.select().from(s.moments)
+     .where(inArray(s.moments.id,ids("momentId"))):[],
+    ids("chapterId").length?db.select().from(s.chapters)
+     .where(inArray(s.chapters.id,ids("chapterId"))):[],
+    ids("listId").length?db.select().from(s.lists)
+     .where(inArray(s.lists.id,ids("listId"))):[],
+    ids("groupPostId").length?db.select().from(s.groupPosts)
+     .where(inArray(s.groupPosts.id,ids("groupPostId"))):[],
+    ids("communityPostId").length?db.select().from(s.communityPosts)
+     .where(inArray(s.communityPosts.id,ids("communityPostId"))):[]]);
+   const momentById=new Map(moments.map(m=>[m.id,m]));
+   const chapterById=new Map(chapters.map(c=>[c.id,c]));
+   const listById=new Map(lists.map(l=>[l.id,l]));
+   const groupPostById=new Map(groupPosts.map(x=>[x.id,x]));
+   const communityById=new Map(community.map(x=>[x.id,x]));
+   // Chapter moment ikut dicek terbaca (cermin bootstrap).
+   const momentChIds=[...new Set(moments.map(m=>m.chapterId)
+    .filter(Boolean) as number[])];
+   const momentChapters=momentChIds.length?await db.select()
+    .from(s.chapters).where(inArray(s.chapters.id,momentChIds)):[];
+   for(const c of momentChapters)chapterById.set(c.id,c);
+   return rows.filter(c=>{
+    if(vc.bannedIds.has(c.userId))return false;
+    if(c.hidden&&!(user&&(user.role==="admin"||c.userId===user.id)))
+     return false;
+    if(c.momentId){const m=momentById.get(c.momentId);
+     if(!m||vc.bannedIds.has(m.userId)||!vc.serById.has(m.seriesId))
+      return false;
+     if(m.chapterId){const mch=chapterById.get(m.chapterId);
+      if(!mch||!readableChapter(vc,mch))return false;}}
+    if(c.seriesId&&!vc.serById.has(c.seriesId))return false;
+    if(c.chapterId){const ch=chapterById.get(c.chapterId);
+     if(!ch||!readableChapter(vc,ch))return false;}
+    if(c.listId){const l=listById.get(c.listId);
+     if(!l||(!l.isPublic&&l.userId!==user?.id))return false;}
+    if(c.groupId&&!groupVisibleOf(vc,c.groupId))return false;
+    if(c.groupPostId){const post=groupPostById.get(c.groupPostId);
+     if(!post||!groupVisibleOf(vc,post.groupId))return false;}
+    if(c.communityPostId){const cp=communityById.get(c.communityPostId);
+     if(!cp||!communityPostVisible(user,vc.forumAdult,cp,vc.bannedIds))
+      return false;}
+    return true;});};
+  const filterPosts=async(rows:(typeof s.posts.$inferSelect)[])=>{
+   const vc=await visCtx();
+   return rows.filter(x=>{
+    if(vc.bannedIds.has(x.userId))return false;
+    if(x.hidden&&!(user&&(user.role==="admin"||x.userId===user.id)))
+     return false;
+    if(x.channel.startsWith("dm:")){
+     const pair=parseDmChannel(x.channel);
+     return pair?!!user&&pair.includes(user.id)
+      :!!user&&x.userId===user.id;}
+    if(x.channel.startsWith("group:"))
+     return groupVisibleOf(vc,Number(x.channel.slice(6)));
+    if(x.channel.startsWith("wall:"))return true;
+    return COMMUNITY_CHANNELS.includes(x.channel)
+     ||!!(user&&x.userId===user.id);});};
+  const filterMoments=async(rows:(typeof s.moments.$inferSelect)[])=>{
+   if(!rows.length)return rows;
+   const vc=await visCtx();
+   const chIds=[...new Set(rows.map(m=>m.chapterId)
+    .filter(Boolean) as number[])];
+   const chapters=chIds.length?await db.select().from(s.chapters)
+    .where(inArray(s.chapters.id,chIds)):[];
+   const chapterById=new Map(chapters.map(c=>[c.id,c]));
+   return rows.filter(m=>{
+    if(vc.bannedIds.has(m.userId)||!vc.serById.has(m.seriesId))
+     return false;
+    if(m.chapterId){const ch=chapterById.get(m.chapterId);
+     if(!ch||!readableChapter(vc,ch))return false;}
+    return true;});};
+  const filterCommunity=async(
+   rows:(typeof s.communityPosts.$inferSelect)[])=>{
+   const vc=await visCtx();
+   return rows.filter(cp=>
+    communityPostVisible(user,vc.forumAdult,cp,vc.bannedIds));};
+  const filterGroupPosts=async(
+   rows:(typeof s.groupPosts.$inferSelect)[])=>{
+   const vc=await visCtx();
+   return rows.filter(x=>!vc.bannedIds.has(x.userId)
+    &&groupVisibleOf(vc,x.groupId));};
+  const filterLists=async(rows:(typeof s.lists.$inferSelect)[])=>{
+   const vc=await visCtx();
+   return rows.filter(l=>!vc.bannedIds.has(l.userId)
+    &&(!!l.isPublic||l.userId===user?.id));};
+  const prefSet=async(key:string)=>new Set(user
+   ?(await getPref(ctx,user.id,key)).split(",").filter(Boolean):[]);
+  const commentCountsOf=async(col:"communityPostId"|"groupPostId",
+   ids:number[])=>{
+   const out=new Map<number,number>();
+   if(!ids.length)return out;
+   const rows=await db.select().from(s.comments)
+    .where(inArray(s.comments[col],ids));
+   for(const c of await filterComments(rows)){
+    const k=c[col];if(k)out.set(k,(out.get(k)||0)+1);}
+   return out;};
+  // Komentar + konteks tujuan tap (judul seri/nomor bab/nama list/grup)
+  // + savedByMe; bentuk dasar commentOut yang sudah ada.
+  const commentEnrich=async(rows:(typeof s.comments.$inferSelect)[])=>{
+   const vc=await visCtx();
+   const base=await commentOut(rows);
+   const byId=new Map(base.map((c:any)=>[c.id,c]));
+   const saved=await prefSet("savedComments");
+   const chIds=[...new Set(rows.map(c=>c.chapterId)
+    .filter(Boolean) as number[])];
+   const chapters=chIds.length?await db.select().from(s.chapters)
+    .where(inArray(s.chapters.id,chIds)):[];
+   const chapterById=new Map(chapters.map(c=>[c.id,c]));
+   const listIds=[...new Set(rows.map(c=>c.listId)
+    .filter(Boolean) as number[])];
+   const lists=listIds.length?await db.select().from(s.lists)
+    .where(inArray(s.lists.id,listIds)):[];
+   const listById=new Map(lists.map(l=>[l.id,l]));
+   const out:any[]=[];
+   for(const c of rows){const b=byId.get(c.id);if(!b)continue;
+    const ser=c.seriesId?vc.serById.get(c.seriesId):undefined;
+    const type=c.momentId?"moment":c.chapterId?"chapter"
+     :c.seriesId?"series":c.listId?"list"
+     :c.groupPostId?"groupPost":c.communityPostId?"communityPost"
+     :c.groupId?"group":"community";
+    out.push({...b,savedByMe:saved.has(String(c.id)),
+     context:{type,seriesId:c.seriesId||null,
+      seriesTitle:ser?.title||null,
+      coverUrl:ser?.coverBlobKey
+       ?await ctx.blobs.getUrl(ser.coverBlobKey).catch(()=>null):null,
+      chapterId:c.chapterId||null,
+      chapterNumber:c.chapterId
+       ?chapterById.get(c.chapterId)?.number??null:null,
+      listId:c.listId||null,listName:c.listId
+       ?listById.get(c.listId)?.name||null:null,
+      groupId:c.groupId||null,groupName:c.groupId
+       ?vc.groupById.get(c.groupId)?.name||null:null,
+      groupPostId:c.groupPostId||null,
+      communityPostId:c.communityPostId||null,
+      momentId:c.momentId||null}});}
+   return out;};
+  const chatPostOut=async(rows:(typeof s.posts.$inferSelect)[])=>{
+   const authors=await usersById(rows.map(x=>x.userId));
+   const polls=await pollMap("post",rows.map(x=>x.id));
+   const [up,down,saved]=await Promise.all([prefSet("likedPosts"),
+    prefSet("dislikedPosts"),prefSet("savedPosts")]);
+   const out:any[]=[];
+   for(const x of rows){const a=authors.get(x.userId);
+    if(!a||a.banned)continue;
+    out.push({id:x.id,channel:x.channel,body:x.body,
+     parentId:x.parentId,hidden:!!x.hidden,
+     imageUrl:x.imageBlobKey
+      ?await ctx.blobs.getUrl(x.imageBlobKey).catch(()=>null):null,
+     likes:x.likes,score:x.likes,
+     myVote:up.has(String(x.id))?1:down.has(String(x.id))?-1:0,
+     savedByMe:saved.has(String(x.id)),pinned:!!x.pinned,
+     reactions:parseReactions(x.reactions),
+     poll:polls.get(x.id)||null,
+     createdAt:x.createdAt.toISOString(),
+     author:await userOut(a),mine:x.userId===user?.id});}
+   return out;};
+  const threadOut=async(rows:(typeof s.communityPosts.$inferSelect)[])=>{
+   const authors=await usersById(rows.map(x=>x.userId));
+   const polls=await pollMap("communityPost",rows.map(x=>x.id));
+   const counts=await commentCountsOf("communityPostId",
+    rows.map(x=>x.id));
+   const [up,down,saved]=await Promise.all([
+    prefSet("likedCommunityPosts"),prefSet("dislikedCommunityPosts"),
+    prefSet("savedCommunityPosts")]);
+   const out:any[]=[];
+   for(const cp of rows){const a=authors.get(cp.userId);
+    if(!a||a.banned)continue;
+    out.push({id:cp.id,publicId:cp.publicId,category:cp.category,
+     title:cp.title,
+     body:isNovelHtml(cp.body)
+      ?sanitizeNovelHtml(cp.body,communityHtmlOpts(site)):cp.body,
+     preview:previewText(cp.body),tags:cleanForumTags(cp.tags),
+     adult:!!cp.adult,hidden:!!cp.hidden,pinned:!!cp.pinned,
+     closed:!!cp.closed,
+     imageUrl:cp.imageBlobKey
+      ?await ctx.blobs.getUrl(cp.imageBlobKey).catch(()=>null):null,
+     likes:cp.likes,dislikes:cp.dislikes,upvotes:cp.likes,
+     downvotes:cp.dislikes,score:cp.likes-cp.dislikes,
+     myVote:up.has(String(cp.id))?1:down.has(String(cp.id))?-1:0,
+     savedByMe:saved.has(String(cp.id)),views:cp.views||0,
+     commentCount:counts.get(cp.id)||0,poll:polls.get(cp.id)||null,
+     createdAt:cp.createdAt.toISOString(),
+     updatedAt:cp.updatedAt.toISOString(),
+     author:await userOut(a),mine:cp.userId===user?.id});}
+   return out;};
+  const groupPostOut=async(rows:(typeof s.groupPosts.$inferSelect)[])=>{
+   const vc=await visCtx();
+   const authors=await usersById(rows.map(x=>x.userId));
+   const polls=await pollMap("groupPost",rows.map(x=>x.id));
+   const counts=await commentCountsOf("groupPostId",rows.map(x=>x.id));
+   const [up,down,saved]=await Promise.all([prefSet("likedGroupPosts"),
+    prefSet("dislikedGroupPosts"),prefSet("savedGroupPosts")]);
+   const out:any[]=[];
+   for(const x of rows){const a=authors.get(x.userId);
+    if(!a||a.banned)continue;
+    out.push({id:x.id,publicId:x.publicId,groupId:x.groupId,
+     groupName:vc.groupById.get(x.groupId)?.name||null,
+     category:x.category,title:x.title,body:x.body,tag:x.tag,
+     pinned:!!x.pinned,closed:!!x.closed,likes:x.likes,score:x.likes,
+     myVote:up.has(String(x.id))?1:down.has(String(x.id))?-1:0,
+     savedByMe:saved.has(String(x.id)),views:x.views,
+     commentCount:counts.get(x.id)||0,poll:polls.get(x.id)||null,
+     createdAt:x.createdAt.toISOString(),
+     author:await userOut(a),mine:x.userId===user?.id});}
+   return out;};
+  const listOut=async(rows:(typeof s.lists.$inferSelect)[])=>{
+   const vc=await visCtx();
+   const authors=await usersById(rows.map(l=>l.userId));
+   const items=rows.length?await db.select().from(s.listItems)
+    .where(inArray(s.listItems.listId,rows.map(l=>l.id))):[];
+   const [up,down,saved]=await Promise.all([prefSet("likedLists"),
+    prefSet("dislikedLists"),prefSet("savedLists")]);
+   const out:any[]=[];
+   for(const l of rows){const a=authors.get(l.userId);
+    if(!a||a.banned)continue;
+    const seriesIds=items.filter(i=>i.listId===l.id
+     &&vc.serById.has(i.seriesId)).map(i=>i.seriesId);
+    out.push({id:l.id,publicId:l.publicId,name:l.name,
+     description:l.description,isPublic:!!l.isPublic,userId:l.userId,
+     likes:l.likes,score:l.likes,
+     myVote:up.has(String(l.id))?1:down.has(String(l.id))?-1:0,
+     savedByMe:saved.has(String(l.id)),saves:l.saves,views:l.views,
+     seriesIds,itemCount:seriesIds.length,
+     createdAt:l.createdAt.toISOString(),
+     author:await userOut(a),mine:l.userId===user?.id});}
+   return out;};
+  // Aktivitas profil publik dari server (pengganti susunan app dari
+  // extras): moment/list publik/komentar/review/thread/post grup/chat
+  // wall+grup+publik milik target yang terlihat viewer ini. DM dan
+  // riwayat baca/bookmark orang lain tidak pernah ikut.
+  const profileActivityOut=async(
+   target:typeof s.users.$inferSelect,limit:number)=>{
+   const vc=await visCtx();
+   const [momentRows,listRows,commentRows,threadRows,groupPostRows,
+    postRows]=await Promise.all([
+    db.select().from(s.moments).where(eq(s.moments.userId,target.id))
+     .orderBy(desc(s.moments.createdAt),desc(s.moments.id)).limit(100),
+    db.select().from(s.lists).where(eq(s.lists.userId,target.id))
+     .orderBy(desc(s.lists.createdAt),desc(s.lists.id)).limit(100),
+    db.select().from(s.comments).where(eq(s.comments.userId,target.id))
+     .orderBy(desc(s.comments.createdAt),desc(s.comments.id)).limit(100),
+    db.select().from(s.communityPosts)
+     .where(eq(s.communityPosts.userId,target.id))
+     .orderBy(desc(s.communityPosts.createdAt),
+      desc(s.communityPosts.id)).limit(100),
+    db.select().from(s.groupPosts)
+     .where(eq(s.groupPosts.userId,target.id))
+     .orderBy(desc(s.groupPosts.createdAt),
+      desc(s.groupPosts.id)).limit(100),
+    db.select().from(s.posts).where(eq(s.posts.userId,target.id))
+     .orderBy(desc(s.posts.createdAt),desc(s.posts.id)).limit(200)]);
+   const items:any[]=[];
+   const push=(kind:string,label:string,title:string,sub:string,
+    at:Date,ids:any={})=>items.push({kind,label,title,sub,
+     createdAt:at.toISOString(),seriesId:ids.seriesId||null,
+     chapterId:ids.chapterId||null,listId:ids.listId||null,
+     groupId:ids.groupId||null,groupPostId:ids.groupPostId||null,
+     communityPostId:ids.communityPostId||null,
+     threadId:ids.communityPostId||null,
+     momentId:ids.momentId||null});
+   for(const m of await filterMoments(momentRows))
+    push("moment","Moment in",
+     vc.serById.get(m.seriesId)?.title||"Series",
+     previewText(m.note||m.quote||""),m.createdAt,
+     {seriesId:m.seriesId,chapterId:m.chapterId,momentId:m.id});
+   const lists=await filterLists(listRows);
+   if(lists.length){
+    const listItems=await db.select().from(s.listItems)
+     .where(inArray(s.listItems.listId,lists.map(l=>l.id)));
+    for(const l of lists){
+     const n=listItems.filter(i=>i.listId===l.id
+      &&vc.serById.has(i.seriesId)).length;
+     push("list","Created list",l.name,n+" series",l.createdAt,
+      {listId:l.id});}}
+   for(const c of await filterComments(commentRows)){
+    const review=c.kind==="review";
+    push(review?"review":"comment",
+     review?"Reviewed":"Commented on",
+     (c.seriesId&&vc.serById.get(c.seriesId)?.title)||"Community",
+     previewText(c.body||""),c.createdAt,
+     {seriesId:c.seriesId,chapterId:c.chapterId,listId:c.listId,
+      groupId:c.groupId,groupPostId:c.groupPostId,
+      communityPostId:c.communityPostId,momentId:c.momentId});}
+   for(const cp of await filterCommunity(threadRows))
+    push("thread","Started a thread",cp.title,cp.category,
+     cp.createdAt,{communityPostId:cp.id});
+   for(const x of await filterGroupPosts(groupPostRows))
+    push("groupPost","Posted in a group",x.title,
+     vc.groupById.get(x.groupId)?.name||"",x.createdAt,
+     {groupId:x.groupId,groupPostId:x.id});
+   for(const x of await filterPosts(postRows)){
+    if(x.channel.startsWith("dm:"))continue;
+    push("post",x.channel.startsWith("wall:")?"Posted on a wall"
+     :x.channel.startsWith("group:")?"Posted in a group":"Posted",
+     previewText(x.body||"")||"(image)","",x.createdAt,
+     {groupId:x.channel.startsWith("group:")
+       ?Number(x.channel.slice(6))||null:null});}
+   return items.sort((a,b)=>b.createdAt.localeCompare(a.createdAt))
+    .slice(0,limit);};
   switch(args.op){
    case "logout":{
     if(devId&&user)await saveDevs(user.id,(await loadDevs(user.id)).filter(d=>d.id!==devId));
@@ -6487,10 +6906,7 @@ export const Actions={
      chCommentCount.set(r.chapterId,(chCommentCount.get(r.chapterId)||0)+1);
     const readMine=new Set(user?(await db.select().from(s.chapterReads)
      .where(eq(s.chapterReads.userId,user.id))).map(r=>r.chapterId):[]);
-    const groupIds=[...new Set(visibleChs.map(c=>c.groupId).filter(Boolean) as number[])];
-    const groupRows=groupIds.length?await db.select().from(s.groups)
-     .where(inArray(s.groups.id,groupIds)):[];
-    const groupById=new Map(groupRows.map(g=>[g.id,g]));
+    const {sources,of:sourceOf,groupById}=await sourceInfo(ser.id,visibleChs);
     const chapters:any[]=[];
     for(const c of visibleChs){
      const readable=await chapterReadable(c);
@@ -6504,6 +6920,7 @@ export const Actions={
       sourceType:c.sourceType||(c.groupId?"group":"user"),
       sourceName:c.sourceName||"",groupId:c.groupId,
       groupName:c.groupId?groupById.get(c.groupId)?.name||null:null,
+      sourceKey:sourceOf(c).key,sourceLabel:sourceOf(c).label,
       uploaderId:c.uploaderId,createdAt:c.createdAt.toISOString()});}
     let progress=null;let bookmark=null;let myRating=null;let myLists:any[]=[];
     if(user){
@@ -6542,36 +6959,6 @@ export const Actions={
      .where(eq(s.users.id,ser.uploaderId)):[undefined];
     const [seriesGroup]=ser.groupId?await db.select().from(s.groups)
      .where(eq(s.groups.id,ser.groupId)):[undefined];
-    const votes=await db.select().from(s.sourceVotes)
-     .where(eq(s.sourceVotes.seriesId,ser.id));
-    const sourceMap=new Map<string,any>();
-    const totalNumbers=new Set(visibleChs.map(c=>c.number)).size;
-    for(const c of visibleChs){
-     let key="",type="",label="";
-     if(c.sourceType==="official"){key="official";type="official";label="Official";}
-     else if(c.sourceType==="credit"&&c.sourceName){
-      key="credit:"+c.sourceName.toLowerCase();type="credit";label=c.sourceName;}
-     else if(c.groupId&&groupById.has(c.groupId)&&(c.sourceType==="group"||!c.sourceType)){
-      key="group:"+c.groupId;type="group";label=groupById.get(c.groupId)!.name;}
-     else if(c.uploaderId){key="user:"+c.uploaderId;type="user";
-      const [uu]=await db.select().from(s.users).where(eq(s.users.id,c.uploaderId));
-      label=uu?displayName(uu):"Suica team";}
-     else if(c.sourceName){key="credit:"+c.sourceName.toLowerCase();type="credit";label=c.sourceName;}
-     else{key="user:0";type="user";label="Suica team";}
-     const cur=sourceMap.get(key)||{key,type,label,groupId:type==="group"?c.groupId:null,
-      userId:type==="user"?c.uploaderId:null,numbers:new Set<number>(),chapterCount:0};
-     cur.numbers.add(c.number);cur.chapterCount++;sourceMap.set(key,cur);}
-    const myVote=user?votes.find(v=>v.userId===user.id):undefined;
-    const sources=[...sourceMap.values()].map(src=>{
-     const nums=[...src.numbers].sort((a:number,b:number)=>a-b);
-     return{key:src.key,type:src.type,label:src.label,groupId:src.groupId,
-      userId:src.userId,chapterCount:src.chapterCount,
-      coverage:totalNumbers?Math.round(nums.length/totalNumbers*100):0,
-      range:nums.length?(nums.length===1?"Ch. "+nums[0]
-       :"Ch. "+nums[0]+"–"+nums[nums.length-1]):"",
-      votes:votes.filter(v=>v.sourceKey===src.key).length,
-      totalVotes:votes.length,voted:!!myVote&&myVote.sourceKey===src.key};})
-     .sort((a,b)=>b.votes-a.votes||b.chapterCount-a.chapterCount);
     // Review teratas + review saya (daftar penuh op reviews).
     const reviewRows=(await db.select().from(s.comments)
      .where(and(eq(s.comments.seriesId,ser.id),eq(s.comments.kind,"review"))))
@@ -6706,13 +7093,31 @@ export const Actions={
      .orderBy(asc(s.chapters.number),asc(s.chapters.id)))
      .filter(c=>c.status==="published"||c.status==="scheduled");
     const idx=siblings.findIndex(c=>c.id===ch.id);
+    // Ganti sumber translasi di reader: sources sama bentuk detail
+    // seri + target switch (chapter nomor sama di sumber itu, atau
+    // terdekat — cermin switchSource web), current/hasCurrentNumber
+    // buat label UI. chapters[] membawa sourceKey/sourceLabel/
+    // groupName supaya app tidak menebak label dari groupId saja.
+    const {sources:rawSources,of:sourceOf,groupById}=await sourceInfo(ch.seriesId,siblings);
+    const curSource=sourceOf(ch);
+    const sources=rawSources.map(src=>{
+     const rows=siblings.filter(c=>sourceOf(c).key===src.key);
+     const target=rows.find(c=>c.number===ch.number)
+      ||[...rows].sort((a,b)=>Math.abs(a.number-ch.number)-Math.abs(b.number-ch.number)
+       ||a.number-b.number||a.id-b.id)[0];
+     return{...src,current:src.key===curSource.key,
+      hasCurrentNumber:rows.some(c=>c.number===ch.number),
+      chapterId:target?target.id:null};});
     const chapterList=[];
     for(const c of siblings)chapterList.push({id:c.id,number:c.number,
      title:c.title,edition:c.edition,volume:c.volume,
      early:c.status==="scheduled"&&!!c.scheduledAt&&c.scheduledAt.getTime()>now,
      locked:!await chapterReadable(c),
      sourceType:c.sourceType||(c.groupId?"group":"user"),
-     sourceName:c.sourceName||"",groupId:c.groupId,uploaderId:c.uploaderId});
+     sourceName:c.sourceName||"",groupId:c.groupId,
+     groupName:c.groupId?groupById.get(c.groupId)?.name||null:null,
+     sourceKey:sourceOf(c).key,sourceLabel:sourceOf(c).label,
+     uploaderId:c.uploaderId});
     const likeRows=await db.select().from(s.likedChapters)
      .where(eq(s.likedChapters.chapterId,ch.id));
     const commentCount=(await db.select({id:s.comments.id}).from(s.comments)
@@ -6730,6 +7135,10 @@ export const Actions={
      .where(eq(s.groups.id,ch.groupId)):[undefined];
     const [chUploader]=ch.uploaderId?await db.select().from(s.users)
      .where(eq(s.users.id,ch.uploaderId)):[undefined];
+    const readByMe=!!user&&(await db.select({id:s.chapterReads.id})
+     .from(s.chapterReads)
+     .where(and(eq(s.chapterReads.userId,user.id),
+      eq(s.chapterReads.chapterId,ch.id)))).length>0;
     return done({chapter:{id:ch.id,publicId:ch.publicId,seriesId:ch.seriesId,
       seriesTitle:ser?.title||"",seriesType:ser?normalizeSeriesType(ser.type):"Manga",
       seriesCoverUrl:ser?.coverBlobKey
@@ -6742,6 +7151,7 @@ export const Actions={
       sourceType:ch.sourceType||(ch.groupId?"group":"user"),
       sourceName:ch.sourceName||"",groupId:ch.groupId,
       groupName:chGroup?.name||null,uploaderId:ch.uploaderId,
+      sourceKey:curSource.key,sourceLabel:curSource.label,sources,readByMe,
       uploader:chUploader&&!chUploader.banned?await userOut(chUploader):null,
       prevChapterId:idx>0?siblings[idx-1]!.id:null,
       nextChapterId:idx>=0&&idx<siblings.length-1?siblings[idx+1]!.id:null,
@@ -6869,6 +7279,17 @@ export const Actions={
      if(!doneRow)await db.insert(s.chapterReads).values({userId:user!.id,chapterId});}
     ctx.invalidateQueries();
     return done({seriesId,chapterId,progress},"Progress saved.");}
+   case "chapterUnmark":{
+    // Fase3 reader-plus: delegasi act unmarkChapter web persis
+    // (hapus chapter_reads + history chapter itu milik sendiri,
+    // idempoten). chapterId tidak valid = 400; tak dikenal tetap ok
+    // supaya retry app tidak error.
+    const chapterId=Number(p.chapterId)||Number(p.id)||0;
+    if(!Number.isInteger(chapterId)||chapterId<=0)
+     return fail(400,"Send a chapterId.");
+    const r=await actAs("unmarkChapter",{chapterId});
+    if(!r.ok)return fail(400,r.message);
+    return done({chapterId,readByMe:false},r.message);}
    case "comments":{
     const seriesId=Number(p.seriesId)||0,chapterId=Number(p.chapterId)||0;
     const momentId=Number(p.momentId)||0,listId=Number(p.listId)||0;
@@ -7183,7 +7604,416 @@ export const Actions={
       myVote:vUp.has(String(l.id))?1:vDown.has(String(l.id))?-1:0,
       saves:l.saves,views:l.views,
       createdAt:l.createdAt.toISOString()})),
-     moments:await momentOut(momentRows)});}
+     moments:await momentOut(momentRows),
+     // Fase4: aktivitas profil dari server (publik, tersaring
+     // visibilitas viewer; guest boleh). activityLimit default 8.
+     activity:await profileActivityOut(target,
+      Math.max(1,Math.min(50,Number(p.activityLimit)||8)))});}
+   case "profileStats":{
+    // Fase4 API-3: statistik baca + kalender aktivitas + streak akun
+    // sendiri, cermin halaman Statistics web. Wajib login (data
+    // privat; tidak ada parameter userId — akun lain tidak bisa
+    // diminta). utcOffsetMinutes = offset zona perangkat app
+    // (default 420 WIB, zona pembaca default Suica) buat bucket
+    // tanggal kalender/streak/pola; badgeStreak = streak badge web
+    // (hari UTC chapter_reads) buat paritas persis.
+    if(!user)return fail(401,"Sign in first.");
+    if(fase4Rate())return fail(429,"Too many requests. Wait a minute and try again.");
+    const offset=p.utcOffsetMinutes===undefined?420:Number(p.utcOffsetMinutes);
+    if(!Number.isInteger(offset)||offset<-720||offset>840)
+     return fail(400,"utcOffsetMinutes must be an integer between -720 and 840.");
+    const days=Math.max(7,Math.min(364,Number(p.days)||364));
+    const activityLimit=Math.max(1,Math.min(50,Number(p.activityLimit)||8));
+    const vc=await visCtx();
+    const [bmRows,histRows,ratingRows,commentRows,postRows,listRows,
+     readRows]=await Promise.all([
+     db.select().from(s.bookmarks).where(eq(s.bookmarks.userId,user.id)),
+     db.select().from(s.history).where(eq(s.history.userId,user.id)),
+     db.select().from(s.ratings).where(eq(s.ratings.userId,user.id)),
+     db.select().from(s.comments).where(eq(s.comments.userId,user.id)),
+     db.select().from(s.posts).where(eq(s.posts.userId,user.id)),
+     db.select().from(s.lists).where(eq(s.lists.userId,user.id)),
+     db.select().from(s.chapterReads)
+      .where(eq(s.chapterReads.userId,user.id))]);
+    const bookmarks=bmRows.filter(b=>vc.serById.has(b.seriesId));
+    const history=histRows.filter(h=>vc.serById.has(h.seriesId));
+    const ratings=ratingRows.filter(r=>vc.serById.has(r.seriesId));
+    const comments=await filterComments(commentRows);
+    const posts=(await filterPosts(postRows)).filter(x=>
+     !x.channel.startsWith("dm:")&&!x.channel.startsWith("wall:"));
+    const lists=await filterLists(listRows);
+    const chIds=[...new Set([...history.map(h=>h.chapterId),
+     ...readRows.map(r=>r.chapterId)])];
+    const chapters=chIds.length?await db.select().from(s.chapters)
+     .where(inArray(s.chapters.id,chIds)):[];
+    const chapterById=new Map(chapters.map(c=>[c.id,c]));
+    const finishedVisible=readRows.filter(r=>{
+     const ch=chapterById.get(r.chapterId);
+     return !!ch&&readableChapter(vc,ch);}).length;
+    // KPI Chapters web = max(localStorage readChapters, history);
+    // server tidak punya localStorage, padanannya chapter selesai
+    // yang masih terbaca akun ini.
+    const chaptersRead=Math.max(history.length,finishedVisible);
+    const dateKey=(t:number)=>new Date(t+offset*60000)
+     .toISOString().slice(0,10);
+    const todayKey=dateKey(now);
+    const dayMs=86400000;
+    const keyToMs=(k:string)=>Date.parse(k+"T00:00:00Z");
+    // Streak dari chapter selesai (chapter_reads), sama sumber badge
+    // Daily Streak web; current = rentetan berakhir hari ini/kemarin
+    // di zona offset, longest = rentetan terpanjang di zona offset.
+    const readDaySet=new Set(readRows.map(r=>dateKey(r.finishedAt.getTime())));
+    const readDays=[...readDaySet].sort();
+    let run=0,longest=0,prev=0;
+    for(const d of readDays){const ts=keyToMs(d);
+     run=ts-prev===dayMs?run+1:1;prev=ts;longest=Math.max(longest,run);}
+    let current=0;
+    {let cursor=readDaySet.has(todayKey)?keyToMs(todayKey)
+      :keyToMs(todayKey)-dayMs;
+     while(readDaySet.has(new Date(cursor).toISOString().slice(0,10))){
+      current++;cursor-=dayMs;}}
+    const utcDays=[...new Set(readRows.map(r=>
+     r.finishedAt.toISOString().slice(0,10)))].sort();
+    let utcRun=0,badgeStreak=0,utcPrev=0;
+    for(const d of utcDays){const ts=keyToMs(d);
+     utcRun=ts-utcPrev===dayMs?utcRun+1:1;utcPrev=ts;
+     badgeStreak=Math.max(badgeStreak,utcRun);}
+    // Kalender aktivitas cermin heatmap web: reading=history,
+    // comments, posts (tanpa DM/wall), bookmarks; total = keempatnya
+    // (lists tidak ikut total, sama tab All web), lists terpisah.
+    const calMap=new Map<string,any>();
+    const bumpDay=(t:number,k:string)=>{
+     const key=dateKey(t);
+     const row=calMap.get(key)||{date:key,total:0,reading:0,comments:0,
+      posts:0,bookmarks:0,lists:0};
+     row[k]++;if(k!=="lists")row.total++;calMap.set(key,row);};
+    for(const h of history)bumpDay(h.updatedAt.getTime(),"reading");
+    for(const c of comments)bumpDay(c.createdAt.getTime(),"comments");
+    for(const x of posts)bumpDay(x.createdAt.getTime(),"posts");
+    for(const b of bookmarks)bumpDay(b.updatedAt.getTime(),"bookmarks");
+    for(const l of lists)bumpDay(l.createdAt.getTime(),"lists");
+    const calendar:any[]=[];
+    for(let i=days-1;i>=0;i--){
+     const key=new Date(keyToMs(todayKey)-i*dayMs)
+      .toISOString().slice(0,10);
+     calendar.push(calMap.get(key)||{date:key,total:0,reading:0,
+      comments:0,posts:0,bookmarks:0,lists:0});}
+    const activityTimes=[...history.map(h=>h.updatedAt.getTime()),
+     ...comments.map(c=>c.createdAt.getTime()),
+     ...posts.map(x=>x.createdAt.getTime()),
+     ...bookmarks.map(b=>b.updatedAt.getTime())];
+    const daysActive=new Set(activityTimes.map(dateKey)).size;
+    const pastYearStart=keyToMs(todayKey)-363*dayMs;
+    const activeDaysPastYear=new Set(activityTimes
+     .filter(t=>keyToMs(dateKey(t))>=pastYearStart).map(dateKey)).size;
+    const hourCounts=new Array(24).fill(0);
+    const dowCounts=new Array(7).fill(0);
+    for(const t of activityTimes){
+     const shifted=new Date(t+offset*60000);
+     hourCounts[shifted.getUTCHours()]++;
+     dowCounts[shifted.getUTCDay()]++;}
+    const averageRating=ratings.length
+     ?Math.round(ratings.reduce((n,r)=>n+r.score,0)/ratings.length*10)/10
+     :null;
+    const pct=(n:number,total:number)=>total
+     ?Math.round(n/total*100):0;
+    const typeCounts=SERIES_TYPES.map(type=>({type,
+     count:bookmarks.filter(b=>
+      normalizeSeriesType(vc.serById.get(b.seriesId)!.type)===type).length}))
+     .filter(x=>x.count>0)
+     .map(x=>({...x,percent:pct(x.count,bookmarks.length)}));
+    const READ_STATUSES=["Reading","Plan to Read","Completed","On Hold",
+     "Dropped","Favorite"];
+    const statuses=READ_STATUSES.map(status=>({status,
+     count:bookmarks.filter(b=>b.status===status).length}))
+     .filter(x=>x.count>0)
+     .map(x=>({...x,percent:pct(x.count,bookmarks.length)}));
+    const genreMap=new Map<string,number>();
+    const tagMap=new Map<string,number>();
+    for(const b of bookmarks){const ser=vc.serById.get(b.seriesId)!;
+     for(const g of splitList(ser.genres))
+      genreMap.set(g,(genreMap.get(g)||0)+1);
+     for(const g of splitList(ser.tags))
+      tagMap.set(g,(tagMap.get(g)||0)+1);}
+    const genreTotal=[...genreMap.values()].reduce((n,x)=>n+x,0);
+    const genres=[...genreMap.entries()]
+     .sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0]))
+     .map(([name,count])=>({name,count,percent:pct(count,genreTotal)}));
+    const catalogTags=new Map<string,number>();
+    for(const ser of vc.serById.values())
+     for(const g of splitList(ser.tags))
+      catalogTags.set(g,(catalogTags.get(g)||0)+1);
+    const standoutTags=[...tagMap.entries()]
+     .sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])).slice(0,6)
+     .map(([tag,count])=>{
+      const you=bookmarks.length?count/bookmarks.length*100:0;
+      const everyone=vc.serById.size
+       ?(catalogTags.get(tag)||0)/vc.serById.size*100:0;
+      return{tag,count,youPercent:Math.round(you*10)/10,
+       everyonePercent:Math.round(everyone*10)/10,
+       multiplier:everyone>0?Math.round(you/everyone*10)/10:null};});
+    // Chart Chapters web: history per 7 hari / 30 hari / 12 bulan.
+    const histDayCounts=new Map<string,number>();
+    for(const h of history){const k=dateKey(h.updatedAt.getTime());
+     histDayCounts.set(k,(histDayCounts.get(k)||0)+1);}
+    const chartDays=(n:number)=>Array.from({length:n},(_,i)=>{
+     const key=new Date(keyToMs(todayKey)-(n-1-i)*dayMs)
+      .toISOString().slice(0,10);
+     return{date:key,count:histDayCounts.get(key)||0};});
+    const monthCounts=new Map<string,number>();
+    for(const h of history){const k=dateKey(h.updatedAt.getTime()).slice(0,7);
+     monthCounts.set(k,(monthCounts.get(k)||0)+1);}
+    const months12:any[]=[];
+    {const [y,m]=todayKey.split("-").map(Number);
+     for(let i=11;i>=0;i--){
+      const d=new Date(Date.UTC(y!,m!-1-i,1));
+      const key=d.toISOString().slice(0,7);
+      months12.push({month:key,count:monthCounts.get(key)||0});}}
+    const recentActivity=[
+     ...history.map(h=>{const ser=vc.serById.get(h.seriesId)!;
+      const ch=chapterById.get(h.chapterId);
+      return{kind:"read",label:"Read",title:ser.title,
+       sub:ch&&readableChapter(vc,ch)?"Chapter "+ch.number:"",
+       createdAt:h.updatedAt.toISOString(),seriesId:h.seriesId,
+       chapterId:h.chapterId,listId:null,groupId:null,
+       groupPostId:null,communityPostId:null,threadId:null,
+       momentId:null};}),
+     ...comments.map(c=>({kind:c.kind==="review"?"review":"comment",
+       label:c.kind==="review"?"Reviewed":"Commented",
+       title:(c.seriesId&&vc.serById.get(c.seriesId)?.title)
+        ||"Community",sub:previewText(c.body||""),
+       createdAt:c.createdAt.toISOString(),
+       seriesId:c.seriesId||null,chapterId:c.chapterId||null,
+       listId:c.listId||null,groupId:c.groupId||null,
+       groupPostId:c.groupPostId||null,
+       communityPostId:c.communityPostId||null,
+       threadId:c.communityPostId||null,
+       momentId:c.momentId||null})),
+     ...bookmarks.map(b=>({kind:"bookmark",label:"Bookmarked",
+       title:vc.serById.get(b.seriesId)!.title,sub:b.status,
+       createdAt:b.updatedAt.toISOString(),seriesId:b.seriesId,
+       chapterId:null,listId:null,groupId:null,groupPostId:null,
+       communityPostId:null,threadId:null,momentId:null})),
+    ].sort((a,b)=>b.createdAt.localeCompare(a.createdAt))
+     .slice(0,activityLimit);
+    return done({userId:user.id,utcOffsetMinutes:offset,days,
+     summary:{seriesRead:new Set(history.map(h=>h.seriesId)).size,
+      chaptersRead,chaptersFinished:readRows.length,
+      bookmarks:bookmarks.length,comments:comments.length,
+      posts:posts.length,daysActive,
+      reviews:comments.filter(c=>c.kind==="review").length,
+      ratingsGiven:ratings.length,averageRating,lists:lists.length},
+     streak:{current,longest,badgeStreak,
+      todayRead:readDaySet.has(todayKey),
+      lastReadDate:readDays.length?readDays[readDays.length-1]:null,
+      activeReadDays:readDays.length},
+     calendar,
+     readingChart:{days7:chartDays(7),days30:chartDays(30),months12},
+     types:typeCounts,statuses,genres,standoutTags,
+     reading:{comics:bookmarks.filter(b=>
+       normalizeSeriesType(vc.serById.get(b.seriesId)!.type)!=="Novel").length,
+      novels:bookmarks.filter(b=>
+       normalizeSeriesType(vc.serById.get(b.seriesId)!.type)==="Novel").length,
+      novelChapters:history.filter(h=>
+       normalizeSeriesType(vc.serById.get(h.seriesId)!.type)==="Novel").length,
+      seriesFinished:bookmarks.filter(b=>b.status==="Completed").length,
+      readMinutes:chaptersRead*4},
+     patterns:{mostActiveDay:activityTimes.length
+       ?dowCounts.indexOf(Math.max(...dowCounts)):null,
+      peakHour:activityTimes.length
+       ?hourCounts.indexOf(Math.max(...hourCounts)):null,
+      activeDaysPastYear,
+      calendarActiveDays:calendar.filter(d=>d.total>0).length,
+      chaptersPerActiveDay:daysActive
+       ?Math.round(chaptersRead/daysActive*10)/10:0,
+      averageRating},
+     recentActivity});}
+   case "myComments":{
+    // Fase4: komentar/review saya (cermin Profile -> My comments
+    // web), tersaring visibilitas scope yang sama. Wajib login.
+    if(!user)return fail(401,"Sign in first.");
+    if(fase4Rate())return fail(429,"Too many requests. Wait a minute and try again.");
+    const kind=String(p.kind||"all").trim().toLowerCase();
+    if(!["all","comment","review","reply"].includes(kind))
+     return fail(400,"Unknown kind. Use all, comment, review, or reply.");
+    const source=String(p.source||"all").trim().toLowerCase();
+    if(!["all","series","chapters","lists","groups","community",
+     "moments"].includes(source))
+     return fail(400,"Unknown source. Use all, series, chapters, lists, groups, community, or moments.");
+    const sort=String(p.sort||"newest").trim().toLowerCase();
+    if(!["newest","oldest","top"].includes(sort))
+     return fail(400,"Unknown sort. Use newest, oldest, or top.");
+    const {limit,offset}=pageParam();
+    const mine=await filterComments(await db.select().from(s.comments)
+     .where(eq(s.comments.userId,user.id)));
+    const myIds=mine.map(c=>c.id);
+    const replies=myIds.length?await filterComments(
+     await db.select().from(s.comments)
+      .where(inArray(s.comments.parentId,myIds))):[];
+    const stats={total:mine.length,
+     score:mine.reduce((n,c)=>n+(c.likes||0),0),
+     reviews:mine.filter(c=>c.kind==="review").length,
+     repliesReceived:replies.length};
+    let rows=mine.filter(c=>
+     (kind==="all"||(kind==="review"?c.kind==="review"
+       :kind==="reply"?!!c.parentId:c.kind!=="review"))
+     &&(source==="all"
+       ||(source==="series"&&!!c.seriesId&&!c.chapterId)
+       ||(source==="chapters"&&!!c.chapterId)
+       ||(source==="lists"&&!!c.listId)
+       ||(source==="groups"&&!!(c.groupId||c.groupPostId))
+       ||(source==="community"&&!!c.communityPostId)
+       ||(source==="moments"&&!!c.momentId)));
+    rows.sort((a,b)=>sort==="oldest"
+     ?a.createdAt.getTime()-b.createdAt.getTime()||a.id-b.id
+     :sort==="top"?(b.likes||0)-(a.likes||0)
+       ||b.createdAt.getTime()-a.createdAt.getTime()
+     :b.createdAt.getTime()-a.createdAt.getTime()||b.id-a.id);
+    return done({comments:await commentEnrich(
+      rows.slice(offset,offset+limit)),
+     total:rows.length,limit,offset,kind,source,sort,stats});}
+   case "myPosts":{
+    // Fase4: post saya per ember. Web My posts = chat post (tanpa
+    // DM/wall) + review; thread forum + post grup ditambah sebagai
+    // ember sendiri (superset, subset web identik). Wajib login.
+    if(!user)return fail(401,"Sign in first.");
+    if(fase4Rate())return fail(429,"Too many requests. Wait a minute and try again.");
+    const kind=String(p.kind||"all").trim();
+    if(!["all","posts","threads","groupPosts","reviews"].includes(kind))
+     return fail(400,"Unknown kind. Use all, posts, threads, groupPosts, or reviews.");
+    const sort=String(p.sort||"newest").trim().toLowerCase();
+    if(!["newest","oldest","best","worst"].includes(sort))
+     return fail(400,"Unknown sort. Use newest, oldest, best, or worst.");
+    const {limit,offset}=pageParam();
+    const sorter=(a:any,b:any)=>sort==="oldest"
+     ?a.createdAt.getTime()-b.createdAt.getTime()||a.id-b.id
+     :sort==="best"?(b.likes||0)-(a.likes||0)
+       ||b.createdAt.getTime()-a.createdAt.getTime()
+     :sort==="worst"?(a.likes||0)-(b.likes||0)
+       ||b.createdAt.getTime()-a.createdAt.getTime()
+     :b.createdAt.getTime()-a.createdAt.getTime()||b.id-a.id;
+    const want=(k:string)=>kind==="all"||kind===k;
+    const postRows=want("posts")?(await filterPosts(
+     await db.select().from(s.posts).where(eq(s.posts.userId,user.id))))
+     .filter(x=>!x.channel.startsWith("dm:")
+      &&!x.channel.startsWith("wall:")).sort(sorter):[];
+    const threadRows=want("threads")?(await filterCommunity(
+     await db.select().from(s.communityPosts)
+      .where(eq(s.communityPosts.userId,user.id)))).sort(sorter):[];
+    const groupPostRows=want("groupPosts")?(await filterGroupPosts(
+     await db.select().from(s.groupPosts)
+      .where(eq(s.groupPosts.userId,user.id)))).sort(sorter):[];
+    const reviewRows=want("reviews")?(await filterComments(
+     await db.select().from(s.comments)
+      .where(eq(s.comments.userId,user.id))))
+     .filter(c=>c.kind==="review").sort(sorter):[];
+    const page=<T,>(rows:T[])=>rows.slice(offset,offset+limit);
+    return done({posts:await chatPostOut(page(postRows)),
+     threads:await threadOut(page(threadRows)),
+     groupPosts:await groupPostOut(page(groupPostRows)),
+     reviews:await commentEnrich(page(reviewRows)),
+     totals:{posts:postRows.length,threads:threadRows.length,
+      groupPosts:groupPostRows.length,reviews:reviewRows.length,
+      total:postRows.length+threadRows.length+groupPostRows.length
+       +reviewRows.length},
+     limit,offset,kind,sort});}
+   case "saved":{
+    // Fase4: tersimpan saya (cermin Profile -> Saved + Saved lists
+    // web): thread forum, post grup, komentar/review, chat post
+    // (pref savedPosts lama), list, passages (moment sendiri
+    // quote/note panjang). Pref sumber sama persis web; tiap item
+    // dicek ulang visibilitasnya buat akun ini. Wajib login.
+    if(!user)return fail(401,"Sign in first.");
+    if(fase4Rate())return fail(429,"Too many requests. Wait a minute and try again.");
+    const sortRaw=String(p.sort||"recent").trim().toLowerCase();
+    const sort=sortRaw==="newest"?"recent":sortRaw;
+    if(!["recent","oldest","top"].includes(sort))
+     return fail(400,"Unknown sort. Use recent, oldest, or top.");
+    const {limit,offset}=pageParam();
+    const sorter=(a:any,b:any)=>sort==="oldest"
+     ?a.createdAt.getTime()-b.createdAt.getTime()||a.id-b.id
+     :sort==="top"?(b.likes||0)-(a.likes||0)
+       ||b.createdAt.getTime()-a.createdAt.getTime()
+     :b.createdAt.getTime()-a.createdAt.getTime()||b.id-a.id;
+    const idsOf=async(key:string)=>
+     [...await prefSet(key)].map(Number).filter(n=>Number.isInteger(n)&&n>0);
+    const [threadIds,groupPostIds,commentIds,postIds,listIds]=
+     await Promise.all([idsOf("savedCommunityPosts"),
+      idsOf("savedGroupPosts"),idsOf("savedComments"),
+      idsOf("savedPosts"),idsOf("savedLists")]);
+    const threadRows=(threadIds.length?await filterCommunity(
+     await db.select().from(s.communityPosts)
+      .where(inArray(s.communityPosts.id,threadIds))):[]).sort(sorter);
+    const groupPostRows=(groupPostIds.length?await filterGroupPosts(
+     await db.select().from(s.groupPosts)
+      .where(inArray(s.groupPosts.id,groupPostIds))):[]).sort(sorter);
+    const commentRows=(commentIds.length?await filterComments(
+     await db.select().from(s.comments)
+      .where(inArray(s.comments.id,commentIds))):[]).sort(sorter);
+    const postRows=(postIds.length?await filterPosts(
+     await db.select().from(s.posts)
+      .where(inArray(s.posts.id,postIds))):[]).sort(sorter);
+    const listRows=(listIds.length?await filterLists(
+     await db.select().from(s.lists)
+      .where(inArray(s.lists.id,listIds))):[]).sort(sorter);
+    const passageRows=(await filterMoments(await db.select()
+     .from(s.moments).where(eq(s.moments.userId,user.id))))
+     .filter(m=>!!m.quote||String(m.note).length>24).sort(sorter);
+    const page=<T,>(rows:T[])=>rows.slice(offset,offset+limit);
+    return done({threads:await threadOut(page(threadRows)),
+     groupPosts:await groupPostOut(page(groupPostRows)),
+     comments:await commentEnrich(page(commentRows)),
+     posts:await chatPostOut(page(postRows)),
+     lists:await listOut(page(listRows)),
+     passages:await momentOut(page(passageRows)),
+     totals:{threads:threadRows.length,
+      groupPosts:groupPostRows.length,comments:commentRows.length,
+      posts:postRows.length,lists:listRows.length,
+      passages:passageRows.length,
+      total:threadRows.length+groupPostRows.length+commentRows.length
+       +postRows.length+listRows.length+passageRows.length},
+     limit,offset,sort});}
+   case "likedChapters":{
+    // Fase4: chapter disukai saya (cermin Profile -> Liked chapters
+    // web). liked_chapters tanpa timestamp: urutan id baris like
+    // (recent = terakhir disukai dulu). Hanya chapter terbaca akun
+    // ini; unlike lewat act likeChapter yang sudah ada. Wajib login.
+    if(!user)return fail(401,"Sign in first.");
+    if(fase4Rate())return fail(429,"Too many requests. Wait a minute and try again.");
+    const sort=String(p.sort||"recent").trim().toLowerCase();
+    if(!["recent","oldest"].includes(sort))
+     return fail(400,"Unknown sort. Use recent or oldest.");
+    const {limit,offset}=pageParam();
+    const vc=await visCtx();
+    const likeRows=await db.select().from(s.likedChapters)
+     .where(eq(s.likedChapters.userId,user.id));
+    const chapters=likeRows.length?await db.select().from(s.chapters)
+     .where(inArray(s.chapters.id,likeRows.map(r=>r.chapterId))):[];
+    const chapterById=new Map(chapters.map(c=>[c.id,c]));
+    const rows=likeRows.filter(r=>{const ch=chapterById.get(r.chapterId);
+      return !!ch&&readableChapter(vc,ch);})
+     .sort((a,b)=>sort==="oldest"?a.id-b.id:b.id-a.id);
+    const pageRows=rows.slice(offset,offset+limit);
+    const likeCounts=new Map<number,number>();
+    if(pageRows.length){
+     const all=await db.select({chapterId:s.likedChapters.chapterId})
+      .from(s.likedChapters)
+      .where(inArray(s.likedChapters.chapterId,
+       pageRows.map(r=>r.chapterId)));
+     for(const r of all)
+      likeCounts.set(r.chapterId,(likeCounts.get(r.chapterId)||0)+1);}
+    const bm=await bookmarkMap();
+    const items:any[]=[];
+    for(const r of pageRows){const ch=chapterById.get(r.chapterId)!;
+     const ser=vc.serById.get(ch.seriesId)!;
+     items.push({chapterId:ch.id,likedByMe:true,
+      likeCount:likeCounts.get(ch.id)||0,
+      chapter:{id:ch.id,seriesId:ch.seriesId,number:ch.number,
+       title:ch.title,edition:ch.edition,volume:ch.volume,
+       pages:ch.pages,views:ch.views,
+       createdAt:ch.createdAt.toISOString()},
+      series:await card(ser,bm.get(ser.id)??null)});}
+    return done({items,total:rows.length,limit,offset,sort});}
    case "group":{
     const [g]=await db.select().from(s.groups)
      .where(eq(s.groups.id,Number(p.groupId)||0));
@@ -7575,7 +8405,7 @@ export const Actions={
      "communityPostSave","communityPostVote","communityPostLike","communityPostView",
      "communityPostDelete","communityPostPin","communityPostClose","communityImageUpload","moment","momentDelete","likeMoment","dislikeMoment",
      "profile","pref","adultOptIn","changePassword","changeEmail","changeUsername","googleUnlink",
-     "apiKeyCreate","apiKeyRevoke","feedback","clearHistory","deleteHistory",
+     "apiKeyCreate","apiKeyRevoke","feedback","clearHistory","deleteHistory","unmarkChapter",
      "bookmark","bookmarkNote","block","totpSetup","totpEnable","totpDisable",
      "avatarUpload","avatarRemove","profileBannerUpload","profileBannerRemove",
      "post","postDeleteOwn","postReact","likePost","dislikePost","postPin","report","verifySend",

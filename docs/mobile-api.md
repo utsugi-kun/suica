@@ -148,6 +148,11 @@ ini ada di `users[]`/`me` yang di-join client.
 | GET | `/api/mobile/themes` | 9 tema situs + tema akun saat ini |
 | GET | `/api/mobile/badges` | Katalog badge + keadaan saya (wajib login) |
 | GET | `/api/mobile/profile?userId=` atau `?username=` | Profil publik |
+| GET | `/api/mobile/profile/stats?days=&utcOffsetMinutes=&activityLimit=` | Statistik baca + kalender + streak saya (API-3, wajib login; lihat bawah) |
+| GET | `/api/mobile/my/comments?kind=&source=&sort=&limit=&offset=` | Komentar/review saya (wajib login) |
+| GET | `/api/mobile/my/posts?kind=&sort=&limit=&offset=` | Post/thread/review saya per ember (wajib login) |
+| GET | `/api/mobile/my/saved?sort=&limit=&offset=` | Tersimpan saya per ember (wajib login) |
+| GET | `/api/mobile/my/liked-chapters?sort=&limit=&offset=` | Chapter disukai saya (wajib login) |
 | GET | `/api/mobile/group?groupId=` | Detail grup + member/posting/rilis/emoji/invite |
 | GET | `/api/mobile/bookmarks?status=&limit=&offset=` | Bookmark saya + status + catatan + `total` (tanpa limit = semua) |
 | GET | `/api/mobile/notifications?limit=&offset=` | Notifikasi saya + `unread,total` (wajib login; granular, ganti extras); tiap baris membawa `target` (lihat bawah) |
@@ -295,7 +300,8 @@ followers,hue}` (subtitle `"<type> • <n> members"`); karakter
    "early":false,"scheduledAt":null,"locked":false,"likeCount":0,
    "likedByMe":false,"commentCount":0,"readByMe":false,
    "sourceType":"group|user|official|credit","sourceName":"",
-   "groupId":1,"groupName":"…|null","uploaderId":2,"createdAt":"…"}],
+   "groupId":1,"groupName":"…|null","sourceKey":"group:1",
+   "sourceLabel":"…","uploaderId":2,"createdAt":"…"}],
  "characters":[{"id":1,"seriesId":1,"name":"…","role":"Main|Supporting",
    "description":"…","hue":200,"image":"…|null","imageUrl":"…|null",
    "favCount":0,"favByMe":false}],
@@ -360,19 +366,41 @@ bahasa/terjemahan sinopsis. Chapter early tampil metadata
  "seriesCoverUrl":"…|null","number":1,"title":"…","edition":"Standard",
  "volume":null,"pages":12,"views":0,"content":"…","pageUrls":["…"],
  "text":"teks bersih novel","paragraphs":["…","…"],
- "likeCount":0,"likedByMe":false,"commentCount":0,
+ "likeCount":0,"likedByMe":false,"commentCount":0,"readByMe":false,
  "sourceType":"group","sourceName":"","groupId":1,"groupName":"…|null",
+ "sourceKey":"group:1","sourceLabel":"…",
+ "sources":[{"key":"group:1","type":"group","label":"…","groupId":1,
+   "userId":null,"chapterCount":10,"coverage":80,"range":"Ch. 1–10",
+   "votes":3,"totalVotes":5,"voted":false,"current":true,
+   "hasCurrentNumber":true,"chapterId":1}],
  "uploaderId":2,"uploader":{user}|null,
  "prevChapterId":null,"nextChapterId":2,
  "chapters":[{"id":1,"number":1,"title":"…","edition":"Standard",
    "volume":null,"early":false,"locked":false,"sourceType":"group",
-   "sourceName":"","groupId":1,"uploaderId":2}],
+   "sourceName":"","groupId":1,"groupName":"…|null",
+   "sourceKey":"group:1","sourceLabel":"…","uploaderId":2}],
  "offlineAvailable":false,"listenAvailable":false,"premiumEnabled":true,
  "createdAt":"…"}
 ```
 
 `chapters` = daftar ringkas buat lompat chapter (termasuk early
-terkunci). Novel: `content` (HTML tersanitasi atau teks lama),
+terkunci). Ganti sumber translasi (fase3 reader-plus): `sources`
+bentuknya sama `sources` detail seri, dihitung atas chapter
+published/scheduled seri ini, plus `current` (sumber chapter ini),
+`hasCurrentNumber` (sumber itu punya nomor chapter ini), dan
+`chapterId` target switch — chapter nomor sama di sumber itu, atau
+nomor terdekat bila tidak ada (cermin `switchSource` web; label
+"no Ch. N yet" dari `hasCurrentNumber:false`). `sourceKey`/
+`sourceLabel` ada di chapter ini, tiap `chapters[]`, dan tiap
+chapter detail seri — key sama persis `sources[].key` dan
+`sourceVote`, app tidak menebak label dari `groupId`/`sourceName`.
+Vote sumber tetap act `sourceVote {seriesId,sourceKey}`.
+`prevChapterId`/`nextChapterId` tetap tetangga urutan chapter
+(published/scheduled); navigasi tetap-di-sumber dihitung app dari
+`chapters[]` + `sourceKey` seperti web. `readByMe` = chapter ini
+sudah selesai (≥90%) menurut server; tandai belum dibaca lewat
+`POST /api/mobile/chapter/unmark` di bawah.
+Novel: `content` (HTML tersanitasi atau teks lama),
 `paragraphs` dan `text` bersih untuk TTS client-side app (web memakai
 `speechSynthesis`; gate-nya act `listen`). Offline: tidak ada server
 offline khusus — app memanggil act `offlineDownload` (gate Premium
@@ -506,9 +534,11 @@ dan tidak bisa dikomentari akun yang tidak berhak.
   premium}`. Equip: act `pref {key:"equippedBadges",
   value:"id1,id2"}` (terkunci/kelebihan slot ditolak server; slot
   2 gratis / 5 Premium) dan `pref {key:"showNameBadges", value:"0|1"}`.
-- `GET profile?userId=|username=` → `{user, followerCount,
-  followingCount, followingByMe, blockedByMe,
-  groups:[{…grup, role}], lists:[…], moments:[…]}`.
+- `GET profile?userId=|username=&activityLimit=` → `{user,
+  followerCount, followingCount, followingByMe, blockedByMe,
+  groups:[{…grup, role}], lists:[…], moments:[…], activity:[…]}`
+  (`activity` fase4, lihat API-3 di bawah; `activityLimit` default
+  8 maks 50).
 - `GET group?groupId=` → `{group:{id,publicId,name,description,type,
   tag,verified,link,translates,members,followers,hue,ownerId,iconUrl,
   bannerUrl,myRole,member,following,createdAt}, canSeeContent,
@@ -564,6 +594,167 @@ buat delta jujur. Admin mematikan leaderboard → `enabled:false`,
 
 Rate limit op API-1: 120/menit per akun (guest: per IP).
 
+
+### Aktivitas & statistik profil, my, saved, liked (API-3 fase4)
+
+Semua op di bagian ini wajib login (guest 401) kecuali `activity`
+di payload `profile` (publik). Rate limit 120/menit per akun.
+Visibilitas cermin bootstrap web: konten scope hidden (kecuali
+milik sendiri/admin), seri 18+ tanpa opt-in, seri hidden/belum
+approved, chapter draft/early Premium yang tidak terbaca, grup
+uploader/scanlator invite-only, list privat orang lain, thread
+forum 18+/hidden, penulis banned, dan DM orang lain tidak pernah
+keluar lewat op ini. Angka statistik cermin halaman Statistics
+web (sumber data sama), tapi server query baris akun sendiri
+langsung — tanpa jendela bootstrap web (600 komentar/400 post
+global terbaru), jadi akun lama bisa melihat total lebih besar
+dari web bila aktivitasnya di luar jendela itu.
+
+`GET profile/stats?days=364&utcOffsetMinutes=420&activityLimit=8`
+(op `profileStats`) — hanya akun sendiri, tidak ada parameter
+userId (dikirim pun diabaikan). `days` 7–364 (default 364, sama
+heatmap web), `utcOffsetMinutes` integer −720..840 (default 420
+WIB; app kirim offset zona perangkat) buat bucket tanggal
+kalender/streak/pola, di luar rentang = 400. Balasan:
+
+```json
+{"userId":1,"utcOffsetMinutes":420,"days":364,
+ "summary":{"seriesRead":2,"chaptersRead":3,"chaptersFinished":4,
+  "bookmarks":2,"comments":4,"posts":2,"daysActive":5,"reviews":1,
+  "ratingsGiven":2,"averageRating":9.0,"lists":2},
+ "streak":{"current":3,"longest":3,"badgeStreak":3,"todayRead":true,
+  "lastReadDate":"2027-01-01","activeReadDays":4},
+ "calendar":[{"date":"2026-01-02","total":0,"reading":0,"comments":0,
+   "posts":0,"bookmarks":0,"lists":0}],
+ "readingChart":{"days7":[{"date":"…","count":0}],
+  "days30":[{"date":"…","count":0}],
+  "months12":[{"month":"2026-02","count":0}]},
+ "types":[{"type":"Manga","count":1,"percent":50}],
+ "statuses":[{"status":"Reading","count":1,"percent":50}],
+ "genres":[{"name":"Action","count":1,"percent":33}],
+ "standoutTags":[{"tag":"TagA","count":2,"youPercent":100.0,
+   "everyonePercent":12.5,"multiplier":8.0}],
+ "reading":{"comics":1,"novels":1,"novelChapters":1,
+  "seriesFinished":1,"readMinutes":12},
+ "patterns":{"mostActiveDay":5,"peakHour":20,"activeDaysPastYear":5,
+  "calendarActiveDays":5,"chaptersPerActiveDay":0.6,
+  "averageRating":9.0},
+ "recentActivity":[{"kind":"read","label":"Read","title":"…",
+   "sub":"Chapter 1","createdAt":"…","seriesId":1,"chapterId":2,
+   "listId":null,"groupId":null,"groupPostId":null,
+   "communityPostId":null,"threadId":null,"momentId":null}]}
+```
+
+Definisi persis web: `seriesRead` = seri unik di history terlihat;
+`chaptersRead` = max(history terlihat, chapter selesai yang masih
+terbaca) — padanan server KPI web `max(localStorage, history)`;
+`chaptersFinished` = semua baris `chapter_reads` (sama stat badge
+`chaptersRead`); `comments`/`posts` = komentar sendiri terlihat /
+chat post sendiri tanpa DM+wall terlihat; `daysActive` = hari unik
+history+komentar+post+bookmark; `averageRating` null bila belum
+ada rating terlihat. `types` urut Manga/Manhwa/Manhua/Novel,
+`statuses` urut status baca web, hanya yang count>0; `genres`
+dari bookmark terlihat urut count desc; `standoutTags` top 6 tag
+bookmark vs katalog seri terlihat (`multiplier` null bila
+everyone 0). `reading.readMinutes = chaptersRead × 4` (rumus web).
+`patterns.mostActiveDay` 0=Minggu..6=Sabtu di zona offset (null
+bila belum ada aktivitas), `peakHour` 0–23 zona offset,
+`activeDaysPastYear` selalu jendela 364 hari walau `days` lebih
+kecil, `calendarActiveDays` dalam jendela `days` yang diminta.
+
+Streak dari `chapter_reads` (chapter selesai progress ≥90, sumber
+badge Daily Streak web): `current` = rentetan hari berurutan
+berakhir hari ini, atau kemarin bila hari ini belum baca (0 bila
+keduanya kosong), `longest` terpanjang, keduanya di zona
+`utcOffsetMinutes`; `badgeStreak` = rentetan terpanjang hari UTC
+persis stat badge web buat paritas. `calendar` ascending `days`
+hari terakhir termasuk hari ini, semua hari dikirim (termasuk 0):
+`reading` = baris history hari itu, `comments`, `posts` (tanpa
+DM/wall), `bookmarks`, `lists` = list sendiri dibuat hari itu;
+`total = reading+comments+posts+bookmarks` (lists tidak ikut
+total, sama tab All heatmap web). `readingChart` = history per
+7/30 hari dan 12 bulan terakhir (zona offset). `recentActivity`
+= baca/komentar/review/bookmark sendiri terbaru (cermin Overview
+web), `activityLimit` default 8 maks 50, kind
+`read|comment|review|bookmark`, label Inggris web
+(`Read|Commented|Reviewed|Bookmarked`) — app memetakan kind ke
+bahasa UI.
+
+`activity` di `GET profile` (guest boleh): aktivitas publik target
+dari server, menggantikan susunan app dari extras. Item bentuk
+sama `recentActivity` di atas; kind
+`moment|list|comment|review|thread|groupPost|post`, label Inggris
+(`Moment in`, `Created list`, `Commented on`, `Reviewed`,
+`Started a thread`, `Posted in a group`, `Posted on a wall`,
+`Posted`), `title` = judul seri/nama list/judul thread/preview
+post, `sub` = preview isi/kategori/nama grup/`N series`, id tujuan
+tap terisi seperlunya (`threadId` = `communityPostId`). Urut
+terbaru dulu, `activityLimit` default 8 maks 50. Hanya yang
+terlihat viewer ini: moment/list publik (list privat hanya bila
+target = viewer), komentar/review scope terlihat, thread forum
+terlihat, post grup terlihat, chat wall/grup/publik. DM, riwayat
+baca, dan bookmark target tidak pernah ikut, termasuk profil
+sendiri.
+
+`GET my/comments?kind=all|comment|review|reply&source=all|series|chapters|lists|groups|community|moments&sort=newest|oldest|top&limit=&offset=`
+(op `myComments`, limit default 50 maks 100; kind/source/sort tak
+dikenal = 400) → `{comments,total,limit,offset,kind,source,sort,
+stats:{total,score,reviews,repliesReceived}}`. `stats` atas semua
+komentar sendiri terlihat sebelum filter: `score` = jumlah skor
+net, `repliesReceived` = balasan terlihat ke komentar saya
+(termasuk balasan sendiri, sama hitungan web). Item = bentuk
+komentar kaya op `comments` + `savedByMe` +
+`context:{type,seriesId,seriesTitle,coverUrl,chapterId,
+chapterNumber,listId,listName,groupId,groupName,groupPostId,
+communityPostId,momentId}` (`type` =
+`moment|chapter|series|list|groupPost|communityPost|group|community`,
+field tak relevan null).
+
+`GET my/posts?kind=all|posts|threads|groupPosts|reviews&sort=newest|oldest|best|worst&limit=&offset=`
+(op `myPosts`) → `{posts,threads,groupPosts,reviews,
+totals:{posts,threads,groupPosts,reviews,total},limit,offset,
+kind,sort}`. Ember `posts`+`reviews` = My posts web persis (chat
+post tanpa DM/wall + review); `threads` (forum komunitas) dan
+`groupPosts` ember tambahan app. `limit`/`offset` berlaku per
+ember. Item post chat: `{id,channel,body,parentId,hidden,imageUrl,
+likes,score,myVote,savedByMe,pinned,reactions,poll,createdAt,
+author,mine}`; thread: bentuk item `community-feed` + `body`
+(rich text disaring sama bootstrap) + `hidden`; post grup:
+`{id,publicId,groupId,groupName,category,title,body,tag,pinned,
+closed,likes,score,myVote,savedByMe,views,commentCount,poll,
+createdAt,author,mine}`; review = item `my/comments`. Post/thread
+hidden milik sendiri ikut dengan `hidden:true`.
+
+`GET my/saved?sort=recent|oldest|top&limit=&offset=` (op `saved`;
+`newest` = alias `recent`) → `{threads,groupPosts,comments,posts,
+lists,passages,totals:{threads,groupPosts,comments,posts,lists,
+passages,total},limit,offset,sort}`, limit/offset per ember.
+Sumber pref sama web: `savedCommunityPosts`, `savedGroupPosts`,
+`savedComments`, `savedPosts` (chat post; DM hanya bila akun ini
+pesertanya), `savedLists`; `passages` = moment sendiri terlihat
+dengan quote atau note >24 karakter (tab Passages web), bentuk
+item `moments`. Item lain bentuk sama `my/posts`/`my/comments`;
+list: `{id,publicId,name,description,isPublic,userId,likes,score,
+myVote,savedByMe,saves,views,seriesIds,itemCount,createdAt,author,
+mine}` (`seriesIds` hanya seri terlihat viewer). Unsave lewat act
+yang sudah ada (`communityPostSave`, `groupPostSave`, `saveList`,
+pref `savedComments`/`savedPosts`).
+
+`GET my/liked-chapters?sort=recent|oldest&limit=&offset=` (op
+`likedChapters`) → `{items:[{chapterId,likedByMe:true,likeCount,
+chapter:{id,seriesId,number,title,edition,volume,pages,views,
+createdAt},series:{…kartu seri}}],total,limit,offset,sort}`.
+Hanya chapter yang terbaca akun ini (seri hidden/18+ tanpa opt-in
+dan chapter early Premium untuk free tersaring). Tabel like tidak
+punya timestamp: `recent` = urutan id baris like desc (terakhir
+disukai dulu), `oldest` asc — beda urutan web (nomor chapter).
+Unlike lewat act `likeChapter {id}` yang sudah ada.
+
+Server lama tanpa fase4 membalas error op tak dikenal / `activity`
+absen di profile — app fallback menyembunyikan layar
+statistik/my/saved/liked dan menyusun activity profil seperti
+sebelumnya.
+
 ### Extras
 
 `GET /api/mobile/extras` (wajib login) = bootstrap web terfilter
@@ -583,6 +774,7 @@ genres, themes, currentTheme, seriesRequests, canUpload, leaderboard`.
 | --- | --- | --- |
 | POST | `/api/mobile/bookmark` | `{seriesId, status}` Reading/Plan to Read/Completed/On Hold/Dropped/Favorite; `""` = hapus (catatan dipertahankan saat ganti status) |
 | POST | `/api/mobile/progress` | `{seriesId, chapterId, progress}` 0–100; ≥90 menandai chapter selesai |
+| POST | `/api/mobile/chapter/unmark` | `{chapterId}` tandai belum dibaca (op `chapterUnmark`, lihat bawah) |
 | POST | `/api/mobile/act` | `{kind, payload}` delegasi whitelist ke logika act web |
 | GET | `/api/mobile/upload/info` | Info upload group-only (lihat Upload) |
 | POST | `/api/mobile/upload/series` | Buat seri (Uploader+ grup) |
@@ -591,6 +783,25 @@ genres, themes, currentTheme, seriesRequests, canUpload, leaderboard`.
 | POST | `/api/mobile/upload/chapter/update` | Edit chapter antrean |
 | POST | `/api/mobile/upload/publish-ready` | Publish semua chapter Ready |
 | POST | `/api/mobile/upload/chapter/delete` | Hapus chapter antrean |
+
+Unmark chapter (fase3 reader-plus): di web tanda baca manual selama
+ini cuma `localStorage` (`suica-read-chapters`), tidak ada act
+server; padanan servernya act web baru `unmarkChapter {chapterId}`
+dan op mobile `chapterUnmark {chapterId}` yang mendelegasikannya
+(REST `POST /api/mobile/chapter/unmark`, wajib login, guest 401,
+`chapterId` tidak valid 400) → `{chapterId, readByMe:false}`.
+Efeknya menghapus baris selesai (`chapter_reads`, dari progress
+≥90) dan baris progress/history chapter itu, **hanya milik akun
+sendiri**; history seri yang menunjuk chapter lain tidak berubah,
+like/bookmark/EXP tidak disentuh (poin uploader dan badge
+`chaptersRead` turunan `chapter_reads` ikut turun). Tanpa gate
+visibilitas — baris sendiri selalu boleh dihapus, jadi seri yang
+jadi hidden/18+ tidak mengunci unread — dan idempoten: chapter
+belum dibaca/tidak dikenal tetap `ok`, aman di-retry app. Sesudah
+unmark, `readByMe` chapter/seri `false`, `progress` seri hilang
+bila history-nya chapter itu, dan unread bookmark (API-2) naik
+lagi. Server lama tanpa op ini membalas error op tak dikenal —
+app fallback menyembunyikan tombol unmark.
 
 ### Act whitelist
 
@@ -611,6 +822,7 @@ untuk kind yang memang mengembalikan data di web (`gifSearch`,
   dulu seperti web.
 - Baca: `bookmark, bookmarkNote, rate {seriesId,score 1..10},
   likeChapter, favChar, sourceVote, clearHistory, deleteHistory,
+  unmarkChapter {chapterId},
   offlineDownload {chapterId}, listen {chapterId}`
 - List: `createList, editList {id,name,description,isPublic}` (owner saja),
   `deleteList, toggleListItem, saveList, likeList,

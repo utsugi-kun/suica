@@ -3731,6 +3731,299 @@ const kitsu = parseKitsuNovelCandidates({ data: [{
     && (await mob("searchEntities", "", { kind: "user", cursor: "@@@" })).status === 400);
 }
 
+// --- fase3 reader-plus: unmark chapter + sumber translasi reader ---
+// Web unmark cuma localStorage; server: act unmarkChapter + op
+// chapterUnmark hapus chapter_reads + history chapter itu milik
+// sendiri (idempoten, tanpa gate visibilitas). Payload chapter
+// membawa sources + target switch (nomor sama / terdekat, cermin
+// switchSource web) dan sourceKey/sourceLabel per chapter.
+{
+  const mob = async (op: string, token = "", payload: unknown = {}) => {
+    const r = await call("mobileApi", { op, token, payload: JSON.stringify(payload) });
+    return { ...r, json: r.data ? JSON.parse(r.data) : null };
+  };
+  const aTok = (await mob("login", "", { identifier: "alice", password: STRONG, deviceName: "fase3 alice" })).json.token;
+  const bTok = (await mob("login", "", { identifier: "bob", password: STRONG, deviceName: "fase3 bob" })).json.token;
+  const nowMs = Date.now();
+  sqlite.exec(`INSERT INTO series (id,title,type,status,genres,tags,synopsis,author,artist,year,hue,adult,approved,created_at,updated_at)
+    VALUES (9401,'Fase3 Tes','Manga','Ongoing','Action','','Sinopsis','Penulis','',2026,265,0,1,${nowMs},${nowMs})`);
+  sqlite.exec(`INSERT INTO groups_tbl (id,name,description,hue,members,type,created_at)
+    VALUES (9401,'Grup Fase3','desc',265,3,'Scanlator',${nowMs})`);
+  sqlite.exec(`INSERT INTO chapters (id,series_id,number,title,pages,content,status,source_type,source_name,group_id,created_at)
+    VALUES (9401,9401,1,'Bab 1 Official',2,'','published','official','',NULL,${nowMs}),
+           (9402,9401,1,'Bab 1 ScanX',2,'','published','credit','ScanX',NULL,${nowMs}),
+           (9403,9401,2,'Bab 2 Official',2,'','published','official','',NULL,${nowMs}),
+           (9405,9401,1,'Bab 1 Grup',2,'','published','group','',9401,${nowMs})`);
+  // Sumber di payload chapter: 3 sumber, target switch benar.
+  const ch2 = await mob("chapter", aTok, { chapterId: 9403 });
+  const srcOf = (k: string) => ch2.json.chapter.sources.find((x: any) => x.key === k);
+  check("fase3 chapter sources + sourceKey/label + readByMe awal",
+    ch2.ok && ch2.json.chapter.sourceKey === "official"
+    && ch2.json.chapter.sourceLabel === "Official"
+    && ch2.json.chapter.readByMe === false
+    && ch2.json.chapter.sources.length === 3
+    && srcOf("official").current === true
+    && srcOf("official").hasCurrentNumber === true
+    && srcOf("official").chapterId === 9403
+    && srcOf("credit:scanx").label === "ScanX"
+    && srcOf("credit:scanx").hasCurrentNumber === false
+    && srcOf("credit:scanx").chapterId === 9402
+    && srcOf("group:9401").label === "Grup Fase3"
+    && srcOf("group:9401").chapterId === 9405
+    && ch2.json.chapter.chapters.find((c: any) => c.id === 9405).groupName === "Grup Fase3"
+    && ch2.json.chapter.chapters.find((c: any) => c.id === 9405).sourceKey === "group:9401"
+    && ch2.json.chapter.chapters.find((c: any) => c.id === 9402).sourceLabel === "ScanX");
+  const ser3 = await mob("series", aTok, { seriesId: 9401 });
+  check("fase3 series chapters sourceKey sama sources chapter",
+    ser3.json.chapters.find((c: any) => c.id === 9401).sourceKey === "official"
+    && ser3.json.chapters.find((c: any) => c.id === 9402).sourceKey === "credit:scanx"
+    && ser3.json.sources.map((x: any) => x.key).sort().join(",")
+      === "credit:scanx,group:9401,official");
+  // Unmark: alice+bob selesai bab 9401, alice unmark -> hanya dia.
+  await mob("bookmarkSet", aTok, { seriesId: 9401, status: "Reading" });
+  await mob("progressSet", aTok, { seriesId: 9401, chapterId: 9401, progress: 95 });
+  await mob("progressSet", bTok, { seriesId: 9401, chapterId: 9401, progress: 95 });
+  check("fase3 sebelum unmark readByMe + progress + unread",
+    (await mob("chapter", aTok, { chapterId: 9401 })).json.chapter.readByMe === true
+    && (await mob("series", aTok, { seriesId: 9401 })).json.progress?.chapterId === 9401
+    && (await mob("series", aTok, { seriesId: 9401 })).json.bookmark?.unreadCount === 3);
+  const un = await mob("chapterUnmark", aTok, { chapterId: 9401 });
+  const serAfter = await mob("series", aTok, { seriesId: 9401 });
+  check("fase3 chapterUnmark hapus read+progress sendiri, bob utuh",
+    un.ok && un.json.chapterId === 9401 && un.json.readByMe === false
+    && serAfter.json.chapters.find((c: any) => c.id === 9401).readByMe === false
+    && serAfter.json.progress === null
+    && serAfter.json.bookmark?.unreadCount === 4
+    && (await mob("series", bTok, { seriesId: 9401 })).json.chapters
+      .find((c: any) => c.id === 9401).readByMe === true
+    && !sqlite.query("SELECT id FROM chapter_reads WHERE user_id=? AND chapter_id=9401").get(aliceId)
+    && !!sqlite.query("SELECT id FROM chapter_reads WHERE user_id=? AND chapter_id=9401").get(bobId));
+  // History chapter lain tidak ikut terhapus; idempoten; guest/invalid.
+  await mob("progressSet", aTok, { seriesId: 9401, chapterId: 9403, progress: 50 });
+  check("fase3 unmark chapter lain pertahankan history + idempoten",
+    (await mob("chapterUnmark", aTok, { chapterId: 9402 })).ok
+    && (await mob("chapterUnmark", aTok, { chapterId: 9401 })).ok
+    && (await mob("chapterUnmark", aTok, { chapterId: 424242 })).ok
+    && (await mob("series", aTok, { seriesId: 9401 })).json.progress?.chapterId === 9403);
+  check("fase3 unmark guest 401 + chapterId invalid 400",
+    (await mob("chapterUnmark", "", { chapterId: 9401 })).status === 401
+    && (await mob("chapterUnmark", aTok, { chapterId: 0 })).status === 400
+    && (await mob("chapterUnmark", aTok, {})).status === 400);
+  // Act web + whitelist mobile act: jalur yang sama.
+  await mob("progressSet", aTok, { seriesId: 9401, chapterId: 9401, progress: 95 });
+  check("fase3 act web unmarkChapter + mobile act whitelist",
+    (await act(aliceTok, "unmarkChapter", { chapterId: 9401 })).ok
+    && (await mob("series", aTok, { seriesId: 9401 })).json.chapters
+      .find((c: any) => c.id === 9401).readByMe === false
+    && !(await act(aliceTok, "unmarkChapter", { chapterId: 0 })).ok);
+  await mob("progressSet", aTok, { seriesId: 9401, chapterId: 9401, progress: 95 });
+  check("fase3 mobile act unmarkChapter whitelisted",
+    (await mob("act", aTok, { kind: "unmarkChapter", payload: { chapterId: 9401 } })).ok
+    && (await mob("chapter", aTok, { chapterId: 9401 })).json.chapter.readByMe === false);
+}
+
+// --- fase4 API-3: statistik/kalender/streak, my, saved, liked ---
+// Angka cermin Statistics web; visibilitas cermin bootstrap
+// (hidden/18+/grup invite/DM orang lain tidak bocor), guest 401
+// untuk op privat, activity profil publik dari server.
+{
+  const mob = async (op: string, token = "", payload: unknown = {}) => {
+    const r = await call("mobileApi", { op, token, payload: JSON.stringify(payload) });
+    return { ...r, json: r.data ? JSON.parse(r.data) : null };
+  };
+  // Register web kena rate limit IP dari blok sebelumnya; seed
+  // langsung dengan hash alice (password sama STRONG).
+  sqlite.exec(`INSERT INTO users (username,email,pass_hash,role,hue,exp,created_at)
+    SELECT 'fase4user','fase4user@example.com',pass_hash,'user',265,0,${Date.now()} FROM users WHERE username='alice'`);
+  sqlite.exec(`INSERT INTO users (username,email,pass_hash,role,hue,exp,created_at)
+    SELECT 'fase4other','fase4other@example.com',pass_hash,'user',265,0,${Date.now()} FROM users WHERE username='alice'`);
+  const fId = userId("fase4user"), oId = userId("fase4other");
+  const fTok = (await mob("login", "", { identifier: "fase4user", password: STRONG, deviceName: "fase4" })).json.token;
+  const oTok = (await mob("login", "", { identifier: "fase4other", password: STRONG, deviceName: "fase4 other" })).json.token;
+  const nowMs = Date.now(), DAYMS = 86400000;
+  const ins = (sql: string, ...args: unknown[]) =>
+    sqlite.query(sql).run(...(args as never[]));
+  ins(`INSERT INTO series (id,title,type,status,genres,tags,synopsis,author,artist,year,hue,adult,hidden,approved,created_at,updated_at) VALUES
+    (9501,'Fase4 Manga','Manga','Ongoing','Action,Drama','TagA,TagB','S','P','',2026,265,0,0,1,${nowMs},${nowMs}),
+    (9502,'Fase4 Novel','Novel','Ongoing','Romance','TagA','S','P','',2026,265,0,0,1,${nowMs},${nowMs}),
+    (9503,'Fase4 Hidden','Manga','Ongoing','Action','','S','P','',2026,265,0,1,1,${nowMs},${nowMs}),
+    (9504,'Fase4 Adult','Manga','Ongoing','Action','','S','P','',2026,265,1,0,1,${nowMs},${nowMs})`);
+  ins(`INSERT INTO chapters (id,series_id,number,title,pages,content,status,scheduled_at,created_at) VALUES
+    (9501,9501,1,'Bab 1',2,'','published',NULL,${nowMs}),
+    (9502,9502,1,'Bab Novel 1',2,'','published',NULL,${nowMs}),
+    (9503,9503,1,'Bab Hidden',2,'','published',NULL,${nowMs}),
+    (9504,9504,1,'Bab Adult',2,'','published',NULL,${nowMs}),
+    (9505,9501,2,'Bab Early',2,'','scheduled',${nowMs + 7 * DAYMS},${nowMs})`);
+  ins(`INSERT INTO groups_tbl (id,name,description,hue,members,type,created_at) VALUES
+    (9501,'Grup Fase4 Scan','desc',265,3,'Scanlator',${nowMs}),
+    (9502,'Grup Fase4 Friends','desc',265,3,'Friends',${nowMs})`);
+  ins(`INSERT INTO bookmarks (user_id,series_id,status,updated_at) VALUES
+    (${fId},9501,'Reading',${nowMs}),(${fId},9502,'Completed',${nowMs}),
+    (${fId},9503,'Reading',${nowMs}),(${fId},9504,'Reading',${nowMs})`);
+  ins(`INSERT INTO history (user_id,series_id,chapter_id,progress,updated_at) VALUES
+    (${fId},9501,9501,95,${nowMs}),(${fId},9502,9502,50,${nowMs})`);
+  ins(`INSERT INTO ratings (user_id,series_id,score,created_at) VALUES
+    (${fId},9501,8,${nowMs}),(${fId},9502,10,${nowMs}),(${fId},9503,2,${nowMs})`);
+  // Streak: selesai hari ini, kemarin, 2 hari lalu + satu terisolasi.
+  ins(`INSERT INTO chapter_reads (user_id,chapter_id,finished_at) VALUES
+    (${fId},9501,${nowMs}),(${fId},9502,${nowMs - DAYMS}),
+    (${fId},9505,${nowMs - 2 * DAYMS}),(${fId},9503,${nowMs - 10 * DAYMS})`);
+  // Post kalender jam 18:30 UTC 5 hari lalu: tanggal WIB = besoknya.
+  const calBase = new Date(nowMs - 5 * DAYMS);
+  const calT = Date.UTC(calBase.getUTCFullYear(), calBase.getUTCMonth(),
+    calBase.getUTCDate(), 18, 30);
+  const calKeyUtc = new Date(calT).toISOString().slice(0, 10);
+  const calKeyWib = new Date(calT + 420 * 60000).toISOString().slice(0, 10);
+  ins(`INSERT INTO comments (id,user_id,series_id,kind,body,hidden,likes,parent_id,created_at) VALUES
+    (9501,${fId},9501,'comment','komentar fase4',0,5,NULL,${nowMs}),
+    (9502,${fId},9501,'review','review fase4',0,7,NULL,${nowMs}),
+    (9503,${fId},9501,'comment','komentar hidden sendiri',1,1,NULL,${nowMs}),
+    (9504,${fId},9503,'comment','komentar seri hidden',0,9,NULL,${nowMs}),
+    (9505,${fId},9504,'comment','komentar seri adult',0,9,NULL,${nowMs}),
+    (9506,${oId},9501,'comment','komentar orang lain',0,3,NULL,${nowMs}),
+    (9507,${oId},9501,'comment','komentar hidden orang lain',1,3,NULL,${nowMs}),
+    (9508,${oId},9501,'comment','balasan orang lain',0,0,9501,${nowMs}),
+    (9509,${fId},9501,'comment','balasan sendiri',0,0,9501,${nowMs}),
+    (9510,${oId},9504,'comment','komentar adult orang lain',0,0,NULL,${nowMs})`);
+  ins(`INSERT INTO posts (id,user_id,channel,body,hidden,likes,created_at) VALUES
+    (9501,${fId},'general','post fase4',0,2,${nowMs}),
+    (9502,${fId},'dm:${fId}:${oId}','dm sendiri',0,0,${nowMs}),
+    (9503,${fId},'wall:fase4other','wall post',0,0,${nowMs}),
+    (9504,${fId},'group:9501','chat grup scanlator',0,0,${nowMs}),
+    (9505,${fId},'general','post kalender',0,0,${calT}),
+    (9506,${oId},'dm:${oId}:${fId}','dm masuk',0,0,${nowMs}),
+    (9507,${oId},'dm:${oId}:${aliceId}','dm orang lain',0,0,${nowMs})`);
+  ins(`INSERT INTO community_posts (id,user_id,category,title,body,adult,hidden,likes,created_at,updated_at) VALUES
+    (9501,${fId},'General','Thread fase4','isi thread',0,0,4,${nowMs},${nowMs}),
+    (9502,${oId},'General','Thread orang lain','isi',0,0,6,${nowMs},${nowMs}),
+    (9503,${oId},'General','Thread adult','isi',1,0,6,${nowMs},${nowMs})`);
+  ins(`INSERT INTO group_posts (id,group_id,user_id,category,title,body,likes,created_at) VALUES
+    (9501,9502,${fId},'Discussion','Post grup friends','isi',1,${nowMs}),
+    (9502,9501,${fId},'Discussion','Post grup scanlator','isi',1,${nowMs})`);
+  ins(`INSERT INTO lists (id,user_id,name,description,is_public,likes,created_at) VALUES
+    (9501,${fId},'List publik fase4','',1,3,${nowMs}),
+    (9502,${fId},'List privat fase4','',0,0,${nowMs}),
+    (9503,${oId},'List privat orang lain','',0,0,${nowMs}),
+    (9504,${oId},'List publik orang lain','',1,2,${nowMs})`);
+  ins(`INSERT INTO list_items (list_id,series_id) VALUES
+    (9501,9501),(9501,9502),(9502,9501),(9504,9501)`);
+  ins(`INSERT INTO moments (id,user_id,series_id,chapter_id,note,quote,likes,created_at) VALUES
+    (9501,${fId},9501,9501,'catatan','kutipan passage fase4 yang panjang',2,${nowMs}),
+    (9502,${fId},9501,NULL,'pendek','',0,${nowMs}),
+    (9503,${fId},9503,NULL,'note moment seri hidden yang panjang sekali','',0,${nowMs}),
+    (9504,${oId},9501,NULL,'moment orang lain','',1,${nowMs})`);
+  ins(`INSERT INTO liked_chapters (user_id,chapter_id) VALUES
+    (${fId},9501),(${fId},9502),(${fId},9505),(${fId},9503),(${oId},9501)`);
+  const setPrefRow = (key: string, value: string) =>
+    ins(`INSERT INTO prefs (user_id,key,value) VALUES (${fId},?,?)`, key, value);
+  setPrefRow("savedCommunityPosts", "9501,9502,9503");
+  setPrefRow("savedGroupPosts", "9501,9502");
+  setPrefRow("savedComments", "9501,9506,9507");
+  setPrefRow("savedPosts", "9501,9506,9507");
+  setPrefRow("savedLists", "9501,9503,9504");
+
+  const stats = await mob("profileStats", fTok, {});
+  const sj = stats.json;
+  check("fase4 profileStats ringkasan cermin web + tersaring visibilitas",
+    stats.ok && sj.userId === fId && sj.utcOffsetMinutes === 420
+    && sj.summary.seriesRead === 2 && sj.summary.bookmarks === 2
+    && sj.summary.comments === 4 && sj.summary.posts === 2
+    && sj.summary.reviews === 1 && sj.summary.ratingsGiven === 2
+    && sj.summary.averageRating === 9 && sj.summary.lists === 2
+    && sj.summary.chaptersFinished === 4
+    && sj.types.map((x: any) => x.type + ":" + x.count).join(",") === "Manga:1,Novel:1"
+    && sj.statuses.map((x: any) => x.status).join(",") === "Reading,Completed"
+    && sj.genres[0].name === "Action" && sj.reading.novels === 1
+    && sj.reading.seriesFinished === 1);
+  check("fase4 streak current/longest/badge + kalender 364 hari",
+    sj.streak.current === 3 && sj.streak.longest === 3
+    && sj.streak.badgeStreak === 3 && sj.streak.todayRead === true
+    && sj.calendar.length === 364
+    && sj.calendar[sj.calendar.length - 1].total >= 5
+    && sj.readingChart.days7.length === 7
+    && sj.readingChart.days30.length === 30
+    && sj.readingChart.months12.length === 12
+    && sj.recentActivity.some((a: any) => a.kind === "read" && a.seriesId === 9501)
+    && sj.recentActivity.some((a: any) => a.kind === "bookmark"));
+  const statsUtc = await mob("profileStats", fTok, { utcOffsetMinutes: 0, days: 30 });
+  const calWib = sj.calendar.find((d: any) => d.date === calKeyWib);
+  const calUtc = statsUtc.json.calendar.find((d: any) => d.date === calKeyUtc);
+  const calUtcWrong = statsUtc.json.calendar.find((d: any) => d.date === calKeyWib);
+  check("fase4 kalender bucket offset perangkat (WIB vs UTC)",
+    calKeyWib !== calKeyUtc && calWib?.posts === 1
+    && calUtc?.posts === 1 && (calUtcWrong?.posts || 0) === 0
+    && statsUtc.json.calendar.length === 30);
+  check("fase4 profileStats akun lain tidak bisa diminta + param rusak 400",
+    (await mob("profileStats", fTok, { userId: oId })).json.userId === fId
+    && (await mob("profileStats", oTok, {})).json.summary.comments === 3
+    && (await mob("profileStats", fTok, { utcOffsetMinutes: 999 })).status === 400);
+  const myC = await mob("myComments", fTok, {});
+  check("fase4 myComments total/stats/konteks + filter kind/source",
+    myC.ok && myC.json.total === 4 && myC.json.stats.score === 13
+    && myC.json.stats.reviews === 1 && myC.json.stats.repliesReceived === 2
+    && myC.json.comments[0].context.seriesTitle === "Fase4 Manga"
+    && (await mob("myComments", fTok, { kind: "review" })).json.total === 1
+    && (await mob("myComments", fTok, { kind: "reply" })).json.total === 1
+    && (await mob("myComments", fTok, { source: "chapters" })).json.total === 0
+    && (await mob("myComments", fTok, { kind: "bogus" })).status === 400
+    && !JSON.stringify(myC.json).includes("seri hidden")
+    && !JSON.stringify(myC.json).includes("seri adult"));
+  const myP = await mob("myPosts", fTok, {});
+  check("fase4 myPosts ember web + thread/grup, DM/wall/grup invite absen",
+    myP.ok && myP.json.totals.posts === 2 && myP.json.totals.threads === 1
+    && myP.json.totals.groupPosts === 1 && myP.json.totals.reviews === 1
+    && myP.json.threads[0].title === "Thread fase4"
+    && myP.json.groupPosts[0].groupName === "Grup Fase4 Friends"
+    && !JSON.stringify(myP.json).includes("dm sendiri")
+    && !JSON.stringify(myP.json).includes("scanlator")
+    && (await mob("myPosts", fTok, { sort: "bogus" })).status === 400);
+  const saved = await mob("saved", fTok, {});
+  check("fase4 saved semua ember + visibilitas ulang (adult/hidden/privat/DM orang)",
+    saved.ok && saved.json.totals.threads === 2
+    && saved.json.totals.groupPosts === 1
+    && saved.json.totals.comments === 2
+    && saved.json.totals.posts === 2
+    && saved.json.totals.lists === 2
+    && saved.json.totals.passages === 1
+    && saved.json.passages[0].id === 9501
+    && saved.json.threads.every((x: any) => x.savedByMe)
+    && !JSON.stringify(saved.json).includes("Thread adult")
+    && !JSON.stringify(saved.json).includes("hidden orang lain")
+    && !JSON.stringify(saved.json).includes("privat orang lain")
+    && !JSON.stringify(saved.json).includes("dm orang lain")
+    && (await mob("saved", fTok, { sort: "top" })).json.threads[0].id === 9502);
+  const liked = await mob("likedChapters", fTok, {});
+  check("fase4 likedChapters hanya terbaca + urutan like + likeCount",
+    liked.ok && liked.json.total === 2
+    && liked.json.items[0].chapterId === 9502
+    && liked.json.items[1].chapterId === 9501
+    && liked.json.items[1].likeCount === 2
+    && liked.json.items[1].series.title === "Fase4 Manga"
+    && (await mob("likedChapters", fTok, { sort: "oldest" })).json.items[0].chapterId === 9501
+    && (await mob("likedChapters", fTok, { sort: "bogus" })).status === 400);
+  const profGuest = await mob("profile", "", { userId: oId });
+  const actKinds = profGuest.json.activity.map((a: any) => a.kind);
+  check("fase4 profile activity publik dari server (guest, tanpa DM/adult/email)",
+    profGuest.ok && actKinds.includes("comment")
+    && actKinds.includes("thread") && actKinds.includes("moment")
+    && actKinds.includes("list")
+    && !JSON.stringify(profGuest.json.activity).includes("dm orang lain")
+    && !JSON.stringify(profGuest.json.activity).includes("adult orang lain")
+    && !JSON.stringify(profGuest.json).includes("@example.com")
+    && profGuest.json.activity[0].createdAt >= profGuest.json.activity[profGuest.json.activity.length - 1].createdAt);
+  const profSelf = await mob("profile", fTok, { userId: fId, activityLimit: 50 });
+  check("fase4 profile activity sendiri tanpa riwayat baca/bookmark privat",
+    profSelf.json.activity.length > 0
+    && profSelf.json.activity.every((a: any) => a.kind !== "read" && a.kind !== "bookmark")
+    && profSelf.json.activity.some((a: any) => a.kind === "review"));
+  check("fase4 op privat guest 401 semua",
+    (await mob("profileStats")).status === 401
+    && (await mob("myComments")).status === 401
+    && (await mob("myPosts")).status === 401
+    && (await mob("saved")).status === 401
+    && (await mob("likedChapters")).status === 401);
+}
+
 // --- auth rate limiter (last: locks bob's login) ---
 for (let i = 0; i < 10; i++)
   await login("bob", "Wrong-password-1");
@@ -3893,6 +4186,27 @@ try {
     && restSearch.ok === true && Array.isArray(restSearch.data.trending)
     && !!restSearch.data.facets && "nextCursor" in restSearch.data
     && restBadCursor.status === 400);
+  // Fase3 REST: chapter/unmark route hidup, guest 401, idempoten ok.
+  const restUnmarkGuest = await mPost("/api/mobile/chapter/unmark", { chapterId: 1 });
+  const restUnmark = await mPost("/api/mobile/chapter/unmark",
+    { chapterId: 424242 }, restTok);
+  check("REST fase3 chapter/unmark guest 401 + token ok idempoten",
+    restUnmarkGuest.status === 401
+    && restUnmark.status === 200 && restUnmark.json.ok === true
+    && restUnmark.json.data.readByMe === false);
+  // Fase4 REST: route hidup, guest 401, token valid ok.
+  const restStatsGuest = await fetch(base + "/api/mobile/profile/stats");
+  const restStats = await (await fetch(base
+    + "/api/mobile/profile/stats?days=30&utcOffsetMinutes=420",
+    { headers: { authorization: "Bearer " + restTok } })).json() as any;
+  const restMy = await Promise.all(["my/comments", "my/posts", "my/saved",
+    "my/liked-chapters"].map(async (path) => (await fetch(
+      base + "/api/mobile/" + path,
+      { headers: { authorization: "Bearer " + restTok } })).json() as any));
+  check("REST fase4 profile/stats + my/* guest 401 + token ok",
+    restStatsGuest.status === 401 && restStats.ok === true
+    && restStats.data.calendar.length === 30
+    && restMy.every((r) => r.ok === true));
 } finally {
   proc.kill();
   rmSync(dataDir, { recursive: true, force: true });

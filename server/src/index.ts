@@ -417,6 +417,7 @@ async function handleRequest(req: Request, server: Bun.Server<undefined>): Promi
         "bookmarks/unread": "bookmarkUnread",
         "bookmarks/note": "bookmarkNote", "rating": "ratingSet",
         "progress": req.method === "POST" ? "progressSet" : "progressList",
+        "chapter/unmark": "chapterUnmark",
         "comments": req.method === "POST" ? "commentPost" : "comments",
         "comments/delete": "commentDelete", "comments/like": "commentLike",
         "comments/dislike": "commentDislike", "comments/edit": "commentEdit",
@@ -437,6 +438,9 @@ async function handleRequest(req: Request, server: Bun.Server<undefined>): Promi
         "moments": req.method === "POST" ? "momentCreate" : "moments", "composer": "composer",
         "mention-search": "mentionSearch", "themes": "themes",
         "badges": "badges", "profile": "profile", "group": "group",
+        "profile/stats": "profileStats", "my/comments": "myComments",
+        "my/posts": "myPosts", "my/saved": "saved",
+        "my/liked-chapters": "likedChapters",
         "filters": "filters",
         "devices": "devices", "devices/revoke": "revokeDevice",
         "google/exchange": "googleExchange", "google/totp": "googleTotp",
@@ -461,7 +465,7 @@ async function handleRequest(req: Request, server: Bun.Server<undefined>): Promi
         ? await req.json().catch(() => ({})) as Record<string, unknown> : {};
       const query = Object.fromEntries(url.searchParams.entries());
       const payload: Record<string, unknown> = { ...query, ...body };
-      for (const k of ["seriesId", "chapterId", "commentId", "parentId", "progress", "id", "momentId", "listId", "groupId", "groupPostId", "communityPostId", "userId", "limit", "offset", "score", "yearMin", "yearMax", "chapterMin", "chapterMax", "postId", "pollId", "optionIdx", "optionIndex", "targetId", "pageIndex", "index", "number", "volume"])
+      for (const k of ["seriesId", "chapterId", "commentId", "parentId", "progress", "id", "momentId", "listId", "groupId", "groupPostId", "communityPostId", "userId", "limit", "offset", "score", "yearMin", "yearMax", "chapterMin", "chapterMax", "postId", "pollId", "optionIdx", "optionIndex", "targetId", "pageIndex", "index", "number", "volume", "days", "utcOffsetMinutes", "activityLimit"])
         if (payload[k] !== undefined) payload[k] = Number(payload[k]) || 0;
       if (payload.id && !payload.seriesId && op === "series") payload.seriesId = payload.id;
       if (payload.id && !payload.chapterId && op === "chapter") payload.chapterId = payload.id;
