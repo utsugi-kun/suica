@@ -136,6 +136,7 @@ ini ada di `users[]`/`me` yang di-join client.
 | GET | `/api/mobile/home` | `latest`, `popular`, `continueReading` (+ `chapterNumber`), `catalog` (semua seri terlihat, maks 500), `homeLayout` (pref akun), `lists` (publik + milik, dengan `seriesIds`) — untuk rail homepage app sama web mobile |
 | GET | `/api/mobile/filters` | `{filters}` opsi explore (lihat search) |
 | GET | `/api/mobile/search?…` | Explore lengkap (lihat bawah) |
+| GET | `/api/mobile/search-entities?kind=list\|user\|group\|character&q=&limit=&cursor=` | Cari list/user/grup/karakter publik, guest boleh (lihat bawah) |
 | GET | `/api/mobile/series?id=` | Detail seri lengkap (lihat bawah) |
 | GET | `/api/mobile/series-extras?seriesId=` | Ekstra seri buat app native, guest boleh (lihat bawah) |
 | GET | `/api/mobile/chapter?id=` | Reader lengkap (lihat bawah) |
@@ -189,13 +190,21 @@ Kartu seri (home/search/relations/similar/bookmarks/progress):
 ### Search / explore
 
 Parameter (array JSON di payload op, atau string koma di query REST):
-`query`, `types`/`type`, `genres`/`genre` (include, semua harus cocok;
-demographic ikut cocok sebagai genre, sama web), `excludeGenres`,
-`tags`/`tag`, `excludeTags`, `statuses`/`status`,
+`q`/`query`, `types`/`type` (koma = OR), `genres`/`genre` (include,
+koma = AND semua harus cocok; demographic ikut cocok sebagai genre,
+sama web), `excludeGenres`, `tags`/`tag` (koma = AND, sama web),
+`excludeTags`, `statuses`/`status` (koma = OR),
 `demographics`/`demographic`, `contentRatings`/`contentRating`,
-`yearMin`, `yearMax`, `chapterMin`, `chapterMax`, `sort`, `limit`
-(default 60, maks 100), `offset`. Tidak ada filter bahasa/bahasa
-chapter di web (tidak ada kolomnya), jadi tidak ada di sini.
+`year`/`years` (tahun persis, koma = OR, mis. `year=2024,2025`),
+`yearMin`, `yearMax`, `chapterMin`, `chapterMax`, `sort`, `timeframe`,
+`limit` (default 60, di-cap 1–100), `cursor`, `offset`. Tidak ada
+filter bahasa/bahasa chapter di web (tidak ada kolomnya), jadi tidak
+ada di sini.
+
+Paging: `cursor` = string opaque dari `nextCursor` balasan sebelumnya
+(offset terenkode; jangan dirakit sendiri). Cursor menang atas
+`offset`; tanpa cursor `offset` lama tetap jalan. Cursor rusak =
+400. `nextCursor:null` = halaman terakhir.
 
 `sort` menerima 18 nama web persis: `Most Popular`, `Trending Now`,
 `Highest Rated`, `Most Followed`, `Most Viewed`, `Recently Updated`,
@@ -223,11 +232,54 @@ sufficientData}`; `sufficientData:false` = pencatatan belum menutupi
 seluruh jendela (angka tetap apa adanya, bukan perkiraan) — UI
 timeframe sebaiknya menunggu flag ini true untuk minggu/bulan.
 
-Balasan `{series:[kartu], total, limit, offset, filters}` dengan
+Balasan `{series:[kartu], total, limit, offset, nextCursor, trending,
+facets, genres, timeframe, filters}` dengan
 `filters = {types, statuses, genres:[{name,count}], tags:[{name,count}],
-demographics, contentRatings, sorts, yearMin, yearMax}` (genre/tag
-custom admin ikut walau count 0). Op `filters` mengembalikan
+demographics, contentRatings, sorts, yearMin, yearMax}` atas katalog
+yang terlihat akun ini (genre/tag custom admin ikut walau count 0);
+`genres` = alias `filters.genres`. Op `filters` mengembalikan
 `{filters}` yang sama tanpa search.
+
+`facets = {genres:[{name,count}], tags:[{name,count}],
+statuses:[{name,count}], years:[{name:"2025",count}]}` dihitung atas
+hasil terfilter saat ini sebelum paging (years urut tahun menurun,
+sisanya count menurun). `trending` = maks 10 istilah genre/tag dari
+seri yang terlihat akun ini, urut total views seri pembawanya (tie:
+jumlah seri, lalu nama) — turunan data katalog nyata; tidak ada log
+pencarian user, jadi bukan istilah yang paling sering dicari.
+
+### Search entities
+
+`GET /api/mobile/search-entities?kind=list|user|group|character&q=&limit=&cursor=`
+(op `searchEntities`; guest boleh; `kind` juga menerima bentuk jamak
+`lists|users|groups|characters`, nilai lain = 400). `q` opsional
+(kosong = jelajah urut populer), maks 100 karakter, cocok substring
+case-insensitive. `limit` default 20, di-cap 1–50; `cursor` opaque
+sama seperti search (menang atas `offset`, rusak = 400).
+
+Hanya publik: list `isPublic` saja (list privat sendiri pun tidak
+ikut), user tidak banned dan **tanpa email**, grup (semua grup publik,
+tidak ada kolom privat), karakter hanya dari seri yang terlihat akun
+ini (hidden/18+ tersaring sama search seri).
+
+Balasan `{kind, items, total, limit, offset, nextCursor}`. Urutan:
+nama persis > awalan nama > mengandung, lalu populer (list:
+likes/views, user: exp, grup: members+followers, karakter: jumlah
+favorit), lalu nama+id. Tiap item cukup buat baris app:
+
+```json
+{"kind":"list|user|group|character","id":1,"publicId":"…|null",
+ "name":"…","title":"…","subtitle":"…",
+ "avatarUrl":"…|null","coverUrl":"…|null","iconUrl":"…|null"}
+```
+
+Tambahan per kind: list `{description,seriesCount,likes,views,userId,
+ownerUsername}` (cover = seri terlihat pertama di list, subtitle
+`"<n> series • @owner"`); user `{username,bio,hue,role}` (subtitle
+`"@username"`); grup `{description,type,tag,verified,members,
+followers,hue}` (subtitle `"<type> • <n> members"`); karakter
+`{role,description,hue,seriesId,seriesTitle,favCount,imageUrl}`
+(subtitle `"<role> • <judul seri>"`, tanpa `publicId`).
 
 ### Detail seri
 

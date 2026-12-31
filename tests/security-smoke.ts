@@ -3530,6 +3530,207 @@ const kitsu = parseKitsuNovelCandidates({ data: [{
     && (await mob("search", "", { timeframe: "tahun" })).status === 400);
 }
 
+// --- batch API-2: bookmark unread count, note, rating pribadi ---
+// Semantik web: note maks 2000 + wajib bookmark sendiri (act
+// bookmarkNote), rating bulat 1-10 tanpa hapus (act rate, tidak wajib
+// bookmark). Unread = chapter published/scheduled yang terbaca akun
+// ini (early scheduled hanya premium) dikurangi chapter_reads +
+// history (cermin bmReadSet web minus localStorage); draft tidak ikut.
+{
+  const mob = async (op: string, token = "", payload: unknown = {}) => {
+    const r = await call("mobileApi", { op, token, payload: JSON.stringify(payload) });
+    return { ...r, json: r.data ? JSON.parse(r.data) : null };
+  };
+  const aTok = (await mob("login", "", { identifier: "alice", password: STRONG, deviceName: "api2 alice" })).json.token;
+  const bTok = (await mob("login", "", { identifier: "bob", password: STRONG, deviceName: "api2 bob" })).json.token;
+  const cTok = (await mob("login", "", { identifier: "carol", password: STRONG, deviceName: "api2 carol" })).json.token;
+  const nowMs = Date.now();
+  sqlite.exec(`INSERT INTO series (id,title,type,status,genres,tags,synopsis,author,artist,year,hue,adult,approved,created_at,updated_at)
+    VALUES (9201,'API2 Tes','Manga','Ongoing','Action','','Sinopsis','Penulis','',2026,265,0,1,${nowMs},${nowMs}),
+           (9202,'API2 Kosong','Manga','Ongoing','Action','','Sinopsis','Penulis','',2026,265,0,1,${nowMs},${nowMs})`);
+  sqlite.exec(`INSERT INTO chapters (id,series_id,number,title,pages,content,status,created_at)
+    VALUES (9201,9201,1,'Bab 1',2,'','published',${nowMs}),
+           (9202,9201,2,'Bab 2',2,'','published',${nowMs}),
+           (9204,9201,4,'Bab Draft',2,'RAHASIA-DRAFT-API2','draft',${nowMs})`);
+  sqlite.query(`INSERT INTO chapters (id,series_id,number,title,pages,content,status,scheduled_at,created_at)
+    VALUES (9203,9201,3,'Bab Early',2,'RAHASIA-EARLY-API2','scheduled',?,?)`)
+    .run(nowMs + 86400000, nowMs);
+  check("api2 guest unread/note/rating 401",
+    (await mob("bookmarkUnread", "")).status === 401
+    && (await mob("bookmarkNote", "", { seriesId: 9201, note: "x" })).status === 401
+    && (await mob("ratingSet", "", { seriesId: 9201, score: 8 })).status === 401);
+  await mob("bookmarkSet", aTok, { seriesId: 9201, status: "Reading" });
+  await mob("bookmarkSet", aTok, { seriesId: 9202, status: "Favorite" });
+  await mob("progressSet", aTok, { seriesId: 9201, chapterId: 9201, progress: 50 });
+  const bmA = await mob("bookmarks", aTok);
+  const rowA = bmA.json.bookmarks.find((b: any) => b.series.id === 9201);
+  check("api2 bookmarks unread: history=read, early/draft tidak ikut free",
+    rowA?.chaptersTotal === 2 && rowA?.chaptersRead === 1
+    && rowA?.unreadCount === 1 && rowA?.unread === 1
+    && rowA?.nextChapter?.id === 9202 && rowA?.nextChapter?.number === 2
+    && rowA?.myRating === null && !JSON.stringify(bmA.json).includes("RAHASIA"));
+  check("api2 bookmarks totalUnread agregat abaikan filter status",
+    bmA.json.totalUnread >= 1 && bmA.json.unreadSeries >= 1
+    && (await mob("bookmarks", aTok, { status: "Favorite" })).json.totalUnread
+      === bmA.json.totalUnread);
+  const unA = await mob("bookmarkUnread", aTok);
+  check("api2 bookmarkUnread items hanya yang unread + total sama",
+    unA.ok && unA.json.totalUnread === bmA.json.totalUnread
+    && unA.json.items.every((x: any) => x.unreadCount > 0)
+    && unA.json.items.find((x: any) => x.seriesId === 9201)?.unreadCount === 1
+    && !unA.json.items.some((x: any) => x.seriesId === 9202));
+  // Bob premium: early scheduled terhitung; belum baca apa pun.
+  await mob("bookmarkSet", bTok, { seriesId: 9201, status: "Reading" });
+  const rowB = (await mob("bookmarks", bTok)).json.bookmarks
+    .find((b: any) => b.series.id === 9201);
+  check("api2 unread premium termasuk early, draft tetap tidak",
+    rowB?.chaptersTotal === 3 && rowB?.chaptersRead === 0
+    && rowB?.unreadCount === 3 && rowB?.nextChapter?.id === 9201);
+  // Note: simpan, potong 2000, IDOR tanpa bookmark ditolak, clear.
+  const noteSet = await mob("bookmarkNote", aTok, { seriesId: 9201, note: "lanjut bab 2" });
+  check("api2 bookmarkNote simpan + tampil di bookmarks/series",
+    noteSet.ok && noteSet.json.note === "lanjut bab 2"
+    && (await mob("bookmarks", aTok)).json.bookmarks
+      .find((b: any) => b.series.id === 9201)?.note === "lanjut bab 2"
+    && (await mob("series", aTok, { seriesId: 9201 })).json.bookmark?.note === "lanjut bab 2"
+    && (await mob("series", aTok, { seriesId: 9201 })).json.bookmark?.unreadCount === 1);
+  check("api2 bookmarkNote tanpa bookmark ditolak, note pemilik utuh",
+    (await mob("bookmarkNote", cTok, { seriesId: 9201, note: "hacked" })).status === 400
+    && (await mob("bookmarks", aTok)).json.bookmarks
+      .find((b: any) => b.series.id === 9201)?.note === "lanjut bab 2");
+  check("api2 bookmarkNote wajib field note + potong 2000 + clear",
+    (await mob("bookmarkNote", aTok, { seriesId: 9201 })).status === 400
+    && (await mob("bookmarkNote", aTok, { seriesId: 9201, note: "x".repeat(2500) }))
+      .json.note.length === 2000
+    && (await mob("bookmarkNote", aTok, { seriesId: 9201, note: "" })).json.note === "");
+  await mob("bookmarkNote", aTok, { seriesId: 9201, note: "tetap ada" });
+  const bmSet2 = await mob("bookmarkSet", aTok, { seriesId: 9201, status: "On Hold" });
+  check("api2 bookmarkSet ganti status pertahankan note + return note/myRating",
+    bmSet2.ok && bmSet2.json.note === "tetap ada" && bmSet2.json.myRating === null);
+  // Rating pribadi: tanpa bookmark boleh (carol di 9202), invalid ditolak.
+  const rateA = await mob("ratingSet", aTok, { seriesId: 9201, score: 8 });
+  const rateB = await mob("ratingSet", bTok, { seriesId: 9201, score: 10 });
+  check("api2 ratingSet simpan + return myRating/rata-rata/jumlah",
+    rateA.ok && rateA.json.myRating === 8
+    && rateB.ok && rateB.json.myRating === 10
+    && rateB.json.rating === 9 && rateB.json.ratingCount === 2
+    && (await mob("bookmarks", aTok)).json.bookmarks
+      .find((b: any) => b.series.id === 9201)?.myRating === 8
+    && (await mob("series", aTok, { seriesId: 9201 })).json.myRating === 8);
+  check("api2 ratingSet invalid ditolak (0/11/desimal/string), tanpa hapus",
+    (await mob("ratingSet", aTok, { seriesId: 9201, score: 0 })).status === 400
+    && (await mob("ratingSet", aTok, { seriesId: 9201, score: 11 })).status === 400
+    && (await mob("ratingSet", aTok, { seriesId: 9201, score: 7.5 })).status === 400
+    && (await mob("ratingSet", aTok, { seriesId: 9201, score: "x" })).status === 400
+    && (await mob("series", aTok, { seriesId: 9201 })).json.myRating === 8);
+  check("api2 ratingSet tanpa bookmark boleh, seri tak ada ditolak",
+    (await mob("ratingSet", cTok, { seriesId: 9202, score: 6 })).ok
+    && (await mob("ratingSet", cTok, { seriesId: 424242, score: 6 })).status === 400
+    && (await mob("bookmarkNote", cTok, { seriesId: 424242, note: "x" })).status === 400);
+  // Selesai bab 2 (>=90) -> chapter_reads, tapi bab 1 yang cuma
+  // history 50% tetap unread (rumus web: read = selesai/manual +
+  // history terakhir; server tidak mengarang bab lompatan terbaca).
+  await mob("progressSet", aTok, { seriesId: 9201, chapterId: 9202, progress: 95 });
+  check("api2 lompat bab: bab belum selesai tetap unread",
+    (await mob("bookmarks", aTok)).json.bookmarks
+      .find((b: any) => b.series.id === 9201)?.unreadCount === 1);
+  await mob("progressSet", aTok, { seriesId: 9201, chapterId: 9201, progress: 95 });
+  const rowA2 = (await mob("bookmarks", aTok)).json.bookmarks
+    .find((b: any) => b.series.id === 9201);
+  check("api2 unread habis setelah bab terakhir selesai",
+    rowA2?.chaptersRead === 2 && rowA2?.unreadCount === 0
+    && rowA2?.nextChapter === null
+    && !(await mob("bookmarkUnread", aTok)).json.items
+      .some((x: any) => x.seriesId === 9201));
+}
+
+// --- fase2: search cursor/facets/trending/year + searchEntities ---
+{
+  const mob = async (op: string, token = "", payload: unknown = {}) => {
+    const r = await call("mobileApi", { op, token, payload: JSON.stringify(payload) });
+    return { ...r, json: r.data ? JSON.parse(r.data) : null };
+  };
+  const nowMs = Date.now();
+  // Token unik Fase2Q di judul; genre/tag unik buat facets/trending.
+  sqlite.exec(`INSERT INTO series (id,title,type,status,genres,tags,synopsis,author,artist,year,hue,views,adult,hidden,approved,created_at,updated_at)
+    VALUES (9301,'Fase2Q Alpha','Manga','Ongoing','Fase2Genre,Romance','Fase2Tag,School','S','A','',2024,265,999999,0,0,1,${nowMs},${nowMs}),
+           (9302,'Fase2Q Beta','Manhwa','Completed','Fase2Genre','Fase2Tag','S','A','',2025,265,10,0,0,1,${nowMs},${nowMs}),
+           (9303,'Fase2Q Gamma','Manga','Ongoing','Romance','School','S','A','',2025,265,5,0,0,1,${nowMs},${nowMs}),
+           (9304,'Fase2Q Hidden','Manga','Ongoing','Fase2Genre','Fase2Tag','S','A','',2024,265,999999,0,1,1,${nowMs},${nowMs})`);
+  const ids = (r: any) => r.json.series.map((x: any) => x.id);
+  check("fase2 search genre koma AND sama web, tag AND, type/status/year OR",
+    JSON.stringify(ids(await mob("search", "", { q: "Fase2Q", genre: "Fase2Genre,Romance" }))) === "[9301]"
+    && (await mob("search", "", { q: "Fase2Q", genre: "Fase2Genre" })).json.total === 2
+    && JSON.stringify(ids(await mob("search", "", { q: "Fase2Q", tag: "Fase2Tag,School" }))) === "[9301]"
+    && (await mob("search", "", { q: "Fase2Q", type: "Manga,Manhwa" })).json.total === 3
+    && (await mob("search", "", { q: "Fase2Q", status: "Completed,Hiatus" })).json.total === 1
+    && (await mob("search", "", { q: "Fase2Q", year: "2024,2025" })).json.total === 3
+    && (await mob("search", "", { q: "Fase2Q", year: 2024 })).json.total === 1
+    && !(await mob("search", "", { q: "Fase2Q" })).json.series
+      .some((x: any) => x.id === 9304));
+  // Cursor walk: 3 hasil, limit 2 -> 2+1, unik, habis null.
+  const p1 = await mob("search", "", { q: "Fase2Q", sort: "Title A–Z", limit: 2 });
+  const p2 = await mob("search", "", { q: "Fase2Q", sort: "Title A–Z", limit: 2, cursor: p1.json.nextCursor });
+  check("fase2 search cursor pagination + total + limit cap + cursor rusak 400",
+    p1.json.total === 3 && p1.json.series.length === 2 && !!p1.json.nextCursor
+    && p2.json.series.length === 1 && p2.json.nextCursor === null
+    && new Set([...ids(p1), ...ids(p2)]).size === 3
+    && (await mob("search", "", { q: "Fase2Q", limit: 9999 })).json.limit === 100
+    && (await mob("search", "", { q: "Fase2Q", cursor: "bukan-cursor!!" })).status === 400
+    && (await mob("search", "", { q: "Fase2Q", limit: 1, offset: 1 })).json.series[0].id
+      === ids(p1)[1]);
+  const f = (await mob("search", "", { q: "Fase2Q" })).json;
+  check("fase2 search facets atas hasil terfilter + genres alias + trending nyata",
+    f.facets.genres.find((g: any) => g.name === "Fase2Genre")?.count === 2
+    && f.facets.tags.find((g: any) => g.name === "Fase2Tag")?.count === 2
+    && f.facets.statuses.find((g: any) => g.name === "Ongoing")?.count === 2
+    && f.facets.years[0].name === "2025" && f.facets.years[0].count === 2
+    && Array.isArray(f.genres) && f.genres.some((g: any) => g.name === "Fase2Genre")
+    && f.trending.includes("Fase2Genre")
+    && f.trending.every((t: any) => typeof t === "string"));
+  // Entities: seed list publik/privat, grup, karakter visible/hidden,
+  // user banned.
+  sqlite.exec(`INSERT INTO lists (id,user_id,name,description,is_public,views,likes,created_at)
+    VALUES (9301,${aliceId},'Fase2 List Publik','desc',1,7,3,${nowMs}),
+           (9302,${aliceId},'Fase2 List Privat','RAHASIA-LIST',0,0,0,${nowMs})`);
+  sqlite.exec(`INSERT INTO list_items (list_id,series_id) VALUES (9301,9301),(9301,9302)`);
+  sqlite.exec(`INSERT INTO groups_tbl (id,name,description,hue,members,type,tag,followers,created_at)
+    VALUES (9301,'Fase2 Grup','desc grup',265,42,'Friends','fase2',9,${nowMs})`);
+  sqlite.exec(`INSERT INTO characters (id,series_id,name,role,description,hue)
+    VALUES (9301,9301,'Fase2 Hero','Main','desc',265),
+           (9302,9304,'Fase2 Hidden Hero','Main','RAHASIA-CHAR',265)`);
+  sqlite.query(`INSERT INTO users (username,email,pass_hash,role,hue,exp,banned,created_at)
+    VALUES ('fase2banned','fase2banned@example.com','x','user',265,0,1,?)`).run(nowMs);
+  const eList = await mob("searchEntities", "", { kind: "list", q: "Fase2" });
+  const eUser = await mob("searchEntities", "", { kind: "user", q: "fase2banned" });
+  const eAlice = await mob("searchEntities", "", { kind: "user", q: "alice" });
+  const eGroup = await mob("searchEntities", "", { kind: "group", q: "Fase2" });
+  const eChar = await mob("searchEntities", "", { kind: "character", q: "Fase2" });
+  check("fase2 entities guest publik saja: list privat/banned/karakter hidden absen, tanpa email",
+    eList.json.total === 1 && eList.json.items[0].id === 9301
+    && eList.json.items[0].seriesCount === 2
+    && eList.json.items[0].subtitle.includes("@alice")
+    && !JSON.stringify(eList.json).includes("RAHASIA-LIST")
+    && eUser.json.total === 0
+    && eAlice.json.items[0].username === "alice"
+    && !JSON.stringify(eAlice.json).includes("@example.com")
+    && !("email" in eAlice.json.items[0])
+    && eGroup.json.items[0].id === 9301
+    && eGroup.json.items[0].subtitle.includes("42 members")
+    && eChar.json.total === 1 && eChar.json.items[0].seriesId === 9301
+    && eChar.json.items[0].subtitle.includes("Fase2Q Alpha")
+    && !JSON.stringify(eChar.json).includes("RAHASIA-CHAR"));
+  const u1 = await mob("searchEntities", "", { kind: "user", limit: 2 });
+  const u2 = await mob("searchEntities", "", { kind: "user", limit: 2, cursor: u1.json.nextCursor });
+  check("fase2 entities cursor + limit cap 50 + kind rusak 400",
+    u1.json.items.length === 2 && !!u1.json.nextCursor
+    && u2.json.items.length >= 1
+    && !u2.json.items.some((x: any) => u1.json.items.some((y: any) => y.id === x.id))
+    && (await mob("searchEntities", "", { kind: "user", limit: 9999 })).json.limit === 50
+    && (await mob("searchEntities", "", { kind: "series" })).status === 400
+    && (await mob("searchEntities", "", { kind: "user", cursor: "@@@" })).status === 400);
+}
+
 // --- auth rate limiter (last: locks bob's login) ---
 for (let i = 0; i < 10; i++)
   await login("bob", "Wrong-password-1");
@@ -3666,6 +3867,32 @@ try {
     && restLb.ok === true && Array.isArray(restLb.data.users)
     && restUnread.status === 401
     && restTf.ok === true && restTf.data.timeframe.value === "week");
+  // Batch API-2 REST: route hidup (bukan 404 unknown), guest 401,
+  // token valid: unread kosong ok, note/rating seri tak ada 400.
+  const restTok = restReg.json.data.token;
+  const restBmUnreadGuest = await fetch(base + "/api/mobile/bookmarks/unread");
+  const restBmUnread = await (await fetch(base + "/api/mobile/bookmarks/unread",
+    { headers: { authorization: "Bearer " + restTok } })).json() as any;
+  const restNote = await mPost("/api/mobile/bookmarks/note",
+    { seriesId: 424242, note: "x" }, restTok);
+  const restRating = await mPost("/api/mobile/rating",
+    { seriesId: 424242, score: 8 }, restTok);
+  check("REST api2 bookmarks/unread|note + rating route hidup",
+    restBmUnreadGuest.status === 401
+    && restBmUnread.ok === true && restBmUnread.data.totalUnread === 0
+    && restNote.status === 400 && restRating.status === 400);
+  // Fase2 REST: search-entities guest + search year koma/cursor.
+  const restEnt = await (await fetch(base
+    + "/api/mobile/search-entities?kind=user&q=restreg")).json() as any;
+  const restSearch = await (await fetch(base
+    + "/api/mobile/search?year=2024,2025&limit=5")).json() as any;
+  const restBadCursor = await fetch(base + "/api/mobile/search?cursor=@@@");
+  check("REST fase2 search-entities guest + search year/nextCursor/trending/facets",
+    restEnt.ok === true && restEnt.data.items[0]?.username === "restreg"
+    && !JSON.stringify(restEnt).includes("@example.com")
+    && restSearch.ok === true && Array.isArray(restSearch.data.trending)
+    && !!restSearch.data.facets && "nextCursor" in restSearch.data
+    && restBadCursor.status === 400);
 } finally {
   proc.kill();
   rmSync(dataDir, { recursive: true, force: true });

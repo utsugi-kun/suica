@@ -412,8 +412,10 @@ async function handleRequest(req: Request, server: Bun.Server<undefined>): Promi
       const OPS: Record<string, string> = {
         "login": "login", "logout": "logout", "me": "me", "home": "home",
         "captcha": "captcha", "register": "register", "forgot": "forgot",
-        "search": "search", "series": "series", "series-extras": "seriesExtras", "chapter": "chapter",
+        "search": "search", "search-entities": "searchEntities", "series": "series", "series-extras": "seriesExtras", "chapter": "chapter",
         "bookmarks": "bookmarks", "bookmark": "bookmarkSet",
+        "bookmarks/unread": "bookmarkUnread",
+        "bookmarks/note": "bookmarkNote", "rating": "ratingSet",
         "progress": req.method === "POST" ? "progressSet" : "progressList",
         "comments": req.method === "POST" ? "commentPost" : "comments",
         "comments/delete": "commentDelete", "comments/like": "commentLike",
@@ -459,7 +461,7 @@ async function handleRequest(req: Request, server: Bun.Server<undefined>): Promi
         ? await req.json().catch(() => ({})) as Record<string, unknown> : {};
       const query = Object.fromEntries(url.searchParams.entries());
       const payload: Record<string, unknown> = { ...query, ...body };
-      for (const k of ["seriesId", "chapterId", "commentId", "parentId", "progress", "id", "momentId", "listId", "groupId", "groupPostId", "communityPostId", "userId", "limit", "offset", "score", "yearMin", "yearMax", "chapterMin", "chapterMax", "postId", "pollId", "optionIdx", "optionIndex", "targetId", "pageIndex", "index", "number", "volume", "year"])
+      for (const k of ["seriesId", "chapterId", "commentId", "parentId", "progress", "id", "momentId", "listId", "groupId", "groupPostId", "communityPostId", "userId", "limit", "offset", "score", "yearMin", "yearMax", "chapterMin", "chapterMax", "postId", "pollId", "optionIdx", "optionIndex", "targetId", "pageIndex", "index", "number", "volume"])
         if (payload[k] !== undefined) payload[k] = Number(payload[k]) || 0;
       if (payload.id && !payload.seriesId && op === "series") payload.seriesId = payload.id;
       if (payload.id && !payload.chapterId && op === "chapter") payload.chapterId = payload.id;

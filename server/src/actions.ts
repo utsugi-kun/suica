@@ -5540,7 +5540,7 @@ export const Actions={
  // REST /api/mobile/* (index.ts). Token device "smt_..." disimpan HASH di
  // pref mobileTokens (JSON, maks 10 device, expiry 90 hari, lastUsed).
  // API key read-only sk-suica- (publicApi) tidak disentuh.
- mobileApi:defineAction({description:"Mobile app API: device-token login (password+TOTP), Google sign-in exchange (googleExchange/googleTotp), slider-captcha register/forgot (Turnstile sites stay on the web), rich series/chapter/comments/reviews/moments, explore filters, badges, themes, composer (mention/emoji/poll/GIF/image), push FCM register/unregister, bookmark export/import, community feed + per-channel unread + reputation leaderboard + search timeframe, group management via whitelisted web act kinds, group-only upload (uploadInfo/uploadCreateSeries/uploadPage/uploadCreateChapter/uploadUpdateChapter/uploadPublishReady/uploadDeleteChapter delegating to the web upload handlers).",request:z.object({op:z.string().max(40),token:z.string().max(300).default(""),payload:z.string().max(6000000).default("{}")}),response:z.object({ok:z.boolean(),message:z.string(),status:z.number(),data:z.string()}),async handler(ctx,args){
+ mobileApi:defineAction({description:"Mobile app API: device-token login (password+TOTP), Google sign-in exchange (googleExchange/googleTotp), slider-captcha register/forgot (Turnstile sites stay on the web), rich series/chapter/comments/reviews/moments, explore filters, badges, themes, composer (mention/emoji/poll/GIF/image), push FCM register/unregister, bookmark export/import + unread count/note/personal rating (bookmarkUnread/bookmarkNote/ratingSet, API-2), community feed + per-channel unread + reputation leaderboard + search timeframe/cursor/trending/facets + searchEntities (list/user/group/character publik), group management via whitelisted web act kinds, group-only upload (uploadInfo/uploadCreateSeries/uploadPage/uploadCreateChapter/uploadUpdateChapter/uploadPublishReady/uploadDeleteChapter delegating to the web upload handlers).",request:z.object({op:z.string().max(40),token:z.string().max(300).default(""),payload:z.string().max(6000000).default("{}")}),response:z.object({ok:z.boolean(),message:z.string(),status:z.number(),data:z.string()}),async handler(ctx,args){
   const db=ctx.db<typeof s>();const site=await getSite(ctx);
   let p:any={};try{p=JSON.parse(args.payload||"{}");}catch{return{ok:false,message:"Bad request.",status:400,data:""};}
   const done=(data:any,message="")=>({ok:true,message,status:200,data:JSON.stringify(data)});
@@ -5742,7 +5742,7 @@ export const Actions={
   else if(args.token){user=await me(ctx,args.token);
    if(!user)return fail(401,"Invalid or expired session. Sign in again.");}
   if(user?.banned)return fail(403,"This account has been banned by an admin.");
-  const WRITE_OPS=["logout","revokeDevice","bookmarkSet","progressSet","commentPost","commentDelete","commentLike","commentDislike","commentEdit","reviewSet","reviewDelete","act","notificationRead","notificationDelete","pushRegister","pushUnregister","bookmarkImport","unreadMark","report","pollVote","gifSearch","postCreate","postDelete","postReact","postLike","postPin","communityPin","communityClose","groupPostPin","groupPostClose","momentCreate","momentDelete","momentLike","momentDislike","postDislike",
+  const WRITE_OPS=["logout","revokeDevice","bookmarkSet","bookmarkNote","ratingSet","progressSet","commentPost","commentDelete","commentLike","commentDislike","commentEdit","reviewSet","reviewDelete","act","notificationRead","notificationDelete","pushRegister","pushUnregister","bookmarkImport","unreadMark","report","pollVote","gifSearch","postCreate","postDelete","postReact","postLike","postPin","communityPin","communityClose","groupPostPin","groupPostClose","momentCreate","momentDelete","momentLike","momentDislike","postDislike",
    "commentUpvote","commentDownvote","momentUpvote","momentDownvote",
    "postUpvote","postDownvote","uploadInfo","uploadCreateSeries","uploadPage","uploadCreateChapter","uploadUpdateChapter","uploadPublishReady","uploadDeleteChapter"];
   if(WRITE_OPS.includes(args.op)&&!user)return fail(401,"Sign in first.");
@@ -5808,11 +5808,62 @@ export const Actions={
   const bookmarkMap=async()=>{const m=new Map<number,string>();
    if(user)for(const b of await db.select().from(s.bookmarks).where(eq(s.bookmarks.userId,user.id)))m.set(b.seriesId,b.status);
    return m;};
+  // API-2: statistik unread bookmark per seri. Total = chapter
+  // published/scheduled yang terbaca akun ini (scheduled early hanya
+  // bila chapterReadable: premium/admin/uploader/grup upload, atau
+  // premium mati; draft/rejected tidak pernah ikut, sama chaptersOf
+  // web). Read = chapter_reads (selesai >=90%) + chapter history
+  // terakhir per seri — cermin bmReadSet web tanpa localStorage
+  // readChapters (itu hanya ada di browser, tidak bisa direplikasi
+  // server). Pemanggil wajib memastikan seri terlihat akun ini.
+  const bookmarkStats=async(seriesIds:number[])=>{
+   const out=new Map<number,{chaptersTotal:number;chaptersRead:number;
+    unreadCount:number;nextChapter:{id:number;number:number}|null}>();
+   if(!user||!seriesIds.length)return out;
+   const [chRows,readRows,histRows]=await Promise.all([
+    db.select().from(s.chapters).where(inArray(s.chapters.seriesId,seriesIds)),
+    db.select().from(s.chapterReads).where(eq(s.chapterReads.userId,user.id)),
+    db.select().from(s.history).where(eq(s.history.userId,user.id))]);
+   const readSet=new Set([...readRows.map(r=>r.chapterId),
+    ...histRows.map(h=>h.chapterId)]);
+   const histBySeries=new Map(histRows.map(h=>[h.seriesId,h.chapterId]));
+   const bySeries=new Map<number,typeof chRows>();
+   for(const c of chRows){const arr=bySeries.get(c.seriesId)||[];
+    arr.push(c);bySeries.set(c.seriesId,arr);}
+   for(const sid of seriesIds){
+    const chs=(bySeries.get(sid)||[])
+     .filter(c=>c.status==="published"||c.status==="scheduled")
+     .sort((a,b)=>a.number-b.number||a.id-b.id);
+    const readable:typeof chs=[];
+    for(const c of chs)
+     if(c.status==="published"||await chapterReadable(c))readable.push(c);
+    const read=readable.filter(c=>readSet.has(c.id)).length;
+    // Bab berikutnya sama web: unread pertama setelah posisi history,
+    // bila tidak ada (lompat bab) unread pertama.
+    const cur=readable.find(c=>c.id===histBySeries.get(sid));
+    const next=readable.find(c=>!readSet.has(c.id)&&(!cur||c.number>cur.number))
+     ||readable.find(c=>!readSet.has(c.id));
+    out.set(sid,{chaptersTotal:readable.length,chaptersRead:read,
+     unreadCount:readable.length-read,
+     nextChapter:next?{id:next.id,number:next.number}:null});}
+   return out;};
   // --- helper payload kaya (badge samping username di semua permukaan) ---
   const listParam=(v:any):string[]=>Array.isArray(v)?v.map((x:any)=>String(x).trim()).filter(Boolean)
    :typeof v==="string"&&v.trim()?v.split(",").map(x=>x.trim()).filter(Boolean):[];
   const pageParam=()=>({limit:Math.max(1,Math.min(100,Number(p.limit)||50)),
    offset:Math.max(0,Number(p.offset)||0)});
+  // Cursor paging fase2 (search/searchEntities): offset opaque
+  // base64url {o}, pola sama cursor communityFeed. -1 = cursor rusak
+  // (400), null = tidak ada cursor (pakai offset lama bila ada).
+  const encCursor=(o:number)=>btoa(JSON.stringify({o}))
+   .replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+  const decCursor=():number|null=>{
+   if(p.cursor===undefined||p.cursor===null||p.cursor==="")return null;
+   try{const v=JSON.parse(atob(String(p.cursor)
+     .replace(/-/g,"+").replace(/_/g,"/")));
+    if(!v||!Number.isInteger(v.o)||v.o<0)throw new Error("bad cursor");
+    return v.o;}
+   catch{return-1;}};
   let premiumIdsCache:Set<number>|null=null;
   const badgeCache=new Map<number,any>();
   const badgeFor=async(users:(typeof s.users.$inferSelect)[])=>{
@@ -6122,6 +6173,10 @@ export const Actions={
     const demographics=listParam(p.demographics??p.demographic);
     const ratings=listParam(p.contentRatings??p.contentRating);
     const yearMin=Number(p.yearMin)||0,yearMax=Number(p.yearMax)||0;
+    // year/years: tahun persis, koma = OR (sama type/status; genre/tag
+    // AND persis web exploreResults). Angka tunggal JSON juga diterima.
+    const years=listParam(Array.isArray(p.years??p.year)?p.years??p.year
+     :String(p.years??p.year??"")).map(Number).filter(y=>y>0);
     const chapterMin=Number(p.chapterMin)||0,chapterMax=Number(p.chapterMax)||0;
     const bm=await bookmarkMap();const agg=await aggData();
     const all=await visibleSeries();
@@ -6148,6 +6203,7 @@ export const Actions={
         d.toLowerCase()===(x.demographic||"").toLowerCase()))
       &&(!ratings.length||ratings.some(r=>
         r.toLowerCase()===(x.contentRating||"").toLowerCase()))
+      &&(!years.length||years.includes(x.year))
       &&(!yearMin||x.year>=yearMin)&&(!yearMax||x.year<=yearMax)
       &&(!chapterMin||(agg.chapters.get(x.id)||0)>=chapterMin)
       &&(!chapterMax||(agg.chapters.get(x.id)||0)<=chapterMax);});
@@ -6266,15 +6322,151 @@ export const Actions={
       periodRatingCount:pr?.n||0,
       periodUpdatedAt:periodUpdated.get(x.id)
        ?new Date(periodUpdated.get(x.id)!).toISOString():null};};
-    const {limit,offset}=pageParam();
-    const out=filtered.slice(offset,offset+(p.limit?limit:60));
+    const {limit}=pageParam();
+    // Cursor menang atas offset; offset lama tetap jalan tanpa cursor.
+    const cursorOff=decCursor();
+    if(cursorOff===-1)
+     return fail(400,"Invalid cursor. Start again without a cursor.");
+    const offset=cursorOff??Math.max(0,Number(p.offset)||0);
+    const effLimit=p.limit?limit:60;
+    const out=filtered.slice(offset,offset+effLimit);
+    const filters=filtersOut(all);
+    // Facets: hitungan atas hasil terfilter saat ini (sebelum paging),
+    // bukan katalog penuh — filters di bawah tetap katalog penuh.
+    const facet=(vals:string[])=>{const m=new Map<string,number>();
+     for(const v of vals)if(v)m.set(v,(m.get(v)||0)+1);
+     return[...m.entries()].map(([name,count])=>({name,count}))
+      .sort((a,b)=>b.count-a.count||a.name.localeCompare(b.name));};
+    // Trending: istilah genre/tag dari seri yang terlihat akun ini,
+    // urut total views seri pembawanya (tie: jumlah seri, nama).
+    // Tidak ada log pencarian, jadi tidak dikarang dari query user.
+    const termScore=new Map<string,{name:string;views:number;n:number}>();
+    for(const x of all)
+     for(const t of[...splitList(x.genres),...splitList(x.tags)]){
+      const k=t.toLowerCase();
+      const c=termScore.get(k)||{name:t,views:0,n:0};
+      c.views+=x.views||0;c.n++;termScore.set(k,c);}
+    const trending=[...termScore.values()]
+     .sort((a,b)=>b.views-a.views||b.n-a.n||a.name.localeCompare(b.name))
+     .slice(0,10).map(t=>t.name);
     return done({series:await Promise.all(out.map(async x=>({
       ...(await card(x,bm.get(x.id)??null)),...periodOf(x)}))),
-     total:filtered.length,limit:p.limit?limit:60,offset,
+     total:filtered.length,limit:effLimit,offset,
+     nextCursor:offset+out.length<filtered.length
+      ?encCursor(offset+out.length):null,
+     trending,
+     facets:{genres:facet(filtered.flatMap(x=>splitList(x.genres))),
+      tags:facet(filtered.flatMap(x=>splitList(x.tags))),
+      statuses:facet(filtered.map(x=>x.status)),
+      years:facet(filtered.map(x=>x.year?String(x.year):""))
+       .sort((a,b)=>Number(b.name)-Number(a.name))},
+     genres:filters.genres,
      timeframe:{value:tf,family,
       windowStart:tfDays?new Date(startDayMs).toISOString():null,
       recordedSince,sufficientData:tf==="all"?true:family?sufficientData:false},
-     filters:filtersOut(all)});}
+     filters});}
+   case "searchEntities":{
+    // Pencarian entitas buat tab Seri/List/Pengguna/Grup/Karakter app.
+    // Guest boleh, hanya publik: list isPublic (list privat sendiri
+    // pun tidak ikut), user tidak banned tanpa email, grup (semua grup
+    // publik, tidak ada kolom privat), karakter hanya dari seri yang
+    // terlihat akun ini (hidden/18+ tersaring sama search).
+    const kindRaw=String(p.kind||"").trim().toLowerCase();
+    const kind={list:"list",lists:"list",user:"user",users:"user",
+     group:"group",groups:"group",character:"character",
+     characters:"character"}[kindRaw];
+    if(!kind)return fail(400,"Unknown kind. Use list, user, group, or character.");
+    const q=String(p.q??p.query??"").trim().toLowerCase().slice(0,100);
+    const limit=Math.max(1,Math.min(50,Number(p.limit)||20));
+    const cursorOff=decCursor();
+    if(cursorOff===-1)
+     return fail(400,"Invalid cursor. Start again without a cursor.");
+    const offset=cursorOff??Math.max(0,Number(p.offset)||0);
+    // Urutan: nama persis > awalan nama > mengandung, lalu populer,
+    // lalu nama+id (deterministik buat paging offset).
+    const rank=(name:string)=>{const n=name.toLowerCase();
+     return!q?0:n===q?0:n.startsWith(q)?1:2;};
+    const sortRows=<T extends{id:number}>(rows:T[],name:(r:T)=>string,
+     pop:(r:T)=>number)=>rows.sort((a,b)=>rank(name(a))-rank(name(b))
+      ||pop(b)-pop(a)||name(a).localeCompare(name(b))||a.id-b.id);
+    const blobUrl=async(key:string|null)=>key
+     ?await ctx.blobs.getUrl(key).catch(()=>null):null;
+    let items:any[]=[];
+    if(kind==="list"){
+     const rows=(await db.select().from(s.lists)).filter(l=>!!l.isPublic
+      &&(!q||(l.name+" "+l.description).toLowerCase().includes(q)));
+     sortRows(rows,l=>l.name,l=>(l.likes||0)*10+(l.views||0));
+     const total=rows.length;
+     const page=rows.slice(offset,offset+limit);
+     const itemRows=page.length?await db.select().from(s.listItems)
+      .where(inArray(s.listItems.listId,page.map(l=>l.id))):[];
+     const visById=new Map((await visibleSeries()).map(x=>[x.id,x]));
+     const owners=new Map((await db.select().from(s.users)).map(u=>[u.id,u]));
+     for(const l of page){
+      const ids=itemRows.filter(i=>i.listId===l.id).map(i=>i.seriesId);
+      const first=ids.map(id=>visById.get(id)).find(Boolean);
+      const coverUrl=first?await blobUrl(first.coverBlobKey):null;
+      const owner=owners.get(l.userId);
+      items.push({kind,id:l.id,publicId:l.publicId,name:l.name,title:l.name,
+       subtitle:ids.length+" series"+(owner?" • @"+owner.username:""),
+       description:l.description,avatarUrl:null,coverUrl,iconUrl:coverUrl,
+       seriesCount:ids.length,likes:l.likes,views:l.views,
+       userId:l.userId,ownerUsername:owner?.username??null});}
+     return done({kind,items,total,limit,offset,
+      nextCursor:offset+page.length<total?encCursor(offset+page.length):null});}
+    if(kind==="user"){
+     const rows=(await db.select().from(s.users)).filter(u=>!u.banned
+      &&(!q||u.username.toLowerCase().includes(q)
+        ||displayName(u).toLowerCase().includes(q)));
+     sortRows(rows,u=>displayName(u),u=>u.exp||0);
+     const total=rows.length;
+     const page=rows.slice(offset,offset+limit);
+     for(const u of page)
+      items.push({kind,id:u.id,publicId:u.publicId,
+       name:displayName(u),title:displayName(u),username:u.username,
+       subtitle:"@"+u.username,bio:u.bio,hue:u.hue,role:u.role,
+       avatarUrl:await blobUrl(u.avatarBlobKey),coverUrl:null,iconUrl:null});
+     return done({kind,items,total,limit,offset,
+      nextCursor:offset+page.length<total?encCursor(offset+page.length):null});}
+    if(kind==="group"){
+     const rows=(await db.select().from(s.groups)).filter(g=>!q
+      ||(g.name+" "+g.tag+" "+g.type+" "+g.description)
+        .toLowerCase().includes(q));
+     sortRows(rows,g=>g.name,g=>(g.members||0)+(g.followers||0));
+     const total=rows.length;
+     const page=rows.slice(offset,offset+limit);
+     for(const g of page){
+      const iconUrl=await blobUrl(g.iconBlobKey);
+      items.push({kind,id:g.id,publicId:g.publicId,name:g.name,title:g.name,
+       subtitle:g.type+" • "+(g.members||0)+" members",
+       description:g.description,type:g.type,tag:g.tag,
+       verified:!!g.verified,members:g.members,followers:g.followers,
+       hue:g.hue,avatarUrl:iconUrl,coverUrl:null,iconUrl});}
+     return done({kind,items,total,limit,offset,
+      nextCursor:offset+page.length<total?encCursor(offset+page.length):null});}
+    // character
+    const visById=new Map((await visibleSeries()).map(x=>[x.id,x]));
+    const rows=(await db.select().from(s.characters))
+     .filter(c=>visById.has(c.seriesId)
+      &&(!q||(c.name+" "+c.role+" "+c.description+" "
+        +visById.get(c.seriesId)!.title).toLowerCase().includes(q)));
+    const favCount=new Map<number,number>();
+    for(const f of await db.select().from(s.favChars))
+     favCount.set(f.characterId,(favCount.get(f.characterId)||0)+1);
+    sortRows(rows,c=>c.name,c=>favCount.get(c.id)||0);
+    const total=rows.length;
+    const page=rows.slice(offset,offset+limit);
+    for(const c of page){
+     const ser=visById.get(c.seriesId)!;
+     const imageUrl=await blobUrl(c.imageBlobKey);
+     items.push({kind,id:c.id,name:c.name,title:c.name,
+      subtitle:c.role+" • "+ser.title,role:c.role,
+      description:c.description,hue:c.hue,
+      seriesId:c.seriesId,seriesTitle:ser.title,
+      favCount:favCount.get(c.id)||0,
+      avatarUrl:imageUrl,coverUrl:imageUrl,iconUrl:imageUrl,imageUrl});}
+    return done({kind,items,total,limit,offset,
+     nextCursor:offset+page.length<total?encCursor(offset+page.length):null});}
    case "series":{
     const [ser]=await db.select().from(s.series).where(eq(s.series.id,Number(p.seriesId)||0));
     if(!ser||!serVisible(ser))return fail(404,"That series is not available.");
@@ -6320,7 +6512,11 @@ export const Actions={
      if(h)progress={chapterId:h.chapterId,progress:h.progress,updatedAt:h.updatedAt.toISOString()};
      const [b]=await db.select().from(s.bookmarks)
       .where(and(eq(s.bookmarks.userId,user.id),eq(s.bookmarks.seriesId,ser.id)));
-     if(b)bookmark={status:b.status,note:b.note,updatedAt:b.updatedAt.toISOString()};
+     if(b){const st=(await bookmarkStats([ser.id])).get(ser.id);
+      bookmark={status:b.status,note:b.note,updatedAt:b.updatedAt.toISOString(),
+       chaptersTotal:st?.chaptersTotal||0,chaptersRead:st?.chaptersRead||0,
+       unreadCount:st?.unreadCount||0,unread:st?.unreadCount||0,
+       nextChapter:st?.nextChapter||null};}
      const [r]=await db.select().from(s.ratings)
       .where(and(eq(s.ratings.userId,user.id),eq(s.ratings.seriesId,ser.id)));
      if(r)myRating=r.score;
@@ -6559,18 +6755,74 @@ export const Actions={
     const rows=await db.select().from(s.bookmarks).where(eq(s.bookmarks.userId,user.id))
      .orderBy(desc(s.bookmarks.updatedAt));
     const all=new Map((await visibleSeries()).map(x=>[x.id,x]));
+    const visible=rows.filter(b=>all.has(b.seriesId));
+    // API-2 aditif: unread + rating pribadi per item; totalUnread/
+    // unreadSeries agregat semua bookmark terlihat (abaikan filter
+    // status + pagination, buat badge app).
+    const stats=await bookmarkStats(visible.map(b=>b.seriesId));
+    const myRatings=new Map((await db.select().from(s.ratings)
+     .where(eq(s.ratings.userId,user.id))).map(r=>[r.seriesId,r.score]));
     const wantStatus=String(p.status||"");
     const out=[];
-    for(const b of rows){if(wantStatus&&b.status!==wantStatus)continue;
-     const ser=all.get(b.seriesId);if(!ser)continue;
+    for(const b of visible){if(wantStatus&&b.status!==wantStatus)continue;
+     const ser=all.get(b.seriesId)!;const st=stats.get(b.seriesId);
      out.push({status:b.status,note:b.note,updatedAt:b.updatedAt.toISOString(),
+      chaptersTotal:st?.chaptersTotal||0,chaptersRead:st?.chaptersRead||0,
+      unreadCount:st?.unreadCount||0,unread:st?.unreadCount||0,
+      nextChapter:st?.nextChapter||null,
+      myRating:myRatings.get(b.seriesId)??null,
       series:await card(ser,b.status)});}
     // Tanpa limit = semua (kontrak lama); dengan limit = halaman.
     const total=out.length;
     const offset=Math.max(0,Number(p.offset)||0);
     const lim=Number(p.limit)>0?Math.min(500,Number(p.limit)):total;
+    const totalUnread=[...stats.values()].reduce((n,x)=>n+x.unreadCount,0);
+    const unreadSeries=[...stats.values()].filter(x=>x.unreadCount>0).length;
     return done({bookmarks:out.slice(offset,offset+lim),total,
-     limit:lim,offset});}
+     limit:lim,offset,totalUnread,unreadSeries});}
+   case "bookmarkUnread":{
+    // API-2: hitungan unread saja tanpa card seri (polling badge).
+    // items hanya seri unread>0, urutan bookmark terbaru dulu.
+    if(!user)return fail(401,"Sign in first.");
+    const rows=await db.select().from(s.bookmarks).where(eq(s.bookmarks.userId,user.id))
+     .orderBy(desc(s.bookmarks.updatedAt));
+    const all=new Map((await visibleSeries()).map(x=>[x.id,x]));
+    const visible=rows.filter(b=>all.has(b.seriesId));
+    const stats=await bookmarkStats(visible.map(b=>b.seriesId));
+    const items=visible.map(b=>{const st=stats.get(b.seriesId);
+     return{seriesId:b.seriesId,status:b.status,
+      chaptersTotal:st?.chaptersTotal||0,chaptersRead:st?.chaptersRead||0,
+      unreadCount:st?.unreadCount||0,unread:st?.unreadCount||0,
+      nextChapter:st?.nextChapter||null};})
+     .filter(x=>x.unreadCount>0);
+    return done({totalUnread:items.reduce((n,x)=>n+x.unreadCount,0),
+     unreadSeries:items.length,totalBookmarks:visible.length,items});}
+   case "bookmarkNote":{
+    // API-2: delegasi act bookmarkNote web persis (maks 2000 char,
+    // wajib bookmark sendiri, seri harus terlihat). Field note wajib
+    // ada supaya payload kosong tidak menghapus catatan diam-diam;
+    // note "" = hapus, sama web.
+    const seriesId=Number(p.seriesId)||0;
+    if(!("note" in p)||(p.note!==null&&typeof p.note!=="string"))
+     return fail(400,"Send a note string (empty string clears it).");
+    const r=await actAs("bookmarkNote",{seriesId,note:String(p.note??"")});
+    if(!r.ok)return fail(400,r.message);
+    const [b]=await db.select().from(s.bookmarks)
+     .where(and(eq(s.bookmarks.userId,user!.id),eq(s.bookmarks.seriesId,seriesId)));
+    return done({seriesId,note:b?.note??""},r.message);}
+   case "ratingSet":{
+    // API-2: rating pribadi delegasi act rate web persis (bulat
+    // 1-10, tidak wajib bookmark, tidak ada hapus rating — score 0
+    // ditolak sama web). Return rata-rata terbaru buat UI tanpa refetch.
+    const seriesId=Number(p.seriesId)||0;
+    const r=await actAs("rate",{seriesId,score:Number(p.score)});
+    if(!r.ok)return fail(400,r.message);
+    const rows=await db.select().from(s.ratings)
+     .where(eq(s.ratings.seriesId,seriesId));
+    const mine=rows.find(x=>x.userId===user!.id);
+    return done({seriesId,myRating:mine?.score??null,
+     rating:rows.length?Math.round(rows.reduce((n,x)=>n+x.score,0)/rows.length*10)/10:0,
+     ratingCount:rows.length},r.message);}
    case "bookmarkSet":{
     const seriesId=Number(p.seriesId)||0;
     const status=String(p.status||"");
@@ -6584,8 +6836,11 @@ export const Actions={
      .where(and(eq(s.bookmarks.userId,user!.id),eq(s.bookmarks.seriesId,seriesId)));
     if(status)await db.insert(s.bookmarks)
      .values({userId:user!.id,seriesId,status,note:prev?.note||""});
+    const [myR]=await db.select().from(s.ratings)
+     .where(and(eq(s.ratings.userId,user!.id),eq(s.ratings.seriesId,seriesId)));
     ctx.invalidateQueries();
-    return done({seriesId,bookmarkStatus:status||null},
+    return done({seriesId,bookmarkStatus:status||null,
+     note:status?prev?.note||"":"",myRating:myR?.score??null},
      status?"Saved as "+status+".":"Bookmark removed.");}
    case "progressList":{
     if(!user)return fail(401,"Sign in first.");
