@@ -585,6 +585,168 @@ check("profile name defaults/backfills to username",
       WHERE username='alice';`);
 }
 
+
+// --- mobile upload: group-only Uploader+ (op upload* khusus) ---
+{
+  const mob = async (op: string, token = "", payload: unknown = {}) => {
+    const r = await call("mobileApi", { op, token, payload: JSON.stringify(payload) });
+    return { ...r, json: r.data ? JSON.parse(r.data) : null };
+  };
+  const aTok = (await mob("login", "", { identifier: "alice", password: STRONG, deviceName: "upload alice" })).json.token;
+  const bTok = (await mob("login", "", { identifier: "bob", password: STRONG, deviceName: "upload bob" })).json.token;
+  const cTok = (await mob("login", "", { identifier: "carol", password: STRONG, deviceName: "upload carol" })).json.token;
+  const pngB64 = Buffer.from([
+    0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,0,0,0,13,0x49,0x48,0x44,0x52,
+    0,0,0,16,0,0,0,16,8,6,0,0,0,0,0,0,0]).toString("base64");
+  // Alice Leader grup Uploader, Bob Member biasa di grup yang sama,
+  // Carol tanpa grup upload sama sekali.
+  sqlite.query(`INSERT INTO groups_tbl (name,description,hue,type,owner_id,created_at)
+    VALUES ('Upload Tes Scans','d',1,'Uploader',?,?)`).run(aliceId, Date.now());
+  const upGid = (sqlite.query("SELECT id FROM groups_tbl WHERE name='Upload Tes Scans'").get() as any).id;
+  sqlite.query("INSERT INTO group_members (group_id,user_id,role,joined_at) VALUES (?,?,'Leader',?)").run(upGid, aliceId, Date.now());
+  sqlite.query("INSERT INTO group_members (group_id,user_id,role,joined_at) VALUES (?,?,'Member',?)").run(upGid, bobId, Date.now());
+
+  const infoA = await mob("uploadInfo", aTok);
+  const infoC = await mob("uploadInfo", cTok);
+  check("mobile uploadInfo: uploader canUpload+limits, non-uploader cannot",
+    infoA.ok && infoA.json.canUpload === true
+    && infoA.json.groups.some((g: any) => g.id === upGid && g.role === "Leader")
+    && infoA.json.limits.chapterMaxPages > 0
+    && infoA.json.limits.coverMaxBytes === 4000000
+    && infoA.json.types.includes("Novel")
+    && infoC.ok && infoC.json.canUpload === false && infoC.json.groups.length === 0);
+  check("mobile upload guest 401",
+    (await mob("uploadInfo", "")).status === 401
+    && (await mob("uploadCreateSeries", "", { title: "Guest Seri" })).status === 401);
+  check("mobile upload non-uploader + plain Member 403 (group-only)",
+    (await mob("uploadCreateSeries", cTok, { title: "Seri Carol" })).status === 403
+    && (await mob("uploadCreateSeries", bTok, { title: "Seri Bob", groupId: upGid })).status === 403
+    && (await mob("uploadPage", bTok, { groupId: upGid, uploadId: "bobup",
+      index: 0, mimeType: "image/png", dataBase64: pngB64 })).status === 403
+    && (await mob("uploadCreateChapter", cTok,
+      { seriesId: 9001, number: 9, pageKeys: [] })).status === 403
+    && !sqlite.query("SELECT id FROM series WHERE title IN ('Seri Carol','Seri Bob')").get());
+  check("mobile upload sourceType user/official ditolak non-admin",
+    (await mob("uploadCreateSeries", aTok,
+      { title: "Seri Sendiri", sourceType: "user" })).status === 403
+    && (await mob("uploadCreateSeries", aTok,
+      { title: "Seri Official", sourceType: "official" })).status === 403);
+
+  // Buat seri komik + cover dari app (alice belum trusted -> review).
+  const made = await mob("uploadCreateSeries", aTok, {
+    title: "Upload App Manga", type: "Manga", status: "Ongoing",
+    genres: "Action", tags: "", synopsis: "Dari app", author: "Penulis",
+    artist: "Artis", year: 2026, groupId: upGid,
+    coverMimeType: "image/png", coverDataBase64: pngB64,
+    candidateCoverUrl: "https://evil.example.com/x.png",
+    externalSource: "Spoof" });
+  const madeRow = sqlite.query(
+    "SELECT approved,group_id,cover_blob_key,external_source FROM series WHERE title='Upload App Manga'").get() as any;
+  check("mobile uploadCreateSeries ok, cover tersimpan, candidate/external diabaikan",
+    made.ok && made.json.seriesId > 0 && made.json.series.coverUrl
+    && madeRow.group_id === upGid && madeRow.approved === 0
+    && !!madeRow.cover_blob_key && madeRow.external_source !== "Spoof");
+  check("mobile uploadCreateSeries cover bukan gambar ditolak",
+    !(await mob("uploadCreateSeries", aTok, { title: "Cover Rusak",
+      groupId: upGid, coverMimeType: "image/png",
+      coverDataBase64: Buffer.from("bukan gambar").toString("base64") })).ok
+    && !sqlite.query("SELECT id FROM series WHERE title='Cover Rusak'").get());
+
+  // Halaman chapter: upload per file lalu createChapter.
+  const page0 = await mob("uploadPage", aTok, { groupId: upGid,
+    uploadId: "appup1", index: 0, mimeType: "image/png", dataBase64: pngB64 });
+  const page1 = await mob("uploadPage", aTok, { groupId: upGid,
+    uploadId: "appup1", index: 1, mimeType: "image/png", dataBase64: pngB64 });
+  check("mobile uploadPage ok + pageKey milik uploader",
+    page0.ok && page1.ok
+    && page0.json.pageKey.includes("chapter-pages/" + aliceId + "/appup1/0")
+    && !!page0.json.url);
+  check("mobile uploadPage mime/magic/index salah ditolak",
+    !(await mob("uploadPage", aTok, { groupId: upGid, uploadId: "appup1",
+      index: 2, mimeType: "image/svg+xml", dataBase64: pngB64 })).ok
+    && !(await mob("uploadPage", aTok, { groupId: upGid, uploadId: "appup1",
+      index: 2, mimeType: "image/jpeg", dataBase64: pngB64 })).ok
+    && !(await mob("uploadPage", aTok, { groupId: upGid, uploadId: "appup1",
+      index: 99999, mimeType: "image/png", dataBase64: pngB64 })).ok
+    && (await mob("uploadPage", aTok, { groupId: upGid, chapterId: 9001,
+      uploadId: "appup1", index: 2, mimeType: "image/png",
+      dataBase64: pngB64 })).status === 400);
+  const chMade = await mob("uploadCreateChapter", aTok, {
+    seriesId: made.json.seriesId, number: 1, title: "Bab App",
+    groupId: upGid, intent: "publish",
+    pageKeys: [page0.json.pageKey, page1.json.pageKey] });
+  check("mobile uploadCreateChapter gambar -> review (belum trusted), halaman terurut",
+    chMade.ok && chMade.json.chapter.status === "review"
+    && chMade.json.chapter.pages === 2
+    && chMade.json.chapter.groupId === upGid
+    && (sqlite.query("SELECT COUNT(*) AS n FROM chapter_pages WHERE chapter_id=?")
+      .get(chMade.json.chapterId) as any).n === 2);
+  check("mobile uploadCreateChapter pageKey orang lain/dobel/nomor invalid ditolak",
+    !(await mob("uploadCreateChapter", aTok, { seriesId: made.json.seriesId,
+      number: 2, groupId: upGid,
+      pageKeys: ["chapter-pages/" + bobId + "/appup1/0.png"] })).ok
+    && !(await mob("uploadCreateChapter", aTok, { seriesId: made.json.seriesId,
+      number: 2, groupId: upGid,
+      pageKeys: [page0.json.pageKey, page0.json.pageKey] })).ok
+    && (await mob("uploadCreateChapter", aTok, { seriesId: made.json.seriesId,
+      number: -1, groupId: upGid, pageKeys: [page0.json.pageKey] })).status === 400
+    && !(await mob("uploadCreateChapter", aTok, { seriesId: made.json.seriesId,
+      number: 2, groupId: upGid, pageKeys: [] })).ok);
+
+  // Novel: seri + chapter teks (HTML disanitasi handler web).
+  const novel = await mob("uploadCreateSeries", aTok, {
+    title: "Upload App Novel", type: "Novel", genres: "Fantasy",
+    author: "Penulis", groupId: upGid });
+  const novelCh = await mob("uploadCreateChapter", aTok, {
+    seriesId: novel.json.seriesId, number: 1, title: "Bab Novel App",
+    groupId: upGid, intent: "draft",
+    content: "<p>Halo <b>dunia</b>.</p><script>alert(1)</script>" });
+  const novelRow = sqlite.query("SELECT content,status FROM chapters WHERE id=?")
+    .get(novelCh.json.chapterId) as any;
+  check("mobile upload novel draft + HTML tersanitasi",
+    novel.ok && novelCh.ok && novelCh.json.chapter.status === "draft"
+    && novelRow.content.includes("Halo") && !novelRow.content.includes("<script"));
+  check("mobile upload novel kosong ditolak",
+    !(await mob("uploadCreateChapter", aTok, { seriesId: novel.json.seriesId,
+      number: 2, groupId: upGid, content: "   " })).ok);
+
+  // Antrean: info memuat queue; update draft->ready, publish-ready,
+  // delete chapter antrean; chapter orang lain tidak bisa diubah.
+  const infoQ = await mob("uploadInfo", aTok);
+  check("mobile uploadInfo queue + mySeries",
+    infoQ.json.queue.some((c: any) => c.id === novelCh.json.chapterId
+      && c.seriesTitle === "Upload App Novel")
+    && infoQ.json.mySeries.some((x: any) => x.id === made.json.seriesId));
+  check("mobile uploadUpdateChapter orang lain ditolak",
+    !(await mob("uploadUpdateChapter", bTok,
+      { id: novelCh.json.chapterId, intent: "ready", groupId: upGid })).ok);
+  check("mobile uploadUpdateChapter draft->ready + publishReady -> review",
+    (await mob("uploadUpdateChapter", aTok,
+      { id: novelCh.json.chapterId, intent: "ready", groupId: upGid }))
+      .json.chapter.status === "ready"
+    && (await mob("uploadPublishReady", aTok, { groupId: upGid })).ok
+    && (sqlite.query("SELECT status FROM chapters WHERE id=?")
+      .get(novelCh.json.chapterId) as any).status === "review");
+  check("mobile uploadDeleteChapter antrean sendiri ok, orang lain ditolak",
+    !(await mob("uploadDeleteChapter", bTok, { id: chMade.json.chapterId })).ok
+    && (await mob("uploadDeleteChapter", aTok, { id: chMade.json.chapterId })).ok
+    && !sqlite.query("SELECT id FROM chapters WHERE id=?").get(chMade.json.chapterId));
+  // Act generik tetap tertutup untuk publish (hanya op upload*).
+  check("mobile act generik createSeries/createChapter tetap 400",
+    (await mob("act", aTok, { kind: "createSeries", payload: {} })).status === 400
+    && (await mob("act", aTok, { kind: "chapterPageUpload", payload: {} })).status === 400);
+
+  // Bersihkan fixture blok ini.
+  sqlite.exec(`DELETE FROM chapter_pages WHERE chapter_id IN
+      (SELECT id FROM chapters WHERE series_id IN
+        (SELECT id FROM series WHERE title LIKE 'Upload App%'));
+    DELETE FROM chapters WHERE series_id IN
+      (SELECT id FROM series WHERE title LIKE 'Upload App%');
+    DELETE FROM series WHERE title LIKE 'Upload App%';
+    DELETE FROM group_members WHERE group_id=${upGid};
+    DELETE FROM groups_tbl WHERE id=${upGid};`);
+}
+
 // --- reset password via link email: hash tersimpan, sekali pakai,
 // kedaluwarsa, anti-enumerasi, email belum terhubung jujur ---
 {
@@ -3496,6 +3658,9 @@ try {
   const restExtras404 = await fetch(base + "/api/mobile/series-extras?seriesId=999999");
   check("REST series-extras guest route hidup (404 seri kosong)",
     restExtras404.status === 404);
+  const restUploadGuest = await fetch(base + "/api/mobile/upload/info");
+  check("REST upload/info guest 401 (route hidup, bukan 404 unknown)",
+    restUploadGuest.status === 401);
   check("REST api1 feed/leaderboard guest + unread 401 + timeframe",
     restFeed.ok === true && Array.isArray(restFeed.data.items)
     && restLb.ok === true && Array.isArray(restLb.data.users)

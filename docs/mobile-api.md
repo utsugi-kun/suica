@@ -532,6 +532,13 @@ genres, themes, currentTheme, seriesRequests, canUpload, leaderboard`.
 | POST | `/api/mobile/bookmark` | `{seriesId, status}` Reading/Plan to Read/Completed/On Hold/Dropped/Favorite; `""` = hapus (catatan dipertahankan saat ganti status) |
 | POST | `/api/mobile/progress` | `{seriesId, chapterId, progress}` 0–100; ≥90 menandai chapter selesai |
 | POST | `/api/mobile/act` | `{kind, payload}` delegasi whitelist ke logika act web |
+| GET | `/api/mobile/upload/info` | Info upload group-only (lihat Upload) |
+| POST | `/api/mobile/upload/series` | Buat seri (Uploader+ grup) |
+| POST | `/api/mobile/upload/page` | Upload 1 halaman chapter baru |
+| POST | `/api/mobile/upload/chapter` | Tambah chapter gambar/novel |
+| POST | `/api/mobile/upload/chapter/update` | Edit chapter antrean |
+| POST | `/api/mobile/upload/publish-ready` | Publish semua chapter Ready |
+| POST | `/api/mobile/upload/chapter/delete` | Hapus chapter antrean |
 
 ### Act whitelist
 
@@ -580,9 +587,109 @@ untuk kind yang memang mengembalikan data di web (`gifSearch`,
   (role leader/administrator ditegakkan server persis web)
 - Request: `requestSeries`
 
-Tidak dibuka dari app (400): publish/upload/edit seri & chapter
+### Upload seri & chapter (group-only)
+
+Publish dari app hanya lewat op `upload*` khusus ini (act generik
+`createSeries`/`createChapter`/`chapterPageUpload` tetap 400).
+Otorisasi persis web, ditegakkan server: hanya akun dengan role
+**Uploader ke atas** di grup Uploader/Scanlator (atau admin) yang
+bisa publish, dan selalu atas nama grup itu — tidak ada publish
+sebagai diri sendiri (`sourceType:"user"` = 403), Official hanya
+admin, credit translator tetap butuh grup uploader. Non-uploader,
+Member biasa, dan grup yang bukan miliknya = **403**; guest = 401.
+Semua validasi handler web yang sama: cover JPG/PNG/WebP maks 4 MB
+(magic bytes), halaman JPG/PNG/WebP/GIF maks `chapterPageMaxMb`
+(default 4 MB) per halaman, maks `chapterMaxPages` (default 200),
+total maks `chapterMaxTotalMb` (default 300 MB), novel HTML
+allowlist maks 100.000 karakter, seri/chapter uploader belum
+trusted masuk review admin, cap harian `newUploaderDailyCap`,
+scheduled release, dan gate email terverifikasi bila admin
+menyalakannya. Payload mobile maks 6.000.000 karakter, jadi app
+wajib mengompres tiap halaman/cover ke ≲4,4 MB sebelum base64
+(satu halaman per request). Rate limit per akun: page 1.200/jam,
+op upload lain 60/jam (429).
+
+| Method | Path | Op | Payload |
+| --- | --- | --- | --- |
+| GET | `/api/mobile/upload/info` | `uploadInfo` | — |
+| POST | `/api/mobile/upload/series` | `uploadCreateSeries` | lihat bawah |
+| POST | `/api/mobile/upload/page` | `uploadPage` | `{groupId, uploadId, index, mimeType, dataBase64}` |
+| POST | `/api/mobile/upload/chapter` | `uploadCreateChapter` | lihat bawah |
+| POST | `/api/mobile/upload/chapter/update` | `uploadUpdateChapter` | `{id, intent?, groupId?, number?, title?, edition?, volume?, scheduledAt?, content?, pageItems?}` |
+| POST | `/api/mobile/upload/publish-ready` | `uploadPublishReady` | `{groupId}` |
+| POST | `/api/mobile/upload/chapter/delete` | `uploadDeleteChapter` | `{id}` |
+
+`uploadInfo` (wajib login) membalas semua yang UI Upload app
+butuhkan dalam satu panggilan:
+`{canUpload, isAdmin, trusted, emailVerified,
+emailVerificationRequired, uploadApproval,
+scheduledReleasesEnabled, seriesRequestsEnabled,
+groupCreationEnabled, submittedToday, dailyCap,
+limits:{chapterMaxPages, chapterPageMaxMb, chapterMaxTotalMb,
+coverMaxBytes, novelContentMax, payloadMaxChars, pageMimeTypes,
+coverMimeTypes}, types, statuses, editions, demographics,
+contentRatings, genres[], tags[],
+groups:[{id,publicId,name,type,role,iconUrl}],
+pendingApplication|null, applications[], seriesRequests[],
+mySeries:[{id,title,type,status,approved,adult,groupId,coverUrl,
+chapterCount,updatedAt}],
+queue:[{id,seriesId,seriesTitle,seriesType,number,title,edition,
+volume,pages,status,scheduledAt,reviewNote,createdAt}]}`.
+`canUpload:false` → app menampilkan hub non-uploader (Request a
+series + Start an uploader group, keduanya sudah ada lewat act
+`requestSeries`/`requestUploaderGroup`); `pendingApplication`
+terisi → tombol start group nonaktif + status menunggu.
+
+`uploadCreateSeries`
+`{title, altTitles?, type, status?, genres, tags?, synopsis?,
+author?, artist?, year?, adult?, contentRating?, demographic?,
+aiAssistance? (Novel), sourceType?:"group"|"official"|"credit",
+sourceName? (credit), groupId, coverDataBase64?, coverMimeType?}`
+→ `{seriesId, series:{id,publicId,title,type,status,approved,
+adult,groupId,coverUrl}}`. Judul duplikat ditolak (cek duplikat
+dulu lewat op `search`). `candidateCoverUrl`/`externalSource`/
+`externalId` tidak dibuka dari app (fetch eksternal + asal-usul
+kandidat tetap web) dan diabaikan bila dikirim. `approved:false` =
+menunggu review admin; chapter tetap bisa ditambah sebagai draft.
+
+`uploadPage` mengupload **satu** halaman chapter baru (atau gambar
+inline novel yang belum tersimpan): app membuat `uploadId` acak per
+chapter, mengirim halaman berurutan `index` 0..n-1, dan menyimpan
+`pageKey` balasan `{pageKey, index, uploadId, url}`. `chapterId`
+ditolak 400 — edit halaman chapter yang sudah ada tetap web.
+Halaman yang gagal cukup diulang per index (key yang sama tertimpa).
+
+`uploadCreateChapter`
+`{seriesId, number, title?, edition?, volume?,
+intent?:"draft"|"ready"|"publish" (default publish),
+scheduledAt? (ISO), sourceType?, sourceName?, groupId,
+pageKeys[] (komik), content? (novel)}`
+→ `{chapterId, chapter:{id,seriesId,number,title,edition,volume,
+pages,status,sourceType,sourceName,groupId,scheduledAt,…}}`.
+Komik wajib ≥1 `pageKeys` hasil `uploadPage` milik sendiri
+(duplikat ditolak); novel wajib `content` teks/HTML (disanitasi
+server, gambar inline dari `url` hasil `uploadPage`). Status hasil:
+`draft`/`ready` sesuai intent; publish → `published` (trusted),
+`scheduled` (trusted + jadwal), atau `review` (belum trusted).
+Chapter boleh ditambah ke seri mana pun yang ada (sumber per grup,
+sama web) — nomor sama boleh ada sekali per sumber.
+
+`uploadUpdateChapter` mengubah chapter antrean sendiri/grup
+(metadata, `content` novel, `pageItems` komik, intent
+draft/ready/publish/keep); chapter published hanya leader grup/
+uploader-nya dan tetap published. `uploadPublishReady` memproses
+semua chapter `ready` milik sendiri. `uploadDeleteChapter`
+menghapus chapter antrean sendiri (published: leader/uploader).
+
+Belum dibuka dari app: edit seri/cover/banner/karakter
+(`updateSeries`, `coverUpload`, …), edit halaman chapter existing
+lewat `uploadPage`, kandidat eksternal (`searchCandidates`),
+hapus seri. Itu tetap web untuk sekarang.
+
+Tidak dibuka dari app lewat act generik (400): publish/upload
 (`createSeries, createChapter, chapterPageUpload, updateUploadChapter,
-publishReady, deleteSeries, updateSeries, coverUpload, bannerUpload,
+publishReady` — pakai op `upload*` di atas), edit seri
+(`deleteSeries, updateSeries, coverUpload, bannerUpload,
 seriesCharacterSave/Delete, searchCandidates`), admin
 (`siteEmojiUpload/Delete`, semua kind admin selain pin/close di atas),
 `deleteAccount`, `premium/giftPremium` (checkout memang belum ada di

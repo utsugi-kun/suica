@@ -5540,7 +5540,7 @@ export const Actions={
  // REST /api/mobile/* (index.ts). Token device "smt_..." disimpan HASH di
  // pref mobileTokens (JSON, maks 10 device, expiry 90 hari, lastUsed).
  // API key read-only sk-suica- (publicApi) tidak disentuh.
- mobileApi:defineAction({description:"Mobile app API: device-token login (password+TOTP), Google sign-in exchange (googleExchange/googleTotp), slider-captcha register/forgot (Turnstile sites stay on the web), rich series/chapter/comments/reviews/moments, explore filters, badges, themes, composer (mention/emoji/poll/GIF/image), push FCM register/unregister, bookmark export/import, community feed + per-channel unread + reputation leaderboard + search timeframe, group management via whitelisted web act kinds.",request:z.object({op:z.string().max(40),token:z.string().max(300).default(""),payload:z.string().max(6000000).default("{}")}),response:z.object({ok:z.boolean(),message:z.string(),status:z.number(),data:z.string()}),async handler(ctx,args){
+ mobileApi:defineAction({description:"Mobile app API: device-token login (password+TOTP), Google sign-in exchange (googleExchange/googleTotp), slider-captcha register/forgot (Turnstile sites stay on the web), rich series/chapter/comments/reviews/moments, explore filters, badges, themes, composer (mention/emoji/poll/GIF/image), push FCM register/unregister, bookmark export/import, community feed + per-channel unread + reputation leaderboard + search timeframe, group management via whitelisted web act kinds, group-only upload (uploadInfo/uploadCreateSeries/uploadPage/uploadCreateChapter/uploadUpdateChapter/uploadPublishReady/uploadDeleteChapter delegating to the web upload handlers).",request:z.object({op:z.string().max(40),token:z.string().max(300).default(""),payload:z.string().max(6000000).default("{}")}),response:z.object({ok:z.boolean(),message:z.string(),status:z.number(),data:z.string()}),async handler(ctx,args){
   const db=ctx.db<typeof s>();const site=await getSite(ctx);
   let p:any={};try{p=JSON.parse(args.payload||"{}");}catch{return{ok:false,message:"Bad request.",status:400,data:""};}
   const done=(data:any,message="")=>({ok:true,message,status:200,data:JSON.stringify(data)});
@@ -5744,7 +5744,7 @@ export const Actions={
   if(user?.banned)return fail(403,"This account has been banned by an admin.");
   const WRITE_OPS=["logout","revokeDevice","bookmarkSet","progressSet","commentPost","commentDelete","commentLike","commentDislike","commentEdit","reviewSet","reviewDelete","act","notificationRead","notificationDelete","pushRegister","pushUnregister","bookmarkImport","unreadMark","report","pollVote","gifSearch","postCreate","postDelete","postReact","postLike","postPin","communityPin","communityClose","groupPostPin","groupPostClose","momentCreate","momentDelete","momentLike","momentDislike","postDislike",
    "commentUpvote","commentDownvote","momentUpvote","momentDownvote",
-   "postUpvote","postDownvote"];
+   "postUpvote","postDownvote","uploadInfo","uploadCreateSeries","uploadPage","uploadCreateChapter","uploadUpdateChapter","uploadPublishReady","uploadDeleteChapter"];
   if(WRITE_OPS.includes(args.op)&&!user)return fail(401,"Sign in first.");
   if(site.maintenance&&user?.role!=="admin"&&args.op!=="logout")
    return fail(503,site.maintenanceMessage||"Suica is under maintenance.");
@@ -7307,10 +7307,12 @@ export const Actions={
     }finally{await db.delete(s.sessions).where(eq(s.sessions.token,sess)).catch(()=>undefined);}}
    case "act":{
     // Delegasi whitelist ke logika act web yang sama persis.
-    // Publish/upload seri+chapter, edit seri, emoji situs (admin),
-    // deleteAccount, premium checkout, dan integrations TIDAK dibuka
-    // dari app. Pin/close forum+chat dibuka; gate admin/leader tetap
-    // ditegakkan handler web yang sama.
+    // Publish/upload seri+chapter TIDAK lewat act generik ini: app
+    // memakai op upload* khusus di bawah (payload whitelist + 403).
+    // Edit seri, emoji situs (admin), deleteAccount, premium
+    // checkout, dan integrations TIDAK dibuka dari app. Pin/close
+    // forum+chat dibuka; gate admin/leader tetap ditegakkan handler
+    // web yang sama.
     const kind=String(p.kind||"");
     const ALLOW=["followUser","joinGroup","followGroup","notifRead","notifDelete",
      "rate","likeChapter","createList","editList","deleteList","toggleListItem","saveList",
@@ -7421,6 +7423,180 @@ export const Actions={
       liked:up.has(String(payload.id)),disliked:down.has(String(payload.id)),
       myVote:up.has(String(payload.id))?1:down.has(String(payload.id))?-1:0},r.message);}
     return done(r.data||{},r.message);}
+   case "uploadInfo":case "uploadCreateSeries":case "uploadPage":
+   case "uploadCreateChapter":case "uploadUpdateChapter":
+   case "uploadPublishReady":case "uploadDeleteChapter":{
+    // Upload dari app: op khusus, BUKAN act generik. Semua otorisasi +
+    // validasi file/ukuran/status tetap handler act web yang sama
+    // (createSeries/chapterPageUpload/createChapter/updateUploadChapter/
+    // publishReady/deleteUploadChapter): group-only Uploader+ ditegakkan
+    // resolveSource/requireUploadAccess di server, cover JPG/PNG/WebP
+    // maks 4 MB magic-bytes, halaman JPG/PNG/WebP/GIF maks
+    // chapterPageMaxMb + total chapterMaxTotalMb + maks chapterMaxPages,
+    // novel HTML allowlist maks NOVEL_CONTENT_MAX, review/daily-cap/
+    // scheduled persis web, gate email terverifikasi ikut handler act.
+    // Lapisan ini hanya: payload whitelist (candidateCoverUrl fetch
+    // eksternal + externalSource/Id TIDAK dibuka dari app), pre-check
+    // sumber supaya non-uploader dapat 403 (handler tetap cek ulang),
+    // rate limit per akun, dan balasan terstruktur buat app.
+    const pick=(keys:string[])=>{const o:any={};
+     for(const k of keys)if(p[k]!==undefined)o[k]=p[k];return o;};
+    const chapterOut=(ch:typeof s.chapters.$inferSelect)=>({id:ch.id,
+     publicId:ch.publicId,seriesId:ch.seriesId,number:ch.number,
+     title:ch.title,edition:ch.edition,volume:ch.volume,pages:ch.pages,
+     status:ch.status,sourceType:ch.sourceType,sourceName:ch.sourceName,
+     groupId:ch.groupId,uploaderId:ch.uploaderId,
+     scheduledAt:ch.scheduledAt?ch.scheduledAt.toISOString():null,
+     reviewNote:ch.reviewNote||"",createdAt:ch.createdAt.toISOString()});
+    if(args.op==="uploadInfo"){
+     const groups=await uploadGroupsForUser(ctx,user!);
+     const groupIds=groups.map(g=>g.id);
+     const [allSeries,allChapters,apps,reqs]=await Promise.all([
+      db.select().from(s.series),db.select().from(s.chapters),
+      db.select().from(s.uploaderGroupApplications)
+       .where(eq(s.uploaderGroupApplications.userId,user!.id))
+       .orderBy(desc(s.uploaderGroupApplications.createdAt)),
+      db.select().from(s.seriesRequests)
+       .where(eq(s.seriesRequests.userId,user!.id))
+       .orderBy(desc(s.seriesRequests.createdAt))]);
+     const mine=(x:{uploaderId:number|null;groupId:number|null})=>
+      user!.role==="admin"||x.uploaderId===user!.id
+      ||(x.groupId!=null&&groupIds.includes(x.groupId));
+     const f=filtersOut(allSeries.filter(serVisible));
+     return done({
+      canUpload:user!.role==="admin"||groups.length>0,
+      isAdmin:user!.role==="admin",trusted:isTrustedUploader(user!),
+      emailVerified:await isVerified(user!.id),
+      emailVerificationRequired:site.emailVerificationRequired
+       &&emailConfigured(site),
+      uploadApproval:site.uploadApproval,
+      scheduledReleasesEnabled:site.scheduledReleasesEnabled,
+      seriesRequestsEnabled:site.seriesRequestsEnabled,
+      groupCreationEnabled:site.groupCreationEnabled,
+      submittedToday:await submittedToday(ctx,user!.id),
+      dailyCap:site.newUploaderDailyCap,
+      limits:{chapterMaxPages:site.chapterMaxPages,
+       chapterPageMaxMb:site.chapterPageMaxMb,
+       chapterMaxTotalMb:site.chapterMaxTotalMb,
+       coverMaxBytes:4000000,novelContentMax:NOVEL_CONTENT_MAX,
+       payloadMaxChars:6000000,
+       pageMimeTypes:Object.keys(AVATAR_TYPES),
+       coverMimeTypes:["image/jpeg","image/png","image/webp"]},
+      types:SERIES_TYPES,statuses:["Ongoing","Completed","Hiatus"],
+      editions:EDITIONS,demographics:DEMOGRAPHICS,
+      contentRatings:CONTENT_RATINGS,
+      genres:f.genres.map(g=>g.name),tags:f.tags.map(t=>t.name),
+      groups:await Promise.all(groups.map(async g=>({id:g.id,
+       publicId:g.publicId,name:g.name,type:g.type,
+       role:await groupRoleOf(ctx,g,user!),
+       iconUrl:g.iconBlobKey
+        ?await ctx.blobs.getUrl(g.iconBlobKey).catch(()=>null):null}))),
+      pendingApplication:apps.find(a=>a.status==="pending")
+       ?{id:apps.find(a=>a.status==="pending")!.id,
+         name:apps.find(a=>a.status==="pending")!.name,
+         status:"pending",
+         createdAt:apps.find(a=>a.status==="pending")!.createdAt.toISOString()}
+       :null,
+      applications:apps.slice(0,5).map(a=>({id:a.id,name:a.name,
+       status:a.status,createdAt:a.createdAt.toISOString()})),
+      seriesRequests:reqs.map(r=>({id:r.id,title:r.title,
+       type:normalizeSeriesType(r.type),status:r.status,
+       adminNote:r.adminNote||"",createdAt:r.createdAt.toISOString()})),
+      mySeries:await Promise.all(allSeries.filter(mine)
+       .sort((a,b)=>b.updatedAt.getTime()-a.updatedAt.getTime())
+       .slice(0,200).map(async x=>({id:x.id,publicId:x.publicId,
+        title:x.title,type:normalizeSeriesType(x.type),status:x.status,
+        approved:!!x.approved,adult:!!x.adult,groupId:x.groupId,
+        uploaderId:x.uploaderId,
+        coverUrl:x.coverBlobKey
+         ?await ctx.blobs.getUrl(x.coverBlobKey).catch(()=>null):null,
+        chapterCount:allChapters.filter(c=>c.seriesId===x.id
+         &&(c.status==="published"||c.status==="scheduled")).length,
+        updatedAt:x.updatedAt.toISOString()}))),
+      queue:allChapters.filter(c=>c.status!=="published"&&mine(c))
+       .sort((a,b)=>b.createdAt.getTime()-a.createdAt.getTime())
+       .slice(0,100).map(ch=>({...chapterOut(ch),
+        seriesTitle:allSeries.find(x=>x.id===ch.seriesId)?.title||"",
+        seriesType:normalizeSeriesType(
+         allSeries.find(x=>x.id===ch.seriesId)?.type||"Manga")}))});}
+    // Rate limit per akun: halaman chapter bisa 200 file, jadi kuota
+    // page jauh lebih longgar daripada buat seri/chapter.
+    const rlKey="mob-upload:"+user!.id+":"+args.op;
+    const rlLimit=args.op==="uploadPage"?1200:60;
+    if(rateExceeded(rlKey,rlLimit,60*60000))
+     return fail(429,"Too many upload requests. Wait a bit and try again.");
+    // Pre-check sumber (403 yang jujur); handler act mengecek ulang,
+    // jadi ini bukan satu-satunya pagar.
+    if(args.op==="uploadCreateSeries"||args.op==="uploadCreateChapter"){
+     const access=await resolveSource(ctx,user!,p);
+     if(!access.ok)return fail(403,access.message);}
+    if(args.op==="uploadPage"||args.op==="uploadPublishReady"){
+     const access=await requireUploadAccess(ctx,user!,p.groupId);
+     if(!access.ok)return fail(403,access.message);}
+    if(args.op==="uploadCreateChapter"||args.op==="uploadUpdateChapter"){
+     if(p.number!==undefined&&!(Number.isFinite(Number(p.number))
+      &&Number(p.number)>0&&Number(p.number)<=100000))
+      return fail(400,"Chapter number must be a positive number.");
+     if(p.volume!==undefined&&p.volume!==""&&p.volume!==null
+      &&!(Number.isFinite(Number(p.volume))&&Number(p.volume)>=0))
+      return fail(400,"Volume must be a number (0 or higher), or empty.");}
+    rateRecord(rlKey,60*60000);
+    if(args.op==="uploadCreateSeries"){
+     const r=await actAs("createSeries",pick(["title","altTitles","type",
+      "status","genres","tags","synopsis","author","artist","year","adult",
+      "contentRating","demographic","aiAssistance","sourceType",
+      "sourceName","groupId","coverDataBase64","coverMimeType"]));
+     if(!r.ok)return fail(400,r.message);
+     const [row]=await db.select().from(s.series)
+      .where(eq(s.series.id,Number(r.data)));
+     return done({seriesId:Number(r.data),series:row?{id:row.id,
+      publicId:row.publicId,title:row.title,
+      type:normalizeSeriesType(row.type),status:row.status,
+      approved:!!row.approved,adult:!!row.adult,groupId:row.groupId,
+      coverUrl:row.coverBlobKey
+       ?await ctx.blobs.getUrl(row.coverBlobKey).catch(()=>null):null}:null},
+      r.message);}
+    if(args.op==="uploadPage"){
+     // Hanya halaman chapter BARU (termasuk gambar inline novel yang
+     // belum tersimpan). Edit halaman chapter existing tetap web.
+     if(p.chapterId!==undefined&&p.chapterId!==null&&p.chapterId!=="")
+      return fail(400,"Editing pages of an existing chapter is only available on the web for now.");
+     const r=await actAs("chapterPageUpload",pick(["groupId","uploadId",
+      "index","mimeType","dataBase64"]));
+     if(!r.ok)return fail(400,r.message);
+     const pageKey=String(r.data||"");
+     return done({pageKey,index:Math.floor(Number(p.index)),
+      uploadId:String(p.uploadId||""),
+      url:pageKey?await ctx.blobs.getUrl(pageKey).catch(()=>null):null},
+      r.message);}
+    if(args.op==="uploadCreateChapter"){
+     const pageKeys=Array.isArray(p.pageKeys)?p.pageKeys.map(String):[];
+     if(new Set(pageKeys).size!==pageKeys.length)
+      return fail(400,"The same page image was added twice. Remove the duplicate and publish again.");
+     const r=await actAs("createChapter",{...pick(["seriesId","number",
+      "title","edition","volume","intent","scheduledAt","sourceType",
+      "sourceName","groupId","content"]),pageKeys});
+     if(!r.ok)return fail(400,r.message);
+     const [ch]=await db.select().from(s.chapters)
+      .where(eq(s.chapters.id,Number(r.data)));
+     return done({chapterId:Number(r.data),
+      chapter:ch?chapterOut(ch):null},r.message);}
+    if(args.op==="uploadUpdateChapter"){
+     const r=await actAs("updateUploadChapter",pick(["id","intent",
+      "groupId","number","title","edition","volume","scheduledAt",
+      "content","pageItems"]));
+     if(!r.ok)return fail(400,r.message);
+     const [ch]=await db.select().from(s.chapters)
+      .where(eq(s.chapters.id,Number(p.id)||0));
+     return done({chapterId:Number(p.id)||0,
+      chapter:ch?chapterOut(ch):null},r.message);}
+    if(args.op==="uploadPublishReady"){
+     const r=await actAs("publishReady",pick(["groupId"]));
+     return r.ok?done({},r.message):fail(400,r.message);}
+    // uploadDeleteChapter
+    const r=await actAs("deleteUploadChapter",pick(["id"]));
+    return r.ok?done({chapterId:Number(p.id)||0},r.message)
+     :fail(400,r.message);}
    default:return fail(400,"Unknown mobile op.");
   }
  }}),
