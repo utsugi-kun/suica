@@ -1555,7 +1555,7 @@ export function App(){
    qc.invalidateQueries({queryKey:["suica"]});qc.invalidateQueries({queryKey:["suica-admin"]});},
   onError:(e)=>showToast(String(e),"error")});
  const adminAct=(kind:string,payload:D)=>adminMut.mutate({kind,payload});
- const askConfirm=(title:string,body:string,run:()=>void)=>setConfirmBox({title,body,run});
+ const askConfirm=(title:string,body:string,run:()=>void,confirmLabel?:string)=>setConfirmBox({title,body,run,confirmLabel});
  // Konfirmasi kuat hapus seri (server menegakkan yang sama): ketik judul
  // persis + password akun (bila punya) + TOTP (bila aktif). run menerima
  // field konfirmasi untuk diteruskan ke act/adminAct.
@@ -2459,10 +2459,11 @@ export function App(){
    else idleTicks=0;},5000);};
  const downloadOffline=async(chapterId:number)=>{
   const ownerId=data.me?.id||0;
-  if(!token||!ownerId){setAuthOpen(true);showToast("Offline library is a Premium perk. Sign in first.");return;}
+  const premiumNow=data.site?.premiumEnabled!==false&&(!!data.prefs?.premium||data.me?.role==="admin");
+  if(!premiumNow){askConfirm("Upgrade to Premium","Offline downloads are Premium-only. Upgrade to download chapters and read without a connection.",()=>{if(!token||!ownerId)setAuthOpen(true);else go({name:"premium"});},"View Premium");return;}
   if(offlineBusy)return;setOfflineBusy(chapterId);
   try{const r=await api.act({token,kind:"offlineDownload",payload:JSON.stringify({chapterId})});
-   if(!r.ok){showToast(r.message,r.ok?"success":"error");return;}
+   if(!r.ok){if(/premium/i.test(r.message))askConfirm("Upgrade to Premium",r.message,()=>go({name:"premium"}),"View Premium");else showToast(r.message,"error");return;}
    const entry=JSON.parse(r.data||"{}");
    entry.ownerId=ownerId; // terikat akun pengunduh, bukan browser ini
    await saveOfflineChapter(entry);
@@ -4073,7 +4074,7 @@ export function App(){
      <button className="ghost btn-danger confirm-danger flex-1 font-semibold"
       disabled={!!confirmBox.strongTitle&&(confirmTyped.trim()!==String(confirmBox.strongTitle).trim()||(me?.hasPassword!==false&&!confirmPassword)||(me?.totpEnabled&&confirmTotp.length!==6))}
       onClick={()=>{const run=confirmBox.run;const f={confirmTitle:confirmTyped.trim(),password:confirmPassword,totpCode:confirmTotp};setConfirmBox(null);setConfirmPassword("");setConfirmTotp("");run(f);}}>
-      {/^delete/i.test(confirmBox.title)?"Delete":/^remove/i.test(confirmBox.title)?"Remove":"Confirm"}</button></div>
+      {confirmBox.confirmLabel||(/^delete/i.test(confirmBox.title)?"Delete":/^remove/i.test(confirmBox.title)?"Remove":"Confirm")}</button></div>
    </div></div>}
   {reportFor&&<div className="modal-backdrop fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-3" onClick={()=>setReportFor(null)}>
    <form className="panel modal-panel w-full max-w-sm p-5 shadow-2xl" onClick={e=>e.stopPropagation()} role="dialog" aria-label="Report"
@@ -4143,7 +4144,7 @@ export function App(){
  // ---------- Home / Explore / For You ----------
  const homePage=()=>{
   const prefIds=new Set(allSeries.map((x:D)=>x.id));
-  const contAll=data.history.map((h:D)=>({h,s:seriesById(h.seriesId),c:data.chapters.find((x:D)=>x.id===h.chapterId)})).filter((x:D)=>x.s&&x.c&&prefIds.has(x.s.id));
+  const contAll=data.history.filter((h:D)=>(h.progress||0)<100).map((h:D)=>({h,s:seriesById(h.seriesId),c:data.chapters.find((x:D)=>x.id===h.chapterId)})).filter((x:D)=>x.s&&x.c&&prefIds.has(x.s.id));
   const cont=contAll.filter((x:D)=>contPrefs.statuses.includes(contStatusOf(x.s.id,x.c)));
   const myBm=data.bookmarks.map((b:D)=>seriesById(b.seriesId)).filter((s:D)=>s&&prefIds.has(s.id));
   const myGenres=new Set([...data.bookmarks.flatMap((b:D)=>String(seriesById(b.seriesId)?.genres||"").split(",")),...interests]);

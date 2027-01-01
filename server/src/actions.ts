@@ -3880,7 +3880,7 @@ export const Actions={
       return{ok:false,message:"That chapter is not available."};
      await db.delete(s.history).where(and(eq(s.history.userId,uid),eq(s.history.seriesId,p.seriesId)));await db.insert(s.history).values({userId:uid,seriesId:p.seriesId,chapterId:p.chapterId,progress:Number(p.progress)||0}).onConflictDoNothing();await addExp(ctx,uid,2);
      if((Number(p.progress)||0)>=90){const [ch]=await db.select().from(s.chapters).where(eq(s.chapters.id,p.chapterId));
-      if(ch&&ch.uploaderId!==uid){const [done]=await db.select().from(s.chapterReads)
+      if(ch){const [done]=await db.select().from(s.chapterReads)
         .where(and(eq(s.chapterReads.userId,uid),eq(s.chapterReads.chapterId,ch.id)));
        if(!done)await db.insert(s.chapterReads).values({userId:uid,chapterId:ch.id}).onConflictDoNothing();}}
      message="Progress saved.";break;}
@@ -6338,7 +6338,7 @@ export const Actions={
   if(user?.banned)return fail(403,"This account has been banned by an admin.");
   const WRITE_OPS=["logout","revokeDevice","revokeOtherDevices","verifyResend","pushTest","bookmarkSet","bookmarkNote","ratingSet","progressSet","chapterUnmark","commentPost","commentDelete","commentLike","commentDislike","commentEdit","reviewSet","reviewDelete","act","notificationRead","notificationDelete","pushRegister","pushUnregister","bookmarkImport","unreadMark","report","pollVote","gifSearch","postCreate","postDelete","postReact","postLike","postPin","communityPin","communityClose","groupPostPin","groupPostClose","momentCreate","momentDelete","momentLike","momentDislike","postDislike",
    "commentUpvote","commentDownvote","momentUpvote","momentDownvote",
-   "postUpvote","postDownvote","uploadInfo","uploadCreateSeries","uploadPage","uploadCreateChapter","uploadUpdateChapter","uploadPublishReady","uploadDeleteChapter","uploadUpdateSeries","uploadSeriesArt","uploadCharacterSave","uploadCharacterDelete","uploadSearchCandidates","uploadDeleteSeries","adminSummary","adminReports","adminReportAction"];
+   "postUpvote","postDownvote","uploadInfo","uploadCreateSeries","uploadPage","uploadCreateChapter","uploadUpdateChapter","uploadPublishReady","uploadDeleteChapter","uploadUpdateSeries","uploadSeriesArt","uploadCharacterSave","uploadCharacterDelete","uploadSearchCandidates","uploadDeleteSeries","adminSummary","adminReports","adminReportAction","adminSettings","adminSaveSettings"];
   if(WRITE_OPS.includes(args.op)&&!user)return fail(401,"Sign in first.");
   if(site.maintenance&&user?.role!=="admin"&&args.op!=="logout")
    return fail(503,site.maintenanceMessage||"Suica is under maintenance.");
@@ -7216,7 +7216,7 @@ export const Actions={
      const chRows=hist.length?await db.select().from(s.chapters)
       .where(inArray(s.chapters.id,hist.map(h=>h.chapterId))):[];
      const chNum=new Map(chRows.map(c=>[c.id,c.number]));
-     cont=await Promise.all(hist.filter(h=>byId.has(h.seriesId)).map(async h=>({
+     cont=await Promise.all(hist.filter(h=>byId.has(h.seriesId)&&(h.progress||0)<100).map(async h=>({
       series:await card(byId.get(h.seriesId)!,bm.get(h.seriesId)??null),
       chapterId:h.chapterId,chapterNumber:chNum.get(h.chapterId)??null,
       progress:h.progress,updatedAt:h.updatedAt.toISOString()})));}
@@ -7944,7 +7944,7 @@ export const Actions={
     await db.delete(s.history)
      .where(and(eq(s.history.userId,user!.id),eq(s.history.seriesId,seriesId)));
     await db.insert(s.history).values({userId:user!.id,seriesId,chapterId,progress});
-    if(progress>=90&&ch.uploaderId!==user!.id){
+    if(progress>=90){
      const [doneRow]=await db.select().from(s.chapterReads)
       .where(and(eq(s.chapterReads.userId,user!.id),eq(s.chapterReads.chapterId,chapterId)));
      if(!doneRow)await db.insert(s.chapterReads).values({userId:user!.id,chapterId});}
@@ -9376,7 +9376,7 @@ export const Actions={
       liked:up.has(String(payload.id)),disliked:down.has(String(payload.id)),
       myVote:up.has(String(payload.id))?1:down.has(String(payload.id))?-1:0},r.message);}
     return done(r.data||{},r.message);}
-   case "adminSummary":case "adminReports":case "adminReportAction":{
+   case "adminSummary":case "adminReports":case "adminReportAction":case "adminSettings":case "adminSaveSettings":{
     // Dashboard ringkas + moderasi cepat app: admin-only di server
     // (role dari token device, bukan klaim client), gate 2FA admin
     // sama adminData/admin web. Ringkasan hanya hitungan + flag
@@ -9386,6 +9386,32 @@ export const Actions={
     if(!user||user.role!=="admin")return fail(403,"Admin access only.");
     if(site.adminTwoFactorRequired&&!user.totpEnabled)
      return fail(403,"Two-factor authentication is required for admins. Turn it on in Profile → Settings, then reopen the dashboard.");
+    // Pengaturan situs app: whitelist non-secret persis Site settings/
+    // Ads web. Secret (email/storage/payment/Turnstile/GIPHY/Google/
+    // FCM) tidak pernah keluar/masuk lewat mobile; tetap Admin web.
+    const ADMIN_SETTING_KEYS=["siteName", "tagline", "announcement", "announcementOn", "maintenance", "maintenanceMessage", "registrationOpen", "uploadApproval", "commentsOpen", "defaultContent", "logoUrl", "faviconUrl", "seoDescription", "seoKeywords", "footerText", "footerLinks", "rulesText", "guideText", "defaultTheme", "homeRailsDefault", "chapterMaxPages", "chapterPageMaxMb", "chapterMaxTotalMb", "newUploaderDailyCap", "trustedAutoApprovedChapters", "scheduledReleasesEnabled", "seriesRequestsEnabled", "groupCreationEnabled", "groupCapPerUser", "groupChatReputationGate", "dmEnabled", "communityPostingEnabled", "leaderboardEnabled", "commentMaxLength", "autoHideReportThreshold", "notificationsEnabled", "notifNewChaptersEnabled", "notifUploadReviewsEnabled", "notifGroupsEnabled", "notifSocialEnabled", "notifAccountEnabled", "publicApiKeysEnabled", "premiumEnabled", "premiumPageEnabled", "premiumPriceText", "premiumPerksText", "savedMediaQuota", "commentImageAttachmentsEnabled", "adminTwoFactorRequired", "emailVerificationRequired", "sessionLifetimeDays", "siteUrl", "emailProvider", "emailSenderName", "emailSenderEmail", "turnstileSiteKey", "googleAuthEnabled", "googleClientId", "adsEnabled", "adsReaderEnabled", "adsBelowEnabled", "adMode", "adText", "adLink", "adImageUrl", "adCode", "adJsEnabled", "adJsCode", "adReaderEveryPages", "adReaderEveryParagraphs", "adReaderCloseSeconds"];
+    if(args.op==="adminSettings"){
+     const out:any={};for(const k of ADMIN_SETTING_KEYS)out[k]=(site as any)[k];
+     return done({settings:out});}
+    if(args.op==="adminSaveSettings"){
+     const src=(p.patch&&typeof p.patch==="object")?p.patch:{};
+     const patch:any={};for(const k of ADMIN_SETTING_KEYS)
+      if(src[k]!==undefined)patch[k]=src[k];
+     if(!Object.keys(patch).length)return fail(400,"Nothing to save.");
+     const rlKey="mob-admin-settings:"+user.id;
+     if(rateExceeded(rlKey,60,10*60000))
+      return fail(429,"Too many settings saves. Wait a few minutes and try again.");
+     rateRecord(rlKey,10*60000);
+     const sess="mob-admin-"+crypto.randomUUID();
+     await db.insert(s.sessions).values({token:sess,userId:user.id});
+     try{const r:any=await selfActions().admin!.handler(ctx,{token:sess,
+       kind:"saveSettings",payload:JSON.stringify({patch})});
+      if(!r.ok)return fail(400,r.message);
+      const fresh=await getSite(ctx);const out:any={};
+      for(const k of ADMIN_SETTING_KEYS)out[k]=(fresh as any)[k];
+      return done({settings:out},r.message);
+     }finally{await db.delete(s.sessions)
+      .where(eq(s.sessions.token,sess)).catch(()=>undefined);}}
     if(args.op==="adminSummary"){
      const [allUsers,allSeries,allChapters,allReports,premiumPrefs,
       allGroupApps,allSeriesReqs,allFeedback,allGroups]=await Promise.all([

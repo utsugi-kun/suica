@@ -543,6 +543,8 @@ async function handleRequest(req: Request, server: Bun.Server<undefined>): Promi
         "upload/series/delete": "uploadDeleteSeries",
         "admin/summary": "adminSummary", "admin/reports": "adminReports",
         "admin/reports/action": "adminReportAction",
+        "admin/settings": "adminSettings",
+        "admin/settings/save": "adminSaveSettings",
         "reset-info": "resetInfo", "app-auth/exchange": "appAuthExchange",
       };
       const op = OPS[route];

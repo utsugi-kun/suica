@@ -4675,6 +4675,39 @@ const kitsu = parseKitsuNovelCandidates({ data: [{
     && typeof summary.json.flags.emailConfigured === "boolean"
     && !/brevoApiKey|resendApiKey|passHash|@example\.com|"settings"/.test(JSON.stringify(summary.json)));
 
+  // Pengaturan situs app: non-admin 403, tanpa secret, secret di
+  // patch diabaikan whitelist, simpan non-secret bekerja.
+  check("admin settings non-admin 403 + tanpa secret",
+    (await mob("adminSettings", mAlice)).status === 403
+    && (await mob("adminSaveSettings", mAlice,
+      { patch: { tagline: "x" } })).status === 403
+    && !/emailApiKey|turnstileSecretKey|googleClientSecret|fcmServiceAccount|storageS3SecretKey/
+      .test(JSON.stringify((await mob("adminSettings", mAdmin)).json)));
+  const savedSettings = await mob("adminSaveSettings", mAdmin,
+    { patch: { tagline: "Tagline dari app", emailApiKey: "JANGAN" } });
+  check("admin settings simpan tagline, secret patch diabaikan",
+    savedSettings.ok
+    && savedSettings.json.settings.tagline === "Tagline dari app"
+    && !JSON.stringify(savedSettings.json).includes("JANGAN"));
+  // Continue 100% hilang dari home; chapter upload sendiri tetap
+  // masuk chapter_reads (tab Read + streak jalan).
+  const adminId = (sqlite.query(
+    "SELECT id FROM users WHERE username='admin1'").get() as any).id;
+  sqlite.query("UPDATE chapters SET uploader_id=? WHERE id=9950")
+    .run(adminId);
+  await mob("progressSet", mAdmin,
+    { seriesId: 9950, chapterId: 9950, progress: 100 });
+  const homeAfter = await mob("home", mAdmin);
+  const statsAfter = await mob("profileStats", mAdmin, {});
+  check("continue 100% hilang + chapter sendiri read/streak",
+    !homeAfter.json.continueReading.some(
+      (x: any) => x.chapterId === 9950)
+    && !!(sqlite.query(
+      "SELECT id FROM chapter_reads WHERE user_id=? AND chapter_id=9950")
+      .get(adminId))
+    && statsAfter.json.streak.todayRead === true
+    && statsAfter.json.streak.current >= 1);
+
   // Report queue app: preview judul seri, resolve, unhide komentar.
   const repSeries = await act(carolTok, "report",
     { targetType: "series", targetId: 9950, reason: "sisa tes" });
