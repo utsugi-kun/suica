@@ -3177,7 +3177,7 @@ export function App(){
      <span className="hidden items-center gap-0.5 px-1.5 min-[360px]:inline-flex" style={{background:"var(--accent-deep)"}}><Icon n="eye" size={10}/>{fmt(s.views||0)}</span>
     </span>
    </button>
-   <button data-no-i18n className="mt-1.5 block w-full text-left text-sm font-medium leading-snug line-clamp-2 hover:text-sky-300" onClick={()=>openSeries(s.id)}>{s.title}</button>
+   <button data-no-i18n className="mt-1.5 min-h-[2.75em] w-full text-left text-sm font-medium leading-snug line-clamp-2 hover:text-sky-300" title={s.title} onClick={()=>openSeries(s.id)}>{s.title}</button>
    {last&&<button className="mt-0.5 text-xs hover:text-sky-300" style={{color:"var(--dim)"}} onClick={()=>openChapter(s.id,last.id)}>{ago(last.createdAt)}</button>}
   </div>;
  }
@@ -4185,7 +4185,7 @@ export function App(){
            <span className="absolute inset-x-0 bottom-0 block h-1" style={{background:"rgba(0,0,0,.55)"}} aria-hidden="true">
             <span className="progress-fill block h-full" style={{transform:`scaleX(${Math.min(100,Math.max(0,m.overall))/100})`,background:"linear-gradient(90deg,var(--accent-deep),var(--accent2))"}}/></span>
           </span>
-          <span data-no-i18n className="mt-2 block text-sm font-medium leading-snug line-clamp-2">{s.title}</span>
+          <span data-no-i18n className="mt-2 text-sm font-medium leading-snug line-clamp-2">{s.title}</span>
           <span className="mt-0.5 block truncate text-xs" style={{color:"var(--dim)"}}>{m.status} · {s.type}</span>
           <span className="block truncate text-xs" style={{color:"var(--dim)"}}>Chapter {c.number} / {m.lastNum}</span>
          </button>);})}
@@ -4499,7 +4499,7 @@ export function App(){
      <span className="absolute inset-0" style={{background:"linear-gradient(transparent 34%,rgba(0,0,0,.55) 62%,rgba(0,0,0,.88))"}} aria-hidden="true"/>
      {!l.isPublic&&<span className="absolute right-2.5 top-2.5 rounded-[7px] px-2 py-0.5 text-[11px] font-bold text-white" style={{background:"rgba(0,0,0,.65)"}}>Private</span>}
      <span className="absolute inset-x-0 bottom-0 block p-3.5 sm:p-4">
-      <span data-no-i18n className="block text-[19px] font-extrabold leading-[1.18] tracking-tight text-white line-clamp-2 sm:text-[22px]" style={{textShadow:"0 2px 14px rgba(0,0,0,.7)"}}>{l.name}</span>
+      <span data-no-i18n className="text-[19px] font-extrabold leading-[1.18] tracking-tight text-white line-clamp-2 sm:text-[22px]" style={{textShadow:"0 2px 14px rgba(0,0,0,.7)"}}>{l.name}</span>
      </span>
     </span></button>
     <span className="flex items-center gap-4 px-1.5 pb-1 pt-2.5 text-[13px]" style={{color:"var(--text-soft)"}}>
@@ -4634,7 +4634,7 @@ export function App(){
        </button>
        {mine&&<button className="absolute right-1.5 top-8 flex h-7 w-7 items-center justify-center rounded-full text-white shadow transition-transform active:scale-90" style={{background:"rgba(0,0,0,.72)"}}
          aria-label={`Remove ${s.title} from this list`} onClick={()=>act("toggleListItem",{listId:id,seriesId:s.id})}><Icon n="x" size={14}/></button>}
-       <button data-no-i18n className="mt-2 block w-full text-left text-sm font-semibold leading-snug line-clamp-2 hover:text-sky-300" onClick={()=>openSeries(s.id)}>{s.title}</button>
+       <button data-no-i18n className="mt-2 w-full text-left text-sm font-semibold leading-snug line-clamp-2 hover:text-sky-300" onClick={()=>openSeries(s.id)}>{s.title}</button>
       </div>);})}
     </div>:emptyState(2,"book",items.length?"Everything here is bookmarked":"This list is empty",
       items.length?"Switch off Hide bookmarked and the whole list comes back.":mine?"Search the catalog and add the first series to this list.":"The curator hasn't added anything to this one yet.",
@@ -6255,7 +6255,7 @@ export function App(){
           <span className="flex items-baseline gap-2">
            <b className="inline-flex items-center gap-1 text-sky-300" title="Score"><Icon n="arrowUp" size={13}/>{r.likes}</b>
            <b className="min-w-0 flex-1 truncate">{String(r.body).split(".")[0]||"Review"}</b></span>
-          <span className="mt-1.5 block text-sm leading-relaxed line-clamp-3" style={{color:"var(--dim)"}}>{r.body}</span>
+          <span className="mt-1.5 text-sm leading-relaxed line-clamp-3" style={{color:"var(--dim)"}}>{r.body}</span>
           {r.imageUrl&&<img src={r.imageUrl} alt="" loading="lazy"
            className="mt-2 block max-h-36 w-auto max-w-full rounded-lg object-contain"/>}
           <span className="mt-3 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs" style={{color:"var(--dim)"}}>
@@ -6286,7 +6286,7 @@ export function App(){
             style={{background:"var(--accent-deep)"}}>
             {x.author===s.author?"Same author":"Same artist"}</span>
           </button>
-          <button className="mt-1.5 block w-full text-left text-sm font-medium leading-snug line-clamp-2 hover:text-sky-300"
+          <button className="mt-1.5 w-full text-left text-sm font-medium leading-snug line-clamp-2 hover:text-sky-300"
            onClick={()=>openSeries(x.id)}>{x.title}</button>
          </div>))}
        </div></>}
@@ -8631,7 +8631,7 @@ export function App(){
         background:charForm.id===c.id?"color-mix(in srgb,var(--accent) 12%,transparent)":undefined}}>
        {charThumb(c)}
        <span className="min-w-0 flex-1">
-        <b className="block text-sm leading-snug line-clamp-2 [overflow-wrap:anywhere]">{c.name}</b>
+        <b className="text-sm leading-snug line-clamp-2 [overflow-wrap:anywhere]">{c.name}</b>
         <span data-no-i18n className="block text-xs" style={{color:"var(--dim)"}}>{normalizeCharacterRole(c.role)}{c.description?" · "+c.description:""}</span>
        </span>
        <button type="button" className="ghost shrink-0 !px-3 !py-1.5 text-sm" disabled={charBusy}
@@ -11533,7 +11533,7 @@ export function App(){
          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full"
           style={{background:d.color+"21",color:badgeTierColor(d,d.tierIdx)}}><Icon solid n={d.icon} size={17}/></span>
          <span className="min-w-0"><b className="block truncate text-sm">{d.name}</b>
-         <span className="block text-xs leading-snug line-clamp-2" style={{color:"var(--dim)"}}>{d.desc}</span></span></span>
+         <span className="text-xs leading-snug line-clamp-2" style={{color:"var(--dim)"}}>{d.desc}</span></span></span>
         {switchBtn(equippedBadges.includes(d.id),`Show ${d.name} on profile`,()=>toggleShowcase(d.id))}
        </div>))}
      </div>
@@ -12846,7 +12846,7 @@ export function App(){
           </div>
           {bmProgressBar(b)}
           <button type="button" onClick={()=>openSeries(b.seriesId)}
-           className="mt-1.5 block w-full text-left text-[13px] font-semibold leading-snug line-clamp-2 hover:text-sky-300">
+           className="mt-1.5 w-full text-left text-[13px] font-semibold leading-snug line-clamp-2 hover:text-sky-300">
            {b.s.title}</button>
           <p className="mt-0.5 truncate text-xs" style={{color:"var(--dim)"}}>{b.status}</p>
           {bmProgressBtn(b,"ghost mt-1.5 flex w-full items-center justify-center gap-0.5 !px-2 !py-1 text-xs font-medium")}

@@ -5161,6 +5161,11 @@ try {
     && restHome.ok === true && "announcement" in restHome.data
     && "announcementOn" in restHome.data && "rulesText" in restHome.data
     && "guideText" in restHome.data && "footerText" in restHome.data);
+  check("home card latestChapterAt ada (published terbaru / null)",
+    [...restHome.data.latest, ...restHome.data.catalog].every(
+      (c: any) => "latestChapterAt" in c
+        && (c.latestChapterAt === null
+          || !Number.isNaN(Date.parse(c.latestChapterAt)))));
 
   // Sisa fitur REST: route admin/kandidat/hapus guest 401 (hidup,
   // bukan 404), reset-info/app-auth token buruk 400.

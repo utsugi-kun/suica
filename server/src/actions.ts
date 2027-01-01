@@ -6372,16 +6372,23 @@ export const Actions={
    const [ratingRows,bmRows,chRows]=await Promise.all([
     db.select({seriesId:s.ratings.seriesId,score:s.ratings.score,createdAt:s.ratings.createdAt}).from(s.ratings),
     db.select({seriesId:s.bookmarks.seriesId}).from(s.bookmarks),
-    db.select({seriesId:s.chapters.seriesId,status:s.chapters.status}).from(s.chapters)]);
+    db.select({seriesId:s.chapters.seriesId,status:s.chapters.status,createdAt:s.chapters.createdAt}).from(s.chapters)]);
    const rating=new Map<number,{sum:number;n:number}>();
    for(const r of ratingRows){const c=rating.get(r.seriesId)||{sum:0,n:0};
     c.sum+=r.score;c.n++;rating.set(r.seriesId,c);}
    const bookmarks=new Map<number,number>();
    for(const r of bmRows)bookmarks.set(r.seriesId,(bookmarks.get(r.seriesId)||0)+1);
    const chapters=new Map<number,number>();
-   for(const r of chRows)if(r.status==="published"||r.status==="scheduled")
-    chapters.set(r.seriesId,(chapters.get(r.seriesId)||0)+1);
-   aggCache={rating,bookmarks,chapters,ratingRows};return aggCache;};
+   const latestChapterAt=new Map<number,Date>();
+   for(const r of chRows){
+    if(r.status==="published"||r.status==="scheduled")
+     chapters.set(r.seriesId,(chapters.get(r.seriesId)||0)+1);
+    // Updates For You web: chapter published terbaru saja (scheduled
+    // tidak ikut), buat urutan rail bookmark di app.
+    if(r.status==="published"&&(!latestChapterAt.has(r.seriesId)||
+     r.createdAt>latestChapterAt.get(r.seriesId)!))
+     latestChapterAt.set(r.seriesId,r.createdAt);}
+   aggCache={rating,bookmarks,chapters,latestChapterAt,ratingRows};return aggCache;};
   const splitList=(v:string)=>String(v||"").split(",").map(x=>x.trim()).filter(Boolean);
   const card=async(x:typeof s.series.$inferSelect,bm?:string|null)=>{
    const agg=await aggData();const r=agg.rating.get(x.id);
@@ -6397,6 +6404,7 @@ export const Actions={
     coverUrl:(x.coverBlobKey?await ctx.blobs.getUrl(x.coverBlobKey).catch(()=>null):null),
     bannerUrl:(x.bannerBlobKey?await ctx.blobs.getUrl(x.bannerBlobKey).catch(()=>null):null),
     createdAt:x.createdAt.toISOString(),updatedAt:x.updatedAt.toISOString(),
+    latestChapterAt:agg.latestChapterAt.get(x.id)?.toISOString()??null,
     bookmarkStatus:bm??null};};
   const visibleSeries=async()=>(await db.select().from(s.series)).filter(serVisible);
   const bookmarkMap=async()=>{const m=new Map<number,string>();

@@ -194,10 +194,14 @@ Kartu seri (home/search/relations/similar/bookmarks/progress):
  "artist":"…","year":2026,"rating":8.7,"ratingCount":12,"views":1234,
  "bookmarkCount":34,"follows":34,"chapterCount":56,"adult":false,
  "featured":false,"coverUrl":"…|null","bannerUrl":"…|null",
- "createdAt":"…","updatedAt":"…","bookmarkStatus":"Reading|null"}
+ "createdAt":"…","updatedAt":"…","latestChapterAt":"…|null",
+ "bookmarkStatus":"Reading|null"}
 ```
 
 `rating` = rata-rata asli baris rating (0 bila belum ada), sama web.
+`latestChapterAt` = `createdAt` chapter **published** terbaru (scheduled
+tidak ikut, sama urutan Updates For You web), `null` bila belum ada;
+app fallback `updatedAt` di server lama.
 
 ### Search / explore
 
