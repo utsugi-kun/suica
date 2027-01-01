@@ -6556,8 +6556,7 @@ export function App(){
       maskImage:"linear-gradient(black,transparent)",
       WebkitMaskImage:"linear-gradient(black,transparent)"}}/>}
    <div className="relative mx-auto max-w-[1170px] px-4 pt-6">
-    <h1 data-no-i18n className="text-[34px] font-extrabold leading-tight tracking-tight">{s.title}</h1>
-    <div className="mt-5 grid grid-cols-[228px_minmax(0,1fr)] gap-5 lg:gap-7">
+    <div className="grid grid-cols-[228px_minmax(0,1fr)] gap-5 lg:gap-7">
      {/* ---- left column (desktop): sticky cover + actions ---- */}
      <aside className="no-scrollbar sticky top-[72px] max-h-[calc(100dvh-88px)] self-start overflow-y-auto pb-1">
       <div className="space-y-2">
@@ -6629,8 +6628,9 @@ export function App(){
      </aside>
      {/* ---- right column ---- */}
      <section className="min-w-0">
+      <h1 data-no-i18n className="text-[32px] font-extrabold leading-[1.12] tracking-tight [overflow-wrap:anywhere]">{s.title}</h1>
       {/* genres: text links on desktop, chips on mobile */}
-      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[15px]">
+      <div className="mt-3 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[15px]">
        {genres.map((g:string,i:number)=>(
         <span key={g} className="inline-flex items-center gap-1.5">
          {i>0&&<span aria-hidden="true" style={{color:"var(--faint)"}}>·</span>}
@@ -6824,13 +6824,13 @@ export function App(){
       WebkitMaskImage:"linear-gradient(black,transparent)"}}/>}
    <div className="relative mx-auto w-full max-w-[760px] px-4 pt-5">
     <section id="series-mobile-overview" className="series-mobile-section" aria-label="Series overview">
-     <div className="flex items-center gap-4">
+     <div className="flex items-start gap-3.5">
       {mobileCover}
-      <h1 className="min-w-0 flex-1 text-[clamp(28px,8.6vw,34px)] font-extrabold leading-[1.08] tracking-[-0.02em] [overflow-wrap:anywhere]">
+      <h1 data-no-i18n className="min-w-0 flex-1 pt-1 text-[clamp(21px,6vw,26px)] font-bold leading-[1.15] tracking-[-0.01em] [overflow-wrap:anywhere]">
        {s.title}</h1>
      </div>
 
-     <div className="mt-5 flex flex-wrap gap-2" aria-label="Genres">
+     <div className="mt-4 flex flex-wrap gap-2" aria-label="Genres">
       {(genresOpen?genres:genres.slice(0,7)).map((g:string)=>(
        <button key={g} className="series-genre-chip" onClick={()=>preset({genre:g})}>{g}</button>))}
       {s.demographic&&<button className="series-genre-chip" onClick={()=>preset({genre:s.demographic})}>{s.demographic}</button>}
@@ -6848,7 +6848,7 @@ export function App(){
        {tagsOpen?"Show less":"All tags"}<Icon n="chev" size={14}/></button>}
      </div>}
 
-     <div className="mt-5 flex flex-wrap items-center gap-x-2.5 gap-y-2 text-[15px]" style={{color:"var(--text-soft)"}}>
+     <div className="mt-4 flex flex-wrap items-center gap-x-2.5 gap-y-2 text-[15px]" style={{color:"var(--text-soft)"}}>
       <span className="inline-flex items-center gap-1.5">
        <Icon n="star" size={18}/><b style={{color:"var(--text)"}}>{s.rating?Number(s.rating).toFixed(1):"—"}</b>/10</span>
       <span aria-hidden="true" style={{color:"var(--faint)"}}>·</span>
@@ -6880,7 +6880,7 @@ export function App(){
       {[["Type",s.type],["Status",s.status],["Year",String(s.year)],["Authors",s.author||"—"]].map(([k,v])=>(
        <div key={k} className="min-w-0">
         <dt className="text-xs font-bold uppercase tracking-[0.08em]" style={{color:"var(--dim)"}}>{k}</dt>
-        <dd className="mt-1 text-[15px] font-medium leading-snug [overflow-wrap:anywhere]">{v}</dd>
+        <dd className="mt-1 truncate text-[15px] font-medium leading-snug" title={v}>{v}</dd>
        </div>))}
      </dl>
 
