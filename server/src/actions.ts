@@ -5728,7 +5728,7 @@ export const Actions={
  // REST /api/mobile/* (index.ts). Token device "smt_..." disimpan HASH di
  // pref mobileTokens (JSON, maks 10 device, expiry 90 hari, lastUsed).
  // API key read-only sk-suica- (publicApi) tidak disentuh.
- mobileApi:defineAction({description:"Mobile app API: device-token login (password+TOTP), Google sign-in exchange (googleExchange/googleTotp), slider-captcha register/forgot (Turnstile sites stay on the web), rich series/chapter/comments/reviews/moments, explore filters, badges, themes, composer (mention/emoji/poll/GIF/image), push FCM register/unregister, bookmark export/import + unread count/note/personal rating (bookmarkUnread/bookmarkNote/ratingSet, API-2), reader-plus (chapterUnmark + translation sources with switch target in chapter payload), community feed + per-channel unread + reputation leaderboard + search timeframe/cursor/trending/facets + searchEntities (list/user/group/character publik), activity/reading stats + calendar/streak + my comments/posts + saved + liked chapters (profileStats/myComments/myPosts/saved/likedChapters, API-3) + profile activity, group management + group/post edit + chat mute/search + DM requests + follower/following lists (chatSearch/profileFollows + whitelisted groupUpdate/communityPostEdit/groupPostEdit/chatMute/dmRequestRespond acts, fase5), account recovery + standing + devices + push test (resetPassword/verifyEmail token-link redeem, verifyResend, accountStanding, revokeOtherDevices, pushTest, fase6), group-only upload (uploadInfo/uploadCreateSeries/uploadPage/uploadCreateChapter/uploadUpdateChapter/uploadPublishReady/uploadDeleteChapter delegating to the web upload handlers).",request:z.object({op:z.string().max(40),token:z.string().max(300).default(""),payload:z.string().max(6000000).default("{}")}),response:z.object({ok:z.boolean(),message:z.string(),status:z.number(),data:z.string()}),async handler(ctx,args){
+ mobileApi:defineAction({description:"Mobile app API: device-token login (password+TOTP), Google sign-in exchange (googleExchange/googleTotp), slider-captcha register/forgot (Turnstile sites stay on the web), rich series/chapter/comments/reviews/moments, explore filters, badges, themes, composer (mention/emoji/poll/GIF/image), push FCM register/unregister, bookmark export/import + unread count/note/personal rating (bookmarkUnread/bookmarkNote/ratingSet, API-2), reader-plus (chapterUnmark + translation sources with switch target in chapter payload), community feed + per-channel unread + reputation leaderboard + search timeframe/cursor/trending/facets + searchEntities (list/user/group/character publik), activity/reading stats + calendar/streak + my comments/posts + saved + liked chapters (profileStats/myComments/myPosts/saved/likedChapters, API-3) + profile activity, group management + group/post edit + chat mute/search + DM requests + follower/following lists (chatSearch/profileFollows + whitelisted groupUpdate/communityPostEdit/groupPostEdit/chatMute/dmRequestRespond acts, fase5), account recovery + standing + devices + push test (resetPassword/verifyEmail token-link redeem, verifyResend, accountStanding, revokeOtherDevices, pushTest, fase6), group-only upload (uploadInfo/uploadCreateSeries/uploadPage incl. existing-chapter pages/uploadCreateChapter/uploadUpdateChapter/uploadPublishReady/uploadDeleteChapter + fase7 edit-series uploadUpdateSeries/uploadSeriesArt/uploadCharacterSave/uploadCharacterDelete delegating to the web upload/edit handlers, integrationsSave linked accounts via act whitelist, announcement/rules/guide/footer in home + extras site).",request:z.object({op:z.string().max(40),token:z.string().max(300).default(""),payload:z.string().max(6000000).default("{}")}),response:z.object({ok:z.boolean(),message:z.string(),status:z.number(),data:z.string()}),async handler(ctx,args){
   const db=ctx.db<typeof s>();const site=await getSite(ctx);
   let p:any={};try{p=JSON.parse(args.payload||"{}");}catch{return{ok:false,message:"Bad request.",status:400,data:""};}
   const done=(data:any,message="")=>({ok:true,message,status:200,data:JSON.stringify(data)});
@@ -5743,6 +5743,10 @@ export const Actions={
   const meOut=async(u:typeof s.users.$inferSelect)=>{
    const bd=(await loadBadgeData(ctx,[u],await premiumUserIds(ctx),site.premiumEnabled)).get(u.id);
    const themePref=await getPref(ctx,u.id,"theme");
+   // Fase7 linked accounts: nilai awal form app (publik juga di
+   // extras users[].links); simpan lewat act integrationsSave.
+   let links:any={};try{links=JSON.parse(await getPref(ctx,u.id,"integrations")||"{}");}
+   catch{links={};}
    return{id:u.id,publicId:u.publicId,username:u.username,profileName:displayName(u),
     email:u.email,role:u.role,bio:u.bio,hue:u.hue,
     avatarUrl:(u.avatarBlobKey?await ctx.blobs.getUrl(u.avatarBlobKey).catch(()=>null):null),
@@ -5753,7 +5757,7 @@ export const Actions={
     reputation:bd?.stats.reputation||0,exp:u.exp,
     equippedBadges:bd?.equippedBadges||[],
     badges:badgeDetail(bd?.stats,bd?.equippedBadges||[],bd?.showNameBadges!==false),
-    showNameBadges:bd?.showNameBadges!==false,
+    showNameBadges:bd?.showNameBadges!==false,links,
     theme:SITE_THEME_NAMES.includes(themePref)?themePref:site.defaultTheme,
     createdAt:u.createdAt.toISOString()};};
   // Token device smt_ (hash saja, 90 hari, maks 10 device): satu jalur
@@ -5998,7 +6002,7 @@ export const Actions={
   if(user?.banned)return fail(403,"This account has been banned by an admin.");
   const WRITE_OPS=["logout","revokeDevice","revokeOtherDevices","verifyResend","pushTest","bookmarkSet","bookmarkNote","ratingSet","progressSet","chapterUnmark","commentPost","commentDelete","commentLike","commentDislike","commentEdit","reviewSet","reviewDelete","act","notificationRead","notificationDelete","pushRegister","pushUnregister","bookmarkImport","unreadMark","report","pollVote","gifSearch","postCreate","postDelete","postReact","postLike","postPin","communityPin","communityClose","groupPostPin","groupPostClose","momentCreate","momentDelete","momentLike","momentDislike","postDislike",
    "commentUpvote","commentDownvote","momentUpvote","momentDownvote",
-   "postUpvote","postDownvote","uploadInfo","uploadCreateSeries","uploadPage","uploadCreateChapter","uploadUpdateChapter","uploadPublishReady","uploadDeleteChapter"];
+   "postUpvote","postDownvote","uploadInfo","uploadCreateSeries","uploadPage","uploadCreateChapter","uploadUpdateChapter","uploadPublishReady","uploadDeleteChapter","uploadUpdateSeries","uploadSeriesArt","uploadCharacterSave","uploadCharacterDelete"];
   if(WRITE_OPS.includes(args.op)&&!user)return fail(401,"Sign in first.");
   if(site.maintenance&&user?.role!=="admin"&&args.op!=="logout")
    return fail(503,site.maintenanceMessage||"Suica is under maintenance.");
@@ -6883,7 +6887,12 @@ export const Actions={
      catch{homeLayout=null;}}
     const vUp=new Set(user?(await getPref(ctx,user.id,"likedLists")).split(",").filter(Boolean):[]);
     const vDown=new Set(user?(await getPref(ctx,user.id,"dislikedLists")).split(",").filter(Boolean):[]);
+    // Fase7 announcement/docs: guest pun dapat (extras wajib login,
+    // site di sana sudah lengkap). `site` tetap nama string lama.
     return done({site:site.siteName,
+     announcement:site.announcement,announcementOn:site.announcementOn,
+     rulesText:site.rulesText,guideText:site.guideText,
+     footerText:site.footerText,
      latest:await Promise.all(byUpdated.map(x=>card(x,bm.get(x.id)??null))),
      popular:await Promise.all(byViews.map(x=>card(x,bm.get(x.id)??null))),
      continueReading:cont,
@@ -8883,8 +8892,11 @@ export const Actions={
     // Delegasi whitelist ke logika act web yang sama persis.
     // Publish/upload seri+chapter TIDAK lewat act generik ini: app
     // memakai op upload* khusus di bawah (payload whitelist + 403).
-    // Edit seri, emoji situs (admin), deleteAccount, premium
-    // checkout, dan integrations TIDAK dibuka dari app. Pin/close
+    // Edit seri lewat op upload* khusus (fase7), emoji situs
+    // (admin), deleteAccount, premium checkout TIDAK dibuka dari
+    // app. integrationsSave dibuka fase7: handler web hanya menulis
+    // pref akun sendiri, kunci allowlist, username regex ketat,
+    // website https saja, tanpa fetch eksternal. Pin/close
     // forum+chat dibuka; gate admin/leader tetap ditegakkan handler
     // web yang sama.
     const kind=String(p.kind||"");
@@ -8896,7 +8908,7 @@ export const Actions={
      "profile","pref","adultOptIn","changePassword","changeEmail","changeUsername","googleUnlink",
      "apiKeyCreate","apiKeyRevoke","feedback","clearHistory","deleteHistory","unmarkChapter",
      "bookmark","bookmarkNote","block","totpSetup","totpEnable","totpDisable",
-     "avatarUpload","avatarRemove","profileBannerUpload","profileBannerRemove",
+     "avatarUpload","avatarRemove","profileBannerUpload","profileBannerRemove","integrationsSave",
      "post","postDeleteOwn","postReact","likePost","dislikePost","postPin","report","verifySend",
      "favChar","sourceVote","dmAttest",
      // composer kaya
@@ -9002,7 +9014,9 @@ export const Actions={
     return done(r.data||{},r.message);}
    case "uploadInfo":case "uploadCreateSeries":case "uploadPage":
    case "uploadCreateChapter":case "uploadUpdateChapter":
-   case "uploadPublishReady":case "uploadDeleteChapter":{
+   case "uploadPublishReady":case "uploadDeleteChapter":
+   case "uploadUpdateSeries":case "uploadSeriesArt":
+   case "uploadCharacterSave":case "uploadCharacterDelete":{
     // Upload dari app: op khusus, BUKAN act generik. Semua otorisasi +
     // validasi file/ukuran/status tetap handler act web yang sama
     // (createSeries/chapterPageUpload/createChapter/updateUploadChapter/
@@ -9013,9 +9027,17 @@ export const Actions={
     // novel HTML allowlist maks NOVEL_CONTENT_MAX, review/daily-cap/
     // scheduled persis web, gate email terverifikasi ikut handler act.
     // Lapisan ini hanya: payload whitelist (candidateCoverUrl fetch
-    // eksternal + externalSource/Id TIDAK dibuka dari app), pre-check
-    // sumber supaya non-uploader dapat 403 (handler tetap cek ulang),
-    // rate limit per akun, dan balasan terstruktur buat app.
+    // eksternal + externalId TIDAK dibuka dari app; externalSource
+    // hanya label teks di edit seri, persis form web), pre-check
+    // sumber/manajer supaya non-uploader/non-manajer dapat 403
+    // (handler tetap cek ulang canManageSeries), rate limit per
+    // akun, dan balasan terstruktur buat app. Fase7 edit seri/
+    // cover/banner/karakter delegasi updateSeries/coverUpload/
+    // bannerUpload/coverRemove/bannerRemove/seriesCharacterSave/
+    // Delete yang sama; field admin (approved/hidden/featured/
+    // trendingPin) tidak pernah diteruskan. searchCandidates +
+    // deleteSeries tetap TIDAK dibuka (fetch eksternal tanpa rate
+    // limit handler / hapus seri destruktif permanen: tetap web).
     const pick=(keys:string[])=>{const o:any={};
      for(const k of keys)if(p[k]!==undefined)o[k]=p[k];return o;};
     const chapterOut=(ch:typeof s.chapters.$inferSelect)=>({id:ch.id,
@@ -9025,6 +9047,31 @@ export const Actions={
      groupId:ch.groupId,uploaderId:ch.uploaderId,
      scheduledAt:ch.scheduledAt?ch.scheduledAt.toISOString():null,
      reviewNote:ch.reviewNote||"",createdAt:ch.createdAt.toISOString()});
+    // Bentuk edit seri fase7: field form Edit Series web + karakter.
+    // altTitles/genres/tags array (sama kartu seri); update menerima
+    // array atau string koma. characters cap 60 = cap handler web.
+    const charOut=async(c:typeof s.characters.$inferSelect)=>({id:c.id,
+     name:c.name,role:c.role,description:c.description||"",
+     imageUrl:c.imageBlobKey
+      ?await ctx.blobs.getUrl(c.imageBlobKey).catch(()=>null):null});
+    const editSeriesOut=async(x:typeof s.series.$inferSelect,
+     chars?:(typeof s.characters.$inferSelect)[])=>({id:x.id,
+     publicId:x.publicId,title:x.title,altTitles:splitList(x.altTitles),
+     type:normalizeSeriesType(x.type),status:x.status,
+     genres:splitList(x.genres),tags:splitList(x.tags),
+     synopsis:x.synopsis,author:x.author,artist:x.artist,year:x.year,
+     demographic:x.demographic||"",contentRating:x.contentRating||"",
+     aiAssistance:x.aiAssistance||"",externalSource:x.externalSource||"",
+     approved:!!x.approved,adult:!!x.adult,groupId:x.groupId,
+     uploaderId:x.uploaderId,
+     coverUrl:x.coverBlobKey
+      ?await ctx.blobs.getUrl(x.coverBlobKey).catch(()=>null):null,
+     bannerUrl:x.bannerBlobKey
+      ?await ctx.blobs.getUrl(x.bannerBlobKey).catch(()=>null):null,
+     characters:await Promise.all((chars??await db.select()
+       .from(s.characters).where(eq(s.characters.seriesId,x.id))
+       .orderBy(asc(s.characters.id))).slice(0,60).map(charOut)),
+     updatedAt:x.updatedAt.toISOString()});
     if(args.op==="uploadInfo"){
      const groups=await uploadGroupsForUser(ctx,user!);
      const groupIds=groups.map(g=>g.id);
@@ -9040,6 +9087,15 @@ export const Actions={
       user!.role==="admin"||x.uploaderId===user!.id
       ||(x.groupId!=null&&groupIds.includes(x.groupId));
      const f=filtersOut(allSeries.filter(serVisible));
+     const myRows=allSeries.filter(mine)
+      .sort((a,b)=>b.updatedAt.getTime()-a.updatedAt.getTime()).slice(0,200);
+     // Karakter semua mySeries sekali query (cap 60/seri di helper).
+     const charRows=myRows.length?await db.select().from(s.characters)
+      .where(inArray(s.characters.seriesId,myRows.map(x=>x.id)))
+      .orderBy(asc(s.characters.id)):[];
+     const charsOf=new Map<number,(typeof s.characters.$inferSelect)[]>();
+     for(const c of charRows){const a=charsOf.get(c.seriesId)||[];
+      a.push(c);charsOf.set(c.seriesId,a);}
      return done({
       canUpload:user!.role==="admin"||groups.length>0,
       isAdmin:user!.role==="admin",trusted:isTrustedUploader(user!),
@@ -9079,17 +9135,10 @@ export const Actions={
       seriesRequests:reqs.map(r=>({id:r.id,title:r.title,
        type:normalizeSeriesType(r.type),status:r.status,
        adminNote:r.adminNote||"",createdAt:r.createdAt.toISOString()})),
-      mySeries:await Promise.all(allSeries.filter(mine)
-       .sort((a,b)=>b.updatedAt.getTime()-a.updatedAt.getTime())
-       .slice(0,200).map(async x=>({id:x.id,publicId:x.publicId,
-        title:x.title,type:normalizeSeriesType(x.type),status:x.status,
-        approved:!!x.approved,adult:!!x.adult,groupId:x.groupId,
-        uploaderId:x.uploaderId,
-        coverUrl:x.coverBlobKey
-         ?await ctx.blobs.getUrl(x.coverBlobKey).catch(()=>null):null,
+      mySeries:await Promise.all(myRows.map(async x=>({
+        ...(await editSeriesOut(x,charsOf.get(x.id)||[])),
         chapterCount:allChapters.filter(c=>c.seriesId===x.id
-         &&(c.status==="published"||c.status==="scheduled")).length,
-        updatedAt:x.updatedAt.toISOString()}))),
+         &&(c.status==="published"||c.status==="scheduled")).length}))),
       queue:allChapters.filter(c=>c.status!=="published"&&mine(c))
        .sort((a,b)=>b.createdAt.getTime()-a.createdAt.getTime())
        .slice(0,100).map(ch=>({...chapterOut(ch),
@@ -9107,9 +9156,22 @@ export const Actions={
     if(args.op==="uploadCreateSeries"||args.op==="uploadCreateChapter"){
      const access=await resolveSource(ctx,user!,p);
      if(!access.ok)return fail(403,access.message);}
-    if(args.op==="uploadPage"||args.op==="uploadPublishReady"){
+    // uploadPage chapter existing: izin edit chapter itu sendiri
+    // (leader/uploader/admin, handler chapterPageUpload) — bukan
+    // akses grup, jadi pre-check grup hanya untuk chapter baru.
+    if((args.op==="uploadPage"&&!p.chapterId)
+     ||args.op==="uploadPublishReady"){
      const access=await requireUploadAccess(ctx,user!,p.groupId);
      if(!access.ok)return fail(403,access.message);}
+    // Fase7 edit seri/art/karakter: pre-check manajer (403 jujur);
+    // handler act mengecek ulang canManageSeries.
+    if(["uploadUpdateSeries","uploadSeriesArt","uploadCharacterSave",
+     "uploadCharacterDelete"].includes(args.op)){
+     const sid=Number(args.op==="uploadUpdateSeries"?p.id:p.seriesId)||0;
+     const [ser]=await db.select().from(s.series).where(eq(s.series.id,sid));
+     if(!ser)return fail(404,"Series not found.");
+     if(!await canManageSeries(ctx,user!,ser))
+      return fail(403,"Only an uploader-group member who manages this series, or an admin, can edit it.");}
     if(args.op==="uploadCreateChapter"||args.op==="uploadUpdateChapter"){
      if(p.number!==undefined&&!(Number.isFinite(Number(p.number))
       &&Number(p.number)>0&&Number(p.number)<=100000))
@@ -9134,16 +9196,19 @@ export const Actions={
        ?await ctx.blobs.getUrl(row.coverBlobKey).catch(()=>null):null}:null},
       r.message);}
     if(args.op==="uploadPage"){
-     // Hanya halaman chapter BARU (termasuk gambar inline novel yang
-     // belum tersimpan). Edit halaman chapter existing tetap web.
-     if(p.chapterId!==undefined&&p.chapterId!==null&&p.chapterId!=="")
-      return fail(400,"Editing pages of an existing chapter is only available on the web for now.");
-     const r=await actAs("chapterPageUpload",pick(["groupId","uploadId",
-      "index","mimeType","dataBase64"]));
+     // Halaman chapter baru, gambar inline novel, ATAU halaman
+     // pengganti/tambahan chapter existing (chapterId): handler
+     // chapterPageUpload mengotorisasi edit chapter itu (published:
+     // leader/uploader/admin; antrean: admin/uploader/grup upload),
+     // lalu uploadUpdateChapter pageItems [{existingIdx}|{key}]
+     // menerapkan urutan final. Key terikat uid (pageKeyOk).
+     const r=await actAs("chapterPageUpload",pick(["groupId","chapterId",
+      "uploadId","index","mimeType","dataBase64"]));
      if(!r.ok)return fail(400,r.message);
      const pageKey=String(r.data||"");
      return done({pageKey,index:Math.floor(Number(p.index)),
       uploadId:String(p.uploadId||""),
+      chapterId:Number(p.chapterId)||null,
       url:pageKey?await ctx.blobs.getUrl(pageKey).catch(()=>null):null},
       r.message);}
     if(args.op==="uploadCreateChapter"){
@@ -9170,6 +9235,59 @@ export const Actions={
     if(args.op==="uploadPublishReady"){
      const r=await actAs("publishReady",pick(["groupId"]));
      return r.ok?done({},r.message):fail(400,r.message);}
+    if(args.op==="uploadUpdateSeries"){
+     // Whitelist field form Edit Series saja; approved/hidden/
+     // featured/trendingPin/groupId/uploaderId tidak diteruskan
+     // walau dikirim. Array altTitles/genres/tags digabung koma
+     // (bentuk simpan web); string koma juga diterima.
+     const payload=pick(["id","title","altTitles","type","status",
+      "author","artist","genres","tags","year","aiAssistance",
+      "externalSource","contentRating","demographic","adult","synopsis"]);
+     for(const k of ["altTitles","genres","tags"])
+      if(Array.isArray(payload[k]))
+       payload[k]=payload[k].map((v:any)=>String(v).trim())
+        .filter(Boolean).join(",");
+     const r=await actAs("updateSeries",payload);
+     if(!r.ok)return fail(400,r.message);
+     const [row]=await db.select().from(s.series)
+      .where(eq(s.series.id,Number(p.id)||0));
+     return done({seriesId:Number(p.id)||0,
+      series:row?await editSeriesOut(row):null},r.message);}
+    if(args.op==="uploadSeriesArt"){
+     const kind=String(p.kind||"");
+     if(kind!=="cover"&&kind!=="banner")
+      return fail(400,"Choose cover or banner art.");
+     const actKind=p.remove===true
+      ?(kind==="cover"?"coverRemove":"bannerRemove")
+      :(kind==="cover"?"coverUpload":"bannerUpload");
+     const r=await actAs(actKind,p.remove===true
+      ?pick(["seriesId"]):pick(["seriesId","mimeType","dataBase64"]));
+     if(!r.ok)return fail(400,r.message);
+     const [row]=await db.select().from(s.series)
+      .where(eq(s.series.id,Number(p.seriesId)||0));
+     return done({seriesId:Number(p.seriesId)||0,kind,
+      removed:p.remove===true,
+      coverUrl:row?.coverBlobKey
+       ?await ctx.blobs.getUrl(row.coverBlobKey).catch(()=>null):null,
+      bannerUrl:row?.bannerBlobKey
+       ?await ctx.blobs.getUrl(row.bannerBlobKey).catch(()=>null):null},
+      r.message);}
+    if(args.op==="uploadCharacterSave"){
+     const r=await actAs("seriesCharacterSave",pick(["seriesId",
+      "characterId","name","role","description","imageMimeType",
+      "imageDataBase64","removeImage"]));
+     if(!r.ok)return fail(400,r.message);
+     const cid=Number(r.data)||0;
+     const [row]=await db.select().from(s.characters)
+      .where(eq(s.characters.id,cid));
+     return done({seriesId:Number(p.seriesId)||0,characterId:cid,
+      character:row?await charOut(row):null},r.message);}
+    if(args.op==="uploadCharacterDelete"){
+     const r=await actAs("seriesCharacterDelete",
+      pick(["seriesId","characterId"]));
+     if(!r.ok)return fail(400,r.message);
+     return done({seriesId:Number(p.seriesId)||0,
+      characterId:Number(p.characterId)||0},r.message);}
     // uploadDeleteChapter
     const r=await actAs("deleteUploadChapter",pick(["id"]));
     return r.ok?done({chapterId:Number(p.id)||0},r.message)

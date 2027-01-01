@@ -462,6 +462,10 @@ async function handleRequest(req: Request, server: Bun.Server<undefined>): Promi
         "upload/chapter/update": "uploadUpdateChapter",
         "upload/publish-ready": "uploadPublishReady",
         "upload/chapter/delete": "uploadDeleteChapter",
+        "upload/series/update": "uploadUpdateSeries",
+        "upload/series/art": "uploadSeriesArt",
+        "upload/character": "uploadCharacterSave",
+        "upload/character/delete": "uploadCharacterDelete",
       };
       const op = OPS[route];
       if (!op) return json({ ok: false, message: "Unknown mobile endpoint." }, 404);
@@ -469,7 +473,7 @@ async function handleRequest(req: Request, server: Bun.Server<undefined>): Promi
         ? await req.json().catch(() => ({})) as Record<string, unknown> : {};
       const query = Object.fromEntries(url.searchParams.entries());
       const payload: Record<string, unknown> = { ...query, ...body };
-      for (const k of ["seriesId", "chapterId", "commentId", "parentId", "progress", "id", "momentId", "listId", "groupId", "groupPostId", "communityPostId", "userId", "limit", "offset", "score", "yearMin", "yearMax", "chapterMin", "chapterMax", "postId", "pollId", "optionIdx", "optionIndex", "targetId", "pageIndex", "index", "number", "volume", "days", "utcOffsetMinutes", "activityLimit"])
+      for (const k of ["seriesId", "chapterId", "commentId", "parentId", "progress", "id", "momentId", "listId", "groupId", "groupPostId", "communityPostId", "userId", "limit", "offset", "score", "yearMin", "yearMax", "chapterMin", "chapterMax", "postId", "pollId", "optionIdx", "optionIndex", "targetId", "pageIndex", "index", "number", "volume", "days", "utcOffsetMinutes", "activityLimit", "characterId", "year"])
         if (payload[k] !== undefined) payload[k] = Number(payload[k]) || 0;
       if (payload.id && !payload.seriesId && op === "series") payload.seriesId = payload.id;
       if (payload.id && !payload.chapterId && op === "chapter") payload.chapterId = payload.id;

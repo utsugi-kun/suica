@@ -135,8 +135,8 @@ ini ada di `users[]`/`me` yang di-join client.
 
 | Method | Path | Keterangan |
 | --- | --- | --- |
-| GET | `/api/mobile/me` | User ringkas + email/theme/premiumEnabled |
-| GET | `/api/mobile/home` | `latest`, `popular`, `continueReading` (+ `chapterNumber`), `catalog` (semua seri terlihat, maks 500), `homeLayout` (pref akun), `lists` (publik + milik, dengan `seriesIds`) — untuk rail homepage app sama web mobile |
+| GET | `/api/mobile/me` | User ringkas + email/theme/premiumEnabled + `links` linked accounts (fase7) |
+| GET | `/api/mobile/home` | `latest`, `popular`, `continueReading` (+ `chapterNumber`), `catalog` (semua seri terlihat, maks 500), `homeLayout` (pref akun), `lists` (publik + milik, dengan `seriesIds`), `announcement, announcementOn, rulesText, guideText, footerText` (fase7, guest boleh; `site` tetap nama string) — untuk rail homepage app sama web mobile |
 | GET | `/api/mobile/filters` | `{filters}` opsi explore (lihat search) |
 | GET | `/api/mobile/search?…` | Explore lengkap (lihat bawah) |
 | GET | `/api/mobile/search-entities?kind=list\|user\|group\|character&q=&limit=&cursor=` | Cari list/user/grup/karakter publik, guest boleh (lihat bawah) |
@@ -972,7 +972,7 @@ atau memakai alur web (link reset/verifikasi dibuka di browser,
 
 `GET /api/mobile/extras` (wajib login) = bootstrap web terfilter
 visibilitas user ini, tanpa katalog seri/isi chapter:
-`me, site` (termasuk `themes`, `giphyEnabled`, `premiumEnabled`),
+`me` (termasuk `links`), `site` (termasuk `themes`, `giphyEnabled`, `premiumEnabled`, `announcement/announcementOn/rulesText/guideText/footerText`),
 `users` (dengan `badges`/`reputation`), `userFollows, notifications,
 groups, groupMembers, groupIds, groupFollowIds, followingUserIds,
 lists, listItems, communityPosts, allMoments, moments, posts`
@@ -997,6 +997,10 @@ mutedChannels, dmRequests` (fase5, lihat di atas).
 | POST | `/api/mobile/upload/chapter/update` | Edit chapter antrean |
 | POST | `/api/mobile/upload/publish-ready` | Publish semua chapter Ready |
 | POST | `/api/mobile/upload/chapter/delete` | Hapus chapter antrean |
+| POST | `/api/mobile/upload/series/update` | Edit seri sendiri/grup (fase7) |
+| POST | `/api/mobile/upload/series/art` | Ganti/hapus cover/banner seri (fase7) |
+| POST | `/api/mobile/upload/character` | Tambah/edit karakter seri (fase7) |
+| POST | `/api/mobile/upload/character/delete` | Hapus karakter seri (fase7) |
 
 Unmark chapter (fase3 reader-plus): di web tanda baca manual selama
 ini cuma `localStorage` (`suica-read-chapters`), tidak ada act
@@ -1027,6 +1031,14 @@ untuk kind yang memang mengembalikan data di web (`gifSearch`,
 
 - Sosial/profil: `followUser, profile, pref, adultOptIn, block,
   report, feedback, notifRead, notifDelete, verifySend, dmAttest`
+- Linked accounts (fase7): `integrationsSave {links:{anilist?,
+  myanimelist?, discord?, twitter?, github?, website?, kitsu?,
+  comick?, mangabaka?, toraka?}}` — handler web yang sama: kunci
+  di luar allowlist diabaikan, username hanya
+  `[A-Za-z0-9_.-]` maks 120, `website` wajib `https://`, tanpa
+  fetch eksternal, hanya pref akun sendiri. Nilai awal dari
+  `me.user.links` (op `me`/login) atau `extras.users[].links`;
+  kirim objek lengkap (kunci kosong = dihapus).
 - Keamanan/akun: `changePassword, changeEmail, changeUsername,
   totpSetup, totpEnable, totpDisable, apiKeyCreate, apiKeyRevoke`
 - Avatar/banner: `avatarUpload {mimeType,dataBase64}` /
@@ -1102,6 +1114,10 @@ op upload lain 60/jam (429).
 | POST | `/api/mobile/upload/chapter/update` | `uploadUpdateChapter` | `{id, intent?, groupId?, number?, title?, edition?, volume?, scheduledAt?, content?, pageItems?}` |
 | POST | `/api/mobile/upload/publish-ready` | `uploadPublishReady` | `{groupId}` |
 | POST | `/api/mobile/upload/chapter/delete` | `uploadDeleteChapter` | `{id}` |
+| POST | `/api/mobile/upload/series/update` | `uploadUpdateSeries` | lihat bawah (fase7) |
+| POST | `/api/mobile/upload/series/art` | `uploadSeriesArt` | `{seriesId, kind:"cover"\|"banner", mimeType, dataBase64}` / `{seriesId, kind, remove:true}` |
+| POST | `/api/mobile/upload/character` | `uploadCharacterSave` | `{seriesId, characterId?, name, role, description?, imageMimeType?, imageDataBase64?, removeImage?}` |
+| POST | `/api/mobile/upload/character/delete` | `uploadCharacterDelete` | `{seriesId, characterId}` |
 
 `uploadInfo` (wajib login) membalas semua yang UI Upload app
 butuhkan dalam satu panggilan:
@@ -1115,8 +1131,12 @@ coverMimeTypes}, types, statuses, editions, demographics,
 contentRatings, genres[], tags[],
 groups:[{id,publicId,name,type,role,iconUrl}],
 pendingApplication|null, applications[], seriesRequests[],
-mySeries:[{id,title,type,status,approved,adult,groupId,coverUrl,
-chapterCount,updatedAt}],
+mySeries:[{id,publicId,title,altTitles[],type,status,genres[],
+tags[],synopsis,author,artist,year,demographic,contentRating,
+aiAssistance,externalSource,approved,adult,groupId,uploaderId,
+coverUrl,bannerUrl,characters:[{id,name,role,description,
+imageUrl}] (maks 60/seri),chapterCount,updatedAt}] (field edit
+fase7; seri maks 200 terbaru),
 queue:[{id,seriesId,seriesTitle,seriesType,number,title,edition,
 volume,pages,status,scheduledAt,reviewNote,createdAt}]}`.
 `canUpload:false` → app menampilkan hub non-uploader (Request a
@@ -1136,12 +1156,17 @@ dulu lewat op `search`). `candidateCoverUrl`/`externalSource`/
 kandidat tetap web) dan diabaikan bila dikirim. `approved:false` =
 menunggu review admin; chapter tetap bisa ditambah sebagai draft.
 
-`uploadPage` mengupload **satu** halaman chapter baru (atau gambar
-inline novel yang belum tersimpan): app membuat `uploadId` acak per
-chapter, mengirim halaman berurutan `index` 0..n-1, dan menyimpan
-`pageKey` balasan `{pageKey, index, uploadId, url}`. `chapterId`
-ditolak 400 — edit halaman chapter yang sudah ada tetap web.
-Halaman yang gagal cukup diulang per index (key yang sama tertimpa).
+`uploadPage` mengupload **satu** halaman: chapter baru, gambar
+inline novel yang belum tersimpan, atau halaman pengganti/tambahan
+chapter existing dengan `chapterId` (fase7). App membuat `uploadId`
+acak per chapter, mengirim halaman berurutan `index` 0..n-1, dan
+menyimpan `pageKey` balasan `{pageKey, index, uploadId, chapterId,
+url}`. Tanpa `chapterId` wajib akses grup uploader (`groupId`);
+dengan `chapterId` izinnya izin edit chapter itu persis web
+(published: leader grup/uploader chapter/admin; antrean:
+admin/uploader/anggota Uploader+ grup chapter) — bukan sekadar
+akses grup. Halaman yang gagal cukup diulang per index (key yang
+sama tertimpa).
 
 `uploadCreateChapter`
 `{seriesId, number, title?, edition?, volume?,
@@ -1161,23 +1186,83 @@ sama web) — nomor sama boleh ada sekali per sumber.
 `uploadUpdateChapter` mengubah chapter antrean sendiri/grup
 (metadata, `content` novel, `pageItems` komik, intent
 draft/ready/publish/keep); chapter published hanya leader grup/
-uploader-nya dan tetap published. `uploadPublishReady` memproses
+uploader-nya dan tetap published. Edit halaman chapter existing:
+upload halaman baru lewat `uploadPage {chapterId,…}`, lalu kirim
+urutan final `pageItems:[{existingIdx}|{key}]` (`existingIdx` =
+idx halaman lama chapter ini, `key` = `pageKey` baru; replace =
+slot lama diganti `{key}`, remove = item dihilangkan, reorder =
+urutan diubah; tanpa `pageItems` halaman tidak disentuh; maks
+`chapterMaxPages`, total maks `chapterMaxTotalMb`, key orang lain/
+chapter lain ditolak server). `uploadPublishReady` memproses
 semua chapter `ready` milik sendiri. `uploadDeleteChapter`
 menghapus chapter antrean sendiri (published: leader/uploader).
 
-Belum dibuka dari app: edit seri/cover/banner/karakter
-(`updateSeries`, `coverUpload`, …), edit halaman chapter existing
-lewat `uploadPage`, kandidat eksternal (`searchCandidates`),
-hapus seri. Itu tetap web untuk sekarang.
+### Edit seri, art & karakter (fase7)
+
+Op khusus, bukan act generik; delegasi handler act web yang sama
+(`updateSeries`, `coverUpload`/`bannerUpload`/`coverRemove`/
+`bannerRemove`, `seriesCharacterSave`/`seriesCharacterDelete`)
+dengan payload whitelist + pre-check manajer. Izin persis web
+`canManageSeries`: admin, pengupload seri, atau anggota Uploader+
+grup pengelola seri — non-manajer **403**, guest **401**, seri tak
+ada **404**. Rate limit sama op upload lain (60/jam/akun/op, 429).
+Gate email terverifikasi handler web ikut berlaku untuk
+update/karakter bila admin menyalakannya.
+
+`uploadUpdateSeries`
+`{id, title, altTitles, type, status, author, artist, genres,
+tags, year, aiAssistance, externalSource, contentRating,
+demographic, adult, synopsis}` → `{seriesId, series:{…field
+mySeries di atas…}}`. Field yang tidak dikirim dipertahankan
+(semantik handler web); `altTitles`/`genres`/`tags` terima array
+atau string koma. Judul wajib ≥2 + unik, type/status/demographic/
+contentRating dinormalisasi server, `artist` dikosongkan untuk
+Novel dan `aiAssistance` hanya Novel, `adult` dipaksa bila
+genre/tag/rating mengharuskan — persis form Edit Series web.
+Field admin `approved/hidden/featured/trendingPin` (dan
+`groupId/uploaderId`) tidak pernah diteruskan walau dikirim.
+
+`uploadSeriesArt {seriesId, kind:"cover"|"banner", mimeType,
+dataBase64}` → `{seriesId, kind, removed:false, coverUrl,
+bannerUrl}`; `{seriesId, kind, remove:true}` menghapus art
+(`removed:true`, url kind itu `null`). JPG/PNG/WebP maks 4 MB,
+magic bytes dicek (GIF ditolak), file lama dihapus server.
+
+`uploadCharacterSave {seriesId, characterId?, name, role,
+description?, imageMimeType?, imageDataBase64?, removeImage?}` →
+`{seriesId, characterId, character:{id,name,role,description,
+imageUrl}}`. Tanpa `characterId` = tambah (maks 60 karakter/seri),
+dengan = edit karakter seri itu saja. Nama wajib + unik per seri
+(case-insensitive, duplikat ditolak), role `Main`/`Supporting`
+(label lama dipetakan server), deskripsi maks 1.000, gambar
+JPG/PNG/WebP maks 4 MB magic bytes; `removeImage:true` menghapus
+gambar tanpa mengganti. `uploadCharacterDelete {seriesId,
+characterId}` → `{seriesId, characterId}` (gambar + favorit
+pembaca ikut terhapus, persis web).
+
+Announcement/docs (fase7): `home` (guest boleh) membawa
+`announcement, announcementOn, rulesText, guideText, footerText`
+di level atas; `extras.site` (wajib login) sudah membawa field
+yang sama sejak sebelumnya. Tampilkan announcement hanya bila
+`announcementOn` true.
+
+Belum dibuka dari app (tetap web, audit fase7): kandidat
+eksternal `searchCandidates` + `candidateCoverUrl`/`externalId`
+saat buat seri (server fetch ke katalog eksternal tanpa rate
+limit di handler + cover fetch host allowlist — permukaan
+SSRF/kuota/abuse yang tidak perlu dibuka ke app), dan hapus seri
+`deleteSeries` (destruktif permanen cascade; konfirmasi + audit
+tetap di web).
 
 Tidak dibuka dari app lewat act generik (400): publish/upload
 (`createSeries, createChapter, chapterPageUpload, updateUploadChapter,
 publishReady` — pakai op `upload*` di atas), edit seri
 (`deleteSeries, updateSeries, coverUpload, bannerUpload,
-seriesCharacterSave/Delete, searchCandidates`), admin
+coverRemove, bannerRemove, seriesCharacterSave/Delete,
+searchCandidates` — pakai op `upload*` fase7 di atas), admin
 (`siteEmojiUpload/Delete`, semua kind admin selain pin/close di atas),
 `deleteAccount`, `premium/giftPremium` (checkout memang belum ada di
-web), `integrationsSave`.
+web). `integrationsSave` dibuka fase7 (lihat Act whitelist).
 
 Balasan REST: `{ok, message, data}` dengan HTTP status dari `status`
 action (200/400/401/403/404/429/503).

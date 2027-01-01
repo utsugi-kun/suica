@@ -747,6 +747,195 @@ check("profile name defaults/backfills to username",
     DELETE FROM groups_tbl WHERE id=${upGid};`);
 }
 
+
+// --- mobile fase7 edit-series: update/art/karakter + integrations
+// + announcement home + edit halaman chapter existing ---
+{
+  const mob = async (op: string, token = "", payload: unknown = {}) => {
+    const r = await call("mobileApi", { op, token, payload: JSON.stringify(payload) });
+    return { ...r, json: r.data ? JSON.parse(r.data) : null };
+  };
+  const aTok = (await mob("login", "", { identifier: "alice", password: STRONG, deviceName: "fase7 alice" })).json.token;
+  const bTok = (await mob("login", "", { identifier: "bob", password: STRONG, deviceName: "fase7 bob" })).json.token;
+  const cTok = (await mob("login", "", { identifier: "carol", password: STRONG, deviceName: "fase7 carol" })).json.token;
+  const admTok = (await mob("login", "", { identifier: "admin1", password: STRONG, deviceName: "fase7 admin" })).json.token;
+  const pngB64 = Buffer.from([
+    0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,0,0,0,13,0x49,0x48,0x44,0x52,
+    0,0,0,16,0,0,0,16,8,6,0,0,0,0,0,0,0]).toString("base64");
+  sqlite.query(`INSERT INTO groups_tbl (name,description,hue,type,owner_id,created_at)
+    VALUES ('Fase7 Scans','d',1,'Uploader',?,?)`).run(aliceId, Date.now());
+  const gid = (sqlite.query("SELECT id FROM groups_tbl WHERE name='Fase7 Scans'").get() as any).id;
+  sqlite.query("INSERT INTO group_members (group_id,user_id,role,joined_at) VALUES (?,?,'Leader',?)").run(gid, aliceId, Date.now());
+  sqlite.query("INSERT INTO group_members (group_id,user_id,role,joined_at) VALUES (?,?,'Member',?)").run(gid, bobId, Date.now());
+  const made = await mob("uploadCreateSeries", aTok, {
+    title: "Fase7 Edit Manga", type: "Manga", status: "Ongoing",
+    genres: "Action", synopsis: "Awal", author: "Penulis", artist: "Artis",
+    year: 2025, groupId: gid,
+    coverMimeType: "image/png", coverDataBase64: pngB64 });
+  const sid = made.json.seriesId;
+  sqlite.query("UPDATE series SET featured=1 WHERE id=?").run(sid);
+
+  check("mobile fase7 guest 401 keempat op edit",
+    (await mob("uploadUpdateSeries", "", { id: sid, title: "X" })).status === 401
+    && (await mob("uploadSeriesArt", "", { seriesId: sid, kind: "cover", remove: true })).status === 401
+    && (await mob("uploadCharacterSave", "", { seriesId: sid, name: "X" })).status === 401
+    && (await mob("uploadCharacterDelete", "", { seriesId: sid, characterId: 1 })).status === 401);
+  check("mobile fase7 non-manager (Member biasa + tanpa grup) 403",
+    (await mob("uploadUpdateSeries", bTok, { id: sid, title: "Bob Edit" })).status === 403
+    && (await mob("uploadSeriesArt", cTok, { seriesId: sid, kind: "cover", remove: true })).status === 403
+    && (await mob("uploadCharacterSave", bTok, { seriesId: sid, name: "Bob Char" })).status === 403
+    && (await mob("uploadCharacterDelete", cTok, { seriesId: sid, characterId: 1 })).status === 403
+    && (sqlite.query("SELECT title FROM series WHERE id=?").get(sid) as any).title === "Fase7 Edit Manga");
+
+  const edited = await mob("uploadUpdateSeries", aTok, {
+    id: sid, title: "Fase7 Edit Manga Kai", altTitles: ["F7 Kai", "Fase Tujuh"],
+    type: "Manhwa", status: "Completed", author: "Penulis Baru",
+    artist: "Artis Baru", genres: ["Action", "Drama"], tags: "School,Revenge",
+    year: 2026, demographic: "Shounen", contentRating: "Safe",
+    adult: false, synopsis: "Sinopsis baru", externalSource: "Manual",
+    approved: true, featured: false, hidden: true, trendingPin: true,
+    groupId: 99999, uploaderId: bobId });
+  const erow = sqlite.query(
+    "SELECT title,type,status,genres,approved,featured,hidden,trending_pin,group_id,uploader_id FROM series WHERE id=?")
+    .get(sid) as any;
+  check("mobile fase7 manager edit series ok, field admin tidak berubah",
+    edited.ok && edited.json.series.title === "Fase7 Edit Manga Kai"
+    && edited.json.series.genres.includes("Drama")
+    && erow.type === "Manhwa" && erow.status === "Completed"
+    && erow.approved === 0 && erow.featured === 1 && erow.hidden === 0
+    && erow.trending_pin === 0 && erow.group_id === gid
+    && erow.uploader_id === aliceId);
+  check("mobile fase7 admin edit series ok + seri tak ada 404",
+    (await mob("uploadUpdateSeries", admTok,
+      { id: sid, synopsis: "Sinopsis admin" })).ok
+    && (await mob("uploadUpdateSeries", aTok,
+      { id: 987654, title: "Tidak Ada" })).status === 404);
+
+  const char1 = await mob("uploadCharacterSave", aTok, {
+    seriesId: sid, name: "Hero F7", role: "Main",
+    description: "Tokoh utama", imageMimeType: "image/png",
+    imageDataBase64: pngB64 });
+  const cid = char1.json.characterId;
+  check("mobile fase7 karakter tambah + gambar, duplikat ditolak",
+    char1.ok && cid > 0 && !!char1.json.character.imageUrl
+    && !(await mob("uploadCharacterSave", aTok,
+      { seriesId: sid, name: "hero f7", role: "Supporting" })).ok);
+  const charEdit = await mob("uploadCharacterSave", aTok, {
+    seriesId: sid, characterId: cid, name: "Hero F7 Kai",
+    role: "Supporting", description: "Diubah", removeImage: true });
+  check("mobile fase7 karakter edit + removeImage",
+    charEdit.ok && charEdit.json.character.name === "Hero F7 Kai"
+    && charEdit.json.character.role === "Supporting"
+    && charEdit.json.character.imageUrl === null);
+  check("mobile fase7 karakter hapus: non-manager 403, manager ok",
+    (await mob("uploadCharacterDelete", bTok,
+      { seriesId: sid, characterId: cid })).status === 403
+    && (await mob("uploadCharacterDelete", aTok,
+      { seriesId: sid, characterId: cid })).ok
+    && !sqlite.query("SELECT id FROM characters WHERE id=?").get(cid));
+  // Karakter untuk cek mySeries di bawah.
+  await mob("uploadCharacterSave", aTok,
+    { seriesId: sid, name: "Side F7", role: "Supporting", description: "Sampingan" });
+
+  const banner = await mob("uploadSeriesArt", aTok, {
+    seriesId: sid, kind: "banner", mimeType: "image/png", dataBase64: pngB64 });
+  check("mobile fase7 art banner upload + kind/mime salah ditolak",
+    banner.ok && !!banner.json.bannerUrl && !!banner.json.coverUrl
+    && (await mob("uploadSeriesArt", aTok,
+      { seriesId: sid, kind: "poster", remove: true })).status === 400
+    && !(await mob("uploadSeriesArt", aTok, { seriesId: sid, kind: "cover",
+      mimeType: "image/gif", dataBase64: pngB64 })).ok);
+  const artRemoved = await mob("uploadSeriesArt", aTok,
+    { seriesId: sid, kind: "cover", remove: true });
+  const bannerRemoved = await mob("uploadSeriesArt", admTok,
+    { seriesId: sid, kind: "banner", remove: true });
+  check("mobile fase7 art cover/banner remove (manager + admin)",
+    artRemoved.ok && artRemoved.json.coverUrl === null
+    && bannerRemoved.ok && bannerRemoved.json.bannerUrl === null);
+
+  const info = await mob("uploadInfo", aTok);
+  const mine = info.json.mySeries.find((x: any) => x.id === sid);
+  check("mobile fase7 uploadInfo mySeries field edit + characters",
+    !!mine && mine.altTitles.includes("F7 Kai")
+    && mine.genres.includes("Action") && mine.tags.includes("School")
+    && mine.synopsis === "Sinopsis admin" && mine.author === "Penulis Baru"
+    && mine.artist === "Artis Baru" && mine.year === 2026
+    && mine.demographic === "Shounen" && mine.contentRating === "Safe"
+    && mine.aiAssistance === "" && mine.externalSource === "Manual"
+    && mine.bannerUrl === null && mine.adult === false
+    && mine.characters.length === 1
+    && mine.characters[0].name === "Side F7"
+    && mine.characters[0].description === "Sampingan"
+    && "imageUrl" in mine.characters[0]);
+
+  // Edit halaman chapter existing: uploadPage chapterId + pageItems.
+  const pg0 = await mob("uploadPage", aTok, { groupId: gid,
+    uploadId: "f7ch1", index: 0, mimeType: "image/png", dataBase64: pngB64 });
+  const ch = await mob("uploadCreateChapter", aTok, {
+    seriesId: sid, number: 1, title: "Bab F7", groupId: gid,
+    intent: "draft", pageKeys: [pg0.json.pageKey] });
+  const pgNew = await mob("uploadPage", aTok, { chapterId: ch.json.chapterId,
+    uploadId: "f7ch1edit", index: 0, mimeType: "image/png", dataBase64: pngB64 });
+  const chEdited = await mob("uploadUpdateChapter", aTok, {
+    id: ch.json.chapterId, groupId: gid, intent: "keep",
+    pageItems: [{ key: pgNew.json.pageKey }] });
+  check("mobile fase7 edit halaman chapter existing via uploadPage+pageItems",
+    pgNew.ok && pgNew.json.chapterId === ch.json.chapterId
+    && chEdited.ok && chEdited.json.chapter.pages === 1
+    && (sqlite.query("SELECT blob_key FROM chapter_pages WHERE chapter_id=?")
+      .get(ch.json.chapterId) as any).blob_key === pgNew.json.pageKey
+    && !(await mob("uploadPage", bTok, { chapterId: ch.json.chapterId,
+      uploadId: "f7bob", index: 0, mimeType: "image/png",
+      dataBase64: pngB64 })).ok);
+
+  check("mobile fase7 act generik edit/hapus/kandidat tetap 400",
+    (await mob("act", aTok, { kind: "updateSeries", payload: { id: sid } })).status === 400
+    && (await mob("act", aTok, { kind: "deleteSeries", payload: { id: sid } })).status === 400
+    && (await mob("act", aTok, { kind: "searchCandidates", payload: { query: "x" } })).status === 400
+    && (await mob("act", aTok, { kind: "coverUpload", payload: { seriesId: sid } })).status === 400);
+
+  const links = await mob("act", aTok, { kind: "integrationsSave",
+    payload: { links: { anilist: "alice_f7", website: "https://example.com/alice",
+      evil: "x", discord: "alice.f7" } } });
+  const meAfter = await mob("me", aTok);
+  check("mobile fase7 integrationsSave whitelist + me.links, invalid ditolak",
+    links.ok && meAfter.json.user.links.anilist === "alice_f7"
+    && meAfter.json.user.links.website === "https://example.com/alice"
+    && !("evil" in meAfter.json.user.links)
+    && !(await mob("act", aTok, { kind: "integrationsSave",
+      payload: { links: { website: "http://example.com" } } })).ok
+    && !(await mob("act", aTok, { kind: "integrationsSave",
+      payload: { links: { anilist: "a b<script>" } } })).ok
+    && (await mob("act", "", { kind: "integrationsSave",
+      payload: { links: {} } })).status === 401);
+
+  const setSetting = (k: string, v: string) => sqlite.query(
+    "INSERT INTO site_settings (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(k, v);
+  setSetting("announcement", "Pengumuman F7"); setSetting("announcementOn", "1");
+  setSetting("rulesText", "Aturan F7"); setSetting("guideText", "Panduan F7");
+  setSetting("footerText", "Footer F7");
+  const homeGuest = await mob("home", "");
+  const extrasF7 = await mob("extras", aTok);
+  check("mobile fase7 home guest announcement/docs + extras site sama",
+    homeGuest.ok && homeGuest.json.announcement === "Pengumuman F7"
+    && homeGuest.json.announcementOn === true
+    && homeGuest.json.rulesText === "Aturan F7"
+    && homeGuest.json.guideText === "Panduan F7"
+    && homeGuest.json.footerText === "Footer F7"
+    && extrasF7.json.site.announcement === "Pengumuman F7"
+    && extrasF7.json.site.rulesText === "Aturan F7");
+  sqlite.exec(`DELETE FROM site_settings WHERE key IN
+      ('announcement','announcementOn','rulesText','guideText','footerText');
+    DELETE FROM prefs WHERE key='integrations' AND user_id=${aliceId};
+    DELETE FROM chapter_pages WHERE chapter_id IN
+      (SELECT id FROM chapters WHERE series_id=${sid});
+    DELETE FROM chapters WHERE series_id=${sid};
+    DELETE FROM characters WHERE series_id=${sid};
+    DELETE FROM series WHERE id=${sid};
+    DELETE FROM group_members WHERE group_id=${gid};
+    DELETE FROM groups_tbl WHERE id=${gid};`);
+}
+
 // --- reset password via link email: hash tersimpan, sekali pakai,
 // kedaluwarsa, anti-enumerasi, email belum terhubung jujur ---
 {
@@ -4614,6 +4803,21 @@ try {
     && restResendGuest.status === 401
     && restPushTest.status === 400 && restPushTest.json.data.pushEnabled === false
     && restRevokeOthers.status === 200 && restRevokeOthers.json.ok === true);
+
+  // Fase7 REST: route edit-series hidup (guest 401, bukan 404),
+  // home guest membawa announcement/docs.
+  const restF7 = await Promise.all([
+    mPost("/api/mobile/upload/series/update", { id: 1, title: "X" }),
+    mPost("/api/mobile/upload/series/art", { seriesId: 1, kind: "cover", remove: true }),
+    mPost("/api/mobile/upload/character", { seriesId: 1, name: "X" }),
+    mPost("/api/mobile/upload/character/delete", { seriesId: 1, characterId: 1 }),
+  ]);
+  const restHome = await (await fetch(base + "/api/mobile/home")).json() as any;
+  check("REST fase7 upload edit-series guest 401 + home announcement/docs",
+    restF7.every((r) => r.status === 401)
+    && restHome.ok === true && "announcement" in restHome.data
+    && "announcementOn" in restHome.data && "rulesText" in restHome.data
+    && "guideText" in restHome.data && "footerText" in restHome.data);
 } finally {
   proc.kill();
   rmSync(dataDir, { recursive: true, force: true });
