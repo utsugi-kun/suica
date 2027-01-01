@@ -26,14 +26,17 @@ export async function extractZipImages(file:File,opts?:{skipNonImages?:boolean;m
  if(opts?.skipNonImages)files=files.filter(e=>PAGE_MIME_BY_EXT[extOf(e.name)]);
  if(!files.length)throw new Error("“"+file.name+"” is empty — there are no "
   +(opts?.skipNonImages?"JPG, PNG, WebP, or GIF images":"page images")+" inside it.");
- if(opts?.maxEntries&&files.length>opts.maxEntries)
-  throw new Error("“"+file.name+"” has "+files.length+" images — at most "+opts.maxEntries+" can be added at once.");
+ const maxEntries=opts?.maxEntries??500;
+ if(files.length>maxEntries)
+  throw new Error("“"+file.name+"” has "+files.length+" images — at most "+maxEntries+" can be added at once.");
  const bad=files.filter(e=>!PAGE_MIME_BY_EXT[extOf(e.name)]);
  if(bad.length)throw new Error("ZIP rejected: “"+file.name+"” contains non-image file"+(bad.length>1?"s":"")+" ("
   +bad.slice(0,3).map(e=>e.name.split("/").pop()).join(", ")+(bad.length>3?", …":"")
   +"). A chapter ZIP may only contain JPG, PNG, WebP, or GIF images.");
  files.sort((a,b)=>naturalCmp(a.name.split("/").pop()||a.name,b.name.split("/").pop()||b.name)||naturalCmp(a.name,b.name));
  const out:{name:string;blob:Blob}[]=[];
+ let totalOut=0;
+ const MAX_TOTAL_OUT=512*1024*1024;
  for(const e of files){
   if(e.size>PAGE_MAX_FILE)throw new Error("Page “"+e.name.split("/").pop()+"” in the ZIP is over 25 MB. Compress it and zip again.");
   if(e.local+30>buf.length||dv.getUint32(e.local,true)!==0x04034b50)throw new Error("“"+file.name+"” could not be read as a ZIP. It may be corrupted.");
@@ -45,8 +48,22 @@ export async function extractZipImages(file:File,opts?:{skipNonImages?:boolean;m
    if(typeof DecompressionStream==="undefined")throw new Error("This browser can't extract ZIP files. Upload the page images directly instead.");
    const stream=new Blob([data.slice() as unknown as BlobPart]).stream()
     .pipeThrough(new DecompressionStream("deflate-raw"));
-   bytes=new Uint8Array(await new Response(stream).arrayBuffer());}
+   // Ukuran asli dihitung saat streaming (audit #31): declared size
+   // di central directory bisa bohong, jadi berhenti begitu output
+   // nyata melewati cap per file / total, bukan sesudah termaterialisasi.
+   const reader=stream.getReader();const chunks:Uint8Array[]=[];let got=0;
+   for(;;){const{done,value}=await reader.read();if(done)break;
+    if(value){got+=value.length;
+     if(got>PAGE_MAX_FILE||totalOut+got>MAX_TOTAL_OUT){
+      await reader.cancel().catch(()=>undefined);
+      throw new Error("Page “"+e.name.split("/").pop()+"” in the ZIP expands past 25 MB. Compress it and zip again.");}
+     chunks.push(value);}}
+   bytes=new Uint8Array(got);let off=0;
+   for(const c of chunks){bytes.set(c,off);off+=c.length;}}
   else throw new Error("That ZIP uses an unsupported compression method. Re-zip it with standard ZIP compression.");
+  if(bytes.length>PAGE_MAX_FILE||totalOut+bytes.length>MAX_TOTAL_OUT)
+   throw new Error("Page “"+e.name.split("/").pop()+"” in the ZIP is over 25 MB. Compress it and zip again.");
+  totalOut+=bytes.length;
   out.push({name:e.name.split("/").pop()||e.name,blob:new Blob([bytes as unknown as BlobPart],{type:PAGE_MIME_BY_EXT[extOf(e.name)]})});}
  return out;
 }

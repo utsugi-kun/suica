@@ -18,6 +18,9 @@ export interface BlobPutResult {
 export interface Ctx {
   // Client IP for auth rate limiting (server requestIP; absent in tests).
   ip?: string;
+  // Cookie ikatan login Google web (HttpOnly suica_google_bind):
+  // kode Google hanya bisa ditukar browser yang memulai flow.
+  googleBind?: string;
   // Origin publik request dari Host/X-Forwarded-Host. TIDAK dipakai
   // untuk link email/Google (itu hanya Site URL admin, fail-closed);
   // dipertahankan untuk paritas bentuk Ctx.

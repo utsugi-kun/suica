@@ -89,12 +89,18 @@ function writeLocal(key: string, bytes: Uint8Array) {
   writeFileSync(path, bytes);
 }
 
-function makeCtx(ip?: string, origin?: string): Ctx {
+function googleBindOf(req: Request): string {
+  const m = /(?:^|;\s*)suica_google_bind=([A-Za-z0-9_-]{16,128})/.exec(
+    req.headers.get("cookie") || "");
+  return m ? m[1]! : "";
+}
+function makeCtx(ip?: string, origin?: string, googleBind?: string): Ctx {
   const cfg = readConfig()!;
   const { db, sqlite } = openDb(cfg.dbPath);
   return {
     ip,
     origin,
+    googleBind,
     db: () => db as never,
     blobs: {
       // New uploads go to the active cloud provider when one is configured
@@ -333,6 +339,8 @@ async function maybeGzip(req: Request, res: Response): Promise<Response> {
   const type = res.headers.get("content-type") || "";
   if (!GZIP_TYPES.test(type) || res.headers.has("content-encoding")) return res;
   const buf = new Uint8Array(await res.arrayBuffer());
+  if (buf.length > 2_000_000)
+    return new Response(buf as never, { status: res.status, headers: res.headers });
   if (buf.length < 1024)
     return new Response(buf as never, { status: res.status, headers: res.headers });
   // Kunci cache dari hash isi: index.html hasil build baru sering sama
@@ -378,6 +386,62 @@ function publicOrigin(req: Request, url: URL): string {
     : url.origin;
 }
 
+// Batas body sebelum JSON.parse (audit #50): default 8 MB; hanya
+// upload halaman chapter (base64 s.d. cap admin 25 MB) yang boleh
+// 48 MB, dan body besar dibatasi 2 konkurensi per IP. Rate kasar
+// per IP untuk endpoint API sebelum handler/auth jalan.
+const ipHits = new Map<string, number[]>();
+const bigBodyInFlight = new Map<string, number>();
+function apiRateOk(ip: string): boolean {
+  const now = Date.now();
+  const hits = (ipHits.get(ip) || []).filter((x) => now - x < 60000);
+  if (hits.length >= 900) { ipHits.set(ip, hits); return false; }
+  hits.push(now); ipHits.set(ip, hits);
+  if (ipHits.size > 5000) for (const [k, v] of ipHits)
+    if (!v.some((x) => now - x < 60000)) ipHits.delete(k);
+  return true;
+}
+async function readJsonCapped(req: Request, ip: string,
+  bigAllowed: boolean): Promise<{ value: any; status?: number }> {
+  const declared = Number(req.headers.get("content-length")) || 0;
+  const cap = bigAllowed ? 48 * 1024 * 1024 : 8 * 1024 * 1024;
+  if (declared > cap) return { value: null, status: 413 };
+  const big = declared > 8 * 1024 * 1024;
+  if (big && (bigBodyInFlight.get(ip) || 0) >= 2)
+    return { value: null, status: 429 };
+  if (big) bigBodyInFlight.set(ip, (bigBodyInFlight.get(ip) || 0) + 1);
+  try {
+    const reader = req.body?.getReader();
+    if (!reader) return { value: null };
+    const chunks: Uint8Array[] = []; let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.length;
+      // Body tanpa content-length yang melewati 8 MB hanya diteruskan
+      // bila awalnya memang act chapterPageUpload (kind ada di ~300
+      // byte pertama dari client); selain itu putus di sini.
+      const limit = bigAllowed && total > 8 * 1024 * 1024
+        && !/"kind"\s*:\s*"chapterPageUpload"/.test(
+          new TextDecoder().decode(chunks[0] || value).slice(0, 512))
+        ? 8 * 1024 * 1024 : cap;
+      if (total > limit) {
+        await reader.cancel().catch(() => undefined);
+        return { value: null, status: 413 };
+      }
+      chunks.push(value);
+    }
+    const buf = new Uint8Array(total); let off = 0;
+    for (const c of chunks) { buf.set(c, off); off += c.length; }
+    try { return { value: JSON.parse(new TextDecoder().decode(buf)) }; }
+    catch { return { value: null }; }
+  } finally {
+    if (big) bigBodyInFlight.set(ip,
+      Math.max(0, (bigBodyInFlight.get(ip) || 1) - 1));
+  }
+}
+
 async function handleRequest(req: Request, server: Bun.Server<undefined>): Promise<Response> {
     const url = new URL(req.url);
     if (url.pathname.startsWith("/install")) return handleInstall(req, url);
@@ -390,14 +454,23 @@ async function handleRequest(req: Request, server: Bun.Server<undefined>): Promi
     if (url.pathname === "/api/auth/google/start" && req.method === "GET") {
       const mode = url.searchParams.get("mode") === "app" ? "app" : "web";
       const r = await googleAuthStart(
-        makeCtx(server.requestIP(req)?.address, publicOrigin(req, url)), mode);
+        makeCtx(server.requestIP(req)?.address, publicOrigin(req, url),
+          googleBindOf(req)), mode,
+        url.searchParams.get("challenge") || undefined);
       if (!r.ok || !r.url) return json({ ok: false, message: r.message }, r.status);
-      return new Response(null, { status: 302, headers: {
-        ...SECURITY_HEADERS, location: r.url, "cache-control": "no-store" } });
+      const headers: Record<string, string> = {
+        ...SECURITY_HEADERS, location: r.url, "cache-control": "no-store" };
+      // Cookie ikatan initiator (audit #9): HttpOnly + SameSite=Lax
+      // supaya ikut redirect balik dari Google, 10 menit (TTL state).
+      if (r.bind) headers["set-cookie"] = "suica_google_bind=" + r.bind
+        + "; Path=/; Max-Age=600; HttpOnly; SameSite=Lax"
+        + (publicOrigin(req, url).startsWith("https://") ? "; Secure" : "");
+      return new Response(null, { status: 302, headers });
     }
     if (url.pathname === "/api/auth/google/callback" && req.method === "GET") {
       const redirect = await googleAuthCallback(
-        makeCtx(server.requestIP(req)?.address, publicOrigin(req, url)),
+        makeCtx(server.requestIP(req)?.address, publicOrigin(req, url),
+          googleBindOf(req)),
         { code: url.searchParams.get("code") || undefined,
           state: url.searchParams.get("state") || undefined,
           error: url.searchParams.get("error") || undefined });
@@ -466,11 +539,26 @@ async function handleRequest(req: Request, server: Bun.Server<undefined>): Promi
         "upload/series/art": "uploadSeriesArt",
         "upload/character": "uploadCharacterSave",
         "upload/character/delete": "uploadCharacterDelete",
+        "upload/candidates": "uploadSearchCandidates",
+        "upload/series/delete": "uploadDeleteSeries",
+        "admin/summary": "adminSummary", "admin/reports": "adminReports",
+        "admin/reports/action": "adminReportAction",
+        "reset-info": "resetInfo", "app-auth/exchange": "appAuthExchange",
       };
       const op = OPS[route];
       if (!op) return json({ ok: false, message: "Unknown mobile endpoint." }, 404);
-      const body = req.method === "POST"
-        ? await req.json().catch(() => ({})) as Record<string, unknown> : {};
+      const ip = server.requestIP(req)?.address || "unknown";
+      if (!apiRateOk(ip))
+        return json({ ok: false, message: "Too many requests. Wait a minute and try again." }, 429);
+      let body: Record<string, unknown> = {};
+      if (req.method === "POST") {
+        const read = await readJsonCapped(req, ip, op === "uploadPage");
+        if (read.status === 413)
+          return json({ ok: false, message: "That request is too large." }, 413);
+        if (read.status === 429)
+          return json({ ok: false, message: "Too many large uploads at once. Wait a moment and try again." }, 429);
+        body = (read.value || {}) as Record<string, unknown>;
+      }
       const query = Object.fromEntries(url.searchParams.entries());
       const payload: Record<string, unknown> = { ...query, ...body };
       for (const k of ["seriesId", "chapterId", "commentId", "parentId", "progress", "id", "momentId", "listId", "groupId", "groupPostId", "communityPostId", "userId", "limit", "offset", "score", "yearMin", "yearMax", "chapterMin", "chapterMax", "postId", "pollId", "optionIdx", "optionIndex", "targetId", "pageIndex", "index", "number", "volume", "days", "utcOffsetMinutes", "activityLimit", "characterId", "year"])
@@ -484,7 +572,7 @@ async function handleRequest(req: Request, server: Bun.Server<undefined>): Promi
       try {
         const def = (Actions as Record<string, any>).mobileApi;
         const result = await def.handler(
-          makeCtx(server.requestIP(req)?.address, publicOrigin(req, url)),
+          makeCtx(ip, publicOrigin(req, url), googleBindOf(req)),
           def.request.parse({ op, token, payload: JSON.stringify(payload) }));
         let data: unknown = null;
         try { data = result.data ? JSON.parse(result.data) : null; } catch { data = result.data; }
@@ -495,13 +583,21 @@ async function handleRequest(req: Request, server: Bun.Server<undefined>): Promi
     }
 
     if (url.pathname === "/actions" && req.method === "POST") {
-      const body = await req.json().catch(() => null) as { action?: string; args?: unknown } | null;
+      const ip = server.requestIP(req)?.address || "unknown";
+      if (!apiRateOk(ip))
+        return json({ ok: false, message: "Too many requests. Wait a minute and try again." }, 429);
+      const read = await readJsonCapped(req, ip, true);
+      if (read.status === 413)
+        return json({ ok: false, message: "That request is too large." }, 413);
+      if (read.status === 429)
+        return json({ ok: false, message: "Too many large uploads at once. Wait a moment and try again." }, 429);
+      const body = read.value as { action?: string; args?: unknown } | null;
       const def = body?.action ? (Actions as Record<string, any>)[body.action] : null;
       if (!def) return json({ ok: false, message: "Unknown action." }, 404);
       try {
         const args = def.request.parse(body!.args ?? {});
         const result = await def.handler(
-          makeCtx(server.requestIP(req)?.address, publicOrigin(req, url)), args);
+          makeCtx(ip, publicOrigin(req, url), googleBindOf(req)), args);
         return json(result);
       } catch (e) {
         return json({ ok: false, message: e instanceof Error ? e.message : "Action failed." }, 500);

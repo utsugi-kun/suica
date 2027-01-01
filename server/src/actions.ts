@@ -107,6 +107,30 @@ function rateRecord(key:string,windowMs:number){
  const hits=ratePrune(key,windowMs);hits.push(Date.now());rateBuckets.set(key,hits);
  if(rateBuckets.size>5000){for(const k of rateBuckets.keys())ratePrune(k,windowMs);}}
 const rateClear=(key:string)=>{rateBuckets.delete(key);};
+// Baca body respons eksternal dengan batas byte keras (audit #45/#53):
+// provider/katalog yang jahat/rusak tidak bisa menghabiskan memori
+// server dengan body raksasa; kelebihan dipotong dan koneksi dibatalkan.
+async function readBodyCapped(res:Response,maxBytes:number):Promise<Uint8Array>{
+ const reader=res.body?.getReader();
+ if(!reader)return new Uint8Array(0);
+ const chunks:Uint8Array[]=[];let total=0;
+ for(;;){const{done,value}=await reader.read();
+  if(done)break;
+  if(value){total+=value.length;
+   if(total>maxBytes){await reader.cancel().catch(()=>undefined);
+    throw new Error("response too large");}
+   chunks.push(value);}}
+ const out=new Uint8Array(total);let off=0;
+ for(const c of chunks){out.set(c,off);off+=c.length;}
+ return out;}
+const readTextCapped=async(res:Response,maxBytes:number)=>
+ new TextDecoder().decode(await readBodyCapped(res,maxBytes));
+// Mutex in-process untuk klaim identitas (register/Google/first-admin,
+// audit #25): single-process self-host, jadi serialisasi ini + unique
+// index migrasi 0036 menutup race check-then-insert.
+let authLock:Promise<unknown>=Promise.resolve();
+function withAuthLock<T>(fn:()=>Promise<T>):Promise<T>{
+ const run=authLock.then(fn,fn);authLock=run.catch(()=>undefined);return run;}
 // View counting (series + chapter, guest included): one counted view per
 // viewer per item per 30 minutes, so refresh/back-forward/remount and
 // double taps never inflate the number. The client also guards with
@@ -139,7 +163,7 @@ async function recordSeriesViewDay(ctx:Ctx,seriesId:number){
 // sekali pakai 2 menit terikat state acak dari app, deep link
 // suica://auth membawa kode+state, app menukarnya jadi sesi sendiri.
 // Token sesi tidak pernah lewat deep link. In-memory seperti captcha.
-const appAuthCodes=new Map<string,{userId:number;stateHash:string;exp:number}>();
+const appAuthCodes=new Map<string,{userId:number;stateHash:string;challengeHash?:string;exp:number}>();
 const appAuthRandom=()=>{const b=new Uint8Array(32);crypto.getRandomValues(b);
  return btoa(String.fromCharCode(...b)).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");};
 const appAuthHash=async(v:string)=>{const d=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(v));
@@ -148,7 +172,7 @@ const appAuthHash=async(v:string)=>{const d=await crypto.subtle.digest("SHA-256"
 const SECRET_PREF_KEYS=new Set(["verifyCode","verifyCodeExp","verifyAttempts",
  "verifyTokenHash","verifyTokenExp",
  "resetCode","resetCodeExp","resetAttempts","resetTokenHash","resetTokenExp","apiKey","apiKeyHash","mobileTokens",
- "totpSecret","twoFactor","passkey","passwordPreVerify","pushTokens"]);
+ "totpSecret","totpLastCounter","twoFactor","passkey","passwordPreVerify","pushTokens"]);
 // JSON preference blobs (content prefs, home layout, continue-reading) run
 // past the 500-char cap for plain prefs; they get a bigger cap plus a parse
 // check so a truncated blob can never be stored. Content prefs are display
@@ -210,7 +234,7 @@ function sniffImage(b:Uint8Array):string|null{
 export const CANDIDATE_COVER_HOSTS=["uploads.mangadex.org","covers.openlibrary.org","image-comic.pstatic.net","webtoon-phinf.pstatic.net","swebtoon-phinf.pstatic.net","s4.anilist.co","media.kitsu.app","books.google.com","books.googleusercontent.com"];
 export function allowedCandidateCoverUrl(raw:unknown):string{
  try{const u=new URL(String(raw||""));
-  return u.protocol==="https:"&&CANDIDATE_COVER_HOSTS.includes(u.hostname)?u.toString():"";}
+  return u.protocol==="https:"&&!u.username&&!u.password&&CANDIDATE_COVER_HOSTS.includes(u.hostname)?u.toString():"";}
  catch{return "";}}
 // Parse hasil search Naver Webtoon (metadata saja) jadi kandidat manhwa.
 // Bentuk respons bisa berubah, jadi semua field dibaca defensif dengan
@@ -632,7 +656,7 @@ async function toggleIdPref(ctx:Ctx,userId:number,key:string,id:number):Promise<
  const cur=(row?.value||"").split(",").filter(Boolean);const has=cur.includes(String(id));
  const next=has?cur.filter(x=>x!==String(id)):[...cur,String(id)];
  await db.delete(s.prefs).where(and(eq(s.prefs.userId,userId),eq(s.prefs.key,key)));
- await db.insert(s.prefs).values({userId,key,value:next.join(",")});
+ await db.insert(s.prefs).values({userId,key,value:next.join(",")}).onConflictDoUpdate({target:[s.prefs.userId,s.prefs.key],set:{value:next.join(",")}});
  return !has;
 }
 async function removeIdPref(ctx:Ctx,userId:number,key:string,id:number):Promise<boolean>{
@@ -640,7 +664,7 @@ async function removeIdPref(ctx:Ctx,userId:number,key:string,id:number):Promise<
  const [row]=await db.select().from(s.prefs).where(and(eq(s.prefs.userId,userId),eq(s.prefs.key,key)));
  const cur=(row?.value||"").split(",").filter(Boolean);if(!cur.includes(String(id)))return false;
  await db.delete(s.prefs).where(and(eq(s.prefs.userId,userId),eq(s.prefs.key,key)));
- await db.insert(s.prefs).values({userId,key,value:cur.filter(x=>x!==String(id)).join(",")});
+ await db.insert(s.prefs).values({userId,key,value:cur.filter(x=>x!==String(id)).join(",")}).onConflictDoUpdate({target:[s.prefs.userId,s.prefs.key],set:{value:cur.filter(x=>x!==String(id)).join(",")}});
  return true;
 }
 
@@ -988,6 +1012,38 @@ function publicSite(site:SiteSettings,viewerPremium=false){
   // Flag push saja; service account tidak pernah keluar ke client.
   pushEnabled:fcmConfigured(site)};
 }
+// Iklan reader app: payload yang sama persis aturan web (guest/free saja;
+// Premium/admin tidak menerima isi iklan sama sekali, bukan disembunyikan
+// client). null = tidak ada iklan (mati/toggle reader mati/Premium).
+// Mode code sudah disanitasi allowlist, mode js hanya bila opt-in admin
+// dan app wajib merendernya di WebView sandbox (tanpa JS bridge/cookie).
+function readerAds(site:SiteSettings,viewerPremium:boolean){
+ if(!site.adsEnabled||!site.adsReaderEnabled||viewerPremium)return null;
+ return{mode:site.adMode,text:site.adText,link:site.adLink,
+  imageUrl:site.adImageUrl,
+  code:site.adMode==="code"?site.adCode:"",
+  jsEnabled:site.adJsEnabled,
+  jsCode:site.adMode==="js"&&site.adJsEnabled?site.adJsCode:"",
+  closeSeconds:site.adReaderCloseSeconds,
+  everyPages:site.adReaderEveryPages,
+  everyParagraphs:site.adReaderEveryParagraphs,
+  premiumEnabled:site.premiumEnabled};}
+// Konfirmasi kuat hapus seri: ketik judul persis + password (bila akun
+// punya password; akun Google tanpa password lolos seperti reauthOk) +
+// TOTP (bila aktif; anti-replay verifyTotp membakar counter-nya).
+// Urutan judul -> password -> TOTP supaya kode TOTP tidak terbakar
+// percuma saat password salah.
+async function strongDeleteOk(ctx:Ctx,user:typeof s.users.$inferSelect,
+ title:string,p:any):Promise<{ok:false;message:string}|null>{
+ if(String(p?.confirmTitle||"").trim()!==title.trim())
+  return{ok:false,message:"Type the series title exactly to confirm deletion."};
+ const reauth=await reauthOk(ctx,user,String(p?.password||""),
+  "Enter your password to confirm deleting this series.");
+ if(reauth)return reauth;
+ if(user.totpEnabled&&user.totpSecret
+  &&!await verifyTotp(ctx,user.id,user.totpSecret,String(p?.totpCode||p?.code||"")))
+  return{ok:false,message:"Enter a valid authenticator code to confirm deleting this series."};
+ return null;}
 async function audit(ctx:Ctx,adminId:number,action:string,detail:string){
  await ctx.db<typeof s>().insert(s.auditLog).values({adminId,action,detail:detail.slice(0,500)});
 }
@@ -1155,32 +1211,50 @@ export function setGoogleFetchForTests(fn:GoogleFetch|null){
 const googleProcSecret=appAuthRandom();
 type GoogleMode="web"|"app";
 const googleStates=new Map<string,{mode:GoogleMode;nonceHash:string;
- verifierHash:string;redirectUri:string;exp:number}>();
+ verifierHash:string;redirectUri:string;exp:number;
+ bindHash?:string;challengeHash?:string}>();
 type GoogleCodeKind="web"|"app"|"totp-web"|"totp-app";
 const googleCodes=new Map<string,{userId:number;kind:GoogleCodeKind;
- exp:number;attempts:number}>();
+ exp:number;attempts:number;bindHash?:string;challengeHash?:string}>();
 function pruneGoogleMaps(){
  const now=Date.now();
  for(const[k,v]of googleStates)if(v.exp<now)googleStates.delete(k);
  for(const[k,v]of googleCodes)if(v.exp<now)googleCodes.delete(k);}
-async function issueGoogleCode(userId:number,kind:GoogleCodeKind):Promise<string>{
+async function issueGoogleCode(userId:number,kind:GoogleCodeKind,
+ bind?:{bindHash?:string;challengeHash?:string}):Promise<string>{
  pruneGoogleMaps();
  const code=appAuthRandom();
  googleCodes.set(await appAuthHash(code),
-  {userId,kind,exp:Date.now()+GOOGLE_CODE_TTL_MS,attempts:0});
+  {userId,kind,exp:Date.now()+GOOGLE_CODE_TTL_MS,attempts:0,
+   bindHash:bind?.bindHash,challengeHash:bind?.challengeHash});
  return code;}
+// Ikatan initiator (audit #9/#22): kode web hanya bisa ditukar browser
+// yang memulai flow (cookie HttpOnly suica_google_bind dari start),
+// kode app hanya app yang memegang verifier PKCE bila challenge
+// dikirim saat start. Tanpa ikatan tersimpan (app lama) tetap jalan.
+async function googleBindOk(ctx:Ctx,entry:{bindHash?:string;challengeHash?:string},
+ verifier?:string):Promise<boolean>{
+ if(entry.bindHash){
+  const cookie=ctx.googleBind||"";
+  if(!cookie||!hashEquals(await appAuthHash(cookie),entry.bindHash))return false;}
+ if(entry.challengeHash){
+  if(!verifier||!/^[A-Za-z0-9_-]{16,128}$/.test(verifier))return false;
+  if(!hashEquals(await appAuthHash(verifier),entry.challengeHash))return false;}
+ return true;}
 // Sekali pakai: entri dibakar sebelum dicek, sukses atau gagal.
-async function consumeGoogleCode(code:string,kind:GoogleCodeKind)
+async function consumeGoogleCode(code:string,kind:GoogleCodeKind,
+ ctx?:Ctx,verifier?:string)
  :Promise<number|null>{
  if(!/^[A-Za-z0-9_-]{20,128}$/.test(code))return null;
  const hash=await appAuthHash(code),entry=googleCodes.get(hash);
  if(entry)googleCodes.delete(hash);
  if(!entry||entry.kind!==kind||entry.exp<Date.now())return null;
+ if(ctx&&!await googleBindOk(ctx,entry,verifier))return null;
  return entry.userId;}
 // Pending TOTP tidak dibakar oleh kode salah (maks 5 percobaan), supaya
 // user bisa coba kode 30-detik berikutnya tanpa login Google ulang.
 async function peekGooglePending(code:string,kind:GoogleCodeKind)
- :Promise<{userId:number;attempts:number}|null>{
+ :Promise<{userId:number;attempts:number;bindHash?:string;challengeHash?:string}|null>{
  if(!/^[A-Za-z0-9_-]{20,128}$/.test(code))return null;
  const hash=await appAuthHash(code),entry=googleCodes.get(hash);
  if(!entry||entry.kind!==kind||entry.exp<Date.now()){
@@ -1194,7 +1268,7 @@ async function googleJwksKey(kid:string):Promise<CryptoKey|null>{
   const res=await googleFetchImpl(GOOGLE_JWKS_URL,
    {signal:AbortSignal.timeout(10000)});
   if(!res.ok)return null;
-  const body:any=await res.json().catch(()=>null);
+  const body:any=JSON.parse(await readTextCapped(res,262144).catch(()=>"null"));
   const keys=new Map<string,CryptoKey>();
   for(const jwk of Array.isArray(body?.keys)?body.keys:[]){
    if(jwk?.kty!=="RSA"||!jwk.kid||!jwk.n||!jwk.e)continue;
@@ -1279,13 +1353,24 @@ async function resolveGoogleUser(ctx:Ctx,site:SiteSettings,
  for(let n=2;taken.has(username.toLowerCase());n++)
   username=(base.slice(0,30-String(n).length)+n);
  const profileName=cleanProfileName(profile.name,username)||username;
- const [u]=await withPublicId(publicId=>db.insert(s.users).values({
-  publicId,username,profileName,email:profile.email,
-  passHash:NO_PASSWORD_HASH,googleSub:profile.sub,
-  role:real.length===0?"admin":"user",hue:265,exp:100}).returning());
+ const u=await withAuthLock(async()=>{
+  const rows=await db.select().from(s.users);
+  const again=rows.find(x=>x.googleSub===profile.sub);
+  if(again)return again;
+  if(rows.some(x=>x.email.toLowerCase()===profile.email))return null;
+  const takenNow=new Set(rows.map(x=>x.username.toLowerCase()));
+  let name=username;
+  for(let n=2;takenNow.has(name.toLowerCase());n++)
+   name=(base.slice(0,30-String(n).length)+n);
+  const realNow=rows.filter(x=>x.passHash!=="seeded-no-login");
+  const [row]=await withPublicId(publicId=>db.insert(s.users).values({
+   publicId,username:name,profileName,email:profile.email,
+   passHash:NO_PASSWORD_HASH,googleSub:profile.sub,
+   role:realNow.length===0?"admin":"user",hue:265,exp:100}).returning());
+  return row??null;}).catch(()=>null);
  if(!u)return{error:"Login Google gagal membuat akun. Coba lagi ya."};
  await setPref(ctx,u.id,"emailVerified","1");
- await notify(ctx,u.id,real.length===0
+ await notify(ctx,u.id,u.role==="admin"&&real.length===0
   ?"Welcome to Suica! You are the first account, so you have admin access."
   :"Welcome to Suica! Bookmark a series to start your library.","Account");
  return{user:u};}
@@ -1293,8 +1378,9 @@ const googleRedirectUri=(site:SiteSettings,ctx:Ctx)=>{
  const base=resetBaseUrl(site,ctx);
  return base?base+"/api/auth/google/callback":"";};
 // GET /api/auth/google/start[?mode=app] (index.ts): balas URL Google.
-export async function googleAuthStart(ctx:Ctx,mode:GoogleMode)
- :Promise<{ok:boolean;status:number;url?:string;message?:string}>{
+export async function googleAuthStart(ctx:Ctx,mode:GoogleMode,
+ appChallenge?:string)
+ :Promise<{ok:boolean;status:number;url?:string;message?:string;bind?:string}>{
  const key="google-start:"+ipOf(ctx);
  if(rateExceeded(key,20,10*60000))
   return{ok:false,status:429,message:"Terlalu banyak percobaan login Google. Tunggu beberapa menit lalu coba lagi ya."};
@@ -1308,16 +1394,23 @@ export async function googleAuthStart(ctx:Ctx,mode:GoogleMode)
  pruneGoogleMaps();
  const state=appAuthRandom(),nonce=appAuthRandom();
  const verifier=b64urlBytes(await sha256Bytes(googleProcSecret+":"+state));
+ // Web: secret ikatan di cookie HttpOnly (index.ts memasangnya dari
+ // field bind); app: challenge PKCE dari app (hash verifier-nya).
+ const bind=mode==="web"?appAuthRandom():"";
+ const challengeHash=mode==="app"&&appChallenge
+  &&/^[A-Za-z0-9_-]{16,128}$/.test(appChallenge)
+  ?appChallenge.toLowerCase():undefined;
  googleStates.set(await appAuthHash(state),{mode,
   nonceHash:await appAuthHash(nonce),
   verifierHash:await appAuthHash(verifier),redirectUri,
-  exp:Date.now()+GOOGLE_STATE_TTL_MS});
+  exp:Date.now()+GOOGLE_STATE_TTL_MS,
+  bindHash:bind?await appAuthHash(bind):undefined,challengeHash});
  const challenge=b64urlBytes(await sha256Bytes(verifier));
  const q=new URLSearchParams({client_id:site.googleClientId,redirect_uri:redirectUri,
   response_type:"code",scope:"openid email profile",state,nonce,
   code_challenge:challenge,code_challenge_method:"S256",
   prompt:"select_account"});
- return{ok:true,status:302,url:GOOGLE_AUTH_URL+"?"+q.toString()};}
+ return{ok:true,status:302,url:GOOGLE_AUTH_URL+"?"+q.toString(),bind:bind||undefined};}
 // GET /api/auth/google/callback (index.ts): selalu redirect — web ke
 // /?googleCode=|googleTotp=|googleError=, app ke suica://auth/google.
 // Token sesi/device tidak pernah lewat URL; hanya kode sekali pakai.
@@ -1335,6 +1428,11 @@ export async function googleAuthCallback(ctx:Ctx,
  if(entry)googleStates.delete(stateHash); // sekali pakai
  if(!entry||entry.exp<Date.now())
   return webErr("Sesi login Google kedaluwarsa atau tidak valid. Coba lagi ya.");
+ // Callback web harus datang dari browser yang memulai (cookie bind):
+ // link callback/kode curian tidak bisa menyelesaikan login di browser
+ // korban (login CSRF, audit #9).
+ if(entry.bindHash&&!await googleBindOk(ctx,entry))
+  return webErr("Sesi login Google tidak cocok dengan browser ini. Coba login Google lagi ya.");
  const fail=(msg:string)=>entry.mode==="app"
   ?"suica://auth/google?error="+encodeURIComponent(msg):webErr(msg);
  if(params.error||!params.code)
@@ -1353,7 +1451,7 @@ export async function googleAuthCallback(ctx:Ctx,
     redirect_uri:entry.redirectUri,grant_type:"authorization_code",
     code_verifier:verifier}).toString(),
    signal:AbortSignal.timeout(10000)});
-  const body:any=res.ok?await res.json().catch(()=>null):null;
+  const body:any=res.ok?JSON.parse(await readTextCapped(res,262144).catch(()=>"null")):null;
   if(body?.id_token)
    profile=await verifyGoogleIdToken(String(body.id_token),
     site.googleClientId,entry.nonceHash);
@@ -1367,22 +1465,24 @@ export async function googleAuthCallback(ctx:Ctx,
  if(site.maintenance&&user.role!=="admin")
   return fail(site.maintenanceMessage||"Suica sedang maintenance.");
  ctx.invalidateQueries();
+ const bind={bindHash:entry.bindHash,challengeHash:entry.challengeHash};
  if(entry.mode==="app"){
-  const code=await issueGoogleCode(user.id,"app");
+  const code=await issueGoogleCode(user.id,"app",bind);
   return "suica://auth/google?code="+encodeURIComponent(code);}
  if(user.totpEnabled&&user.totpSecret){
-  const pending=await issueGoogleCode(user.id,"totp-web");
+  const pending=await issueGoogleCode(user.id,"totp-web",bind);
   return "/?googleTotp="+encodeURIComponent(pending);}
- const code=await issueGoogleCode(user.id,"web");
+ const code=await issueGoogleCode(user.id,"web",bind);
  return "/?googleCode="+encodeURIComponent(code);}
 // Selesaikan langkah TOTP pending (web + app): cek kode authenticator,
 // bakar pending hanya saat sukses / percobaan habis.
 async function finishGoogleTotp(ctx:Ctx,pendingCode:string,totpCode:string,
- kind:GoogleCodeKind)
+ kind:GoogleCodeKind,verifier?:string)
  :Promise<{user:typeof s.users.$inferSelect}|{error:string}>{
  const entry=await peekGooglePending(pendingCode,kind);
- if(!entry)
-  return{error:"Sesi login Google kedaluwarsa. Coba login Google lagi ya."};
+ if(!entry||!await googleBindOk(ctx,entry,verifier)){
+  if(entry)await burnGooglePending(pendingCode);
+  return{error:"Sesi login Google kedaluwarsa. Coba login Google lagi ya."};}
  const db=ctx.db<typeof s>();
  const [user]=await db.select().from(s.users).where(eq(s.users.id,entry.userId));
  if(!user||user.banned){await burnGooglePending(pendingCode);
@@ -1391,7 +1491,7 @@ async function finishGoogleTotp(ctx:Ctx,pendingCode:string,totpCode:string,
  if(rateExceeded(key,5,15*60000))
   return{error:"Terlalu banyak percobaan kode authenticator. Tunggu 15 menit lalu coba lagi ya."};
  if(!user.totpEnabled||!user.totpSecret
-  ||!await verifyTotp(user.totpSecret,totpCode)){
+  ||!await verifyTotp(ctx,user.id,user.totpSecret,totpCode)){
   entry.attempts++;rateRecord(key,15*60000);
   if(entry.attempts>=5)await burnGooglePending(pendingCode);
   return{error:"Kode authenticator tidak valid. Coba kode berikutnya ya."};}
@@ -1479,11 +1579,21 @@ async function totpCode(secret:string,atMs:number):Promise<string>{
  const code=(((sig[off]??0)&127)<<24)|((sig[off+1]??0)<<16)|((sig[off+2]??0)<<8)|(sig[off+3]??0);
  return String(code%1000000).padStart(6,"0");
 }
-async function verifyTotp(secret:string,code:string):Promise<boolean>{
+// Anti-replay (audit #33): counter yang sudah diterima tidak bisa
+// dipakai lagi di jendela -30/0/+30 detik yang sama. Counter terakhir
+// disimpan di pref totpLastCounter; pemanggil wajib memberi ctx+userId.
+async function verifyTotp(ctx:Ctx,userId:number,secret:string,code:string)
+ :Promise<boolean>{
  const clean=String(code||"").replace(/\s/g,"");
  if(!/^\d{6}$/.test(clean))return false;
  const now=Date.now();
- for(const drift of[-30000,0,30000])if(await totpCode(secret,now+drift)===clean)return true;
+ for(const drift of[-30000,0,30000]){
+  if(await totpCode(secret,now+drift)!==clean)continue;
+  const counter=Math.floor((now+drift)/30000);
+  const last=Number(await getPref(ctx,userId,"totpLastCounter"))||0;
+  if(counter<=last)return false;
+  await setPref(ctx,userId,"totpLastCounter",String(counter));
+  return true;}
  return false;
 }
 async function sha256Hex(text:string):Promise<string>{
@@ -1493,7 +1603,7 @@ async function sha256Hex(text:string):Promise<string>{
 async function setPref(ctx:Ctx,userId:number,key:string,value:string){
  const db=ctx.db<typeof s>();
  await db.delete(s.prefs).where(and(eq(s.prefs.userId,userId),eq(s.prefs.key,key)));
- if(value!=="")await db.insert(s.prefs).values({userId,key,value});
+ if(value!=="")await db.insert(s.prefs).values({userId,key,value}).onConflictDoUpdate({target:[s.prefs.userId,s.prefs.key],set:{value}});
 }
 async function getPref(ctx:Ctx,userId:number,key:string):Promise<string>{
  const [row]=await ctx.db<typeof s>().select().from(s.prefs)
@@ -1525,6 +1635,20 @@ async function clearResetPrefs(ctx:Ctx,userId:number){
  await setPref(ctx,userId,"resetCode","");
  await setPref(ctx,userId,"resetCodeExp","");
  await setPref(ctx,userId,"resetAttempts","");}
+// Verifikasi ulang password untuk perubahan sensitif (audit #49):
+// bucket gagal per akun+IP, 10 gagal/15 menit, bersih saat sukses.
+// Akun Google tanpa password lolos (tidak ada yang diverifikasi).
+async function reauthOk(ctx:Ctx,user:typeof s.users.$inferSelect,
+ password:string,msg="Password is incorrect.")
+ :Promise<{ok:false;message:string}|null>{
+ if(!hasPassword(user))return null;
+ const key="reauth:"+ipOf(ctx)+":"+user.id;
+ if(rateExceeded(key,10,15*60000))
+  return{ok:false,message:"Too many password attempts. Wait 15 minutes and try again."};
+ if(!await verifyPassword(user.passHash,password)){
+  rateRecord(key,15*60000);return{ok:false,message:msg};}
+ rateClear(key);return null;}
+
 // ---------- Premium benefits (server-enforced) ----------
 // Premium = pref "premium" non-kosong (di-grant admin). Admin ikut dapat
 // benefit fungsional (early/offline/listen/tema/quota/ads-free), tapi flag
@@ -1967,23 +2091,31 @@ const roleRank=(r:string)=>({Leader:4,Administrator:3,Moderator:3,Uploader:2,Mem
 async function loadBadgeData(ctx:Ctx,users:(typeof s.users.$inferSelect)[],
  premiumIds:Set<number>,premiumEnabled=true):Promise<Map<number,{stats:BadgeStats;equippedBadges:string[];showNameBadges:boolean}>>{
  const db=ctx.db<typeof s>();
+ // Scope ke user yang diminta (audit #38): jalur non-bootstrap (profil
+ // guest, badges, chat) tidak lagi memindai 15 tabel aktivitas penuh.
+ // Bootstrap memang meminta semua user, hasilnya sama.
+ const ids=users.map(u=>u.id);
+ if(!ids.length)return new Map();
  const [bookmarks,ratings,reads,comments,posts,lists,moments,groupPosts,
-  communityPosts,members,groups,chapters,series,equippedRows,showRows]=await Promise.all([
-  db.select({userId:s.bookmarks.userId,seriesId:s.bookmarks.seriesId,status:s.bookmarks.status}).from(s.bookmarks),
-  db.select({userId:s.ratings.userId}).from(s.ratings),
-  db.select({userId:s.chapterReads.userId,finishedAt:s.chapterReads.finishedAt}).from(s.chapterReads),
-  db.select({userId:s.comments.userId,likes:s.comments.likes,hidden:s.comments.hidden,kind:s.comments.kind,createdAt:s.comments.createdAt}).from(s.comments),
-  db.select({userId:s.posts.userId,channel:s.posts.channel,parentId:s.posts.parentId,likes:s.posts.likes,hidden:s.posts.hidden,createdAt:s.posts.createdAt}).from(s.posts),
-  db.select({userId:s.lists.userId}).from(s.lists),
-  db.select({userId:s.moments.userId,likes:s.moments.likes}).from(s.moments),
-  db.select({userId:s.groupPosts.userId,likes:s.groupPosts.likes,createdAt:s.groupPosts.createdAt}).from(s.groupPosts),
-  db.select({userId:s.communityPosts.userId,likes:s.communityPosts.likes,hidden:s.communityPosts.hidden,createdAt:s.communityPosts.createdAt}).from(s.communityPosts),
-  db.select({userId:s.groupMembers.userId,groupId:s.groupMembers.groupId,role:s.groupMembers.role}).from(s.groupMembers),
-  db.select({id:s.groups.id,type:s.groups.type,ownerId:s.groups.ownerId}).from(s.groups),
-  db.select({uploaderId:s.chapters.uploaderId,status:s.chapters.status}).from(s.chapters),
-  db.select({id:s.series.id,type:s.series.type,genres:s.series.genres}).from(s.series),
-  db.select().from(s.prefs).where(eq(s.prefs.key,"equippedBadges")),
-  db.select().from(s.prefs).where(eq(s.prefs.key,"showNameBadges"))]);
+  communityPosts,members,groups,chapters,equippedRows,showRows]=await Promise.all([
+  db.select({userId:s.bookmarks.userId,seriesId:s.bookmarks.seriesId,status:s.bookmarks.status}).from(s.bookmarks).where(inArray(s.bookmarks.userId,ids)),
+  db.select({userId:s.ratings.userId}).from(s.ratings).where(inArray(s.ratings.userId,ids)),
+  db.select({userId:s.chapterReads.userId,finishedAt:s.chapterReads.finishedAt}).from(s.chapterReads).where(inArray(s.chapterReads.userId,ids)),
+  db.select({userId:s.comments.userId,likes:s.comments.likes,hidden:s.comments.hidden,kind:s.comments.kind,createdAt:s.comments.createdAt}).from(s.comments).where(inArray(s.comments.userId,ids)),
+  db.select({userId:s.posts.userId,channel:s.posts.channel,parentId:s.posts.parentId,likes:s.posts.likes,hidden:s.posts.hidden,createdAt:s.posts.createdAt}).from(s.posts).where(inArray(s.posts.userId,ids)),
+  db.select({userId:s.lists.userId}).from(s.lists).where(inArray(s.lists.userId,ids)),
+  db.select({userId:s.moments.userId,likes:s.moments.likes}).from(s.moments).where(inArray(s.moments.userId,ids)),
+  db.select({userId:s.groupPosts.userId,likes:s.groupPosts.likes,createdAt:s.groupPosts.createdAt}).from(s.groupPosts).where(inArray(s.groupPosts.userId,ids)),
+  db.select({userId:s.communityPosts.userId,likes:s.communityPosts.likes,hidden:s.communityPosts.hidden,createdAt:s.communityPosts.createdAt}).from(s.communityPosts).where(inArray(s.communityPosts.userId,ids)),
+  db.select({userId:s.groupMembers.userId,groupId:s.groupMembers.groupId,role:s.groupMembers.role}).from(s.groupMembers).where(inArray(s.groupMembers.userId,ids)),
+  db.select({id:s.groups.id,type:s.groups.type,ownerId:s.groups.ownerId}).from(s.groups).where(inArray(s.groups.ownerId,ids)),
+  db.select({uploaderId:s.chapters.uploaderId,status:s.chapters.status}).from(s.chapters).where(inArray(s.chapters.uploaderId,ids)),
+  db.select().from(s.prefs).where(and(eq(s.prefs.key,"equippedBadges"),inArray(s.prefs.userId,ids))),
+  db.select().from(s.prefs).where(and(eq(s.prefs.key,"showNameBadges"),inArray(s.prefs.userId,ids)))]);
+ const bookmarkSeriesIds=[...new Set(bookmarks.map(b=>b.seriesId))];
+ const series=bookmarkSeriesIds.length
+  ?await db.select({id:s.series.id,type:s.series.type,genres:s.series.genres})
+   .from(s.series).where(inArray(s.series.id,bookmarkSeriesIds)):[];
  const seriesById=new Map(series.map(x=>[x.id,x]));
  const out=new Map<number,{stats:BadgeStats;equippedBadges:string[];showNameBadges:boolean}>();
  const groupIdsOf=new Map<number,Set<number>>();
@@ -2220,6 +2352,13 @@ async function resolveSource(ctx:Ctx,user:typeof s.users.$inferSelect,p:any){
    return{ok:false as const,message:UPLOAD_DENIED,group:null,sourceType:type,sourceName:""};
   const name=String(p.sourceName||"").trim().slice(0,60);
   if(name.length<2)return{ok:false as const,message:"Enter the translator credit for this source (e.g. the scanlation team name).",group:null,sourceType:type,sourceName:name};
+  // Kredit teks bebas tidak boleh menyamar jadi grup yang sudah ada
+  // (audit #61), kecuali publisher memang anggota grup itu / admin.
+  if(user.role!=="admin"){
+   const clash=(await ctx.db<typeof s>().select().from(s.groups)
+    .where(sql`lower(${s.groups.name})=${name.toLowerCase()}`))[0];
+   if(clash&&!(await uploadGroupsForUser(ctx,user)).some(g=>g.id===clash.id))
+    return{ok:false as const,message:"“"+clash.name+"” is an existing group. Publish under that group if you are a member, or use a different credit name.",group:null,sourceType:type,sourceName:name};}
   return{ok:true as const,message:"",group:null,sourceType:type,sourceName:name};}
  // Group source: an explicitly chosen group must be one the user can
  // publish under; no group chosen defaults to their first uploader group.
@@ -2697,6 +2836,11 @@ export const Actions={
   const novelSeriesIds=new Set(allSeries.filter(x=>x.type==="Novel").map(x=>x.id));
   const payload=JSON.stringify({me:pubMeUser,site:publicSite(site,viewerPremium),series:seriesOut,
    chapters:allChapters.filter(c=>visibleChapterIds.has(c.id)).map(c=>({...c,
+    // Catatan reviewer internal (audit #37): hanya admin, uploader
+    // chapter, atau anggota grup upload-nya yang menerima isinya.
+    reviewNote:user&&(user.role==="admin"||c.uploaderId===user.id
+     ||(c.groupId!=null&&mine.uploadGroupIds.includes(c.groupId)))
+     ?c.reviewNote:"",
     earlyAccess:c.status==="scheduled"&&site.premiumEnabled,
     // Nama grup pengunggah per chapter untuk badge daftar chapter;
     // null untuk Official/credit/uploader individu.
@@ -2759,7 +2903,7 @@ export const Actions={
   const c=newCaptchaChallenge();
   return{ok:true,message:"",data:JSON.stringify({mode:"slider",id:c.id})};
  }}),
- auth:defineAction({description:"Registers or signs in a Suica account; the first account becomes admin. Forgot/resetLink handle password reset via an emailed link.",request:z.object({mode:z.enum(["register","login","reset","forgot","resetLink","verifyLink"]),username:z.string().trim().max(30).default(""),profileName:z.string().trim().max(60).default(""),email:z.string().trim().max(120).default(""),password:z.string().max(200).default(""),confirmPassword:z.string().max(200).default(""),code:z.string().trim().max(10).default(""),token:z.string().trim().max(200).default(""),captchaId:z.string().max(80).default(""),captchaHoneypot:z.string().max(200).default(""),captchaHoldMs:z.number().min(0).max(120000).default(0),turnstileToken:z.string().max(4000).default("")}),response:ok,async handler(ctx,args){
+ auth:defineAction({description:"Registers or signs in a Suica account; the first account becomes admin. Forgot/resetLink handle password reset via an emailed link.",request:z.object({mode:z.enum(["register","login","reset","forgot","resetLink","verifyLink","resetInfo"]),username:z.string().trim().max(30).default(""),profileName:z.string().trim().max(60).default(""),email:z.string().trim().max(120).default(""),password:z.string().max(200).default(""),confirmPassword:z.string().max(200).default(""),code:z.string().trim().max(10).default(""),token:z.string().trim().max(200).default(""),captchaId:z.string().max(80).default(""),captchaHoneypot:z.string().max(200).default(""),captchaHoldMs:z.number().min(0).max(120000).default(0),turnstileToken:z.string().max(4000).default("")}),response:ok,async handler(ctx,args){
   const db=ctx.db<typeof s>();const site=await getSite(ctx);
   const acctKey=args.mode+":"+ipOf(ctx)+":"+args.username.toLowerCase();
   const ipKey=args.mode+":"+ipOf(ctx);
@@ -2820,6 +2964,27 @@ export const Actions={
    if(!already)await addExp(ctx,u.id,20);
    ctx.invalidateQueries();
    return{ok:true,message:"Email verified. Developer and group creation are unlocked."};}
+  // Info akun pemilik link reset (audit #42): form menampilkan akun
+  // tujuan (username + email tersamar) SEBELUM password diganti, supaya
+  // link milik orang lain tidak diam-diam membuat korban login sebagai
+  // penyerang. Token tidak dibakar di sini; rate limit sama resetLink.
+  if(args.mode==="resetInfo"){
+   if(rateExceeded(ipKey,20,15*60000))
+    return{ok:false,message:"Too many reset attempts. Wait 15 minutes and try again."};
+   const invalid={ok:false,message:"That reset link is invalid or has expired. Request a new one from Sign in → Forgot password."};
+   if(!/^[A-Za-z0-9_-]{32,128}$/.test(args.token)){rateRecord(ipKey,15*60000);return invalid;}
+   const hash=await resetTokenHash(args.token);
+   const [row]=await db.select().from(s.prefs)
+    .where(and(eq(s.prefs.key,"resetTokenHash"),eq(s.prefs.value,hash)));
+   if(!row||!hashEquals(row.value,hash)){rateRecord(ipKey,15*60000);return invalid;}
+   const exp=Number(await getPref(ctx,row.userId,"resetTokenExp"))||0;
+   if(Date.now()>exp){rateRecord(ipKey,15*60000);return invalid;}
+   const [u]=await db.select().from(s.users).where(eq(s.users.id,row.userId));
+   if(!u||u.banned)return invalid;
+   const [local,dom]=u.email.split("@");
+   const masked=(local!.slice(0,1)||"*")+"***@"+(dom||"");
+   return{ok:true,message:"",data:JSON.stringify(
+    {username:u.username,emailMasked:masked})};}
   // Tukar token link reset jadi password baru: hash dicocokkan, token
   // langsung dibakar (sekali pakai), semua sesi lama ditutup.
   if(args.mode==="resetLink"||args.mode==="reset"){
@@ -2850,8 +3015,9 @@ export const Actions={
    // (sesi web, token mobile, API key) sebelum sesi baru dibuat.
    await setPref(ctx,u.id,"passwordPreVerify","");
    await revokeCredentials(ctx,u.id);
-   const token=appAuthRandom();await db.insert(s.sessions).values({token,userId:u.id});
-   ctx.invalidateQueries();return{ok:true,message:"Password reset. Welcome back, "+displayName(u)+"!",token};
+   // Tanpa auto-login (audit #42): sesi baru tidak diterbitkan dari
+   // link reset; user masuk sendiri dengan password barunya.
+   ctx.invalidateQueries();return{ok:true,message:"Password reset for @"+u.username+". Sign in with your new password."};
   }
   if(args.mode==="register"){
    if(!args.username||!args.password)return{ok:false,message:"Enter your username and password."};
@@ -2876,10 +3042,19 @@ export const Actions={
     return{ok:false,message:"That email is already registered. Sign in, or reset your password from Sign in → Forgot password."};
    rateRecord(ipKey,60*60000);
    const passHash=await hashPassword(args.password);
-   const [u]=await withPublicId(publicId=>db.insert(s.users).values({publicId,username:args.username,profileName,email:args.email,passHash,role:real.length===0?"admin":"user",hue:265,exp:100}).returning());
-   if(!u)return{ok:false,message:"Registration failed."};
+   // Klaim username/email + slot admin pertama di dalam mutex dengan
+   // cek ulang (audit #25): dua register bersamaan tidak bisa sama-
+   // sama jadi admin / duplikat; unique index jadi backstop.
+   const u=await withAuthLock(async()=>{
+    const rows=await db.select().from(s.users);
+    if(rows.some(x=>x.username.toLowerCase()===args.username.toLowerCase()
+     ||x.email.toLowerCase()===args.email.trim().toLowerCase()))return null;
+    const realNow=rows.filter(x=>x.passHash!=="seeded-no-login");
+    const [row]=await withPublicId(publicId=>db.insert(s.users).values({publicId,username:args.username,profileName,email:args.email,passHash,role:realNow.length===0?"admin":"user",hue:265,exp:100}).returning());
+    return row??null;}).catch(()=>null);
+   if(!u)return{ok:false,message:"That username or email is already registered. Sign in, or reset your password from Sign in → Forgot password."};
    const token=crypto.randomUUID();await db.insert(s.sessions).values({token,userId:u.id});
-   await notify(ctx,u.id,real.length===0?"Welcome to Suica! You are the first account, so you have admin access.":"Welcome to Suica! Bookmark a series to start your library.","Account");
+   await notify(ctx,u.id,u.role==="admin"?"Welcome to Suica! You are the first account, so you have admin access.":"Welcome to Suica! Bookmark a series to start your library.","Account");
    let verifyNote="";
    if(site.emailVerificationRequired&&emailConfigured(site)&&u.role!=="admin"){
     const sent=await sendVerifyEmailLink(ctx,site,u);
@@ -2900,7 +3075,7 @@ export const Actions={
   if(u.banned)return{ok:false,message:"This account has been banned by an admin."};
   if(u.totpEnabled&&u.totpSecret){
    if(!args.code.trim())return{ok:false,message:"Enter the 6-digit code from your authenticator app.",data:"totp-required"};
-   if(!await verifyTotp(u.totpSecret,args.code)){
+   if(!await verifyTotp(ctx,u.id,u.totpSecret,args.code)){
     rateRecord(acctKey,15*60000);rateRecord(ipKey,15*60000);
     return{ok:false,message:"That authenticator code is not valid. Try the next code.",data:"totp-required"};}}
   rateClear(acctKey);
@@ -2909,7 +3084,7 @@ export const Actions={
   const token=crypto.randomUUID();await db.insert(s.sessions).values({token,userId:u.id});ctx.invalidateQueries();
   return{ok:true,message:"Welcome back, "+displayName(u)+"!",token};
  }}),
- appAuthCode:defineAction({description:"Issues a one-time code so the Suica Android app can finish a web sign-in (Turnstile stays on the web).",request:z.object({token:z.string().max(200),state:z.string().regex(/^[A-Za-z0-9_-]{16,128}$/)}),response:ok,async handler(ctx,args){
+ appAuthCode:defineAction({description:"Issues a one-time code so the Suica Android app can finish a web sign-in (Turnstile stays on the web).",request:z.object({token:z.string().max(200),state:z.string().regex(/^[A-Za-z0-9_-]{16,128}$/),challenge:z.string().regex(/^[A-Za-z0-9_-]{16,128}$/).optional()}),response:ok,async handler(ctx,args){
   const user=await me(ctx,args.token);
   if(!user||user.banned)return{ok:false,message:"Sign in on the web first, then return to the app."};
   const key="app-auth-code:"+user.id;
@@ -2917,16 +3092,18 @@ export const Actions={
   rateRecord(key,10*60000);
   const code=appAuthRandom(),now=Date.now();
   for(const[k,v]of appAuthCodes)if(v.exp<now)appAuthCodes.delete(k);
-  appAuthCodes.set(await appAuthHash(code),{userId:user.id,stateHash:await appAuthHash(args.state),exp:now+2*60000});
+  appAuthCodes.set(await appAuthHash(code),{userId:user.id,stateHash:await appAuthHash(args.state),challengeHash:args.challenge?args.challenge.toLowerCase():undefined,exp:now+2*60000});
   return{ok:true,message:"Returning to the Suica app…",data:code};
  }}),
- appAuthExchange:defineAction({description:"Exchanges a one-time web sign-in code from the Android deep link for an app session.",request:z.object({code:z.string().min(20).max(128),state:z.string().regex(/^[A-Za-z0-9_-]{16,128}$/)}),response:ok,async handler(ctx,args){
+ appAuthExchange:defineAction({description:"Exchanges a one-time web sign-in code from the Android deep link for an app session.",request:z.object({code:z.string().min(20).max(128),state:z.string().regex(/^[A-Za-z0-9_-]{16,128}$/),verifier:z.string().regex(/^[A-Za-z0-9_-]{16,128}$/).optional()}),response:ok,async handler(ctx,args){
   const key="app-auth-exchange:"+ipOf(ctx);
   if(rateExceeded(key,20,10*60000))return{ok:false,message:"Too many app sign-in attempts. Wait a few minutes and try again."};
   rateRecord(key,10*60000);
   const hash=await appAuthHash(args.code),entry=appAuthCodes.get(hash);
   if(entry)appAuthCodes.delete(hash); // sekali pakai, sukses atau gagal
-  if(!entry||entry.exp<Date.now()||entry.stateHash!==await appAuthHash(args.state))
+  if(!entry||entry.exp<Date.now()||entry.stateHash!==await appAuthHash(args.state)
+   ||(entry.challengeHash&&(!args.verifier
+     ||!hashEquals(await appAuthHash(args.verifier),entry.challengeHash))))
    return{ok:false,message:"That app sign-in link expired. Tap Masuk lewat web in the app and try again."};
   const db=ctx.db<typeof s>();
   const [u]=await db.select().from(s.users).where(eq(s.users.id,entry.userId));
@@ -2940,13 +3117,14 @@ export const Actions={
   const key="google-exchange:"+ipOf(ctx);
   if(rateExceeded(key,20,10*60000))return{ok:false,message:"Terlalu banyak percobaan login Google. Tunggu beberapa menit lalu coba lagi ya."};
   rateRecord(key,10*60000);
-  const userId=await consumeGoogleCode(args.code,"web");
+  const userId=await consumeGoogleCode(args.code,"web",ctx);
   if(!userId)return{ok:false,message:"Kode login Google kedaluwarsa atau sudah dipakai. Coba login Google lagi ya."};
   const db=ctx.db<typeof s>();
   const [u]=await db.select().from(s.users).where(eq(s.users.id,userId));
   if(!u||u.banned)return{ok:false,message:"Akun ini tidak bisa masuk."};
   if(u.totpEnabled&&u.totpSecret){
-   const pending=await issueGoogleCode(u.id,"totp-web");
+   const pending=await issueGoogleCode(u.id,"totp-web",
+    ctx.googleBind?{bindHash:await appAuthHash(ctx.googleBind)}:undefined);
    return{ok:false,message:"Masukkan kode authenticator kamu untuk menyelesaikan login Google.",data:JSON.stringify({totpRequired:true,pendingCode:pending})};}
   const token=appAuthRandom();await db.insert(s.sessions).values({token,userId:u.id});
   ctx.invalidateQueries();
@@ -3041,6 +3219,21 @@ export const Actions={
   const db=ctx.db<typeof s>();const p=JSON.parse(args.payload||"{}");const uid=user.id;let message="Done.";
   const site=await getSite(ctx);
   if(site.maintenance&&user.role!=="admin")return{ok:false,message:site.maintenanceMessage||"Suica is under maintenance."};
+  // Rate limit generik per user (audit #35/#46): vote/like, posting,
+  // dan report tidak bisa di-spam tanpa batas; batas longgar untuk
+  // pemakaian normal.
+  const actRate=(bucket:string,limit:number)=>{
+   const key="act:"+bucket+":"+uid;
+   if(rateExceeded(key,limit,10*60000))return true;
+   rateRecord(key,10*60000);return false;};
+  if(/^(like|dislike|vote|pollVote|sourceVote)/.test(args.kind)
+   &&actRate("vote",240))
+   return{ok:false,message:"Too many votes in a short time. Wait a few minutes and try again."};
+  if(["comment","post","groupPost","communityPost"].includes(args.kind)
+   &&actRate("post",120))
+   return{ok:false,message:"Too many posts in a short time. Wait a few minutes and try again."};
+  if(args.kind==="report"&&actRate("report",30))
+   return{ok:false,message:"Too many reports in a short time. Wait a few minutes and try again."};
   // Mandatory email verification only bites while the email provider can actually send
   // the code; reading, bookmarking, and verifying itself stay open.
   if(site.emailVerificationRequired&&emailConfigured(site)&&user.role!=="admin"
@@ -3058,7 +3251,7 @@ export const Actions={
      // Catatan bookmark dipertahankan saat status diganti; hanya ikut
      // terhapus bila bookmark-nya sendiri dihapus.
      const [prevBm]=await db.select().from(s.bookmarks).where(and(eq(s.bookmarks.userId,uid),eq(s.bookmarks.seriesId,p.seriesId)));
-     await db.delete(s.bookmarks).where(and(eq(s.bookmarks.userId,uid),eq(s.bookmarks.seriesId,p.seriesId)));if(p.status){await db.insert(s.bookmarks).values({userId:uid,seriesId:p.seriesId,status:p.status,note:prevBm?.note||""});await addExp(ctx,uid,5);message="Saved as "+p.status+".";}else message="Bookmark removed.";break;}
+     await db.delete(s.bookmarks).where(and(eq(s.bookmarks.userId,uid),eq(s.bookmarks.seriesId,p.seriesId)));if(p.status){await db.insert(s.bookmarks).values({userId:uid,seriesId:p.seriesId,status:p.status,note:prevBm?.note||""}).onConflictDoNothing();await addExp(ctx,uid,5);message="Saved as "+p.status+".";}else message="Bookmark removed.";break;}
    case "bookmarkNote":{const [nser]=await db.select().from(s.series).where(eq(s.series.id,p.seriesId));
      if(!nser||!await canViewSeries(ctx,user,nser))return{ok:false,message:"That series is not available."};
      // Catatan hanya untuk bookmark milik sendiri; tanpa bookmark, tolak.
@@ -3080,7 +3273,7 @@ export const Actions={
      await db.delete(s.ratings).where(and(eq(s.ratings.userId,uid),eq(s.ratings.seriesId,p.seriesId)));
      // created_at buat sort rating per timeframe (API-1); rating lama
      // NULL = periode tidak diketahui, tidak ikut hitungan periode.
-     await db.insert(s.ratings).values({userId:uid,seriesId:p.seriesId,score,createdAt:new Date()});
+     await db.insert(s.ratings).values({userId:uid,seriesId:p.seriesId,score,createdAt:new Date()}).onConflictDoNothing();
      if(!prevRating)await addExp(ctx,uid,3);
      message="Rated "+score+"/10.";break;}
    case "comment":{if(!site.commentsOpen&&user.role!=="admin")return{ok:false,message:"Comments are off for now."};
@@ -3145,7 +3338,8 @@ export const Actions={
       if(!site.communityPostingEnabled&&user.role!=="admin")
        return{ok:false,message:"Community posting is off for now."};
       const [cpAuthor]=await db.select().from(s.users).where(eq(s.users.id,cp.userId));
-      const blocks=await db.select().from(s.blocked);
+      const blocks=cpAuthor?await db.select().from(s.blocked)
+       .where(or(eq(s.blocked.userId,uid),eq(s.blocked.userId,cpAuthor.id))):[];
       if(cpAuthor&&cpAuthor.id!==uid&&blocks.some(b=>
         (b.userId===uid&&b.name.toLowerCase()===cpAuthor.username.toLowerCase())
         ||(b.userId===cpAuthor.id&&b.name.toLowerCase()===user.username.toLowerCase())))
@@ -3260,7 +3454,7 @@ export const Actions={
      if(ex){await db.delete(s.listItems).where(eq(s.listItems.id,ex.id));message="Removed from list.";}
      else{const [iser]=await db.select().from(s.series).where(eq(s.series.id,p.seriesId));
       if(!iser||!await canViewSeries(ctx,user,iser))return{ok:false,message:"That series is not available."};
-      await db.insert(s.listItems).values({listId:p.listId,seriesId:p.seriesId});message="Added to list.";}break;}
+      await db.insert(s.listItems).values({listId:p.listId,seriesId:p.seriesId}).onConflictDoNothing();message="Added to list.";}break;}
    case "deleteList":{const [lst]=await db.select().from(s.lists).where(eq(s.lists.id,p.id));
      if(!lst||lst.userId!==uid)return{ok:false,message:"That list no longer exists."};
      await db.delete(s.listItems).where(eq(s.listItems.listId,p.id));
@@ -3279,13 +3473,18 @@ export const Actions={
    case "searchCandidates":{
      const access=await requireUploadAccess(ctx,user,p.groupId);
      if(!access.ok)return{ok:false,message:access.message};
+     const candKey="searchCandidates:"+uid;
+     if(rateExceeded(candKey,30,10*60000))
+      return{ok:false,message:"Too many candidate searches. Wait a few minutes and try again."};
+     rateRecord(candKey,10*60000);
      const q=String(p.query||"").trim().slice(0,120);
      if(q.length<2)return{ok:false,message:"Type at least 2 characters to search."};
      const out:any[]=[];
      const fetchJson=async(url:string):Promise<any>=>{
       const ctl=new AbortController();const timer=setTimeout(()=>ctl.abort(),9000);
       try{const r=await fetch(url,{signal:ctl.signal,headers:{accept:"application/json","user-agent":"Suica/1.0 (series duplicate check)"}});
-       if(!r.ok)return null;return await r.json();}catch{return null;}finally{clearTimeout(timer);}};
+       if(!r.ok){await r.body?.cancel().catch(()=>undefined);return null;}
+       return JSON.parse(await readTextCapped(r,2097152));}catch{return null;}finally{clearTimeout(timer);}};
      // Comics: MangaDex public API (metadata only; the series is created on Suica).
      const md=await fetchJson("https://api.mangadex.org/manga?limit=8&title="+encodeURIComponent(q)
       +"&includes[]=author&includes[]=artist&includes[]=cover_art"
@@ -3319,7 +3518,8 @@ export const Actions={
       const ctl=new AbortController();const timer=setTimeout(()=>ctl.abort(),9000);
       try{const r=await fetch(url,{signal:ctl.signal,headers:{accept:"text/html",
        "user-agent":"Suica/1.0 (series duplicate check)"}});
-       return r.ok?await r.text():"";}catch{return "";}finally{clearTimeout(timer);}};
+       if(!r.ok){await r.body?.cancel().catch(()=>undefined);return "";}
+       return await readTextCapped(r,2097152);}catch{return "";}finally{clearTimeout(timer);}};
      const enCards=parseWebtoonEnCandidates(await fetchText(
       "https://www.webtoons.com/en/search/originals?keyword="+encodeURIComponent(q)));
      for(const c of enCards){
@@ -3336,7 +3536,8 @@ export const Actions={
        headers:{accept:"application/json","content-type":"application/json",
         "user-agent":"Suica/1.0 (series duplicate check)"},
        body:JSON.stringify(body)});
-       if(!r.ok)return null;return await r.json();}catch{return null;}
+       if(!r.ok){await r.body?.cancel().catch(()=>undefined);return null;}
+       return JSON.parse(await readTextCapped(r,2097152));}catch{return null;}
       finally{clearTimeout(timer);}};
      const [anilist,kitsu,syosetu,googleBooks,ol]=await Promise.all([
       fetchJsonPost("https://graphql.anilist.co",{
@@ -3399,6 +3600,12 @@ export const Actions={
       if(sniffImage(coverBytes)!==mime)return{ok:false,message:"That cover file is not a valid image."};
       coverExt=ext;coverMime=mime;}
      else if(p.candidateCoverUrl){
+      // Fetch cover eksternal dibatasi per akun (batch C lanjutan):
+      // katalog/cover tidak bisa dipakai menghabiskan bandwidth server.
+      const coverKey="candidateCover:"+uid;
+      if(rateExceeded(coverKey,20,60*60000))
+       return{ok:false,message:"Too many cover imports. Wait a while and try again."};
+      rateRecord(coverKey,60*60000);
       try{
        const allowed=allowedCandidateCoverUrl(p.candidateCoverUrl);
        if(!allowed)throw new Error("host");
@@ -3406,11 +3613,11 @@ export const Actions={
        const ctl=new AbortController();const timer=setTimeout(()=>ctl.abort(),9000);
        // Thumbnail Naver menolak hotlink tanpa Referer comic.naver.com
        // (403); host kandidat lain tidak perlu header tambahan.
-       const r=await fetch(u.toString(),{signal:ctl.signal,
+       const r=await fetch(u.toString(),{signal:ctl.signal,redirect:"error",
         headers:u.hostname.endsWith("pstatic.net")?{referer:u.hostname==="image-comic.pstatic.net"?"https://comic.naver.com/":"https://www.webtoons.com/"}:undefined});
        clearTimeout(timer);
        if(!r.ok)throw new Error("fetch");
-       const buf=new Uint8Array(await r.arrayBuffer());
+       const buf=await readBodyCapped(r,4000000);
        const mime=sniffImage(buf);
        if(!mime||mime==="image/gif"||buf.length>4000000)throw new Error("image");
        coverBytes=buf;coverMime=mime;coverExt=AVATAR_TYPES[mime]!;
@@ -3470,7 +3677,26 @@ export const Actions={
      let bytes:Uint8Array;try{bytes=fromBase64(data);}catch{return{ok:false,message:"That page image could not be read. Try another file."};}
      if(bytes.length>pageMaxBytes)return{ok:false,message:"That page image is too large even after compression (max "+site.chapterPageMaxMb+" MB per page)."};
      if(sniffImage(bytes)!==mime)return{ok:false,message:"That file is not a valid "+ext.toUpperCase()+" image."};
+     // Kuota + cleanup orphan (audit #34): upload yang belum menempel
+     // ke chapter dicatat; maks 3x batas halaman per chapter yang
+     // belum terpakai per user, orphan >24 jam dibuang (blob+baris,
+     // maks 50 per upload) sebelum upload baru diterima.
+     const cutoff=new Date(Date.now()-DAY);
+     const stale=await db.select().from(s.chapterPageUploads)
+      .where(sql`${s.chapterPageUploads.createdAt} < ${cutoff.getTime()}`)
+      .limit(50);
+     for(const row of stale){
+      const [ref]=await db.select({id:s.chapterPages.id}).from(s.chapterPages)
+       .where(eq(s.chapterPages.blobKey,row.blobKey));
+      if(!ref)await ctx.blobs.delete(row.blobKey).catch(()=>undefined);
+      await db.delete(s.chapterPageUploads)
+       .where(eq(s.chapterPageUploads.id,row.id));}
+     const pending=await db.select({id:s.chapterPageUploads.id})
+      .from(s.chapterPageUploads).where(eq(s.chapterPageUploads.userId,uid));
+     if(pending.length>=site.chapterMaxPages*3)
+      return{ok:false,message:"Too many page uploads are waiting to be published. Publish or discard the current chapter draft first, then upload more pages."};
      const put=await ctx.blobs.put("chapter-pages/"+uid+"/"+uploadId+"/"+index+"."+ext,bytes,{contentType:mime});
+     await db.insert(s.chapterPageUploads).values({userId:uid,blobKey:put.stored});
      return{ok:true,message:"Page "+(index+1)+" uploaded."+(put.note?" "+put.note:""),data:put.stored};}
    case "createChapter":{const access=await resolveSource(ctx,user,p);
      if(!access.ok)return{ok:false,message:access.message};
@@ -3644,16 +3870,19 @@ export const Actions={
      await db.delete(s.chapters).where(eq(s.chapters.id,ch.id));
      message=ch.status==="published"?"Chapter deleted.":"Upload deleted.";break;}
    case "deleteSeries":{const [ser]=await db.select().from(s.series).where(eq(s.series.id,p.id));
-     if(ser&&await canManageSeries(ctx,user,ser)){await deleteSeriesCascade(ctx,p.id);message="Series deleted.";}
-     else return{ok:false,message:"Only an uploader-group member who manages this series, or an admin, can delete it."};break;}
+     if(!ser||!await canManageSeries(ctx,user,ser))
+      return{ok:false,message:"Only an uploader-group member who manages this series, or an admin, can delete it."};
+     const strong=await strongDeleteOk(ctx,user,ser.title,p);
+     if(strong)return strong;
+     await deleteSeriesCascade(ctx,p.id);message="Series deleted.";break;}
    case "history":{const [hch]=await db.select().from(s.chapters).where(eq(s.chapters.id,p.chapterId));
      if(!hch||hch.seriesId!==Number(p.seriesId)||!await canViewChapter(ctx,user,hch))
       return{ok:false,message:"That chapter is not available."};
-     await db.delete(s.history).where(and(eq(s.history.userId,uid),eq(s.history.seriesId,p.seriesId)));await db.insert(s.history).values({userId:uid,seriesId:p.seriesId,chapterId:p.chapterId,progress:Number(p.progress)||0});await addExp(ctx,uid,2);
+     await db.delete(s.history).where(and(eq(s.history.userId,uid),eq(s.history.seriesId,p.seriesId)));await db.insert(s.history).values({userId:uid,seriesId:p.seriesId,chapterId:p.chapterId,progress:Number(p.progress)||0}).onConflictDoNothing();await addExp(ctx,uid,2);
      if((Number(p.progress)||0)>=90){const [ch]=await db.select().from(s.chapters).where(eq(s.chapters.id,p.chapterId));
       if(ch&&ch.uploaderId!==uid){const [done]=await db.select().from(s.chapterReads)
         .where(and(eq(s.chapterReads.userId,uid),eq(s.chapterReads.chapterId,ch.id)));
-       if(!done)await db.insert(s.chapterReads).values({userId:uid,chapterId:ch.id});}}
+       if(!done)await db.insert(s.chapterReads).values({userId:uid,chapterId:ch.id}).onConflictDoNothing();}}
      message="Progress saved.";break;}
    case "notifRead":{if(p.id)await db.update(s.notifications).set({isRead:1}).where(and(eq(s.notifications.id,p.id),eq(s.notifications.userId,uid)));else await db.update(s.notifications).set({isRead:1}).where(eq(s.notifications.userId,uid));message="Notifications updated.";break;}
    case "joinGroup":{const [ex]=await db.select().from(s.groupMembers).where(and(eq(s.groupMembers.groupId,p.id),eq(s.groupMembers.userId,uid)));const [g]=await db.select().from(s.groups).where(eq(s.groups.id,p.id));
@@ -3670,13 +3899,17 @@ export const Actions={
      if(!g)return{ok:false,message:"That group no longer exists."};
      const [ex]=await db.select().from(s.groupFollows).where(and(eq(s.groupFollows.groupId,p.id),eq(s.groupFollows.userId,uid)));
      if(ex){await db.delete(s.groupFollows).where(eq(s.groupFollows.id,ex.id));await db.update(s.groups).set({followers:Math.max(0,g.followers-1)}).where(eq(s.groups.id,p.id));message="Unfollowed "+g.name+".";}
-     else{await db.insert(s.groupFollows).values({groupId:p.id,userId:uid});await db.update(s.groups).set({followers:g.followers+1}).where(eq(s.groups.id,p.id));message="Following "+g.name+".";}break;}
+     else{await db.insert(s.groupFollows).values({groupId:p.id,userId:uid}).onConflictDoNothing();await db.update(s.groups).set({followers:g.followers+1}).where(eq(s.groups.id,p.id));message="Following "+g.name+".";}break;}
    case "createGroup":{if(!site.groupCreationEnabled&&user.role!=="admin")
      return{ok:false,message:"Group creation is off for now. You can still join and follow existing groups."};
      const name=String(p.name||"").trim().slice(0,80);
      if(!name)return{ok:false,message:"Give your group a name first."};
      if(await groupCountOf(ctx,uid)>=site.groupCapPerUser)
       return{ok:false,message:"You are already in "+site.groupCapPerUser+" groups, the maximum. Leave one before creating another."};
+     const nameClash=(await db.select().from(s.groups)
+      .where(sql`lower(${s.groups.name})=${name.toLowerCase()}`))[0];
+     if(nameClash)
+      return{ok:false,message:"A group with that name already exists. Choose another name."};
      const type=["Scanlator","Uploader","Friends"].includes(String(p.type))?String(p.type):"Friends";
      if(UPLOAD_GROUP_TYPES.includes(type)&&user.role!=="admin")
       return{ok:false,message:"Uploader and scanlator groups need admin approval. Use Upload → Start an uploader group."};
@@ -3838,7 +4071,7 @@ export const Actions={
       message="Translation vote removed.";}
      else{
       if(ex)await db.delete(s.sourceVotes).where(eq(s.sourceVotes.id,ex.id));
-      await db.insert(s.sourceVotes).values({userId:uid,seriesId:ser.id,sourceKey:key});
+      await db.insert(s.sourceVotes).values({userId:uid,seriesId:ser.id,sourceKey:key}).onConflictDoNothing();
       message="Voted for this translation source on "+ser.title+".";}
      break;}
    case "groupEmojiUpload":{const [g]=await db.select().from(s.groups).where(eq(s.groups.id,Number(p.groupId)));
@@ -4359,7 +4592,8 @@ export const Actions={
        targetId=tgt.id;channel=dmChannel(uid,targetId);}
       const [target]=await db.select().from(s.users).where(eq(s.users.id,targetId));
       if(!target||target.banned||target.id===uid)return{ok:false,message:"That reader is not available."};
-      const blocks=await db.select().from(s.blocked);
+      const blocks=await db.select().from(s.blocked)
+       .where(or(eq(s.blocked.userId,uid),eq(s.blocked.userId,target.id)));
       if(blocks.some(b=>(b.userId===uid&&b.name.toLowerCase()===target.username.toLowerCase())
         ||(b.userId===target.id&&b.name.toLowerCase()===user.username.toLowerCase())))
        return{ok:false,message:"Direct messages are unavailable between you and "+displayName(target)+"."};}
@@ -4535,11 +4769,11 @@ export const Actions={
      message=on?(up?"Upvoted.":"Downvoted."):(up?"Upvote removed.":"Downvote removed.");break;}
    case "likeChapter":{const [lch]=await db.select().from(s.chapters).where(eq(s.chapters.id,p.id));
      if(!lch||!await canViewChapter(ctx,user,lch))return{ok:false,message:"That chapter is not available."};
-     const [ex]=await db.select().from(s.likedChapters).where(and(eq(s.likedChapters.userId,uid),eq(s.likedChapters.chapterId,p.id)));if(ex){await db.delete(s.likedChapters).where(eq(s.likedChapters.id,ex.id));message="Chapter unliked.";}else{await db.insert(s.likedChapters).values({userId:uid,chapterId:p.id});message="Chapter liked.";}break;}
+     const [ex]=await db.select().from(s.likedChapters).where(and(eq(s.likedChapters.userId,uid),eq(s.likedChapters.chapterId,p.id)));if(ex){await db.delete(s.likedChapters).where(eq(s.likedChapters.id,ex.id));message="Chapter unliked.";}else{await db.insert(s.likedChapters).values({userId:uid,chapterId:p.id}).onConflictDoNothing();message="Chapter liked.";}break;}
    case "favChar":{const [fchar]=await db.select().from(s.characters).where(eq(s.characters.id,p.id));
      const [fser]=fchar?await db.select().from(s.series).where(eq(s.series.id,fchar.seriesId)):[undefined];
      if(!fchar||!fser||!await canViewSeries(ctx,user,fser))return{ok:false,message:"That character is not available."};
-     const [ex]=await db.select().from(s.favChars).where(and(eq(s.favChars.userId,uid),eq(s.favChars.characterId,p.id)));if(ex){await db.delete(s.favChars).where(eq(s.favChars.id,ex.id));message="Removed from favorite characters.";}else{await db.insert(s.favChars).values({userId:uid,characterId:p.id});message="Added to favorite characters.";}break;}
+     const [ex]=await db.select().from(s.favChars).where(and(eq(s.favChars.userId,uid),eq(s.favChars.characterId,p.id)));if(ex){await db.delete(s.favChars).where(eq(s.favChars.id,ex.id));message="Removed from favorite characters.";}else{await db.insert(s.favChars).values({userId:uid,characterId:p.id}).onConflictDoNothing();message="Added to favorite characters.";}break;}
    case "adultOptIn":{if(p.confirm!==true)return{ok:false,message:"Confirm you are at least 18 years old first."};
      await setPref(ctx,uid,"adultOptIn","1");await setPref(ctx,uid,"safeMode","0");
      message="18+ mode on — only 18+ series are shown.";break;}
@@ -4713,12 +4947,13 @@ export const Actions={
      if(!sent.ok)return{ok:false,message:sent.message};
      message="Verification link emailed to "+user.email+". It works once and expires in 60 minutes.";break;}
    case "notifDelete":{await db.delete(s.notifications).where(and(eq(s.notifications.id,p.id),eq(s.notifications.userId,uid)));message="Notification dismissed.";break;}
-   case "changeEmail":{if(hasPassword(user)&&!await verifyPassword(user.passHash,String(p.password||"")))return{ok:false,message:"Password is incorrect."};
+   case "changeEmail":{const reauth=await reauthOk(ctx,user,String(p.password||""));if(reauth)return reauth;
      const email=String(p.email||"").trim();if(!email.includes("@"))return{ok:false,message:"Enter a valid email address."};
      const allUsers=await db.select().from(s.users);
      if(allUsers.some(u=>u.id!==uid&&u.email.toLowerCase()===email.toLowerCase()))
       return{ok:false,message:"That email is already registered to another account."};
-     await db.update(s.users).set({email}).where(eq(s.users.id,uid));
+     try{await db.update(s.users).set({email}).where(eq(s.users.id,uid));}
+     catch{return{ok:false,message:"That email is already registered to another account."};}
      await setPref(ctx,uid,"emailVerified","");
      await setPref(ctx,uid,"verifyCode","");await setPref(ctx,uid,"verifyCodeExp","");
      await setPref(ctx,uid,"verifyAttempts","");
@@ -4726,15 +4961,17 @@ export const Actions={
      // Link reset ke email lama tidak boleh hidup sesudah ganti email.
      await clearResetPrefs(ctx,uid);
      message="Email updated. Verify the new address to keep developer access.";break;}
-   case "changeUsername":{if(hasPassword(user)&&!await verifyPassword(user.passHash,String(p.password||"")))return{ok:false,message:"Password is incorrect."};
+   case "changeUsername":{const reauth=await reauthOk(ctx,user,String(p.password||""));if(reauth)return reauth;
      const name=String(p.username||"").trim();if(!USERNAME_RE.test(name))return{ok:false,message:"Username must be 3-30 characters: letters, numbers, dot, dash, or underscore."};
      const all=await db.select().from(s.users);
      if(all.some(u=>u.id!==uid&&u.username.toLowerCase()===name.toLowerCase()))return{ok:false,message:"That username is taken."};
-     await db.update(s.users).set(displayName(user)===user.username
-      ?{username:name,profileName:name}:{username:name}).where(eq(s.users.id,uid));
+     try{await db.update(s.users).set(displayName(user)===user.username
+      ?{username:name,profileName:name}:{username:name}).where(eq(s.users.id,uid));}
+     catch{return{ok:false,message:"That username is taken."};}
      message="Username updated to "+name+".";break;}
    case "changePassword":{// Akun Google tanpa password: set password pertama tanpa password lama.
-     if(hasPassword(user)&&!await verifyPassword(user.passHash,String(p.oldPassword||"")))return{ok:false,message:"Old password is incorrect."};
+     {const reauth=await reauthOk(ctx,user,String(p.oldPassword||""),
+       "Old password is incorrect.");if(reauth)return reauth;}
      const np=String(p.newPassword||"");const pwProblem=passwordProblem(np);
      if(pwProblem)return{ok:false,message:pwProblem};
      if(String(p.confirmPassword||"")!==np)
@@ -4745,7 +4982,7 @@ export const Actions={
      await revokeCredentials(ctx,uid,args.token);
      await clearResetPrefs(ctx,uid);
      message="Password changed. Other sessions were signed out.";break;}
-   case "deleteAccount":{if(hasPassword(user)&&!await verifyPassword(user.passHash,String(p.password||"")))return{ok:false,message:"Password is incorrect."};
+   case "deleteAccount":{const reauth=await reauthOk(ctx,user,String(p.password||""));if(reauth)return reauth;
      await deleteStoredFiles(ctx,(await db.select().from(s.moments).where(eq(s.moments.userId,uid))).map(m=>m.imageBlobKey));
      await db.delete(s.bookmarks).where(eq(s.bookmarks.userId,uid));
      await db.delete(s.ratings).where(eq(s.ratings.userId,uid));
@@ -4808,9 +5045,33 @@ export const Actions={
        ||(mm.chapterId&&(!mch||!await canViewChapter(ctx,user,mch))))
        return{ok:false,message:"That moment no longer exists."};
       if(mm.userId===uid)return{ok:false,message:"You can't report your own moment."};}
+     if(targetType==="comment"){const [cm]=await db.select().from(s.comments)
+       .where(eq(s.comments.id,Number(p.targetId)));
+      if(!cm||!await canViewComment(ctx,user,cm))
+       return{ok:false,message:"That comment no longer exists."};
+      if(cm.userId===uid)return{ok:false,message:"You can't report your own comment."};}
+     if(targetType==="post"){const [pp]=await db.select().from(s.posts)
+       .where(eq(s.posts.id,Number(p.targetId)));
+      const postOk=pp&&!pp.hidden&&(pp.channel.startsWith("group:")
+       ?await (async()=>{const [gg]=await db.select().from(s.groups)
+          .where(eq(s.groups.id,Number(pp.channel.slice(6))));
+         return !!gg&&await canViewGroupContent(ctx,user,gg);})()
+       :!pp.channel.startsWith("dm:"));
+      if(!postOk)return{ok:false,message:"That post no longer exists."};
+      if(pp!.userId===uid)return{ok:false,message:"You can't report your own post."};}
+     if(targetType==="series"){const [ss]=await db.select().from(s.series)
+       .where(eq(s.series.id,Number(p.targetId)));
+      if(!ss||!await canViewSeries(ctx,user,ss))
+       return{ok:false,message:"That series no longer exists."};
+      if(ss.uploaderId===uid)return{ok:false,message:"You can't report your own series."};}
+     if(targetType==="user"){const [tu]=await db.select().from(s.users)
+       .where(eq(s.users.id,Number(p.targetId)));
+      if(!tu||tu.banned||tu.passHash==="seeded-no-login")
+       return{ok:false,message:"That reader no longer exists."};
+      if(tu.id===uid)return{ok:false,message:"You can't report yourself."};}
      const [existing]=await db.select().from(s.reports).where(and(eq(s.reports.userId,uid),eq(s.reports.targetType,targetType),eq(s.reports.targetId,Number(p.targetId)),eq(s.reports.status,"open")));
      if(existing)return{ok:false,message:"You already reported this. An admin will review it."};
-     await db.insert(s.reports).values({userId:uid,targetType,targetId:Number(p.targetId),reason:String(p.reason||"").slice(0,300)});
+     await db.insert(s.reports).values({userId:uid,targetType,targetId:Number(p.targetId),reason:String(p.reason||"").slice(0,300)}).onConflictDoNothing();
      message="Report sent. An admin will review it.";
      if(site.autoHideReportThreshold>0&&targetType!=="user"){
       const open=(await db.select().from(s.reports)
@@ -4965,7 +5226,7 @@ export const Actions={
    case "totpSetup":{
      if(user.totpEnabled)return{ok:false,message:"Two-factor authentication is already on. Turn it off first to re-set it up."};
      const secret=base32Encode(crypto.getRandomValues(new Uint8Array(20)));
-     await db.update(s.users).set({totpSecret:secret,totpEnabled:0}).where(eq(s.users.id,uid));
+     await db.update(s.users).set({totpSecret:secret,totpEnabled:0}).where(eq(s.users.id,uid));await setPref(ctx,uid,"totpLastCounter","");
      const uri="otpauth://totp/"+encodeURIComponent(site.siteName+":"+user.username)+"?secret="+secret+"&issuer="+encodeURIComponent(site.siteName)+"&digits=6&period=30";
      ctx.invalidateQueries();
      return{ok:true,message:"Scan the QR code, then enter a code to confirm.",data:JSON.stringify({secret,uri})};}
@@ -4973,7 +5234,7 @@ export const Actions={
      const totpKey="totp:"+ipOf(ctx)+":"+uid;
      if(rateExceeded(totpKey,5,15*60000))return{ok:false,message:"Too many authenticator attempts. Wait 15 minutes and try again."};
      if(!user.totpSecret)return{ok:false,message:"Start the setup first to get a secret."};
-     if(!await verifyTotp(user.totpSecret,String(p.code||""))){rateRecord(totpKey,15*60000);
+     if(!await verifyTotp(ctx,uid,user.totpSecret,String(p.code||""))){rateRecord(totpKey,15*60000);
       return{ok:false,message:"That code does not match. Check your authenticator app and try the next code."};}
      rateClear(totpKey);
      await db.update(s.users).set({totpEnabled:1}).where(eq(s.users.id,uid));
@@ -4985,14 +5246,14 @@ export const Actions={
    case "totpDisable":{
      if(site.adminTwoFactorRequired&&user.role==="admin")
       return{ok:false,message:"Two-factor authentication is required for admins on this site, so it cannot be turned off."};
-     if(hasPassword(user)&&!await verifyPassword(user.passHash,String(p.password||"")))return{ok:false,message:"Password is incorrect."};
+     {const reauth=await reauthOk(ctx,user,String(p.password||""));if(reauth)return reauth;}
      const totpKey="totp:"+ipOf(ctx)+":"+uid;
      if(rateExceeded(totpKey,5,15*60000))return{ok:false,message:"Too many authenticator attempts. Wait 15 minutes and try again."};
-     if(user.totpEnabled&&user.totpSecret&&!await verifyTotp(user.totpSecret,String(p.code||""))){
+     if(user.totpEnabled&&user.totpSecret&&!await verifyTotp(ctx,uid,user.totpSecret,String(p.code||""))){
       rateRecord(totpKey,15*60000);
       return{ok:false,message:"Enter a valid authenticator code to turn 2FA off."};}
      rateClear(totpKey);
-     await db.update(s.users).set({totpSecret:null,totpEnabled:0}).where(eq(s.users.id,uid));
+     await db.update(s.users).set({totpSecret:null,totpEnabled:0}).where(eq(s.users.id,uid));await setPref(ctx,uid,"totpLastCounter","");
      message="Two-factor authentication is off.";break;}
    case "apiKeyCreate":{
      if(!site.publicApiKeysEnabled)return{ok:false,message:"Public API keys are off for now."};
@@ -5400,6 +5661,8 @@ export const Actions={
    case "seriesDelete":{
     const [ser]=await db.select().from(s.series).where(eq(s.series.id,p.id));
     if(!ser)return{ok:false,message:"Series not found."};
+    const strong=await strongDeleteOk(ctx,user,ser.title,p);
+    if(strong)return strong;
     await deleteSeriesCascade(ctx,p.id);
     return done("series.delete","#"+p.id+" "+ser.title,"Series deleted.");}
    case "chapterUpdate":{
@@ -5547,7 +5810,11 @@ export const Actions={
       await db.delete(s.comments).where(eq(s.comments.momentId,r.targetId));
       if(mm?.imageBlobKey)await ctx.blobs.delete(mm.imageBlobKey).catch(()=>undefined);
       await db.delete(s.moments).where(eq(s.moments.id,r.targetId));}
-     else if(r.targetType==="series")await deleteSeriesCascade(ctx,r.targetId);
+     else if(r.targetType==="series"){
+      const [ser]=await db.select().from(s.series).where(eq(s.series.id,r.targetId));
+      if(ser){const strong=await strongDeleteOk(ctx,user,ser.title,p);
+       if(strong)return strong;}
+      await deleteSeriesCascade(ctx,r.targetId);}
      else if(r.targetType==="user"){
       const [target]=await db.select().from(s.users).where(eq(s.users.id,r.targetId));
       if(target&&target.role!=="admin"){await db.update(s.users).set({banned:1}).where(eq(s.users.id,r.targetId));
@@ -5734,6 +6001,16 @@ export const Actions={
   const done=(data:any,message="")=>({ok:true,message,status:200,data:JSON.stringify(data)});
   const fail=(status:number,message:string,data:any=null)=>({ok:false,message,status,data:data?JSON.stringify(data):""});
   const now=Date.now(),DAY_MS=86400000;
+  // Rate limit baca guest (audit #39): home/search/filters/dll tanpa
+  // token memindai katalog; batas per IP longgar untuk app normal.
+  if(!args.token&&["home","search","searchEntities","filters","series",
+   "seriesExtras","chapter","profile","group","themes","composer",
+   "moments","comments","reviews","leaderboard","communityFeed",
+   "recentComments"].includes(args.op)){
+   const gk="mobile-guest:"+ipOf(ctx);
+   if(rateExceeded(gk,300,60000))
+    return fail(429,"Too many requests. Wait a minute and try again.");
+   rateRecord(gk,60000);}
   type MDev={id:string;hash:string;name:string;createdAt:number;expiresAt:number;lastUsedAt:number};
   const loadDevs=async(uid:number):Promise<MDev[]>=>{try{const v=JSON.parse(await getPref(ctx,uid,"mobileTokens")||"[]");return Array.isArray(v)?v.filter(d=>d&&d.hash&&d.expiresAt>now):[];}catch{return[];}};
   const saveDevs=async(uid:number,devs:MDev[])=>setPref(ctx,uid,"mobileTokens",devs.length?JSON.stringify(devs.slice(-10)):"");
@@ -5754,6 +6031,7 @@ export const Actions={
     premium:await hasPremium(ctx,u),premiumEnabled:site.premiumEnabled,
     emailVerified:await isVerified(u.id),
     googleLinked:!!u.googleSub,hasPassword:hasPassword(u),
+    totpEnabled:!!u.totpEnabled,
     reputation:bd?.stats.reputation||0,exp:u.exp,
     equippedBadges:bd?.equippedBadges||[],
     badges:badgeDetail(bd?.stats,bd?.equippedBadges||[],bd?.showNameBadges!==false),
@@ -5819,9 +6097,15 @@ export const Actions={
     return fail(400,"That email is already registered. Sign in, or reset your password from Sign in → Forgot password.");
    rateRecord(ipKey,60*60000);
    const passHash=await hashPassword(password);
-   const [u]=await withPublicId(publicId=>db.insert(s.users).values({publicId,username,profileName,email,passHash,role:real.length===0?"admin":"user",hue:265,exp:100}).returning());
-   if(!u)return fail(400,"Registration failed.");
-   await notify(ctx,u.id,real.length===0?"Welcome to Suica! You are the first account, so you have admin access.":"Welcome to Suica! Bookmark a series to start your library.","Account");
+   const u=await withAuthLock(async()=>{
+    const rows=await db.select().from(s.users);
+    if(rows.some(x=>x.username.toLowerCase()===username.toLowerCase()
+     ||x.email.toLowerCase()===email.toLowerCase()))return null;
+    const realNow=rows.filter(x=>x.passHash!=="seeded-no-login");
+    const [row]=await withPublicId(publicId=>db.insert(s.users).values({publicId,username,profileName,email,passHash,role:realNow.length===0?"admin":"user",hue:265,exp:100}).returning());
+    return row??null;}).catch(()=>null);
+   if(!u)return fail(400,"That username or email is already registered. Sign in, or reset your password from Sign in → Forgot password.");
+   await notify(ctx,u.id,u.role==="admin"?"Welcome to Suica! You are the first account, so you have admin access.":"Welcome to Suica! Bookmark a series to start your library.","Account");
    let verifyNote="";
    if(site.emailVerificationRequired&&emailConfigured(site)&&u.role!=="admin"){
     const sent=await sendVerifyEmailLink(ctx,site,u);
@@ -5831,7 +6115,7 @@ export const Actions={
    const issued=await issueDev(u);
    ctx.invalidateQueries();
    return done({...issued,user:await meOut(u)},
-    (real.length===0?"Account created. You are the admin.":"Account created. Welcome to Suica!")+verifyNote);}
+    (u.role==="admin"?"Account created. You are the admin.":"Account created. Welcome to Suica!")+verifyNote);}
   if(args.op==="forgot"){
    if(turnstileConfigured(site))
     return fail(400,"Reset password lewat web dulu ya (ada captcha Turnstile).",{registerViaWeb:true});
@@ -5889,9 +6173,54 @@ export const Actions={
    await setPref(ctx,u.id,"resetAttempts","");rateClear(ipKey);
    await setPref(ctx,u.id,"passwordPreVerify","");
    await revokeCredentials(ctx,u.id);
+   // Tanpa auto-login (audit #42), sama dengan web resetLink.
+   ctx.invalidateQueries();
+   return done({reset:true,username:u.username},
+    "Password reset for @"+u.username+". Sign in with your new password.");}
+  // resetInfo app (batch B #42): sama persis auth resetInfo web —
+  // username + email tersamar sebelum password diganti, token tidak
+  // dibakar, bucket rate yang sama. Reset sukses tidak auto-login.
+  if(args.op==="resetInfo"){
+   const ipKey="resetLink:"+ipOf(ctx);
+   if(rateExceeded(ipKey,20,15*60000))
+    return fail(429,"Too many reset attempts. Wait 15 minutes and try again.");
+   const invalid=()=>fail(400,"That reset link is invalid or has expired. Request a new one from Sign in → Forgot password.");
+   const rawToken=String(p.token||p.resetToken||"").trim();
+   if(!/^[A-Za-z0-9_-]{32,128}$/.test(rawToken)){rateRecord(ipKey,15*60000);return invalid();}
+   const hash=await resetTokenHash(rawToken);
+   const [row]=await db.select().from(s.prefs)
+    .where(and(eq(s.prefs.key,"resetTokenHash"),eq(s.prefs.value,hash)));
+   if(!row||!hashEquals(row.value,hash)){rateRecord(ipKey,15*60000);return invalid();}
+   const exp=Number(await getPref(ctx,row.userId,"resetTokenExp"))||0;
+   if(Date.now()>exp){rateRecord(ipKey,15*60000);return invalid();}
+   const [u]=await db.select().from(s.users).where(eq(s.users.id,row.userId));
+   if(!u||u.banned)return invalid();
+   const [local,dom]=u.email.split("@");
+   return done({username:u.username,
+    emailMasked:(local!.slice(0,1)||"*")+"***@"+(dom||"")});}
+  // appAuth app (batch B #22/#23): kode sekali pakai dari konfirmasi
+  // eksplisit di web, terikat state + verifier PKCE app. Balasan token
+  // device smt_ (bukan sesi web appAuthExchange lama).
+  if(args.op==="appAuthExchange"){
+   const key="app-auth-exchange:"+ipOf(ctx);
+   if(rateExceeded(key,20,10*60000))
+    return fail(429,"Too many app sign-in attempts. Wait a few minutes and try again.");
+   rateRecord(key,10*60000);
+   const code=String(p.code||""),state=String(p.state||"");
+   const verifier=String(p.verifier||"");
+   const hash=await appAuthHash(code),entry=appAuthCodes.get(hash);
+   if(entry)appAuthCodes.delete(hash); // sekali pakai, sukses atau gagal
+   if(!entry||entry.exp<Date.now()
+    ||!/^[A-Za-z0-9_-]{16,128}$/.test(state)
+    ||entry.stateHash!==await appAuthHash(state)
+    ||(entry.challengeHash&&(!/^[A-Za-z0-9_-]{16,128}$/.test(verifier)
+     ||!hashEquals(await appAuthHash(verifier),entry.challengeHash))))
+    return fail(401,"That app sign-in link expired. Tap Masuk lewat web in the app and try again.");
+   const [u]=await db.select().from(s.users).where(eq(s.users.id,entry.userId));
+   if(!u||u.banned)return fail(403,"This account cannot sign in.");
    const issued=await issueDev(u);
    ctx.invalidateQueries();
-   return done({...issued,user:await meOut(u)},"Password reset. Welcome back, "+displayName(u)+"!");}
+   return done({...issued,user:await meOut(u)},"Welcome back, "+displayName(u)+"!");}
   // Fase6: tukar token link verifikasi email di app. Persis auth
   // verifyLink web (bucket sama, bakar token, passwordPreVerify,
   // +20 EXP transisi pertama). Tanpa sesi/token baru diterbitkan.
@@ -5944,7 +6273,7 @@ export const Actions={
    if(u.banned)return fail(403,"This account has been banned by an admin.");
    if(u.totpEnabled&&u.totpSecret){
     if(!String(p.code||"").trim())return fail(401,"Enter the 6-digit code from your authenticator app.",{totpRequired:true});
-    if(!await verifyTotp(u.totpSecret,String(p.code))){
+    if(!await verifyTotp(ctx,u.id,u.totpSecret,String(p.code))){
      recordFail();
      return fail(401,"That authenticator code is not valid. Try the next code.",{totpRequired:true});}}
    mobileLoginHits.delete(rlKey);
@@ -5960,13 +6289,15 @@ export const Actions={
    if(rateExceeded(key,20,10*60000))
     return fail(429,"Terlalu banyak percobaan login Google. Tunggu beberapa menit lalu coba lagi ya.");
    rateRecord(key,10*60000);
-   const userId=await consumeGoogleCode(String(p.code||""),"app");
+   const userId=await consumeGoogleCode(String(p.code||""),"app",ctx,
+    String(p.verifier||"")||undefined);
    if(!userId)
     return fail(401,"Kode login Google kedaluwarsa atau sudah dipakai. Coba login Google lagi ya.");
    const [u]=await db.select().from(s.users).where(eq(s.users.id,userId));
    if(!u||u.banned)return fail(403,"Akun ini tidak bisa masuk.");
    if(u.totpEnabled&&u.totpSecret){
-    const pending=await issueGoogleCode(u.id,"totp-app");
+    const pending=await issueGoogleCode(u.id,"totp-app",
+     p.verifier?{challengeHash:await appAuthHash(String(p.verifier))}:undefined);
     return fail(401,"Masukkan kode authenticator kamu untuk menyelesaikan login Google.",
      {totpRequired:true,pendingCode:pending});}
    const issued=await issueDev(u);
@@ -5974,7 +6305,8 @@ export const Actions={
    return done({...issued,user:await meOut(u)},"Selamat datang, "+displayName(u)+"!");}
   if(args.op==="googleTotp"){
    const r=await finishGoogleTotp(ctx,String(p.pendingCode||""),
-    String(p.totpCode||p.code||""),"totp-app");
+    String(p.totpCode||p.code||""),"totp-app",
+    String(p.verifier||"")||undefined);
    if("error" in r)return fail(401,r.error,{totpRequired:true});
    const issued=await issueDev(r.user);
    ctx.invalidateQueries();
@@ -5984,6 +6316,9 @@ export const Actions={
   // dari web). Guest hanya boleh op baca.
   let user:typeof s.users.$inferSelect|null=null;let devId="";
   if(args.token.startsWith("smt_")){
+   const smtFailKey="smt-fail:"+ipOf(ctx);
+   if(rateExceeded(smtFailKey,30,10*60000))
+    return fail(429,"Too many sign-in attempts. Wait a few minutes and try again.");
    const hash=await sha256Hex(args.token);
    const rows=await db.select().from(s.prefs).where(eq(s.prefs.key,"mobileTokens"));
    for(const row of rows){
@@ -5996,13 +6331,14 @@ export const Actions={
     user=u;devId=dev.id;
     if(now-dev.lastUsedAt>3600000){dev.lastUsedAt=now;await saveDevs(u.id,devs.filter(d=>d.expiresAt>now));}
     break;}
-   if(!user)return fail(401,"Invalid or revoked token. Sign in again.");}
+   if(!user){rateRecord(smtFailKey,10*60000);
+    return fail(401,"Invalid or revoked token. Sign in again.");}}
   else if(args.token){user=await me(ctx,args.token);
    if(!user)return fail(401,"Invalid or expired session. Sign in again.");}
   if(user?.banned)return fail(403,"This account has been banned by an admin.");
   const WRITE_OPS=["logout","revokeDevice","revokeOtherDevices","verifyResend","pushTest","bookmarkSet","bookmarkNote","ratingSet","progressSet","chapterUnmark","commentPost","commentDelete","commentLike","commentDislike","commentEdit","reviewSet","reviewDelete","act","notificationRead","notificationDelete","pushRegister","pushUnregister","bookmarkImport","unreadMark","report","pollVote","gifSearch","postCreate","postDelete","postReact","postLike","postPin","communityPin","communityClose","groupPostPin","groupPostClose","momentCreate","momentDelete","momentLike","momentDislike","postDislike",
    "commentUpvote","commentDownvote","momentUpvote","momentDownvote",
-   "postUpvote","postDownvote","uploadInfo","uploadCreateSeries","uploadPage","uploadCreateChapter","uploadUpdateChapter","uploadPublishReady","uploadDeleteChapter","uploadUpdateSeries","uploadSeriesArt","uploadCharacterSave","uploadCharacterDelete"];
+   "postUpvote","postDownvote","uploadInfo","uploadCreateSeries","uploadPage","uploadCreateChapter","uploadUpdateChapter","uploadPublishReady","uploadDeleteChapter","uploadUpdateSeries","uploadSeriesArt","uploadCharacterSave","uploadCharacterDelete","uploadSearchCandidates","uploadDeleteSeries","adminSummary","adminReports","adminReportAction"];
   if(WRITE_OPS.includes(args.op)&&!user)return fail(401,"Sign in first.");
   if(site.maintenance&&user?.role!=="admin"&&args.op!=="logout")
    return fail(503,site.maintenanceMessage||"Suica is under maintenance.");
@@ -7483,6 +7819,9 @@ export const Actions={
       offlineAvailable:site.premiumEnabled&&premium,
       listenAvailable:site.premiumEnabled&&premium,
       premiumEnabled:site.premiumEnabled,
+      // Iklan reader guest/free saja; Premium/admin null (isi iklan
+      // tidak pernah dikirim ke mereka). Server lama: field absen.
+      ads:readerAds(site,premium),
       createdAt:ch.createdAt.toISOString()}});}
    case "bookmarks":{
     if(!user)return fail(401,"Sign in first.");
@@ -7862,9 +8201,17 @@ export const Actions={
      pollDurationsHours:[1,6,24,72,168]});}
    case "mentionSearch":{
     if(!user)return fail(401,"Sign in first.");
+    const mentionKey="mentionSearch:"+user.id;
+    if(rateExceeded(mentionKey,120,10*60000))
+     return fail(429,"Too many searches. Wait a few minutes and try again.");
+    rateRecord(mentionKey,10*60000);
     const q=String(p.query||"").trim().toLowerCase().replace(/^@/,"");
     if(q.length<1)return done({users:[]});
-    const rows=(await db.select().from(s.users))
+    const like=q.replace(/[%_\\]/g,"\\$&");
+    const rows=(await db.select().from(s.users)
+     .where(sql`lower(${s.users.username}) LIKE ${like+"%"} ESCAPE '\\'
+       OR lower(coalesce(${s.users.profileName},'')) LIKE ${"%"+like+"%"} ESCAPE '\\'`)
+     .limit(50))
      .filter(u=>!u.banned&&u.id!==user.id
       &&(u.username.toLowerCase().startsWith(q)
         ||displayName(u).toLowerCase().includes(q)))
@@ -8731,7 +9078,9 @@ export const Actions={
      .where(eq(s.posts.channel,channel))
      .orderBy(desc(s.posts.createdAt),desc(s.posts.id));
     const authors=await usersById(rows.map(x=>x.userId));
-    const blockedRows=user?await db.select().from(s.blocked):[];
+    const blockedRows=user?await db.select().from(s.blocked)
+     .where(or(eq(s.blocked.userId,user.id),
+      sql`lower(${s.blocked.name})=${user.username.toLowerCase()}`)):[];
     const iBlocked=new Set(blockedRows.filter(b=>b.userId===user?.id)
      .map(b=>b.name.toLowerCase()));
     const blockedMe=new Set(blockedRows
@@ -8779,7 +9128,9 @@ export const Actions={
     if(cursorOff===-1)
      return fail(400,"Invalid cursor. Start again without a cursor.");
     const offset=cursorOff??Math.max(0,Number(p.offset)||0);
-    const blockedRows=user?await db.select().from(s.blocked):[];
+    const blockedRows=user?await db.select().from(s.blocked)
+     .where(or(eq(s.blocked.userId,user.id),
+      sql`lower(${s.blocked.name})=${user.username.toLowerCase()}`)):[];
     const iBlocked=new Set(blockedRows.filter(b=>b.userId===user?.id)
      .map(b=>b.name.toLowerCase()));
     const blockedMe=new Set(blockedRows
@@ -8825,6 +9176,11 @@ export const Actions={
      nextCursor:offset+page.length<total
       ?encCursor(offset+page.length):null});}
    case "extras":{
+    // Extras = bootstrap penuh (audit #40): batasi per user.
+    const extrasKey="mobile-extras:"+(user?user.id:ipOf(ctx));
+    if(rateExceeded(extrasKey,60,60000))
+     return fail(429,"Too many requests. Wait a minute and try again.");
+    rateRecord(extrasKey,60000);
     // Data fitur app di luar baca/bookmark: diambil dari bootstrap web
     // yang sama (sudah terfilter visibilitas 18+/premium/grup/DM per
     // user ini) lalu dibuang bagian beratnya (katalog seri, isi
@@ -9012,11 +9368,129 @@ export const Actions={
       liked:up.has(String(payload.id)),disliked:down.has(String(payload.id)),
       myVote:up.has(String(payload.id))?1:down.has(String(payload.id))?-1:0},r.message);}
     return done(r.data||{},r.message);}
+   case "adminSummary":case "adminReports":case "adminReportAction":{
+    // Dashboard ringkas + moderasi cepat app: admin-only di server
+    // (role dari token device, bukan klaim client), gate 2FA admin
+    // sama adminData/admin web. Ringkasan hanya hitungan + flag
+    // non-secret; antrean report tanpa email/secret; aksi delegasi
+    // handler admin web yang sama (audit log + logika reportAction,
+    // termasuk konfirmasi kuat hapus seri) lewat sesi sementara.
+    if(!user||user.role!=="admin")return fail(403,"Admin access only.");
+    if(site.adminTwoFactorRequired&&!user.totpEnabled)
+     return fail(403,"Two-factor authentication is required for admins. Turn it on in Profile → Settings, then reopen the dashboard.");
+    if(args.op==="adminSummary"){
+     const [allUsers,allSeries,allChapters,allReports,premiumPrefs,
+      allGroupApps,allSeriesReqs,allFeedback,allGroups]=await Promise.all([
+      db.select().from(s.users),db.select().from(s.series),
+      db.select().from(s.chapters),db.select().from(s.reports),
+      db.select().from(s.prefs).where(eq(s.prefs.key,"premium")),
+      db.select().from(s.uploaderGroupApplications),
+      db.select().from(s.seriesRequests),db.select().from(s.feedback),
+      db.select().from(s.groups)]);
+     const weekAgo=Date.now()-7*DAY;
+     return done({stats:{
+      users:allUsers.length,
+      realUsers:allUsers.filter(u=>u.passHash!=="seeded-no-login").length,
+      admins:allUsers.filter(u=>u.role==="admin").length,
+      banned:allUsers.filter(u=>u.banned).length,
+      premium:premiumPrefs.filter(x=>x.value.trim()).length,
+      series:allSeries.length,
+      pendingSeries:allSeries.filter(x=>!x.approved).length,
+      chapters:allChapters.length,groups:allGroups.length,
+      openReports:allReports.filter(r=>r.status==="open").length,
+      pendingUploaderGroups:allGroupApps.filter(a=>a.status==="pending").length,
+      pendingSeriesRequests:allSeriesReqs.filter(r=>["Open","Looking into it"].includes(r.status)).length,
+      pendingChapterReviews:allChapters.filter(c=>c.status==="review").length,
+      newFeedback:allFeedback.filter(f=>f.status==="new").length,
+      totalViews:allSeries.reduce((n,x)=>n+(x.views||0),0),
+      newUsers7d:allUsers.filter(u=>u.createdAt.getTime()>weekAgo).length,
+      newChapters7d:allChapters.filter(c=>c.createdAt.getTime()>weekAgo).length,
+      topSeries:[...allSeries].sort((a,b)=>b.views-a.views).slice(0,5)
+       .map(x=>({id:x.id,title:x.title,views:x.views})),
+      byType:SERIES_TYPES.map(t=>({type:t,
+       count:allSeries.filter(x=>normalizeSeriesType(x.type)===t).length}))},
+      flags:{maintenance:site.maintenance,
+       registrationOpen:site.registrationOpen,
+       adsEnabled:site.adsEnabled,premiumEnabled:site.premiumEnabled,
+       emailConfigured:emailConfigured(site),
+       emailProvider:site.emailProvider,siteUrlSet:!!site.siteUrl,
+       googleEnabled:googleConfigured(site),
+       adminTwoFactorRequired:site.adminTwoFactorRequired}});}
+    if(args.op==="adminReports"){
+     const status=["open","closed","all"].includes(String(p.status))
+      ?String(p.status):"open";
+     const limit=Math.min(50,Math.max(1,Number(p.limit)||50));
+     const rows=(await db.select().from(s.reports)
+      .orderBy(desc(s.reports.createdAt)).limit(200))
+      .filter(r=>status==="all"||(status==="open"
+       ?r.status==="open":r.status!=="open")).slice(0,limit);
+     const idsOf=(t:string)=>[...new Set(rows.filter(r=>r.targetType===t)
+      .map(r=>r.targetId))];
+     const [reporters,cmts,psts,cps,gps,mms,sers,tusers]=await Promise.all([
+      rows.length?db.select().from(s.users)
+       .where(inArray(s.users.id,[...new Set(rows.map(r=>r.userId))])):[],
+      idsOf("comment").length?db.select().from(s.comments)
+       .where(inArray(s.comments.id,idsOf("comment"))):[],
+      idsOf("post").length?db.select().from(s.posts)
+       .where(inArray(s.posts.id,idsOf("post"))):[],
+      idsOf("communityPost").length?db.select().from(s.communityPosts)
+       .where(inArray(s.communityPosts.id,idsOf("communityPost"))):[],
+      idsOf("groupPost").length?db.select().from(s.groupPosts)
+       .where(inArray(s.groupPosts.id,idsOf("groupPost"))):[],
+      idsOf("moment").length?db.select().from(s.moments)
+       .where(inArray(s.moments.id,idsOf("moment"))):[],
+      idsOf("series").length?db.select().from(s.series)
+       .where(inArray(s.series.id,idsOf("series"))):[],
+      idsOf("user").length?db.select().from(s.users)
+       .where(inArray(s.users.id,idsOf("user"))):[]]);
+     const nameOf=(id:number)=>reporters.find(u=>u.id===id)?.username||"—";
+     const displayOf=(id:number)=>{const u=reporters.find(x=>x.id===id);
+      return u?displayName(u):"—";};
+     const preview=(r:typeof s.reports.$inferSelect)=>{
+      if(r.targetType==="comment")return cmts.find(c=>c.id===r.targetId)?.body.slice(0,200)||"(deleted)";
+      if(r.targetType==="post")return psts.find(x=>x.id===r.targetId)?.body.slice(0,200)||"(deleted)";
+      if(r.targetType==="communityPost"){const cp=cps.find(x=>x.id===r.targetId);
+       return cp?cp.title+" — "+cp.body.slice(0,160):"(deleted)";}
+      if(r.targetType==="groupPost")return gps.find(x=>x.id===r.targetId)?.title||"(deleted)";
+      if(r.targetType==="moment")return mms.find(x=>x.id===r.targetId)?.note.slice(0,200)||"(deleted)";
+      if(r.targetType==="series")return sers.find(x=>x.id===r.targetId)?.title||"(deleted)";
+      if(r.targetType==="user")return tusers.find(x=>x.id===r.targetId)?.username||"(deleted)";
+      return "";};
+     const hiddenOf=(r:typeof s.reports.$inferSelect)=>
+      r.targetType==="comment"?!!cmts.find(c=>c.id===r.targetId)?.hidden
+      :r.targetType==="post"?!!psts.find(x=>x.id===r.targetId)?.hidden
+      :r.targetType==="communityPost"?!!cps.find(x=>x.id===r.targetId)?.hidden
+      :r.targetType==="series"?!!sers.find(x=>x.id===r.targetId)?.hidden:false;
+     return done({reports:rows.map(r=>({id:r.id,
+      reporter:nameOf(r.userId),reporterProfileName:displayOf(r.userId),
+      targetType:r.targetType,targetId:r.targetId,reason:r.reason,
+      status:r.status,preview:preview(r),targetHidden:hiddenOf(r),
+      createdAt:r.createdAt.toISOString()}))});}
+    // adminReportAction
+    const action=String(p.action||"");
+    if(!["resolve","dismiss","unhide","deleteContent"].includes(action))
+     return fail(400,"Unknown report action.");
+    const rlKey="mob-admin-report:"+user.id;
+    if(rateExceeded(rlKey,60,10*60000))
+     return fail(429,"Too many moderation actions. Wait a few minutes and try again.");
+    rateRecord(rlKey,10*60000);
+    const sess="mob-admin-"+crypto.randomUUID();
+    await db.insert(s.sessions).values({token:sess,userId:user.id});
+    try{
+     const r:any=await selfActions().admin!.handler(ctx,{token:sess,
+      kind:"reportAction",payload:JSON.stringify({id:Number(p.id)||0,
+       action,confirmTitle:String(p.confirmTitle||""),
+       password:String(p.password||""),totpCode:String(p.totpCode||"")})});
+     return r.ok?done({reportId:Number(p.id)||0,action},r.message)
+      :fail(400,r.message);
+    }finally{await db.delete(s.sessions)
+     .where(eq(s.sessions.token,sess)).catch(()=>undefined);}}
    case "uploadInfo":case "uploadCreateSeries":case "uploadPage":
    case "uploadCreateChapter":case "uploadUpdateChapter":
    case "uploadPublishReady":case "uploadDeleteChapter":
    case "uploadUpdateSeries":case "uploadSeriesArt":
-   case "uploadCharacterSave":case "uploadCharacterDelete":{
+   case "uploadCharacterSave":case "uploadCharacterDelete":
+   case "uploadSearchCandidates":case "uploadDeleteSeries":{
     // Upload dari app: op khusus, BUKAN act generik. Semua otorisasi +
     // validasi file/ukuran/status tetap handler act web yang sama
     // (createSeries/chapterPageUpload/createChapter/updateUploadChapter/
@@ -9026,18 +9500,20 @@ export const Actions={
     // chapterPageMaxMb + total chapterMaxTotalMb + maks chapterMaxPages,
     // novel HTML allowlist maks NOVEL_CONTENT_MAX, review/daily-cap/
     // scheduled persis web, gate email terverifikasi ikut handler act.
-    // Lapisan ini hanya: payload whitelist (candidateCoverUrl fetch
-    // eksternal + externalId TIDAK dibuka dari app; externalSource
-    // hanya label teks di edit seri, persis form web), pre-check
+    // Lapisan ini hanya: payload whitelist (candidateCoverUrl hanya
+    // host katalog allowlist + rate limit di handler createSeries,
+    // externalSource/externalId label kandidat; cover URL bebas
+    // ditolak eksplisit di bawah), pre-check
     // sumber/manajer supaya non-uploader/non-manajer dapat 403
     // (handler tetap cek ulang canManageSeries), rate limit per
     // akun, dan balasan terstruktur buat app. Fase7 edit seri/
     // cover/banner/karakter delegasi updateSeries/coverUpload/
     // bannerUpload/coverRemove/bannerRemove/seriesCharacterSave/
     // Delete yang sama; field admin (approved/hidden/featured/
-    // trendingPin) tidak pernah diteruskan. searchCandidates +
-    // deleteSeries tetap TIDAK dibuka (fetch eksternal tanpa rate
-    // limit handler / hapus seri destruktif permanen: tetap web).
+    // trendingPin) tidak pernah diteruskan. Kandidat eksternal +
+    // hapus seri kini dibuka dengan pagar handler yang sama:
+    // searchCandidates group-only + 30/10mnt, deleteSeries
+    // konfirmasi kuat ketik judul + password/TOTP.
     const pick=(keys:string[])=>{const o:any={};
      for(const k of keys)if(p[k]!==undefined)o[k]=p[k];return o;};
     const chapterOut=(ch:typeof s.chapters.$inferSelect)=>({id:ch.id,
@@ -9099,6 +9575,7 @@ export const Actions={
      return done({
       canUpload:user!.role==="admin"||groups.length>0,
       isAdmin:user!.role==="admin",trusted:isTrustedUploader(user!),
+      hasPassword:hasPassword(user!),totpEnabled:!!user!.totpEnabled,
       emailVerified:await isVerified(user!.id),
       emailVerificationRequired:site.emailVerificationRequired
        &&emailConfigured(site),
@@ -9148,7 +9625,9 @@ export const Actions={
     // Rate limit per akun: halaman chapter bisa 200 file, jadi kuota
     // page jauh lebih longgar daripada buat seri/chapter.
     const rlKey="mob-upload:"+user!.id+":"+args.op;
-    const rlLimit=args.op==="uploadPage"?1200:60;
+    const rlLimit=args.op==="uploadPage"?1200
+     :args.op==="uploadSearchCandidates"?30
+     :args.op==="uploadDeleteSeries"?10:60;
     if(rateExceeded(rlKey,rlLimit,60*60000))
      return fail(429,"Too many upload requests. Wait a bit and try again.");
     // Pre-check sumber (403 yang jujur); handler act mengecek ulang,
@@ -9166,12 +9645,14 @@ export const Actions={
     // Fase7 edit seri/art/karakter: pre-check manajer (403 jujur);
     // handler act mengecek ulang canManageSeries.
     if(["uploadUpdateSeries","uploadSeriesArt","uploadCharacterSave",
-     "uploadCharacterDelete"].includes(args.op)){
-     const sid=Number(args.op==="uploadUpdateSeries"?p.id:p.seriesId)||0;
+     "uploadCharacterDelete","uploadDeleteSeries"].includes(args.op)){
+     const sid=Number(args.op==="uploadUpdateSeries"||args.op==="uploadDeleteSeries"?p.id:p.seriesId)||0;
      const [ser]=await db.select().from(s.series).where(eq(s.series.id,sid));
      if(!ser)return fail(404,"Series not found.");
      if(!await canManageSeries(ctx,user!,ser))
-      return fail(403,"Only an uploader-group member who manages this series, or an admin, can edit it.");}
+      return fail(403,args.op==="uploadDeleteSeries"
+       ?"Only an uploader-group member who manages this series, or an admin, can delete it."
+       :"Only an uploader-group member who manages this series, or an admin, can edit it.");}
     if(args.op==="uploadCreateChapter"||args.op==="uploadUpdateChapter"){
      if(p.number!==undefined&&!(Number.isFinite(Number(p.number))
       &&Number(p.number)>0&&Number(p.number)<=100000))
@@ -9180,11 +9661,30 @@ export const Actions={
       &&!(Number.isFinite(Number(p.volume))&&Number(p.volume)>=0))
       return fail(400,"Volume must be a number (0 or higher), or empty.");}
     rateRecord(rlKey,60*60000);
+    if(args.op==="uploadSearchCandidates"){
+     // Delegasi handler web: group-only Uploader+, 30/10mnt/user,
+     // body eksternal capped 2MB, cover kandidat allowlist host.
+     const r=await actAs("searchCandidates",
+      pick(["query","groupId"]));
+     if(!r.ok)return fail(/^Only uploaders/.test(r.message)?403:400,
+      r.message);
+     return done({candidates:Array.isArray(r.data)?r.data:[]},r.message);}
+    if(args.op==="uploadDeleteSeries"){
+     const r=await actAs("deleteSeries",pick(["id","confirmTitle",
+      "password","totpCode"]));
+     return r.ok?done({seriesId:Number(p.id)||0},r.message)
+      :fail(400,r.message);}
     if(args.op==="uploadCreateSeries"){
+     // Cover URL hanya host katalog kandidat (SSRF guard handler);
+     // URL bebas ditolak eksplisit, bukan diam-diam tanpa cover.
+     if(p.candidateCoverUrl&&!p.coverDataBase64
+      &&!allowedCandidateCoverUrl(p.candidateCoverUrl))
+      return fail(400,"That cover URL host is not allowed. Pick a cover from an external candidate or upload an image file.");
      const r=await actAs("createSeries",pick(["title","altTitles","type",
       "status","genres","tags","synopsis","author","artist","year","adult",
       "contentRating","demographic","aiAssistance","sourceType",
-      "sourceName","groupId","coverDataBase64","coverMimeType"]));
+      "sourceName","groupId","coverDataBase64","coverMimeType",
+      "candidateCoverUrl","externalSource","externalId"]));
      if(!r.ok)return fail(400,r.message);
      const [row]=await db.select().from(s.series)
       .where(eq(s.series.id,Number(r.data)));
@@ -9299,25 +9799,39 @@ export const Actions={
   const db=ctx.db<typeof s>();
   const site=await getSite(ctx);
   if(!site.publicApiKeysEnabled)return{ok:false,message:"Public API keys are off for now.",data:""};
+  const apiIpKey="publicApi:"+ipOf(ctx);
+  if(rateExceeded(apiIpKey,300,60000))
+   return{ok:false,message:"Too many API requests. Wait a minute and try again.",data:""};
+  rateRecord(apiIpKey,60000);
   if(!args.apiKey.startsWith("sk-suica-"))return{ok:false,message:"Invalid API key.",data:""};
   const hash=await sha256Hex(args.apiKey);
-  const keyRows=await db.select().from(s.prefs).where(eq(s.prefs.key,"apiKeyHash"));
-  const owner=keyRows.find(r=>r.value===hash);
+  // Lookup terindeks per hash (audit #43), bukan scan semua API key.
+  const [owner]=await db.select().from(s.prefs)
+   .where(and(eq(s.prefs.key,"apiKeyHash"),eq(s.prefs.value,hash)));
   if(!owner)return{ok:false,message:"Invalid or revoked API key.",data:""};
   const [ownerUser]=await db.select().from(s.users).where(eq(s.users.id,owner.userId));
   if(!ownerUser||ownerUser.banned)return{ok:false,message:"API key owner is unavailable.",data:""};
-  await setPref(ctx,owner.userId,"apiKeyLastUsed",new Date().toISOString());
-  const allSeries=(await db.select().from(s.series)).filter(x=>x.approved&&!x.adult&&!x.hidden);
-  // Rating/follows sama seperti bootstrap: dari baris rating/bookmark
-  // asli, bukan kolom seed lama.
-  const [apiBookmarks,apiRatings]=await Promise.all([
-   db.select({seriesId:s.bookmarks.seriesId}).from(s.bookmarks),
-   db.select({seriesId:s.ratings.seriesId,score:s.ratings.score}).from(s.ratings)]);
+  // lastUsed ditulis maks 1x/jam, bukan tiap request.
+  const lastUsed=Date.parse(await getPref(ctx,owner.userId,"apiKeyLastUsed"))||0;
+  if(Date.now()-lastUsed>3600000)
+   await setPref(ctx,owner.userId,"apiKeyLastUsed",new Date().toISOString());
+  // Adult = flag ATAU genre/tag/rating adult (audit #60), sama web.
+  const allSeries=(await db.select().from(s.series))
+   .filter(x=>x.approved&&!isAdultSeries(x)&&!x.hidden);
+  // Agregat rating/bookmark hanya untuk seri yang benar-benar
+  // dikembalikan resource ini (audit #43).
   const apiBookmarkCount=new Map<number,number>();
-  for(const r of apiBookmarks)apiBookmarkCount.set(r.seriesId,(apiBookmarkCount.get(r.seriesId)||0)+1);
   const apiRatingAgg=new Map<number,{sum:number;n:number}>();
-  for(const r of apiRatings){const cur=apiRatingAgg.get(r.seriesId)||{sum:0,n:0};
-   cur.sum+=r.score;cur.n++;apiRatingAgg.set(r.seriesId,cur);}
+  const loadAgg=async(rows:typeof allSeries)=>{
+   const ids=rows.map(x=>x.id);if(!ids.length)return;
+   const [apiBookmarks,apiRatings]=await Promise.all([
+    db.select({seriesId:s.bookmarks.seriesId}).from(s.bookmarks)
+     .where(inArray(s.bookmarks.seriesId,ids)),
+    db.select({seriesId:s.ratings.seriesId,score:s.ratings.score})
+     .from(s.ratings).where(inArray(s.ratings.seriesId,ids))]);
+   for(const r of apiBookmarks)apiBookmarkCount.set(r.seriesId,(apiBookmarkCount.get(r.seriesId)||0)+1);
+   for(const r of apiRatings){const cur=apiRatingAgg.get(r.seriesId)||{sum:0,n:0};
+    cur.sum+=r.score;cur.n++;apiRatingAgg.set(r.seriesId,cur);}};
   const pubSeries=(x:typeof s.series.$inferSelect)=>{const agg=apiRatingAgg.get(x.id);
    const bookmarkCount=apiBookmarkCount.get(x.id)||0;
    return{id:x.id,title:x.title,type:normalizeSeriesType(x.type),status:x.status,
@@ -9328,12 +9842,16 @@ export const Actions={
    views:x.views,follows:bookmarkCount,bookmarkCount,
    featured:!!x.featured,updatedAt:x.updatedAt.toISOString()};};
   switch(args.resource){
-   case "series":return{ok:true,message:"",data:JSON.stringify({site:site.siteName,series:allSeries.slice(0,100).map(pubSeries)})};
+   case "series":{const rows=allSeries.slice(0,100);await loadAgg(rows);
+    return{ok:true,message:"",data:JSON.stringify({site:site.siteName,series:rows.map(pubSeries)})};}
    case "search":{const t=args.query.trim().toLowerCase();
+    const rows=allSeries.filter(x=>(x.title+" "+x.author+" "+x.genres+" "+x.tags).toLowerCase().includes(t)).slice(0,50);
+    await loadAgg(rows);
     return{ok:true,message:"",data:JSON.stringify({query:args.query,
-     series:allSeries.filter(x=>(x.title+" "+x.author+" "+x.genres+" "+x.tags).toLowerCase().includes(t)).slice(0,50).map(pubSeries)})};}
+     series:rows.map(pubSeries)})};}
    case "seriesDetail":{const x=allSeries.find(v=>v.id===args.id);
     if(!x)return{ok:false,message:"Series not found.",data:""};
+    await loadAgg([x]);
     const chs=(await db.select().from(s.chapters).where(eq(s.chapters.seriesId,x.id)).orderBy(asc(s.chapters.number))).filter(c=>c.status==="published");
     return{ok:true,message:"",data:JSON.stringify({series:pubSeries(x),
      chapters:chs.map(c=>({id:c.id,number:c.number,title:c.title,pages:c.pages,
@@ -9343,7 +9861,9 @@ export const Actions={
     for(const x of allSeries)for(const g of x.genres.split(",").map(v=>v.trim()).filter(Boolean))counts.set(g,(counts.get(g)||0)+1);
     return{ok:true,message:"",data:JSON.stringify({genres:[...counts.entries()].map(([name,count])=>({name,count}))})};}
    case "stats":{const visibleIds=new Set(allSeries.map(x=>x.id));
-    const chs=(await db.select().from(s.chapters)).filter(c=>c.status==="published"&&visibleIds.has(c.seriesId));
+    const chs=(await db.select({id:s.chapters.id}).from(s.chapters)
+     .where(and(eq(s.chapters.status,"published"),
+      inArray(s.chapters.seriesId,[...visibleIds]))));
     return{ok:true,message:"",data:JSON.stringify({site:site.siteName,series:allSeries.length,chapters:chs.length,
      totalViews:allSeries.reduce((n,x)=>n+x.views,0)})};}
    default:return{ok:false,message:"Unknown resource. Use series, search, seriesDetail, genres, or stats.",data:""};

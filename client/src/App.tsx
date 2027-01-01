@@ -984,8 +984,16 @@ export function App(){
    const state=/^[A-Za-z0-9_-]{16,128}$/.test(fromUrl)?fromUrl:(sessionStorage.getItem("suica-app-login-state")||"");
    if(state)sessionStorage.setItem("suica-app-login-state",state);
    return state;}catch{return "";}});
+ const [appLoginChallenge]=useState(()=>{try{
+   const fromUrl=new URLSearchParams(window.location.search)
+    .get("appLoginChallenge")||"";
+   const ch=/^[A-Za-z0-9_-]{16,128}$/.test(fromUrl)?fromUrl
+    :(sessionStorage.getItem("suica-app-login-challenge")||"");
+   if(ch)sessionStorage.setItem("suica-app-login-challenge",ch);
+   return ch;}catch{return "";}});
  const [appReturnUrl,setAppReturnUrl]=useState("");
- const appReturnTriedRef=useRef(false);
+ const [appReturnBusy,setAppReturnBusy]=useState(false);
+ const [resetInfo,setResetInfo]=useState<{username:string;emailMasked:string}|null>(null);
  const [authForm,setAuthForm]=useState({username:"",profileName:"",email:"",password:"",confirmPassword:"",code:"",honeypot:""}); const [totpNeeded,setTotpNeeded]=useState(false);
  const [captcha,setCaptcha]=useState<D>({mode:"",id:"",siteKey:"",token:"",done:false,holdMs:0,nonce:0});
  const [authError,setAuthError]=useState("");
@@ -1296,6 +1304,9 @@ export function App(){
  const [adminUserOpen,setAdminUserOpen]=useState<Record<number,boolean>>({});
  const [groupEdit,setGroupEdit]=useState<D>(null);
  const [confirmBox,setConfirmBox]=useState<D>(null);
+ const [confirmTyped,setConfirmTyped]=useState("");
+ const [confirmPassword,setConfirmPassword]=useState("");
+ const [confirmTotp,setConfirmTotp]=useState("");
  const [reportFor,setReportFor]=useState<D>(null); const [reportReason,setReportReason]=useState("");
  const [totpSetup,setTotpSetup]=useState<D>(null); const [totpCode,setTotpCode]=useState("");
  const [totpDisableForm,setTotpDisableForm]=useState({password:"",code:""});
@@ -1422,6 +1433,19 @@ export function App(){
    window.history.replaceState(null,"","/reset-password");}catch{/* abaikan */}
   setAuthMode("resetLink");resetAuthErrors();setAuthOpen(true);
  },[view.name]); // eslint-disable-line // eslint-disable-line
+ // Akun tujuan link reset ditampilkan sebelum password diganti
+ // (audit #42), supaya link milik orang lain ketahuan.
+ useEffect(()=>{if(!resetToken){setResetInfo(null);return;}
+  let live=true;
+  api.auth({mode:"resetInfo",username:"",profileName:"",email:"",
+   password:"",confirmPassword:"",code:"",token:resetToken,
+   captchaId:"",captchaHoneypot:"",captchaHoldMs:0,turnstileToken:""})
+   .then(r=>{if(!live)return;
+    if(r.ok&&r.data){try{setResetInfo(JSON.parse(r.data));}catch{setResetInfo(null);}}
+    else setResetInfo(null);})
+   .catch(()=>{if(live)setResetInfo(null);});
+  return ()=>{live=false;};
+ },[resetToken]);
  // Link verifikasi email (/verify-email?token=...): token dibersihkan
  // dari URL lalu ditukar sekali ke server; halaman menampilkan hasil
  // sukses/gagal apa adanya.
@@ -1532,6 +1556,14 @@ export function App(){
   onError:(e)=>showToast(String(e),"error")});
  const adminAct=(kind:string,payload:D)=>adminMut.mutate({kind,payload});
  const askConfirm=(title:string,body:string,run:()=>void)=>setConfirmBox({title,body,run});
+ // Konfirmasi kuat hapus seri (server menegakkan yang sama): ketik judul
+ // persis + password akun (bila punya) + TOTP (bila aktif). run menerima
+ // field konfirmasi untuk diteruskan ke act/adminAct.
+ const askStrongConfirm=(seriesTitle:string,run:(f:D)=>void)=>{
+  setConfirmTyped("");setConfirmPassword("");setConfirmTotp("");
+  setConfirmBox({title:"Delete series?",
+   body:"\u201c"+seriesTitle+"\u201d and all its chapters, comments, and bookmarks will be deleted permanently. Type the series title exactly"+(data.me?.hasPassword!==false?", enter your password":"")+(data.me?.totpEnabled?", and enter your authenticator code":"")+" to confirm.",
+   strongTitle:seriesTitle,run});};
  // Upload gate mirrors the server: admin, or Uploader role and above in a
  // scanlator/uploader group. Plain Members and Friends groups cannot upload.
  const GROUP_ROLE_RANK:Record<string,number>={Leader:4,Administrator:3,Moderator:3,Uploader:2,Member:1};
@@ -2328,6 +2360,11 @@ export function App(){
     if(authMode!=="resetLink")void refreshCaptcha();}
    // Link reset terkirim: tampilkan pemberitahuannya di form.
    if(r.ok&&authMode==="forgot"){setAuthNotice(r.message);setAuthError("");}
+   // Reset selesai tanpa auto-login: kembali ke form sign in.
+   if(r.ok&&authMode==="resetLink"&&!r.token){
+    setAuthMode("login");setResetToken("");setResetInfo(null);
+    setAuthNotice(r.message);setAuthError("");
+    setAuthForm(f=>({...f,password:"",confirmPassword:""}));}
    if(r.ok&&r.token){localStorage.setItem("suica-token",r.token);setToken(r.token);setAuthOpen(false);setTotpNeeded(false);resetAuthErrors();setResetToken("");
     setAuthForm({username:"",profileName:"",email:"",password:"",confirmPassword:"",code:"",honeypot:""});
     if(view.name==="resetPassword")go({name:"home"});}},
@@ -2454,20 +2491,26 @@ export function App(){
  },[data.me?.id]); // eslint-disable-line
  useEffect(()=>{
   if(!appLoginState)return;
-  if(!token){setAuthMode("login");setAuthOpen(true);return;}
-  if(appReturnTriedRef.current)return;
-  appReturnTriedRef.current=true;
-  void (async()=>{
-   try{
-    const r=await api.appAuthCode({token,state:appLoginState});
-    if(!r.ok||!r.data){appReturnTriedRef.current=false;setAuthMode("login");setAuthOpen(true);return;}
-    const url="suica://auth?code="+encodeURIComponent(r.data)+"&state="+encodeURIComponent(appLoginState);
-    setAppReturnUrl(url);
-    try{sessionStorage.removeItem("suica-app-login-state");}catch{/* noop */}
-    window.location.href=url;
-   }catch{appReturnTriedRef.current=false;}
-  })();
+  if(!token){setAuthMode("login");setAuthOpen(true);}
+  // Kode TIDAK diterbitkan otomatis dari sesi web yang sudah ada
+  // (audit #23): user menekan tombol konfirmasi di banner yang
+  // menyebut akunnya, baru kode dikirim ke aplikasi.
  },[appLoginState,token]); // eslint-disable-line
+ const confirmAppReturn=async()=>{
+  if(!token||!appLoginState||appReturnBusy)return;
+  setAppReturnBusy(true);
+  try{
+   const r=await api.appAuthCode({token,state:appLoginState,
+    ...(appLoginChallenge?{challenge:appLoginChallenge}:{})});
+   if(!r.ok||!r.data){showToast(r.message||"Gagal membuat kode aplikasi.","error");return;}
+   const url="suica://auth?code="+encodeURIComponent(r.data)
+    +"&state="+encodeURIComponent(appLoginState);
+   setAppReturnUrl(url);
+   try{sessionStorage.removeItem("suica-app-login-state");
+    sessionStorage.removeItem("suica-app-login-challenge");}catch{/* noop */}
+   window.location.href=url;
+  }catch{showToast("Gagal membuat kode aplikasi. Cek koneksi kamu ya.","error");}
+  finally{setAppReturnBusy(false);}};
  const signOut=()=>{
   const oldToken=token;
   // Cabut sesi di server (best-effort) sebelum token lokal dihapus,
@@ -3549,8 +3592,14 @@ export function App(){
      ?<h2 data-no-i18n className="mb-5 text-center text-xl font-bold">Create your account</h2>
      :<p className="mb-5 text-center text-sm" style={{color:"var(--dim)"}}>{authMode==="forgot"
        ?"Enter your account email and we will send you a password reset link."
-       :authMode==="resetLink"?"Choose a new password for your account."
+       :authMode==="resetLink"?(resetInfo
+         ?"Choose a new password for @"+resetInfo.username+" ("+resetInfo.emailMasked+")."
+         :"Choose a new password for your account.")
        :"Welcome back, reader."}</p>}
+    {authMode==="resetLink"&&resetInfo&&me&&me.username!==resetInfo.username&&
+     <p className="mb-4 rounded-xl border border-amber-500/50 bg-amber-500/10 p-3 text-sm text-amber-200">
+      Kamu sedang masuk sebagai @{me.username}, tapi link ini untuk @{resetInfo.username}.
+      Kalau ini bukan akunmu, tutup form ini dan jangan lanjutkan.</p>}
     {(authMode==="login"||authMode==="register")&&<Segmented className="mb-4" ariaLabel="Account mode" options={["Sign in","Register"]} value={authMode==="login"?"Sign in":"Register"} onChange={v=>{setAuthMode(v==="Sign in"?"login":"register");setTotpNeeded(false);resetAuthErrors();}}/>}
     {(authMode==="login"||authMode==="register")&&site.googleEnabled&&<>
      {googleButton()}
@@ -4011,10 +4060,19 @@ export function App(){
      {/delete|remove|kick|clear/i.test(confirmBox.title)&&<span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-red-300" style={{background:"rgba(248,113,113,.14)"}}><Icon n="trash" size={16}/></span>}
      {confirmBox.title}</h3>
     <p className="confirm-stage confirm-stage-2 mt-1.5 text-sm leading-relaxed" style={{color:"var(--dim)"}}>{confirmBox.body}</p>
+    {confirmBox.strongTitle&&<div className="mt-3 grid gap-2">
+     <label className="block text-sm">Series title
+      <input className="inp mt-1" aria-label="Type the series title" autoComplete="off" value={confirmTyped} onChange={e=>setConfirmTyped(e.target.value)} placeholder={confirmBox.strongTitle}/></label>
+     {me?.hasPassword!==false&&<label className="block text-sm">Your password
+      <input className="inp mt-1" type="password" aria-label="Your password" autoComplete="current-password" value={confirmPassword} onChange={e=>setConfirmPassword(e.target.value)}/></label>}
+     {me?.totpEnabled&&<label className="block text-sm">Authenticator code
+      <input className="inp mt-1" aria-label="Authenticator code" autoComplete="one-time-code" inputMode="numeric" maxLength={6} value={confirmTotp} onChange={e=>setConfirmTotp(e.target.value.replace(/\D/g,"").slice(0,6))}/></label>}
+    </div>}
     <div className="confirm-stage confirm-stage-3 mt-4 flex gap-2">
      <button className="ghost flex-1" autoFocus onClick={()=>setConfirmBox(null)}>Cancel</button>
      <button className="ghost btn-danger confirm-danger flex-1 font-semibold"
-      onClick={()=>{const run=confirmBox.run;setConfirmBox(null);run();}}>
+      disabled={!!confirmBox.strongTitle&&(confirmTyped.trim()!==String(confirmBox.strongTitle).trim()||(me?.hasPassword!==false&&!confirmPassword)||(me?.totpEnabled&&confirmTotp.length!==6))}
+      onClick={()=>{const run=confirmBox.run;const f={confirmTitle:confirmTyped.trim(),password:confirmPassword,totpCode:confirmTotp};setConfirmBox(null);setConfirmPassword("");setConfirmTotp("");run(f);}}>
       {/^delete/i.test(confirmBox.title)?"Delete":/^remove/i.test(confirmBox.title)?"Remove":"Confirm"}</button></div>
    </div></div>}
   {reportFor&&<div className="modal-backdrop fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-3" onClick={()=>setReportFor(null)}>
@@ -6566,8 +6624,7 @@ export function App(){
         {s.bannerUrl&&<button className="ghost text-sm" onClick={()=>askConfirm("Remove banner?","The series banner image will be deleted from storage.",()=>act("bannerRemove",{seriesId:id}))}>Remove banner</button>}
        </div>}
        {canManage&&<button className="ghost w-full text-sm text-red-300"
-        onClick={()=>askConfirm("Delete series?","“"+s.title+"” and all its chapters and comments will be deleted.",
-         ()=>{act("deleteSeries",{id});go({name:"home"});})}>Delete series</button>}
+        onClick={()=>askStrongConfirm(s.title,(f:D)=>{act("deleteSeries",{id,...f});go({name:"home"});})}>Delete series</button>}
       </div>
      </aside>
      {/* ---- right column ---- */}
@@ -6731,8 +6788,7 @@ export function App(){
        <Icon n="shield" size={19}/><span className="min-w-0 flex-1">Report issue</span><Icon n="chev" size={16}/></button>}
       {canManage&&<button className="series-overflow-row text-red-300"
        onClick={()=>{setSeriesOverflowOpen(false);
-        askConfirm("Delete series?","“"+s.title+"” and all its chapters and comments will be deleted.",
-         ()=>{act("deleteSeries",{id});go({name:"home"});});}}>
+        askStrongConfirm(s.title,(f:D)=>{act("deleteSeries",{id,...f});go({name:"home"});});}}>
        <Icon n="trash" size={19}/><span className="min-w-0 flex-1">Delete series</span></button>}
      </div>
      {topPosters.length>0&&<section className="mt-5" aria-label="Top posters">
@@ -10045,7 +10101,7 @@ export function App(){
          <button className="flex w-full rounded-lg px-2.5 py-2 text-left text-sm hover:bg-white/5" role="menuitem" onClick={()=>{setAdminSeriesMenuId(null);setSeriesEdit(seriesEdit?.id===x.id?null:{...x,type:seriesType(x.type)});}}>{seriesEdit?.id===x.id?"Close edit":"Edit"}</button>
          <button className="flex w-full rounded-lg px-2.5 py-2 text-left text-sm hover:bg-white/5" role="menuitem" onClick={()=>{setAdminSeriesMenuId(null);openEditSeries(x.id);}}>Edit series &amp; characters</button>
          <button className="flex w-full rounded-lg px-2.5 py-2 text-left text-sm hover:bg-white/5" role="menuitem" onClick={()=>{setAdminSeriesMenuId(null);setChapterSeriesId(x.id);setChapterSeriesQ(x.title);setAdminTab("Chapters");}}>Chapters</button>
-         <button className="flex w-full rounded-lg px-2.5 py-2 text-left text-sm text-red-300 hover:bg-white/5" role="menuitem" onClick={()=>{setAdminSeriesMenuId(null);askConfirm("Delete series?","“"+x.title+"” and all its chapters, comments, and bookmarks will be deleted.",()=>adminAct("seriesDelete",{id:x.id}));}}>Delete</button>
+         <button className="flex w-full rounded-lg px-2.5 py-2 text-left text-sm text-red-300 hover:bg-white/5" role="menuitem" onClick={()=>{setAdminSeriesMenuId(null);askStrongConfirm(x.title,(f:D)=>adminAct("seriesDelete",{id:x.id,...f}));}}>Delete</button>
         </div>}
        </div>
        {seriesEdit?.id===x.id&&<form className="mt-3 grid gap-3 border-t pt-3 sm:grid-cols-2" style={{borderColor:"var(--border-soft)"}}
@@ -10186,7 +10242,9 @@ export function App(){
         {r.preview&&<p className="mt-1.5 rounded-lg p-2.5 text-sm" style={{background:"var(--surface-alt)",color:"var(--text-soft)"}}>{r.preview}</p>}
         {r.reason&&<p className="mt-1.5 text-sm"><span style={{color:"var(--dim)"}}>Reason:</span> {r.reason}</p>}
         <div className="mt-2.5 flex flex-wrap gap-1.5">
-         <button className="ghost !py-1.5 text-sm text-red-300" onClick={()=>askConfirm("Act on this report?",
+         <button className="ghost !py-1.5 text-sm text-red-300" onClick={()=>r.targetType==="series"
+          ?askStrongConfirm(r.preview,(f:D)=>adminAct("reportAction",{id:r.id,action:"deleteContent",...f}))
+          :askConfirm("Act on this report?",
           r.targetType==="user"?"The reported user will be banned and the report resolved.":"The reported content will be deleted and the report resolved.",
           ()=>adminAct("reportAction",{id:r.id,action:"deleteContent"}))}>
           {r.targetType==="user"?"Ban user & resolve":"Delete content & resolve"}</button>
@@ -10290,8 +10348,7 @@ export function App(){
         <button className="btn !py-1.5 text-sm" disabled={adminMut.isPending}
          onClick={()=>adminAct("seriesUpdate",{id:x.id,fields:{approved:true}})}>Approve series</button>
         <button className="ghost !py-1.5 text-sm text-red-300" disabled={adminMut.isPending}
-         onClick={()=>askConfirm("Delete this series?","“"+x.title+"” and its chapters will be deleted.",
-          ()=>adminAct("seriesDelete",{id:x.id}))}>Delete</button>
+         onClick={()=>askStrongConfirm(x.title,(f:D)=>adminAct("seriesDelete",{id:x.id,...f}))}>Delete</button>
        </div>))}</div>}
       {reviews.length?<div className="space-y-2">{reviews.map((c:D)=>(
        <div key={c.id} className="panel p-4">
@@ -13396,6 +13453,10 @@ export function App(){
     style={{background:"var(--surface)",borderColor:"var(--border-strong)",color:"var(--dim)"}}>
     <Spinner size={14}/>Loading…</span>
   </div>}
+  {appLoginState&&token&&!appReturnUrl&&<div className="border-b px-4 py-3 text-center text-sm" style={{borderColor:"var(--border)",background:"var(--surface-alt)"}}>
+   Kirim kode masuk akun <b>@{me?.username||""}</b> ke aplikasi Suica di perangkat ini?
+   <button className="btn ml-2 inline-block !px-4 !py-2" disabled={appReturnBusy}
+    onClick={()=>void confirmAppReturn()}>{appReturnBusy?"Membuat kode…":"Ya, kirim ke aplikasi"}</button></div>}
   {appReturnUrl&&<div className="border-b px-4 py-3 text-center text-sm" style={{borderColor:"var(--border)",background:"var(--surface-alt)"}}>
    Sudah masuk. <a className="btn ml-2 inline-block !px-4 !py-2" href={appReturnUrl}>Kembali ke aplikasi Suica</a></div>}
   {site.maintenance&&me?.role==="admin"&&view.name!=="reader"&&<div className="border-b border-amber-500/40 bg-amber-500/10 px-4 py-2 text-center text-sm text-amber-200">

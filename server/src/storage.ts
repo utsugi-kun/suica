@@ -82,9 +82,36 @@ const trimSlash = (u: string) => u.replace(/\/+$/, "");
 function withScheme(u: string): string {
   const v = trimSlash(u.trim());
   if (/^https?:\/\//i.test(v)) return v;
-  // Bare public hostnames are https; local/LAN hosts with a port (MinIO,
-  // mock servers) are plain http unless the admin typed the scheme.
-  return (/^(localhost|127\.|192\.168\.|10\.)/i.test(v) || /:\\d+(\/|$)/.test(v) ? "http://" : "https://") + v;
+  // Bare public hosts are https even with a port (audit #51: kredensial
+  // storage tidak boleh turun ke plaintext hanya karena ada :443/:8443).
+  // Plain http hanya loopback/LAN (MinIO lokal) atau skema yang memang
+  // diketik admin secara eksplisit.
+  const host = v.split("/")[0]!.toLowerCase();
+  const local = /^(localhost|127\.|192\.168\.|10\.|\[::1\])/.test(host)
+    || /^172\.(1[6-9]|2\d|3[01])\./.test(host) || host.endsWith(".local")
+    || host.endsWith(".local:") || /\.local:\d+$/.test(host);
+  return (local ? "http://" : "https://") + v;
+}
+// Baca body respons provider dengan batas byte (audit #53).
+async function readCapped(res: Response, maxBytes: number): Promise<string> {
+  const reader = res.body?.getReader();
+  if (!reader) return "";
+  const chunks: Uint8Array[] = []; let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (!value) continue;
+    total += value.length;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => undefined);
+      return new TextDecoder().decode(
+        Uint8Array.from(chunks.flatMap((c) => [...c])).slice(0, maxBytes));
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total); let off = 0;
+  for (const c of chunks) { out.set(c, off); off += c.length; }
+  return new TextDecoder().decode(out);
 }
 const encodeKeyPath = (key: string) => key.split("/").map(encodeURIComponent).join("/");
 
@@ -95,11 +122,16 @@ function s3Endpoint(c: StorageConfig): string {
 }
 // Hosts that must never receive storage credentials or probe fetches.
 const METADATA_HOSTS = new Set([
-  "169.254.169.254", "metadata.google.internal", "metadata.goog",
+  "169.254.169.254", "169.254.170.2", "169.254.170.23",
+  "metadata.google.internal", "metadata.goog",
   "100.100.100.200", "fd00:ec2::254",
 ]);
 export function isMetadataHost(hostname: string): boolean {
-  return METADATA_HOSTS.has(hostname.toLowerCase().replace(/^\[|\]$/g, ""));
+  // Normalisasi trailing-dot + bracket IPv6 (audit #52):
+  // metadata.google.internal. dan [fd00:ec2::254] tetap terblokir.
+  const h = hostname.toLowerCase().trim()
+    .replace(/^\[|\]$/g, "").replace(/\.+$/, "");
+  return METADATA_HOSTS.has(h);
 }
 function hostOf(value: string): string {
   if (!value.trim()) return "";
@@ -114,9 +146,16 @@ function hostOf(value: string): string {
 export function assertStorageTestOverrides(
   stored: Record<string, string>, overrides: Record<string, string>,
 ): void {
+  const originOf = (value: string) => {
+    if (!value.trim()) return "";
+    try { return new URL(withScheme(value)).origin.toLowerCase(); }
+    catch { return ""; }
+  };
+  // Skema ikut dibandingkan (audit #51): https -> http di host yang
+  // sama tetap butuh secret diketik ulang.
   const changed = (key: string) => {
     const v = (overrides[key] || "").trim();
-    return !!v && hostOf(v) !== hostOf(stored[key] || "");
+    return !!v && originOf(v) !== originOf(stored[key] || "");
   };
   const secretTyped = (key: string) => !!(overrides[key] || "").trim();
   for (const key of ["storageS3Endpoint", "storageS3PublicBaseUrl",
@@ -206,8 +245,11 @@ async function s3Request(
   headers.authorization =
     "AWS4-HMAC-SHA256 Credential=" + c.s3.accessKey + "/" + scope +
     ", SignedHeaders=" + signedHeaders + ", Signature=" + signature;
+  // Redirect tidak diikuti (audit #62): target redirect tidak pernah
+  // divalidasi ulang, dan header kredensial tidak boleh bocor ke host
+  // lain. Endpoint storage yang benar tidak me-redirect API-nya.
   return fetch(url.toString(), {
-    method, headers, body: body as any,
+    method, headers, body: body as any, redirect: "error",
     signal: AbortSignal.timeout(60000),
   });
 }
@@ -220,12 +262,12 @@ function bunnyRequest(
   const url = bunnyEndpoint(c) + "/" + encodeURIComponent(c.bunny.zoneName) + "/" + encodeKeyPath(objKey);
   const headers: Record<string, string> = { AccessKey: c.bunny.zonePassword };
   if (contentType) headers["content-type"] = contentType;
-  return fetch(url, { method, headers, body: body as any, signal: AbortSignal.timeout(60000) });
+  return fetch(url, { method, headers, body: body as any, redirect: "error", signal: AbortSignal.timeout(60000) });
 }
 
 async function expectOk(res: Response, what: string): Promise<void> {
   if (res.ok) { await res.body?.cancel().catch(() => undefined); return; }
-  const text = await res.text().catch(() => "");
+  const text = await readCapped(res, 8192).catch(() => "");
   throw new Error(what + " failed (" + res.status + ")" + (text ? ": " + text.replace(/\s+/g, " ").slice(0, 200) : ""));
 }
 
@@ -339,7 +381,7 @@ export async function verifyPublicUrl(url: string): Promise<boolean> {
   } catch { return false; }
   for (const method of ["HEAD", "GET"] as const) {
     try {
-      const res = await fetch(cacheBusted(url), { method, signal: AbortSignal.timeout(20000) });
+      const res = await fetch(cacheBusted(url), { method, redirect: "error", signal: AbortSignal.timeout(20000) });
       const ok = res.ok;
       await res.body?.cancel().catch(() => undefined);
       if (ok) return true;
@@ -358,7 +400,7 @@ async function readBackFromProvider(
     const obj = objectKey(c, p, key);
     const res = p === "s3" ? await s3Request(c, "GET", obj) : await bunnyRequest(c, "GET", obj);
     if (!res.ok) { await res.body?.cancel().catch(() => undefined); return null; }
-    return await res.text();
+    return await readCapped(res, 65536);
   } catch { return null; }
 }
 
@@ -379,7 +421,8 @@ export async function testProvider(c: StorageConfig, p: "s3" | "bunny"): Promise
     };
   }
   for (const raw of p === "s3" ? [c.s3.endpoint, c.s3.publicBaseUrl] : [c.bunny.regionEndpoint, c.bunny.cdnHostname]) {
-    if (raw && isMetadataHost(hostOf(raw).split(":")[0] || ""))
+    if (raw && isMetadataHost((() => { try {
+      return new URL(withScheme(raw)).hostname; } catch { return ""; } })()))
       return { ok: false, provider: p, publicUrl: "", steps, message: label + " endpoint points at a cloud metadata address, which is blocked." };
   }
   const token = "suica-storage-probe-" + crypto.randomUUID();
@@ -414,8 +457,8 @@ export async function testProvider(c: StorageConfig, p: "s3" | "bunny"): Promise
     if (publicOk) break;
     if (delayMs) await new Promise((r) => setTimeout(r, delayMs));
     try {
-      const res = await fetch(cacheBusted(publicUrl), { signal: AbortSignal.timeout(20000) });
-      const text = await res.text().catch(() => "");
+      const res = await fetch(cacheBusted(publicUrl), { redirect: "error", signal: AbortSignal.timeout(20000) });
+      const text = await readCapped(res, 65536).catch(() => "");
       publicOk = res.ok && text.includes(token);
       publicDetail = res.ok
         ? (publicOk ? "" : "public URL answered but with unexpected content")

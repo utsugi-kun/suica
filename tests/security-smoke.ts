@@ -17,7 +17,7 @@ import {
 } from "../server/src/actions";
 import {
   assertStorageTestOverrides, cacheBusted, cloudObjectSize, deleteCloudObject,
-  storageConfigFromFields, testProvider,
+  isMetadataHost, storageConfigFromFields, testProvider,
 } from "../server/src/storage";
 import type { Ctx } from "../server/src/sdk";
 import {
@@ -642,10 +642,12 @@ check("profile name defaults/backfills to username",
     externalSource: "Spoof" });
   const madeRow = sqlite.query(
     "SELECT approved,group_id,cover_blob_key,external_source FROM series WHERE title='Upload App Manga'").get() as any;
-  check("mobile uploadCreateSeries ok, cover tersimpan, candidate/external diabaikan",
+  // Cover manual menang: candidateCoverUrl jahat diabaikan (tidak
+  // di-fetch), externalSource kini label kandidat yang disimpan.
+  check("mobile uploadCreateSeries ok, cover manual menang atas candidate URL",
     made.ok && made.json.seriesId > 0 && made.json.series.coverUrl
     && madeRow.group_id === upGid && madeRow.approved === 0
-    && !!madeRow.cover_blob_key && madeRow.external_source !== "Spoof");
+    && !!madeRow.cover_blob_key && madeRow.external_source === "Spoof");
   check("mobile uploadCreateSeries cover bukan gambar ditolak",
     !(await mob("uploadCreateSeries", aTok, { title: "Cover Rusak",
       groupId: upGid, coverMimeType: "image/png",
@@ -980,10 +982,14 @@ check("profile name defaults/backfills to username",
         confirmPassword: password, code: "", token });
     check("reset link rejects a wrong token",
       !(await tryReset("A".repeat(43))).ok);
+    const info = await call("auth", { mode: "resetInfo", username: "",
+      email: "", password: "", confirmPassword: "", code: "", token: link });
+    check("resetInfo names the account (masked email) before reset",
+      info.ok && JSON.parse(info.data).username === "resetme"
+      && JSON.parse(info.data).emailMasked === "r***@example.com");
     const done = await tryReset(link);
-    check("reset link sets the new password and signs in",
-      done.ok && !!done.token && (await boot(done.token)).me.username === "resetme"
-      && !(await boot(resetTok0)).me);
+    check("reset link sets the new password without auto sign-in",
+      done.ok && !done.token && !(await boot(resetTok0)).me);
     check("reset link is single-use", !(await tryReset(link, "Other-789x")).ok);
     check("old password no longer works, new one does",
       !(await login("resetme")).ok && (await login("resetme", "Newpass-456")).ok);
@@ -2497,7 +2503,7 @@ const kitsu = parseKitsuNovelCandidates({ data: [{
     && !validateEquippedBadges(
       "Reputation,Early Adopter,Keyboard Warrior,Power Reader,List Curator,Forum Poster",
       { comments: 5, bookmarks: 9, lists: 2, forumPosts: 2, reputation: 25, early: 1 }, true).ok);
-  sqlite.query("INSERT INTO prefs (user_id,key,value) VALUES (?,?,?)")
+  sqlite.query("INSERT INTO prefs (user_id,key,value) VALUES (?,?,?) ON CONFLICT(user_id,key) DO UPDATE SET value=excluded.value")
     .run(carolId, "equippedBadges", "Admin,Reading Streak,Early Adopter");
   check("badge overlimit copy matches plan (free 2 / premium 5)",
     (() => { const free = validateEquippedBadges(
@@ -2989,6 +2995,7 @@ const kitsu = parseKitsuNovelCandidates({ data: [{
   // Satu putaran start->callback dengan profil Google tertentu.
   const googleRound = async (mode: "web" | "app", claims: any) => {
     const start = await googleAuthStart(ctx, mode);
+    (ctx as any).googleBind = start.bind || "";
     if (!start.ok || !start.url) throw new Error("google start: " + start.message);
     const q = new URL(start.url).searchParams;
     nextClaims = { iss: "https://accounts.google.com",
@@ -3034,6 +3041,15 @@ const kitsu = parseKitsuNovelCandidates({ data: [{
       .get(newMe.id) as any)?.value === "1");
   check("google web code cannot be reused",
     !(await call("googleExchange", { code: newCode })).ok);
+  {
+    const bindRound = await googleRound("web",
+      { sub: "g-new", email: "newg@example.com", name: "New Google" });
+    const bindCode = param(bindRound.redirect, "googleCode");
+    (ctx as any).googleBind = "browser-lain-0123456789abcdef";
+    check("google code from another browser rejected (login CSRF bind)",
+      !!bindCode && !(await call("googleExchange", { code: bindCode })).ok);
+    (ctx as any).googleBind = "";
+  }
   // google_sub cocok -> login akun yang sama walau email Google berubah.
   const subRound = await googleRound("web",
     { sub: "g-new", email: "moved@example.com", name: "New Google" });
@@ -3134,6 +3150,7 @@ const kitsu = parseKitsuNovelCandidates({ data: [{
     !!webPending && !param(totpWeb.redirect, "googleCode"));
   check("google web TOTP wrong code rejected, pending survives",
     !(await call("googleTotp", { pendingCode: webPending, code: "000000" })).ok);
+  sqlite.query("DELETE FROM prefs WHERE key='totpLastCounter'").run();
   const totpDone = await call("googleTotp",
     { pendingCode: webPending, code: await totpOf(totpSecret) });
   check("google web TOTP correct code issues session",
@@ -3155,6 +3172,7 @@ const kitsu = parseKitsuNovelCandidates({ data: [{
   check("google app TOTP wrong code rejected",
     !(await mob("googleTotp", "",
       { pendingCode: appExchange.json.pendingCode, totpCode: "000000" })).ok);
+  sqlite.query("DELETE FROM prefs WHERE key='totpLastCounter'").run();
   const appDone = await mob("googleTotp", "",
     { pendingCode: appExchange.json.pendingCode,
       totpCode: await totpOf(totpSecret), deviceName: "HP Google" });
@@ -3229,10 +3247,9 @@ const kitsu = parseKitsuNovelCandidates({ data: [{
     setPrefRow(u.uid, "passwordPreVerify", "1");
     const done = await call("auth", { mode: "resetLink", username: "", email: "",
       password: "Resetpass-123", confirmPassword: "Resetpass-123", code: "", token: linkToken });
-    check("reset link revokes sessions+mobile+api key, clears pre-verify flag",
-      done.ok && !sessAlive(u.tokA) && await revokedAll(u)
-      && !prefVal(u.uid, "passwordPreVerify")
-      && (await boot(done.token)).me.username === "secreset");
+    check("reset link revokes sessions+mobile+api key, clears pre-verify flag, no auto-login",
+      done.ok && !done.token && !sessAlive(u.tokA) && await revokedAll(u)
+      && !prefVal(u.uid, "passwordPreVerify"));
   }
   // Ganti password (web): sesi sekarang hidup, sisanya mati,
   // link reset yang beredar dimatikan.
@@ -4452,12 +4469,10 @@ const kitsu = parseKitsuNovelCandidates({ data: [{
   const weakTry = await mob("resetPassword", "", { token: rToken, password: "weak", confirmPassword: "weak" });
   const badTry = await mob("resetPassword", "", { token: "f6-reset-token-salah-0123456789abcde", password: "Newpass-789", confirmPassword: "Newpass-789" });
   const resetDone = await mob("resetPassword", "", { token: rToken, password: "Newpass-789", confirmPassword: "Newpass-789", deviceName: "HP baru" });
-  check("fase6 resetPassword redeem: smt_ baru, kredensial lama+push+api mati, token sekali pakai",
+  check("fase6 resetPassword redeem: tanpa auto-login, kredensial lama+push+api mati, token sekali pakai",
     !weakTry.ok && !badTry.ok && resetDone.ok
-    && resetDone.json.token.startsWith("smt_")
-    && resetDone.json.user.username === "f6reset"
+    && !resetDone.json.token && resetDone.json.username === "f6reset"
     && (await mob("me", oldDev.json.token)).status === 401
-    && (await mob("me", resetDone.json.token)).ok
     && !sqlite.query("SELECT token FROM sessions WHERE token='f6-web-session'").get()
     && !pref(resetId, "apiKeyHash") && !pref(resetId, "pushTokens")
     && !pref(resetId, "passwordPreVerify") && !pref(resetId, "resetTokenHash")
@@ -4588,6 +4603,217 @@ const kitsu = parseKitsuNovelCandidates({ data: [{
   }
 }
 
+
+// --- sisa fitur: iklan reader app, admin app, kandidat, hapus kuat,
+//     resetInfo + appAuth mobile PKCE (push dikecualikan) ---
+{
+  const mob = async (op: string, token = "", payload: unknown = {}) => {
+    const r = await call("mobileApi", { op, token, payload: JSON.stringify(payload) });
+    return { ...r, json: r.data ? JSON.parse(r.data) : null };
+  };
+  const sha = async (v: string) => [...new Uint8Array(
+    await crypto.subtle.digest("SHA-256", new TextEncoder().encode(v)))]
+    .map((x) => x.toString(16).padStart(2, "0")).join("");
+  const nowMs = Date.now();
+  const mkSeries = (id: number, title: string) => sqlite.exec(
+    `INSERT INTO series (id,title,type,status,genres,tags,synopsis,author,artist,year,hue,adult,approved,group_id,created_at,updated_at)
+     VALUES (${id},'${title}','Manga','Ongoing','Action','','Sinopsis','Penulis','',2026,265,0,1,1,${nowMs},${nowMs})`);
+  const seriesExists = (id: number) =>
+    !!sqlite.query("SELECT id FROM series WHERE id=?").get(id);
+  mkSeries(9950, "Sisa Ads Seri");
+  sqlite.exec(`INSERT INTO chapters (id,series_id,number,title,pages,content,status,created_at)
+    VALUES (9950,9950,1,'Bab Iklan',6,'','published',${nowMs})`);
+  const mAlice = (await mob("login", "", { identifier: "alice", password: STRONG, deviceName: "Sisa Alice" })).json.token;
+  const mAdmin = (await mob("login", "", { identifier: "admin1", password: STRONG, deviceName: "Sisa Admin" })).json.token;
+  const mBob = (await mob("login", "", { identifier: "bob", password: STRONG, deviceName: "Sisa Bob" })).json.token;
+  const mCarol = (await mob("login", "", { identifier: "carol", password: STRONG, deviceName: "Sisa Carol" })).json.token;
+
+  // Iklan reader: guest/free dapat payload, Premium/admin null total.
+  await call("admin", { token: adminTok, kind: "saveSettings",
+    payload: JSON.stringify({ patch: { adsEnabled: true, adsReaderEnabled: true,
+      adMode: "text", adText: "Iklan sisa", adLink: "https://example.com/sisa",
+      adReaderCloseSeconds: 7, adReaderEveryPages: 3, adReaderEveryParagraphs: 4 } }) });
+  const guestCh = await mob("chapter", "", { chapterId: 9950 });
+  const freeCh = await mob("chapter", mCarol, { chapterId: 9950 });
+  const premCh = await mob("chapter", mBob, { chapterId: 9950 });
+  const adminCh = await mob("chapter", mAdmin, { chapterId: 9950 });
+  check("sisa ads chapter guest/free dapat iklan + countdown/every",
+    guestCh.json.chapter.ads?.text === "Iklan sisa"
+    && guestCh.json.chapter.ads.closeSeconds === 7
+    && guestCh.json.chapter.ads.everyPages === 3
+    && guestCh.json.chapter.ads.everyParagraphs === 4
+    && freeCh.json.chapter.ads?.text === "Iklan sisa");
+  check("sisa ads Premium/admin ads null + snippet tidak di payload",
+    premCh.json.chapter.ads === null && adminCh.json.chapter.ads === null
+    && !JSON.stringify(premCh.json).includes("Iklan sisa")
+    && !JSON.stringify(adminCh.json).includes("Iklan sisa"));
+  const jsTag = '<script async src="https://ads.example.com/sisa.js"></script>';
+  await call("admin", { token: adminTok, kind: "saveSettings",
+    payload: JSON.stringify({ patch: { adMode: "js", adJsEnabled: true, adJsCode: jsTag } }) });
+  const guestJs = await mob("chapter", "", { chapterId: 9950 });
+  const premJs = await mob("chapter", mBob, { chapterId: 9950 });
+  check("sisa ads mode js opt-in hanya guest/free, Premium bersih",
+    guestJs.json.chapter.ads?.mode === "js" && guestJs.json.chapter.ads.jsEnabled === true
+    && guestJs.json.chapter.ads.jsCode === jsTag && premJs.json.chapter.ads === null
+    && !JSON.stringify(premJs.json).includes("sisa.js"));
+  await call("admin", { token: adminTok, kind: "saveSettings",
+    payload: JSON.stringify({ patch: { adsEnabled: false, adMode: "text",
+      adJsEnabled: false, adJsCode: "", adText: "", adLink: "" } }) });
+  check("sisa ads mati -> chapter ads null",
+    (await mob("chapter", "", { chapterId: 9950 })).json.chapter.ads === null);
+
+  // Admin app: guest 401, non-admin 403, ringkasan tanpa secret/email.
+  check("sisa admin guest 401 + non-admin 403 semua op",
+    (await mob("adminSummary", "")).status === 401
+    && (await mob("adminSummary", mAlice)).status === 403
+    && (await mob("adminReports", mAlice)).status === 403
+    && (await mob("adminReportAction", mAlice, { id: 1, action: "resolve" })).status === 403);
+  const summary = await mob("adminSummary", mAdmin);
+  check("sisa admin summary hitungan+flags tanpa secret/email/settings",
+    summary.ok && typeof summary.json.stats.users === "number"
+    && typeof summary.json.stats.openReports === "number"
+    && typeof summary.json.flags.emailConfigured === "boolean"
+    && !/brevoApiKey|resendApiKey|passHash|@example\.com|"settings"/.test(JSON.stringify(summary.json)));
+
+  // Report queue app: preview judul seri, resolve, unhide komentar.
+  const repSeries = await act(carolTok, "report",
+    { targetType: "series", targetId: 9950, reason: "sisa tes" });
+  const openReports = await mob("adminReports", mAdmin, { status: "open" });
+  const repRow = openReports.json.reports.find((r: any) =>
+    r.targetType === "series" && r.targetId === 9950);
+  check("sisa adminReports open preview judul + reporter",
+    repSeries.ok && repRow?.preview === "Sisa Ads Seri"
+    && repRow.reporterProfileName === "carol" && repRow.targetHidden === false);
+  const auditBefore = (sqlite.query(
+    "SELECT COUNT(*) n FROM audit_log").get() as any).n;
+  check("sisa adminReportAction resolve + audit log bertambah",
+    (await mob("adminReportAction", mAdmin,
+      { id: repRow.id, action: "resolve" })).ok
+    && (sqlite.query("SELECT status FROM reports WHERE id=?")
+      .get(repRow.id) as any).status === "resolved"
+    && (sqlite.query("SELECT COUNT(*) n FROM audit_log")
+      .get() as any).n > auditBefore);
+  const cmt = await act(aliceTok, "comment",
+    { chapterId: 9950, body: "komentar sisa unhide" });
+  const cmtId = (sqlite.query(
+    "SELECT id FROM comments WHERE body='komentar sisa unhide'")
+    .get() as any).id;
+  await act(bobTok, "report",
+    { targetType: "comment", targetId: cmtId, reason: "sisa unhide" });
+  // Auto-hide sesudah report (report target tak terlihat ditolak).
+  sqlite.query("UPDATE comments SET hidden=1 WHERE id=?").run(cmtId);
+  const cmtRep = (await mob("adminReports", mAdmin, { status: "open" }))
+    .json.reports.find((r: any) =>
+      r.targetType === "comment" && r.targetId === cmtId);
+  check("sisa adminReports targetHidden + unhide bekerja",
+    cmt.ok && cmtRep?.targetHidden === true
+    && (await mob("adminReportAction", mAdmin,
+      { id: cmtRep.id, action: "unhide" })).ok
+    && (sqlite.query("SELECT hidden FROM comments WHERE id=?")
+      .get(cmtId) as any).hidden === 0);
+  check("sisa adminReportAction aksi di luar allowlist ditolak",
+    !(await mob("adminReportAction", mAdmin,
+      { id: cmtRep.id, action: "saveSettings" })).ok);
+
+  // Kandidat eksternal: guest 401, non-uploader 403 tanpa jaringan,
+  // cover URL host jahat ditolak eksplisit, allowlist persis.
+  const mMobreg = (await mob("login", "", { identifier: "mobreg", password: STRONG, deviceName: "Sisa Mobreg" })).json.token;
+  check("sisa kandidat guest 401 + non-uploader 403",
+    (await mob("uploadSearchCandidates", "", { query: "Naruto" })).status === 401
+    && (await mob("uploadSearchCandidates", mMobreg, { query: "Naruto" })).status === 403);
+  const badCover = await mob("uploadCreateSeries", mAlice, {
+    title: "Sisa Cover Jahat", type: "Manga", status: "Ongoing",
+    genres: "Action", groupId: 1,
+    candidateCoverUrl: "https://evil.example/cover.png" });
+  check("sisa cover URL host di luar allowlist ditolak + seri tidak dibuat",
+    badCover.status === 400 && /host/i.test(badCover.message)
+    && !sqlite.query("SELECT id FROM series WHERE title='Sisa Cover Jahat'").get());
+  check("sisa allowedCandidateCoverUrl persis https+host katalog",
+    !!allowedCandidateCoverUrl("https://uploads.mangadex.org/covers/x.jpg")
+    && !allowedCandidateCoverUrl("http://uploads.mangadex.org/covers/x.jpg")
+    && !allowedCandidateCoverUrl("https://uploads.mangadex.org.evil.example/x.jpg")
+    && !allowedCandidateCoverUrl("https://user:pass@uploads.mangadex.org/x.jpg")
+    && !allowedCandidateCoverUrl("https://127.0.0.1/x.jpg"));
+
+  // Hapus seri konfirmasi kuat: app, admin seriesDelete, report series.
+  mkSeries(9952, "Sisa Hapus App");
+  check("sisa uploadDeleteSeries judul salah ditolak, seri utuh",
+    !(await mob("uploadDeleteSeries", mAlice,
+      { id: 9952, confirmTitle: "Salah", password: STRONG })).ok
+    && seriesExists(9952));
+  check("sisa uploadDeleteSeries password salah ditolak, seri utuh",
+    !(await mob("uploadDeleteSeries", mAlice,
+      { id: 9952, confirmTitle: "Sisa Hapus App", password: "salah-123" })).ok
+    && seriesExists(9952));
+  check("sisa uploadDeleteSeries judul+password benar berhasil",
+    (await mob("uploadDeleteSeries", mAlice,
+      { id: 9952, confirmTitle: "Sisa Hapus App", password: STRONG })).ok
+    && !seriesExists(9952));
+  mkSeries(9953, "Sisa Hapus Admin");
+  check("sisa admin seriesDelete tanpa konfirmasi kuat ditolak",
+    !(await call("admin", { token: adminTok, kind: "seriesDelete",
+      payload: JSON.stringify({ id: 9953 }) })).ok && seriesExists(9953));
+  check("sisa admin seriesDelete konfirmasi kuat berhasil",
+    (await call("admin", { token: adminTok, kind: "seriesDelete",
+      payload: JSON.stringify({ id: 9953, confirmTitle: "Sisa Hapus Admin",
+        password: STRONG }) })).ok && !seriesExists(9953));
+  mkSeries(9954, "Sisa Hapus Report");
+  await act(carolTok, "report",
+    { targetType: "series", targetId: 9954, reason: "sisa hapus" });
+  const delRep = (await mob("adminReports", mAdmin, { status: "open" }))
+    .json.reports.find((r: any) =>
+      r.targetType === "series" && r.targetId === 9954);
+  check("sisa report deleteContent seri tanpa konfirmasi kuat ditolak",
+    !(await mob("adminReportAction", mAdmin,
+      { id: delRep.id, action: "deleteContent" })).ok
+    && seriesExists(9954));
+  check("sisa report deleteContent seri konfirmasi kuat berhasil",
+    (await mob("adminReportAction", mAdmin,
+      { id: delRep.id, action: "deleteContent",
+        confirmTitle: "Sisa Hapus Report", password: STRONG })).ok
+    && !seriesExists(9954));
+
+  // resetInfo mobile: username+email tersamar, token tidak dibakar,
+  // reset sesudahnya tanpa auto-login (tanpa token di respons).
+  const verId2 = userId("f6ver");
+  const infoToken = "sisa-reset-token-0123456789abcdef0123";
+  sqlite.query("DELETE FROM prefs WHERE user_id=? AND key IN ('resetTokenHash','resetTokenExp')").run(verId2);
+  sqlite.query("INSERT INTO prefs (user_id,key,value) VALUES (?,'resetTokenHash',?),(?,'resetTokenExp',?)")
+    .run(verId2, await sha(infoToken), verId2, String(nowMs + 3600000));
+  const rInfo = await mob("resetInfo", "", { token: infoToken });
+  check("sisa resetInfo username+email tersamar, token utuh",
+    rInfo.ok && rInfo.json.username === "f6ver"
+    && rInfo.json.emailMasked.includes("*")
+    && !rInfo.json.emailMasked.startsWith("f6ver@")
+    && !!sqlite.query("SELECT value FROM prefs WHERE user_id=? AND key='resetTokenHash'").get(verId2));
+  const rDone = await mob("resetPassword", "",
+    { token: infoToken, password: "Newpass-789", confirmPassword: "Newpass-789" });
+  check("sisa reset sesudah resetInfo berhasil tanpa auto-login",
+    rDone.ok && !rDone.json.token && rDone.json.username === "f6ver");
+
+  // appAuth mobile PKCE: verifier salah membakar kode, benar -> smt_.
+  const aState = "sisa-appauth-state-0123456789ab";
+  const aVerifier = "sisa-appauth-verifier-0123456789abcdef";
+  const aChallenge = await sha(aVerifier);
+  const issuedA = await call("appAuthCode",
+    { token: aliceTok, state: aState, challenge: aChallenge });
+  check("sisa appAuthExchange mobile verifier salah ditolak + kode hangus",
+    issuedA.ok
+    && !(await mob("appAuthExchange", "",
+      { code: issuedA.data, state: aState, verifier: "verifier-salah-0123456789abcdef" })).ok
+    && !(await mob("appAuthExchange", "",
+      { code: issuedA.data, state: aState, verifier: aVerifier })).ok);
+  const issuedB = await call("appAuthCode",
+    { token: aliceTok, state: aState, challenge: aChallenge });
+  const exchangedB = await mob("appAuthExchange", "",
+    { code: issuedB.data, state: aState, verifier: aVerifier,
+      deviceName: "Sisa appAuth" });
+  check("sisa appAuthExchange mobile verifier benar -> smt_ + user",
+    exchangedB.ok && exchangedB.json.token.startsWith("smt_")
+    && exchangedB.json.user.username === "alice"
+    && (await mob("me", exchangedB.json.token)).json.user.username === "alice");
+}
+
 // --- auth rate limiter (last: locks bob's login) ---
 for (let i = 0; i < 10; i++)
   await login("bob", "Wrong-password-1");
@@ -4595,6 +4821,123 @@ const locked = await call("auth", { mode: "login", username: "bob", email: "", p
 check("login rate limited after 10 failures", !locked.ok && /Too many/.test(locked.message));
 
 // --- real server: installer dbPath, headers, traversal ---
+// --- batch keamanan B-E (audit #9/#17/#22/#23/#25/#31-35/#37-53/#56-62) ---
+{
+  // #22 PKCE appAuth: kode terikat verifier app, interceptor deep link
+  // yang hanya dapat code+state tidak bisa menukar.
+  const state = "pkce-state-0123456789abcdef";
+  const verifier = "pkce-verifier-0123456789abcdef0123456789";
+  const digest = await crypto.subtle.digest("SHA-256",
+    new TextEncoder().encode(verifier));
+  const challenge = [...new Uint8Array(digest)]
+    .map((x) => x.toString(16).padStart(2, "0")).join("");
+  const issued = await call("appAuthCode",
+    { token: aliceTok, state, challenge });
+  check("appAuth PKCE: exchange without verifier rejected",
+    issued.ok && !(await call("appAuthExchange",
+      { code: issued.data, state })).ok);
+  const issued2 = await call("appAuthCode",
+    { token: aliceTok, state, challenge });
+  check("appAuth PKCE: exchange with verifier works",
+    (await call("appAuthExchange",
+      { code: issued2.data, state, verifier })).ok);
+
+  // #48/#61 nama grup unik + kredit tidak menyamar.
+  const g1 = await act(aliceTok, "createGroup",
+    { name: "BatchBE Team", type: "Friends", description: "x" });
+  const g2 = await act(bobTok, "createGroup",
+    { name: "batchbe team", type: "Friends", description: "y" });
+  check("createGroup duplicate name (case-insensitive) rejected",
+    g1.ok && !g2.ok);
+
+  // #32 report target tak terlihat / milik sendiri ditolak.
+  const adultSer = sqlite.query(
+    "SELECT id FROM series WHERE adult=1 LIMIT 1").get() as any;
+  if (adultSer) {
+    const rep1 = await act(carolTok, "report",
+      { targetType: "series", targetId: adultSer.id, reason: "x" });
+    check("report adult series reporter cannot view rejected", !rep1.ok);
+  }
+  check("report own user rejected",
+    !(await act(aliceTok, "report",
+      { targetType: "user", targetId: aliceId, reason: "x" })).ok);
+  check("report nonexistent comment rejected",
+    !(await act(aliceTok, "report",
+      { targetType: "comment", targetId: 99999999, reason: "x" })).ok);
+
+  // #37 reviewNote tidak bocor ke guest lewat bootstrap.
+  sqlite.query("UPDATE chapters SET review_note='catatan-reviewer-rahasia' WHERE id=(SELECT MIN(id) FROM chapters WHERE status='published')").run();
+  const guestBoot = await boot();
+  check("bootstrap guest chapters carry no reviewNote",
+    !JSON.stringify(guestBoot.chapters).includes("catatan-reviewer-rahasia"));
+  sqlite.query("UPDATE chapters SET review_note='' WHERE review_note='catatan-reviewer-rahasia'").run();
+
+  // #56/#57 unique index ada + duplikat langsung ditolak DB.
+  const idx = (sqlite.query(
+    "SELECT name FROM sqlite_master WHERE type='index'").all() as any[])
+    .map((r) => r.name);
+  check("unique indexes batch D present",
+    ["users_username_lower_unique", "users_email_lower_unique",
+     "groups_name_lower_unique", "bookmarks_user_series_unique",
+     "ratings_user_series_unique", "prefs_user_key_unique",
+     "source_votes_user_series_unique", "chapter_reads_user_chapter_unique",
+     "chapter_pages_chapter_idx_unique"].every((n) => idx.includes(n)));
+  let dupThrew = false;
+  try {
+    sqlite.query("INSERT INTO users (username,email,pass_hash,role,hue,exp,created_at) VALUES ('ALICE','lain@example.com','x','user',265,0,?)")
+      .run(Date.now());
+  } catch { dupThrew = true; }
+  check("duplicate username (case-insensitive) rejected by DB", dupThrew);
+
+  // #52/#51 metadata host + downgrade skema storage test.
+  check("metadata host trailing-dot/IPv6/ECS blocked",
+    isMetadataHost("metadata.google.internal.")
+    && isMetadataHost("[fd00:ec2::254]")
+    && isMetadataHost("169.254.170.2")
+    && !isMetadataHost("storage.bunnycdn.com"));
+  let downgradeThrew = false;
+  try {
+    assertStorageTestOverrides(
+      { storageBunnyRegionEndpoint: "https://storage.bunnycdn.com" },
+      { storageBunnyRegionEndpoint: "http://storage.bunnycdn.com" });
+  } catch { downgradeThrew = true; }
+  check("storage test https->http same host needs secret re-entry",
+    downgradeThrew);
+
+  // #60 publicApi adult via genre/tag/rating tidak bocor.
+  const apiKey = "sk-suica-batchbe-test-key-0123456789";
+  const keyDigest = await crypto.subtle.digest("SHA-256",
+    new TextEncoder().encode(apiKey));
+  const keyHash = [...new Uint8Array(keyDigest)]
+    .map((x) => x.toString(16).padStart(2, "0")).join("");
+  sqlite.query("INSERT INTO prefs (user_id,key,value) VALUES (?,'apiKeyHash',?) ON CONFLICT(user_id,key) DO UPDATE SET value=excluded.value")
+    .run(aliceId, keyHash);
+  sqlite.query(`INSERT INTO series (title,type,status,genres,tags,synopsis,author,artist,year,hue,adult,content_rating,hidden,approved,created_at,updated_at)
+    VALUES ('BatchBE Adult Genre','Manga','Ongoing','Erotica','','x','a','',2020,212,0,'Safe',0,1,?,?)`)
+    .run(Date.now(), Date.now());
+  const pub = await call("publicApi",
+    { apiKey, resource: "search", query: "BatchBE Adult Genre", id: 0 });
+  check("publicApi hides adult-by-genre series",
+    pub.ok && JSON.parse(pub.data).series.length === 0);
+  sqlite.query("DELETE FROM series WHERE title='BatchBE Adult Genre'").run();
+
+  // #49 re-auth: 10 gagal -> terkunci walau password benar berikutnya.
+  const reauthTok = (await login("carol")).token as string;
+  let locked = false;
+  for (let i = 0; i < 11; i++) {
+    const r = await act(reauthTok, "changeUsername",
+      { username: "carol", password: "salah-" + i });
+    if (!r.ok && /Too many password attempts/.test(r.message)) locked = true;
+  }
+  check("password re-verification rate limited after failures", locked);
+
+  // #34 kuota orphan page upload tercatat.
+  const uploadsBefore = (sqlite.query(
+    "SELECT COUNT(*) AS n FROM chapter_page_uploads").get() as any).n;
+  check("chapter_page_uploads table exists for orphan quota",
+    typeof uploadsBefore === "number");
+}
+
 const dataDir = mkdtempSync(join(tmpdir(), "suica-smoke-"));
 const port = 18787;
 const proc = Bun.spawn(["bun", "run", "server/src/index.ts"], {
@@ -4818,6 +5161,23 @@ try {
     && restHome.ok === true && "announcement" in restHome.data
     && "announcementOn" in restHome.data && "rulesText" in restHome.data
     && "guideText" in restHome.data && "footerText" in restHome.data);
+
+  // Sisa fitur REST: route admin/kandidat/hapus guest 401 (hidup,
+  // bukan 404), reset-info/app-auth token buruk 400.
+  const restSisa = await Promise.all([
+    mPost("/api/mobile/admin/summary", {}),
+    mPost("/api/mobile/admin/reports", { status: "open" }),
+    mPost("/api/mobile/admin/reports/action", { id: 1, action: "resolve" }),
+    mPost("/api/mobile/upload/candidates", { query: "Naruto" }),
+    mPost("/api/mobile/upload/series/delete", { id: 1 }),
+  ]);
+  const restResetInfo = await mPost("/api/mobile/reset-info",
+    { token: "token-buruk-0123456789abcdef0123456789" });
+  const restAppAuth = await mPost("/api/mobile/app-auth/exchange",
+    { code: "kode-buruk", state: "state-buruk-0123456789" });
+  check("REST sisa admin/kandidat/hapus guest 401 + reset-info 400 + app-auth 401",
+    restSisa.every((r) => r.status === 401)
+    && restResetInfo.status === 400 && restAppAuth.status === 401);
 } finally {
   proc.kill();
   rmSync(dataDir, { recursive: true, force: true });

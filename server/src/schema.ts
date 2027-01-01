@@ -51,3 +51,4 @@ export const pollVotes=sqliteTable("poll_votes",{id:integer("id").primaryKey({au
 // Masukan pengguna dari halaman Feedback: guest boleh kirim (user_id
 // null, nama/email kontak opsional), hanya admin yang bisa membaca.
 export const feedback=sqliteTable("feedback",{id:integer("id").primaryKey({autoIncrement:true}),userId:integer("user_id"),name:text("name").notNull().default(""),email:text("email").notNull().default(""),category:text("category").notNull().default("General"),message:text("message").notNull(),page:text("page").notNull().default(""),status:text("status").notNull().default("new"),createdAt:ts("created_at")});
+export const chapterPageUploads=sqliteTable("chapter_page_uploads",{id:integer("id").primaryKey({autoIncrement:true}),userId:integer("user_id").notNull(),blobKey:text("blob_key").notNull(),createdAt:ts("created_at")});
