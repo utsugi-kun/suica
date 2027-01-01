@@ -126,7 +126,10 @@ ini ada di `users[]`/`me` yang di-join client.
 - `POST /api/mobile/logout` mencabut token device ini.
 - `GET /api/mobile/devices`, `POST /api/mobile/devices/revoke`
   `{deviceId}` — juga bisa dipanggil dengan token sesi web, dan UI-nya
-  ada di web: Profile → Developers → Mobile app devices.
+  ada di web: Profile → Developers → Mobile app devices. Device =
+  `{id,name,createdAt,expiresAt,lastUsedAt,current}`; hash/token
+  `smt_` tidak pernah dikirim. Fase6 menambah
+  `POST /api/mobile/devices/revoke-others` (lihat bawah).
 
 ## Endpoint baca
 
@@ -154,6 +157,8 @@ ini ada di `users[]`/`me` yang di-join client.
 | GET | `/api/mobile/my/saved?sort=&limit=&offset=` | Tersimpan saya per ember (wajib login) |
 | GET | `/api/mobile/my/liked-chapters?sort=&limit=&offset=` | Chapter disukai saya (wajib login) |
 | GET | `/api/mobile/group?groupId=` | Detail grup + member/posting/rilis/emoji/invite |
+| GET | `/api/mobile/chat/search?channel=&q=&cursor=&limit=` | Search pesan satu channel chat/DM/grup/wall (fase5; otorisasi persis baca chat, lihat bawah) |
+| GET | `/api/mobile/profile/follows?userId=&kind=followers\|following&cursor=&limit=` | Daftar follower/following publik (fase5, guest boleh; lihat bawah) |
 | GET | `/api/mobile/bookmarks?status=&limit=&offset=` | Bookmark saya + status + catatan + `total` (tanpa limit = semua) |
 | GET | `/api/mobile/notifications?limit=&offset=` | Notifikasi saya + `unread,total` (wajib login; granular, ganti extras); tiap baris membawa `target` (lihat bawah) |
 | POST | `/api/mobile/notifications/read` `{id?}` | Tandai dibaca (tanpa id = semua) |
@@ -165,7 +170,9 @@ ini ada di `users[]`/`me` yang di-join client.
 | GET | `/api/mobile/leaderboard?limit=&offset=` | Peringkat user by reputasi total (guest boleh; lihat bawah) |
 | POST | `/api/mobile/push/register` `{pushToken,platform}` | Daftarkan token FCM device (wajib login; token sama pindah akun; maks 10 device) |
 | POST | `/api/mobile/push/unregister` `{pushToken}` | Cabut token FCM device ini |
-| GET | `/api/mobile/push/status` | `{pushEnabled,devices}` — pushEnabled true hanya bila admin mengisi FCM di Admin |
+| GET | `/api/mobile/push/status` | `{pushEnabled,devices,platforms,lastRegisteredAt}` — pushEnabled true hanya bila admin mengisi FCM di Admin; tanpa token mentah (fase6) |
+| POST | `/api/mobile/push/test` | Test push ke device sendiri (fase6, lihat bawah) |
+| GET | `/api/mobile/account/standing` | Standing akun sendiri (fase6, wajib login) |
 | POST | `/api/mobile/bookmarks/import` `{bookmarks:[{seriesId,title,status,note}]}` | Impor bookmark JSON export app (merge, maks 500, tidak menghapus) |
 | GET | `/api/mobile/progress` | Riwayat / lanjut membaca |
 | GET | `/api/mobile/extras` | Bootstrap web terfilter (lihat bawah) |
@@ -755,6 +762,212 @@ absen di profile — app fallback menyembunyikan layar
 statistik/my/saved/liked dan menyusun activity profil seperti
 sebelumnya.
 
+### Grup kelola + komunitas dalam (fase5)
+
+Audit web: buat grup Friends, invite/accept/kick/role, ping, emoji
+grup upload/delete, art icon/banner, pin chat, reaksi chat sudah ada
+sebagai act web dan sudah whitelist mobile (lihat Act whitelist) —
+fase5 hanya melengkapi yang belum: edit metadata grup, edit post
+forum, mute/search chat, DM requests, daftar follower/following.
+Tidak ada migrasi skema: mute + DM request memakai pref web yang
+sudah ada (`commMutedRooms`, `dmAccepted`), jadi web+app sinkron.
+
+Act baru (whitelist mobile, payload web persis, balasan
+`{ok,message,data}`):
+
+- `groupUpdate {groupId,name?,description?,tag?,link?,translates?}`
+  — leader/administrator grup atau admin situs (rank sama
+  `groupArtUpload`; member biasa ditolak). Field parsial: hanya yang
+  dikirim diubah. `name` trim maks 80 wajib non-kosong bila dikirim,
+  `description` maks 300, `tag` maks 24, `translates` maks 1000,
+  `link` kosong atau URL `https://` penuh (lainnya ditolak, sama
+  `createGroup`). Type/verified/owner/members tidak bisa diubah.
+  Data: `{group:{id,name,description,tag,link,translates,type}}`.
+  (Admin dashboard tetap memakai adminAction `groupUpdate`
+  `{id,name,description,link}` admin saja — handler terpisah.)
+- `communityPostEdit {id,title?,body?,category?,tags?}` — penulis
+  atau admin situs. Validasi sama `communityPost`: judul min 3 maks
+  140, kategori whitelist (tidak dikenal → `General`), body rich-text
+  disanitasi allowlist yang sama (teks polos maks 8000), `tags`
+  dibersihkan maks 3. Field parsial; `adult`/`hidden`/pin/closed/
+  poll/gambar tidak disentuh (adult tidak bisa dinaikkan lewat
+  edit). Body hasil akhir kosong ditolak kecuali post sudah punya
+  gambar/poll. Data: `{post:{id,title,body,category,tags,adult}}`.
+- `groupPostEdit {id,title?,body?,category?,tag?}` — penulis,
+  leader/administrator grup, atau admin situs (sama
+  `groupPostDelete`). Validasi sama `groupPost`: judul wajib maks
+  140, kategori whitelist (tidak dikenal → `Discussion`), body maks
+  4000 + cek gambar markdown, `tag` maks 24. Data:
+  `{post:{id,groupId,title,body,category,tag}}`.
+- `chatMute {channel,muted}` — mute per akun/channel, persisten di
+  pref `commMutedRooms` (sama toggle mute web). Channel boleh: room
+  komunitas (`general`, …), `group:<id>` yang kontennya terlihat
+  akun ini, `dm:<id>:<id>` percakapan sendiri; wall/unknown/DM orang
+  lain ditolak. `muted` boolean (`true/false`, `1/0` diterima).
+  Data: `{channel,muted,mutedChannels:[…]}`. Payload `extras` juga
+  membawa `mutedChannels[]` dan `prefs.commMutedRooms`.
+- `dmRequestRespond {userId,accept}` — semantik DM requests web:
+  request = DM masuk dari user yang username-nya belum ada di pref
+  `dmAccepted` dan tidak diblokir (tidak peduli sudah dibalas atau
+  belum; folder Chats web juga menampilkan yang sudah dibalas).
+  `accept:true` menambah username pengirim ke `dmAccepted`
+  (persisten, sinkron web). `accept:false` = tombol Decline web,
+  yaitu **Block** pengirim (memutus follow dua arah) — tidak ada
+  folder declined terpisah. Hanya untuk request yang benar ada;
+  sesudah accept/decline, respond ulang ditolak. Data:
+  `{userId,accepted,blocked}`. Catatan: `dmAccepted` menyimpan
+  username (persis web), jadi ganti username pengirim membuat
+  request-nya muncul lagi.
+
+`extras` menambah `dmRequests:[{userId,username,profileName,
+avatarUrl,hue,verified,emailVerified,badges,channel,messageCount,
+lastMessage:{id,body,imageUrl,createdAt},preview,lastAt}]` urut
+pesan masuk terakhir dulu (turunan dari `posts` bootstrap terfilter
++ `dmAccepted`/`blocked`; jendela bootstrap 400 post global sama
+web). Balas/accept lewat `dmRequestRespond` atau kirim DM biasa.
+
+`GET chat/search?channel=&q=&cursor=&limit=` (op `chatSearch`;
+limit default 50 maks 100, cursor opaque offset, cursor rusak 400,
+rate 120/menit) → `{channel,q,items,total,limit,offset,muted,
+nextCursor}`. Item = payload chat yang sama seperti `my/posts`
+ember posts (`{id,channel,body,parentId,hidden,imageUrl,likes,
+score,myVote,savedByMe,pinned,reactions,poll,createdAt,author,
+mine}`; `reactions` = map emoji→[userId] whitelist 8 emoji
+`postReact`, `pinned` dari `postPin` admin saja — otorisasi pin/
+reaksi tidak berubah). Cocok substring case-insensitive di body +
+nama penulis (sama search web); `q` kosong = riwayat channel
+terbaru dulu (paging chat). Otorisasi persis baca chat bootstrap:
+DM hanya peserta (guest 401, bukan peserta 403), grup
+uploader/scanlator invite-only hanya member (403), grup Friends +
+room komunitas + `wall:<username>` publik (guest boleh), channel
+tidak dikenal 400. Pesan hidden hanya penulis/admin, penulis banned
+dan relasi block dua arah dengan viewer tersaring. `muted` = channel
+ini ada di `mutedChannels` akun ini (guest selalu false).
+
+`GET profile/follows?userId=|username=&kind=followers|following&
+cursor=&limit=` (op `profileFollows`; guest boleh, limit default 50
+maks 100, kind tidak dikenal 400, target tidak ada/banned 404, rate
+120/menit) → `{userId,kind,items,total,limit,offset,nextCursor}`,
+urut follow terbaru dulu. Item ringkas `{id,publicId,username,
+profileName,avatarUrl,hue,verified,emailVerified,badges,
+reputation,followingByMe,followedAt}` — tanpa email. Privasi: user
+banned dan relasi block dua arah dengan viewer tersaring dari item
+**dan** `total` (jadi `total` bisa lebih kecil dari
+`followerCount`/`followingCount` profil yang menghitung semua
+baris); viewer yang memblokir/diblokir target menerima daftar
+kosong `total:0`. Tidak ada konten 18+ di daftar ini, jadi tanpa
+gate adult. `followingByMe` false untuk guest dan diri sendiri.
+
+Custom emoji kelola sudah lengkap sebelum fase5: `groupEmojiUpload
+{groupId,name,mimeType,dataBase64}` / `groupEmojiDelete {id}`
+(leader grup/admin saja, validasi ukuran/dimensi/magic-bytes web),
+daftar emoji dari `group` op `emojis[]` + `composer`
+`groupEmojis[]`/`siteEmojis[]`. Emoji situs tetap admin web-only.
+
+Server lama tanpa fase5 membalas error op/act tak dikenal dan
+`mutedChannels`/`dmRequests` absen di extras — app fallback
+menyembunyikan edit/mute/search/request/follows, atau menurunkan
+mute/request dari `prefs.commMutedRooms`/`prefs.dmAccepted` +
+`posts`/`blocked` extras seperti web.
+
+### Akun: recovery, standing, device, push (fase6)
+
+Audit dulu: `forgot` mobile, `devices`/`revokeDevice`,
+`pushRegister`/`pushUnregister`/`pushStatus`, FCM HTTP v1 (service
+account admin, masked), admin `pushTest` web, dan
+`revokeCredentials` (reset/ganti password/TOTP/Google-unlink/ban
+mencabut sesi web + token mobile + token push + API key) **sudah
+ada** — fase6 hanya melengkapi yang belum. Tidak ada migrasi skema.
+
+Redeem token link email di app (tanpa login; token diambil app dari
+deep link `/reset-password?token=…` / `/verify-email?token=…` yang
+dikirim `forgot`/`verifyResend`, atau ditempel user):
+
+- `POST /api/mobile/reset-password` (op `resetPassword`)
+  `{token,password,confirmPassword,deviceName?}` — semantik persis
+  `auth resetLink` web: aturan password sama, bucket rate limit
+  yang sama (`resetLink:<ip>`, 20 gagal/15 menit), token hash saja
+  di server, dibakar sekali pakai (termasuk saat kedaluwarsa),
+  pesan generik yang sama untuk token salah/kedaluwarsa/akun
+  banned (anti-enumerasi), `passwordPreVerify` dibersihkan, dan
+  **semua kredensial lama dicabut** (sesi web, device `smt_` lain,
+  token push, API key). Bedanya dari web: balasan
+  `data={token,device,user}` token device `smt_` baru (bukan sesi
+  web), jadi app langsung masuk. Password lemah/tidak cocok
+  ditolak **sebelum** token dibakar.
+- `POST /api/mobile/verify-email` (op `verifyEmail`) `{token}` —
+  persis `auth verifyLink` web (bucket `verifyLink:<ip>` sama,
+  bakar token, transisi pertama menandai `passwordPreVerify` untuk
+  akun berpassword, +20 EXP sekali). Balasan
+  `{emailVerified:true,alreadyVerified}`; tidak menerbitkan
+  sesi/token baru.
+- `POST /api/mobile/verify/resend` (op `verifyResend`, wajib
+  login) — kirim ulang link verifikasi ke email akun sendiri.
+  Delegasi act `verifySend` web persis: rate limit 5/jam per
+  akun+IP, link sekali pakai 60 menit, email situs belum terhubung
+  = 400 jujur `data={sent:false,emailVerified:false,email,
+  emailConfigured:false}` (link tidak pernah ditampilkan di
+  balasan/notifikasi). Sukses `{sent:true,emailVerified:false,
+  email,emailConfigured:true}`. Sudah terverifikasi = no-op ok
+  `{sent:false,emailVerified:true,…}` tanpa mengirim/membakar
+  token (tombol web pun hanya tampil saat belum terverifikasi).
+  Act whitelist `verifySend` lama tetap jalan.
+
+- `GET /api/mobile/account/standing` (op `accountStanding`,
+  wajib login, guest 401) → `{status:"good"|"restricted",
+  banned:false, warnings:[], restrictions:[{code,message}], role,
+  premium, trustedUploader, email, emailVerified,
+  emailVerificationRequired, emailConfigured, hasPassword,
+  googleLinked, totpEnabled, devices, webSessions,
+  push:{pushEnabled,devices}}`. Web **tidak punya** sistem
+  warning/strike, jadi `warnings` selalu kosong dan standing
+  diturunkan dari field nyata saja — satu-satunya restriction saat
+  ini `email-unverified` (verifikasi wajib + email terhubung +
+  belum terverifikasi + bukan admin; posting/grup/request/upload
+  terkunci persis gate web). Akun banned tidak bisa memanggil op
+  ini (auth 403 dan kredensialnya dicabut saat ban), jadi
+  `banned` selalu `false` di balasan yang sukses; app menampilkan
+  pesan ban dari balasan login/auth 403.
+
+- `POST /api/mobile/devices/revoke-others` (op
+  `revokeOtherDevices`, wajib login) → `{revoked,devices}`.
+  Device `smt_` yang sedang dipakai dipertahankan, device lain
+  dicabut (tokennya langsung 401). Dipanggil dengan token sesi web
+  = semua device mobile dicabut. Token push tidak terikat
+  `deviceId`, jadi tidak disentuh di sini (`push/unregister` /
+  `logout` yang mengurusnya; reset/ganti password mencabut semua
+  token push lewat `revokeCredentials`).
+
+- Push FCM nyata (sudah ada, diringkas): admin menyalakan toggle +
+  Project ID + service account JSON di Admin → Email & payment →
+  Push FCM (masked, tidak pernah keluar ke client/app); server
+  mengirim HTTP v1 `projects/<id>/messages:send` dengan OAuth2 JWT
+  RS256 dari service account, `data.url` = target notifikasi,
+  channel `suica-default`, token `UNREGISTERED` dibersihkan.
+  Tanpa konfigurasi itu push no-op jujur dan notifikasi in-app
+  tetap jalan. Fase6 menambah untuk user login:
+  - `GET /api/mobile/push/status` diperkaya aditif:
+    `{pushEnabled,devices,platforms:{android:n,…},
+    lastRegisteredAt}` — tanpa token mentah.
+  - `POST /api/mobile/push/test` (op `pushTest`) — test push ke
+    device sendiri, rate limit 5/jam per akun. Belum terhubung =
+    400 `{pushEnabled:false,devices,sent:0,failed:0}`; terhubung
+    tapi belum ada device terdaftar = 400; terkirim =
+    `{pushEnabled:true,devices,sent,failed}`; semua gagal = 502
+    dengan hitungan yang sama. Admin `pushTest` web tidak berubah.
+
+Gap Firebase yang tersisa ada di sisi Aditya/app, bukan server:
+project Firebase + `google-services.json` di app Android (package
+yang sama) dan service account JSON + Project ID yang sama di
+Admin (jangan lewat chat). Sampai itu terisi `pushEnabled:false`
+dan `push/test` membalas jujur belum terhubung.
+
+Server lama tanpa fase6 membalas error op tak dikenal untuk
+op-op di atas dan `push/status` tanpa `platforms`/
+`lastRegisteredAt` — app fallback menyembunyikan permukaan baru
+atau memakai alur web (link reset/verifikasi dibuka di browser,
+`verifySend` lewat act whitelist, revoke per device).
+
 ### Extras
 
 `GET /api/mobile/extras` (wajib login) = bootstrap web terfilter
@@ -766,7 +979,8 @@ lists, listItems, communityPosts, allMoments, moments, posts`
 (chat/DM), `comments, polls, groupPosts, groupEmojis, siteEmojis,
 characters, sourceVotes, groupInvites, uploaderApplications,
 favCharIds, likedChapterIds, uploadGroupIds, prefs, ratings, blocked,
-genres, themes, currentTheme, seriesRequests, canUpload, leaderboard`.
+genres, themes, currentTheme, seriesRequests, canUpload, leaderboard,
+mutedChannels, dmRequests` (fase5, lihat di atas).
 
 ## Endpoint tulis lain
 
@@ -831,12 +1045,16 @@ untuk kind yang memang mengembalikan data di web (`gifSearch`,
   likeComment, dislikeComment, pollVote {pollId,optionIdx},
   gifSearch {query}`
 - Forum komunitas: `communityPost` (termasuk poll/gambar/GIF/mention),
+  `communityPostEdit {id,title,body,category,tags}` (sendiri/admin),
   `communityPostSave, communityPostVote, communityPostLike,
   communityPostView, communityPostDelete` (sendiri/admin),
   `communityPostPin, communityPostClose` (admin saja, handler web),
   `communityImageUpload`
 - Chat/DM: `post` (channel umum/grup/DM/wall, gambar/poll/mention/
-  balas), `postDeleteOwn, postReact, likePost, postPin` (admin saja)
+  balas), `postDeleteOwn, postReact` (8 emoji whitelist),
+  `likePost, postPin` (admin saja),
+  `chatMute {channel,muted}`, `dmRequestRespond {userId,accept}`
+  (decline = block, semantik web)
 - Moments: `moment, momentDelete, likeMoment`
 - Grup: `joinGroup, followGroup, createGroup` (Friends saja;
   uploader/scanlator tetap lewat approval), `requestUploaderGroup,
@@ -845,7 +1063,9 @@ untuk kind yang memang mengembalikan data di web (`gifSearch`,
   groupPing {groupId,body}, groupRole {groupId,userId,role},
   groupPost, groupPostLike, groupPostDislike, groupPostView,
   groupPostSave, groupPostPin, groupPostClose, groupPostTag,
-  groupPostDelete, groupEmojiUpload {groupId,name,mimeType,dataBase64},
+  groupPostDelete, groupPostEdit {id,title,body,category,tag},
+  groupUpdate {groupId,name,description,tag,link,translates}
+  (leader/administrator), groupEmojiUpload {groupId,name,mimeType,dataBase64},
   groupEmojiDelete {id}, groupArtUpload/groupArtRemove
   {groupId,artKind:"icon"|"banner",mimeType?,dataBase64?}`
   (role leader/administrator ditegakkan server persis web)

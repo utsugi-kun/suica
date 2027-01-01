@@ -3045,6 +3045,7 @@ export const Actions={
   // the code; reading, bookmarking, and verifying itself stay open.
   if(site.emailVerificationRequired&&emailConfigured(site)&&user.role!=="admin"
    &&["comment","post","groupPost","communityPost","createGroup","requestUploaderGroup","requestSeries",
+    "groupUpdate","communityPostEdit","groupPostEdit",
     "createSeries","createChapter","chapterPageUpload","updateUploadChapter","publishReady","communityImageUpload",
     "updateSeries","seriesCharacterSave","seriesCharacterDelete"]
     .includes(args.kind)
@@ -4007,6 +4008,40 @@ export const Actions={
      await db.update(s.groups).set(isIcon?{iconBlobKey:put.stored}:{bannerBlobKey:put.stored}).where(eq(s.groups.id,g.id));
      if(old&&old!==put.stored)await ctx.blobs.delete(old).catch(()=>undefined);
      message=(isIcon?"Group icon":"Group banner")+" updated for "+g.name+"."+(put.note?" "+put.note:"");break;}
+   // Edit metadata grup oleh leader/administrator grup (rank>=3, sama
+   // groupArtUpload; admin situs = Leader). Beda dari adminAction
+   // groupUpdate (admin saja, id+name/description/link): kind act ini
+   // buat app/web user, field parsial, tag+translates ikut. Type,
+   // verified, owner, members/followers tidak bisa diubah dari sini.
+   case "groupUpdate":{
+     const [g]=await db.select().from(s.groups)
+      .where(eq(s.groups.id,Number(p.groupId)||Number(p.id)||0));
+     if(!g)return{ok:false,message:"That group no longer exists."};
+     if(roleRank(await groupRoleOf(ctx,g,user))<3)
+      return{ok:false,message:"Only the group leader, a group administrator, or a site admin can edit this group."};
+     const patch:any={};
+     if(p.name!==undefined){
+      const name=String(p.name||"").trim().slice(0,80);
+      if(!name)return{ok:false,message:"Give your group a name first."};
+      patch.name=name;}
+     if(p.description!==undefined)
+      patch.description=String(p.description||"").slice(0,300);
+     if(p.tag!==undefined)patch.tag=String(p.tag||"").trim().slice(0,24);
+     if(p.translates!==undefined)
+      patch.translates=String(p.translates||"").slice(0,1000);
+     if(p.link!==undefined){
+      const rawLink=String(p.link||"").trim().slice(0,300);
+      const link=/^https:\/\/[^\s]+\.[^\s]+$/.test(rawLink)?rawLink:"";
+      if(rawLink&&!link)
+       return{ok:false,message:"External link must be a full https:// URL."};
+      patch.link=link;}
+     if(Object.keys(patch).length)
+      await db.update(s.groups).set(patch).where(eq(s.groups.id,g.id));
+     const next={...g,...patch};
+     return{ok:true,message:"Group updated.",
+      data:JSON.stringify({group:{id:next.id,name:next.name,
+       description:next.description,tag:next.tag,link:next.link||"",
+       translates:next.translates,type:next.type}})};}
    case "groupPost":{const [g]=await db.select().from(s.groups).where(eq(s.groups.id,p.groupId));
      if(!g)return{ok:false,message:"That group no longer exists."};
      const [mem]=await db.select().from(s.groupMembers).where(and(eq(s.groupMembers.groupId,p.groupId),eq(s.groupMembers.userId,uid)));
@@ -4078,6 +4113,37 @@ export const Actions={
      await db.delete(s.comments).where(eq(s.comments.groupPostId,p.id));
      await db.delete(s.groupPosts).where(eq(s.groupPosts.id,p.id));
      message="Forum post deleted.";break;}
+   // Edit post forum grup: penulis, leader/administrator grup, atau
+   // admin situs (sama groupPostDelete). Validasi sama create
+   // (groupPost): judul wajib maks 140, kategori whitelist fallback
+   // Discussion, body maks 4000 + cek gambar markdown, tag maks 24.
+   // Field parsial; poll/pin/closed/likes tidak disentuh.
+   case "groupPostEdit":{const [post]=await db.select().from(s.groupPosts)
+      .where(eq(s.groupPosts.id,Number(p.id)||0));
+     if(!post)return{ok:false,message:"That forum post no longer exists."};
+     const [g]=await db.select().from(s.groups).where(eq(s.groups.id,post.groupId));
+     if(post.userId!==uid&&(!g||roleRank(await groupRoleOf(ctx,g,user))<3))
+      return{ok:false,message:"Only the author, group leader, or an administrator can edit this post."};
+     const patch:any={};
+     if(p.title!==undefined){
+      const title=String(p.title||"").trim().slice(0,140);
+      if(!title)return{ok:false,message:"Give your forum post a title first."};
+      patch.title=title;}
+     if(p.category!==undefined)
+      patch.category=["Discussion","Recommendations","Question","Announcement","Media","Memes","Spoilers"].includes(String(p.category))?String(p.category):"Discussion";
+     if(p.body!==undefined){
+      const body=String(p.body||"").slice(0,4000);
+      const gifProblem=markdownImageProblem(site,body);
+      if(gifProblem)return{ok:false,message:gifProblem};
+      patch.body=body;}
+     if(p.tag!==undefined)patch.tag=String(p.tag||"").trim().slice(0,24);
+     if(Object.keys(patch).length)
+      await db.update(s.groupPosts).set(patch).where(eq(s.groupPosts.id,post.id));
+     const next={...post,...patch};
+     return{ok:true,message:"Forum post updated.",
+      data:JSON.stringify({post:{id:next.id,groupId:next.groupId,
+       title:next.title,body:next.body,category:next.category,
+       tag:next.tag}})};}
    // ---------- Community forum (kategori tetap, Safe/18+) ----------
    case "communityPost":{
      if(!site.communityPostingEnabled&&user.role!=="admin")
@@ -4195,6 +4261,48 @@ export const Actions={
       eq(s.reports.targetId,cp.id)));
      await db.delete(s.communityPosts).where(eq(s.communityPosts.id,cp.id));
      message="Forum post deleted.";break;}
+   // Edit thread forum komunitas: penulis atau admin situs (sama
+   // communityPostDelete). Validasi sama create (communityPost):
+   // judul min 3 maks 140, kategori whitelist fallback General, body
+   // rich-text disanitasi allowlist yang sama / teks polos maks 8000,
+   // tags cleanForumTags maks 3. Field parsial; adult/hidden/pin/
+   // closed/poll/gambar tidak disentuh (adult tidak bisa dinaikkan
+   // lewat edit). Body hasil akhir tidak boleh kosong kecuali post
+   // sudah punya gambar/poll (sama aturan create).
+   case "communityPostEdit":{const [cp]=await db.select().from(s.communityPosts)
+      .where(eq(s.communityPosts.id,Number(p.id)||0));
+     if(!cp||(cp.userId!==uid&&user.role!=="admin"))
+      return{ok:false,message:"That forum post no longer exists."};
+     const patch:any={};
+     if(p.title!==undefined){
+      const title=String(p.title||"").trim().slice(0,140);
+      if(title.length<3)
+       return{ok:false,message:"Give your post a title (at least 3 characters)."};
+      patch.title=title;}
+     if(p.category!==undefined)
+      patch.category=FORUM_CATEGORIES.includes(String(p.category))?String(p.category):"General";
+     if(p.tags!==undefined)patch.tags=cleanForumTags(p.tags).join(",");
+     if(p.body!==undefined){
+      const rawBody=String(p.body||"").trim().slice(0,30000);
+      const gifProblem=markdownImageProblem(site,rawBody);
+      if(gifProblem)return{ok:false,message:gifProblem};
+      patch.body=isNovelHtml(rawBody)
+       ?sanitizeNovelHtml(rawBody,communityHtmlOpts(site)).slice(0,20000)
+       :rawBody.slice(0,8000);}
+     const nextBody=patch.body!==undefined?patch.body:cp.body;
+     if(!novelContentToText(nextBody)&&!/<img[\s>]/.test(nextBody)
+      &&!cp.imageBlobKey){
+      const [poll]=await db.select().from(s.polls).where(and(
+       eq(s.polls.ownerType,"communityPost"),eq(s.polls.ownerId,cp.id)));
+      if(!poll)return{ok:false,message:"Write something for your post first."};}
+     patch.updatedAt=new Date();
+     await db.update(s.communityPosts).set(patch)
+      .where(eq(s.communityPosts.id,cp.id));
+     const next={...cp,...patch};
+     return{ok:true,message:"Forum post updated.",
+      data:JSON.stringify({post:{id:next.id,title:next.title,
+       body:next.body,category:next.category,
+       tags:cleanForumTags(next.tags),adult:!!next.adult}})};}
    case "communityPostPin":case "communityPostClose":{
      if(user.role!=="admin")
       return{ok:false,message:"Only an admin can pin or close forum posts."};
@@ -4345,6 +4453,70 @@ export const Actions={
       return{ok:false,message:"Only an admin can pin chat messages."};
      await db.update(s.posts).set({pinned:x.pinned?0:1}).where(eq(s.posts.id,x.id));
      message=x.pinned?"Message unpinned.":"Message pinned.";break;}
+   // Mute chat per akun/channel: pref web yang sama
+   // (commMutedRooms, koma channel) — tanpa migrasi, web+app sinkron.
+   // Channel yang boleh: room komunitas, chat grup yang kontennya
+   // terlihat user ini, DM sendiri. Wall/unknown ditolak.
+   case "chatMute":{
+     const channel=String(p.channel||"").trim().slice(0,80);
+     const muted=p.muted===true||p.muted===1||p.muted==="1"?true
+      :p.muted===false||p.muted===0||p.muted==="0"?false:null;
+     if(muted===null)
+      return{ok:false,message:"Say whether to mute or unmute this channel."};
+     if(channel.startsWith("dm:")){
+      const pair=parseDmChannel(channel);
+      if(!pair||!pair.includes(uid))
+       return{ok:false,message:"That conversation is not yours."};}
+     else if(channel.startsWith("group:")){
+      const [g]=await db.select().from(s.groups)
+       .where(eq(s.groups.id,Number(channel.slice(6))||0));
+      if(!g||!await canViewGroupContent(ctx,user,g))
+       return{ok:false,message:"That channel does not exist."};}
+     else if(!COMMUNITY_CHANNELS.includes(channel))
+      return{ok:false,message:"That channel does not exist."};
+     const valid=(c:string)=>COMMUNITY_CHANNELS.includes(c)
+      ||/^group:\d+$/.test(c)||!!parseDmChannel(c);
+     const cur=(await getPref(ctx,uid,"commMutedRooms")).split(",")
+      .map(x=>x.trim()).filter(x=>x&&valid(x));
+     const next=(muted?[...new Set([...cur,channel])]
+      :cur.filter(x=>x!==channel)).slice(0,100);
+     await setPref(ctx,uid,"commMutedRooms",next.join(","));
+     return{ok:true,message:muted?"Channel muted.":"Channel unmuted.",
+      data:JSON.stringify({channel,muted,mutedChannels:next})};}
+   // DM requests persis web: request = DM masuk dari user yang
+   // username-nya belum ada di pref dmAccepted dan tidak diblokir.
+   // Accept menambah username ke dmAccepted; decline di web adalah
+   // Block (memutus follow dua arah), jadi accept:false = block —
+   // bukan folder declined baru. Hanya untuk request yang benar ada.
+   case "dmRequestRespond":{
+     const [target]=await db.select().from(s.users)
+      .where(eq(s.users.id,Number(p.userId)||0));
+     if(!target||target.banned||target.id===uid)
+      return{ok:false,message:"That reader is not available."};
+     const accept=p.accept===true||p.accept===1||p.accept==="1";
+     const accepted=(await getPref(ctx,uid,"dmAccepted")).split(",")
+      .map(x=>x.trim()).filter(Boolean);
+     const [incoming]=await db.select().from(s.posts).where(and(
+      eq(s.posts.channel,dmChannel(uid,target.id)),
+      eq(s.posts.userId,target.id))).limit(1);
+     if(!incoming||accepted.includes(target.username))
+      return{ok:false,message:"No message request from "+displayName(target)+"."};
+     if(accept){
+      const next=[...new Set([...accepted,target.username])].slice(0,500);
+      await setPref(ctx,uid,"dmAccepted",next.join(","));
+      return{ok:true,message:"Message request accepted.",
+       data:JSON.stringify({userId:target.id,accepted:true,blocked:false})};}
+     const [exBlock]=await db.select().from(s.blocked).where(and(
+      eq(s.blocked.userId,uid),eq(s.blocked.name,target.username)));
+     if(!exBlock)await db.insert(s.blocked)
+      .values({userId:uid,name:target.username});
+     await db.delete(s.userFollows).where(or(
+      and(eq(s.userFollows.userId,uid),
+       eq(s.userFollows.targetUserId,target.id)),
+      and(eq(s.userFollows.userId,target.id),
+       eq(s.userFollows.targetUserId,uid))));
+     return{ok:true,message:"Blocked "+target.username+".",
+      data:JSON.stringify({userId:target.id,accepted:false,blocked:true})};}
    // Upvote/downvote post (wall/chat): likes lama = skor net, toggle
    // per akun lewat pref likedPosts/dislikedPosts (dulu likePost +1
    // tanpa batas/toggle). DM privat tidak bisa divote.
@@ -5556,7 +5728,7 @@ export const Actions={
  // REST /api/mobile/* (index.ts). Token device "smt_..." disimpan HASH di
  // pref mobileTokens (JSON, maks 10 device, expiry 90 hari, lastUsed).
  // API key read-only sk-suica- (publicApi) tidak disentuh.
- mobileApi:defineAction({description:"Mobile app API: device-token login (password+TOTP), Google sign-in exchange (googleExchange/googleTotp), slider-captcha register/forgot (Turnstile sites stay on the web), rich series/chapter/comments/reviews/moments, explore filters, badges, themes, composer (mention/emoji/poll/GIF/image), push FCM register/unregister, bookmark export/import + unread count/note/personal rating (bookmarkUnread/bookmarkNote/ratingSet, API-2), reader-plus (chapterUnmark + translation sources with switch target in chapter payload), community feed + per-channel unread + reputation leaderboard + search timeframe/cursor/trending/facets + searchEntities (list/user/group/character publik), activity/reading stats + calendar/streak + my comments/posts + saved + liked chapters (profileStats/myComments/myPosts/saved/likedChapters, API-3) + profile activity, group management via whitelisted web act kinds, group-only upload (uploadInfo/uploadCreateSeries/uploadPage/uploadCreateChapter/uploadUpdateChapter/uploadPublishReady/uploadDeleteChapter delegating to the web upload handlers).",request:z.object({op:z.string().max(40),token:z.string().max(300).default(""),payload:z.string().max(6000000).default("{}")}),response:z.object({ok:z.boolean(),message:z.string(),status:z.number(),data:z.string()}),async handler(ctx,args){
+ mobileApi:defineAction({description:"Mobile app API: device-token login (password+TOTP), Google sign-in exchange (googleExchange/googleTotp), slider-captcha register/forgot (Turnstile sites stay on the web), rich series/chapter/comments/reviews/moments, explore filters, badges, themes, composer (mention/emoji/poll/GIF/image), push FCM register/unregister, bookmark export/import + unread count/note/personal rating (bookmarkUnread/bookmarkNote/ratingSet, API-2), reader-plus (chapterUnmark + translation sources with switch target in chapter payload), community feed + per-channel unread + reputation leaderboard + search timeframe/cursor/trending/facets + searchEntities (list/user/group/character publik), activity/reading stats + calendar/streak + my comments/posts + saved + liked chapters (profileStats/myComments/myPosts/saved/likedChapters, API-3) + profile activity, group management + group/post edit + chat mute/search + DM requests + follower/following lists (chatSearch/profileFollows + whitelisted groupUpdate/communityPostEdit/groupPostEdit/chatMute/dmRequestRespond acts, fase5), account recovery + standing + devices + push test (resetPassword/verifyEmail token-link redeem, verifyResend, accountStanding, revokeOtherDevices, pushTest, fase6), group-only upload (uploadInfo/uploadCreateSeries/uploadPage/uploadCreateChapter/uploadUpdateChapter/uploadPublishReady/uploadDeleteChapter delegating to the web upload handlers).",request:z.object({op:z.string().max(40),token:z.string().max(300).default(""),payload:z.string().max(6000000).default("{}")}),response:z.object({ok:z.boolean(),message:z.string(),status:z.number(),data:z.string()}),async handler(ctx,args){
   const db=ctx.db<typeof s>();const site=await getSite(ctx);
   let p:any={};try{p=JSON.parse(args.payload||"{}");}catch{return{ok:false,message:"Bad request.",status:400,data:""};}
   const done=(data:any,message="")=>({ok:true,message,status:200,data:JSON.stringify(data)});
@@ -5680,6 +5852,72 @@ export const Actions={
     &&x.passHash!=="seeded-no-login");
    if(u)await sendPasswordResetLink(ctx,site,u);
    return done({},"If an account uses that email, a password reset link is on its way. It works once and expires in 60 minutes — check your inbox and spam folder.");}
+  // Fase6: tukar token link reset dari email di app (deep link
+  // /reset-password?token=...). Semantik persis auth resetLink web:
+  // bucket rate yang sama, token dibakar sekali pakai, semua
+  // kredensial lama dicabut; bedanya balasan token device smt_
+  // (bukan sesi web). Token mentah tidak pernah disimpan/dibalas.
+  if(args.op==="resetPassword"){
+   const password=String(p.password||"");
+   if(password.length>200)return fail(400,"Password is too long.");
+   const pwProblem=passwordProblem(password);
+   if(pwProblem)return fail(400,pwProblem);
+   if(String(p.confirmPassword||"")!==password)
+    return fail(400,"Those passwords don't match.");
+   const ipKey="resetLink:"+ipOf(ctx);
+   if(rateExceeded(ipKey,20,15*60000))
+    return fail(429,"Too many reset attempts. Wait 15 minutes and try again.");
+   const invalid=()=>fail(400,"That reset link is invalid or has expired. Request a new one from Sign in → Forgot password.");
+   const rawToken=String(p.token||p.resetToken||"").trim();
+   if(!/^[A-Za-z0-9_-]{32,128}$/.test(rawToken)){rateRecord(ipKey,15*60000);return invalid();}
+   const hash=await resetTokenHash(rawToken);
+   const [row]=await db.select().from(s.prefs)
+    .where(and(eq(s.prefs.key,"resetTokenHash"),eq(s.prefs.value,hash)));
+   if(!row||!hashEquals(row.value,hash)){rateRecord(ipKey,15*60000);return invalid();}
+   const exp=Number(await getPref(ctx,row.userId,"resetTokenExp"))||0;
+   await setPref(ctx,row.userId,"resetTokenHash","");
+   await setPref(ctx,row.userId,"resetTokenExp","");
+   if(Date.now()>exp){rateRecord(ipKey,15*60000);return invalid();}
+   const [u]=await db.select().from(s.users).where(eq(s.users.id,row.userId));
+   if(!u||u.banned)return invalid();
+   await db.update(s.users).set({passHash:await hashPassword(password)}).where(eq(s.users.id,u.id));
+   await setPref(ctx,u.id,"resetCode","");await setPref(ctx,u.id,"resetCodeExp","");
+   await setPref(ctx,u.id,"resetAttempts","");rateClear(ipKey);
+   await setPref(ctx,u.id,"passwordPreVerify","");
+   await revokeCredentials(ctx,u.id);
+   const issued=await issueDev(u);
+   ctx.invalidateQueries();
+   return done({...issued,user:await meOut(u)},"Password reset. Welcome back, "+displayName(u)+"!");}
+  // Fase6: tukar token link verifikasi email di app. Persis auth
+  // verifyLink web (bucket sama, bakar token, passwordPreVerify,
+  // +20 EXP transisi pertama). Tanpa sesi/token baru diterbitkan.
+  if(args.op==="verifyEmail"){
+   const ipKey="verifyLink:"+ipOf(ctx);
+   if(rateExceeded(ipKey,20,15*60000))
+    return fail(429,"Too many verification attempts. Wait 15 minutes and try again.");
+   const invalid=()=>fail(400,"That verification link is invalid or has expired. Sign in and request a new one from Profile → Developers.");
+   const rawToken=String(p.token||p.verifyToken||"").trim();
+   if(!/^[A-Za-z0-9_-]{32,128}$/.test(rawToken)){rateRecord(ipKey,15*60000);return invalid();}
+   const hash=await resetTokenHash(rawToken);
+   const [row]=await db.select().from(s.prefs)
+    .where(and(eq(s.prefs.key,"verifyTokenHash"),eq(s.prefs.value,hash)));
+   if(!row||!hashEquals(row.value,hash)){rateRecord(ipKey,15*60000);return invalid();}
+   const exp=Number(await getPref(ctx,row.userId,"verifyTokenExp"))||0;
+   await setPref(ctx,row.userId,"verifyTokenHash","");
+   await setPref(ctx,row.userId,"verifyTokenExp","");
+   if(Date.now()>exp){rateRecord(ipKey,15*60000);return invalid();}
+   const [u]=await db.select().from(s.users).where(eq(s.users.id,row.userId));
+   if(!u||u.banned)return invalid();
+   const already=await getPref(ctx,u.id,"emailVerified")==="1";
+   await setPref(ctx,u.id,"emailVerified","1");
+   if(!already&&hasPassword(u))
+    await setPref(ctx,u.id,"passwordPreVerify","1");
+   await setPref(ctx,u.id,"verifyCode","");await setPref(ctx,u.id,"verifyCodeExp","");
+   await setPref(ctx,u.id,"verifyAttempts","");rateClear(ipKey);
+   if(!already)await addExp(ctx,u.id,20);
+   ctx.invalidateQueries();
+   return done({emailVerified:true,alreadyVerified:already},
+    "Email verified. Developer and group creation are unlocked.");}
   if(args.op==="login"){
    const ident=String(p.identifier||p.username||"").trim().toLowerCase();
    const password=String(p.password||"");
@@ -5758,7 +5996,7 @@ export const Actions={
   else if(args.token){user=await me(ctx,args.token);
    if(!user)return fail(401,"Invalid or expired session. Sign in again.");}
   if(user?.banned)return fail(403,"This account has been banned by an admin.");
-  const WRITE_OPS=["logout","revokeDevice","bookmarkSet","bookmarkNote","ratingSet","progressSet","chapterUnmark","commentPost","commentDelete","commentLike","commentDislike","commentEdit","reviewSet","reviewDelete","act","notificationRead","notificationDelete","pushRegister","pushUnregister","bookmarkImport","unreadMark","report","pollVote","gifSearch","postCreate","postDelete","postReact","postLike","postPin","communityPin","communityClose","groupPostPin","groupPostClose","momentCreate","momentDelete","momentLike","momentDislike","postDislike",
+  const WRITE_OPS=["logout","revokeDevice","revokeOtherDevices","verifyResend","pushTest","bookmarkSet","bookmarkNote","ratingSet","progressSet","chapterUnmark","commentPost","commentDelete","commentLike","commentDislike","commentEdit","reviewSet","reviewDelete","act","notificationRead","notificationDelete","pushRegister","pushUnregister","bookmarkImport","unreadMark","report","pollVote","gifSearch","postCreate","postDelete","postReact","postLike","postPin","communityPin","communityClose","groupPostPin","groupPostClose","momentCreate","momentDelete","momentLike","momentDislike","postDislike",
    "commentUpvote","commentDownvote","momentUpvote","momentDownvote",
    "postUpvote","postDownvote","uploadInfo","uploadCreateSeries","uploadPage","uploadCreateChapter","uploadUpdateChapter","uploadPublishReady","uploadDeleteChapter"];
   if(WRITE_OPS.includes(args.op)&&!user)return fail(401,"Sign in first.");
@@ -6504,8 +6742,85 @@ export const Actions={
     return done({registered:false,devices:next.length},"Push notifications unregistered.");}
    case "pushStatus":{
     if(!user)return fail(401,"Sign in first.");
-    return done({pushEnabled:fcmConfigured(site),
-     devices:(await loadPushDevs(ctx,user.id)).length});}
+    const devs=await loadPushDevs(ctx,user.id);
+    // Tanpa token mentah: hanya hitungan per platform + registrasi
+    // terakhir, cukup buat app menampilkan keadaan push jujur.
+    const platforms:Record<string,number>={};
+    for(const d of devs)platforms[d.platform]=(platforms[d.platform]||0)+1;
+    return done({pushEnabled:fcmConfigured(site),devices:devs.length,
+     platforms,lastRegisteredAt:devs.length
+      ?new Date(Math.max(...devs.map(d=>d.updatedAt||0))).toISOString():null});}
+   case "revokeOtherDevices":{
+    if(!user)return fail(401,"Sign in first.");
+    // Device sekarang (smt_) dipertahankan; dari sesi web devId kosong
+    // jadi semua device mobile dicabut. Token push tidak terikat
+    // deviceId, jadi tidak disentuh (pushUnregister/logout urusannya).
+    const devs=await loadDevs(user.id);
+    const next=devId?devs.filter(d=>d.id===devId):[];
+    await saveDevs(user.id,next);ctx.invalidateQueries();
+    return done({revoked:devs.length-next.length,
+     devices:next.map(d=>({...pubDev(d),current:d.id===devId}))},
+     devs.length-next.length?"Other devices signed out.":"No other devices to sign out.");}
+   case "verifyResend":{
+    if(!user)return fail(401,"Sign in first.");
+    // Sudah terverifikasi: jangan kirim/bakar token baru (tombol web
+    // pun hanya tampil saat belum terverifikasi).
+    if(await isVerified(user.id))
+     return done({sent:false,emailVerified:true,email:user.email,
+      emailConfigured:emailConfigured(site)},"Your email is already verified.");
+    // Delegasi act verifySend web: rate limit 5/jam, emailConfigured
+    // jujur, link sekali pakai 60 menit persis sama.
+    const r=await actAs("verifySend",{});
+    if(!r.ok)return fail(400,r.message,{sent:false,emailVerified:false,
+     email:user.email,emailConfigured:emailConfigured(site)});
+    return done({sent:true,emailVerified:false,email:user.email,
+     emailConfigured:true},r.message);}
+   case "accountStanding":{
+    if(!user)return fail(401,"Sign in first.");
+    // Web tidak punya sistem warning/strike: standing diturunkan dari
+    // field nyata saja. Akun banned tidak sampai sini (auth 403 +
+    // kredensial dicabut saat ban), jadi banned selalu false di sini.
+    const verified=await isVerified(user.id);
+    const restrictions:{code:string;message:string}[]=[];
+    if(site.emailVerificationRequired&&emailConfigured(site)
+     &&user.role!=="admin"&&!verified)
+     restrictions.push({code:"email-unverified",
+      message:"Verify your email first. Posting, groups, series requests, and uploads need a verified email on this site."});
+    const pushDevs=await loadPushDevs(ctx,user.id);
+    return done({status:restrictions.length?"restricted":"good",
+     banned:false,warnings:[],restrictions,
+     role:user.role,premium:await hasPremium(ctx,user),
+     trustedUploader:!!user.trustedUploader,
+     email:user.email,emailVerified:verified,
+     emailVerificationRequired:site.emailVerificationRequired,
+     emailConfigured:emailConfigured(site),
+     hasPassword:hasPassword(user),googleLinked:!!user.googleSub,
+     totpEnabled:!!user.totpEnabled,
+     devices:(await loadDevs(user.id)).length,
+     webSessions:(await db.select().from(s.sessions)
+      .where(eq(s.sessions.userId,user.id))).length,
+     push:{pushEnabled:fcmConfigured(site),devices:pushDevs.length}});}
+   case "pushTest":{
+    if(!user)return fail(401,"Sign in first.");
+    // Test push ke device sendiri (admin pushTest web tetap ada).
+    // Jujur soal konfigurasi; rate limit anti-spam per akun.
+    const key="pushTest:"+user.id;
+    if(rateExceeded(key,5,60*60000))
+     return fail(429,"Too many test pushes. Wait a while and try again.");
+    const devs=await loadPushDevs(ctx,user.id);
+    if(!fcmConfigured(site))
+     return fail(400,"Push is not connected yet. An admin can connect Firebase in Admin → Email & payment → Push FCM.",
+      {pushEnabled:false,devices:devs.length,sent:0,failed:0});
+    if(!devs.length)
+     return fail(400,"No push device registered for this account yet. Allow notifications in the app, then try again.",
+      {pushEnabled:true,devices:0,sent:0,failed:0});
+    rateRecord(key,60*60000);
+    const r=await sendPush(ctx,site,user.id,
+     "Test push dari Suica. Tap untuk membuka notifikasi.","Account","suica://notifications");
+    const data={pushEnabled:true,devices:devs.length,sent:r.sent,failed:r.failed};
+    return r.sent>0
+     ?done(data,"Test push sent to "+r.sent+" device(s)."+(r.failed?" "+r.failed+" failed.":""))
+     :fail(502,"Test push could not be delivered. Check the Firebase setup, then try again.",data);}
    case "bookmarkImport":{
     // Impor bookmark JSON (format export app v1): hanya seri yang
     // terlihat akun ini, status dikenal, maks 500 entri. Merge:
@@ -8358,6 +8673,148 @@ export const Actions={
       rank:offset+i+1,reputation:r.reputation,periodDelta:null,
       comments:r.comments,chaptersRead:r.chaptersRead,
       user:await userOut(r.u)})))});}
+   case "chatSearch":{
+    // Search pesan satu channel (fase5): otorisasi persis baca chat
+    // bootstrap — DM hanya peserta, grup invite-only hanya member
+    // (Friends publik), room komunitas + wall publik, guest boleh
+    // untuk channel publik. Cocok body + nama penulis (web
+    // commChatQ), q kosong = riwayat channel terbaru (paging).
+    // Hidden hanya penulis/admin, penulis banned/diblokir (dua arah)
+    // tersaring. Item = payload chat yang sama (chatPostOut:
+    // pinned, reactions penuh, poll, myVote, author+badge).
+    if(fase4Rate())return fail(429,"Too many requests. Wait a minute and try again.");
+    const rawChannel=String(p.channel||"").trim().slice(0,80);
+    const q=String(p.q??p.query??"").trim().toLowerCase().slice(0,100);
+    const limit=Math.max(1,Math.min(100,Number(p.limit)||50));
+    const cursorOff=decCursor();
+    if(cursorOff===-1)
+     return fail(400,"Invalid cursor. Start again without a cursor.");
+    const offset=cursorOff??Math.max(0,Number(p.offset)||0);
+    let channel=rawChannel;
+    if(channel.startsWith("dm:")){
+     if(!user)return fail(401,"Sign in first.");
+     const pair=parseDmChannel(channel);
+     if(!pair||!pair.includes(user.id))
+      return fail(403,"That conversation is not yours.");
+     channel=dmChannel(pair[0],pair[1]);}
+    else if(channel.startsWith("group:")){
+     const [g]=await db.select().from(s.groups)
+      .where(eq(s.groups.id,Number(channel.slice(6))||0));
+     if(!g)return fail(404,"That channel does not exist.");
+     const canSee=user?await canViewGroupContent(ctx,user,g)
+      :groupContentVisible(null,g,new Set<number>());
+     if(!canSee)return fail(403,"That channel does not exist.");
+     channel="group:"+g.id;}
+    else if(channel.startsWith("wall:")){
+     const name=channel.slice(5).trim().toLowerCase();
+     const [owner]=await db.select().from(s.users)
+      .where(eq(s.users.username,name));
+     const target=owner||(await db.select().from(s.users))
+      .find(u=>u.username.toLowerCase()===name);
+     if(!target||target.banned)
+      return fail(404,"That reader is not available.");
+     channel="wall:"+target.username;}
+    else if(!COMMUNITY_CHANNELS.includes(channel))
+     return fail(400,"That channel does not exist.");
+    // shortcut: scan channel di JS (pola unread/bootstrap); upgrade
+    // ke query LIKE+index bila satu channel sangat besar.
+    const rows=await db.select().from(s.posts)
+     .where(eq(s.posts.channel,channel))
+     .orderBy(desc(s.posts.createdAt),desc(s.posts.id));
+    const authors=await usersById(rows.map(x=>x.userId));
+    const blockedRows=user?await db.select().from(s.blocked):[];
+    const iBlocked=new Set(blockedRows.filter(b=>b.userId===user?.id)
+     .map(b=>b.name.toLowerCase()));
+    const blockedMe=new Set(blockedRows
+     .filter(b=>b.name.toLowerCase()===user?.username.toLowerCase())
+     .map(b=>b.userId));
+    const matched=rows.filter(x=>{
+     const a=authors.get(x.userId);
+     if(!a||a.banned)return false;
+     if(x.hidden&&!(user&&(user.role==="admin"||x.userId===user.id)))
+      return false;
+     if(user&&x.userId!==user.id&&user.role!=="admin"
+      &&(iBlocked.has(a.username.toLowerCase())
+       ||blockedMe.has(x.userId)))return false;
+     if(!q)return true;
+     return (x.body+" "+displayName(a)+" "+a.username)
+      .toLowerCase().includes(q);});
+    const total=matched.length;
+    const page=matched.slice(offset,offset+limit);
+    const mutedChannels=user?(await getPref(ctx,user.id,"commMutedRooms"))
+     .split(",").map(x=>x.trim()).filter(Boolean):[];
+    return done({channel,q,items:await chatPostOut(page),total,limit,
+     offset,muted:mutedChannels.includes(channel),
+     nextCursor:offset+page.length<total
+      ?encCursor(offset+page.length):null});}
+   case "profileFollows":{
+    // Daftar follower/following publik (fase5): guest boleh, tanpa
+    // email. Penulis banned + relasi block dua arah dengan viewer
+    // tersaring dari item dan total; viewer yang diblokir target
+    // (atau memblokir target) menerima daftar kosong. Tidak ada
+    // konten 18+ di daftar ini, jadi tanpa gate adult. Urut follow
+    // terbaru dulu.
+    if(fase4Rate())return fail(429,"Too many requests. Wait a minute and try again.");
+    const kind=String(p.kind||"followers").trim().toLowerCase();
+    if(kind!=="followers"&&kind!=="following")
+     return fail(400,"Unknown kind. Use followers or following.");
+    const byId=Number(p.userId)||0;
+    const byName=String(p.username||"").trim().toLowerCase();
+    const all=await db.select().from(s.users);
+    const target=all.find(u=>byId?u.id===byId
+     :byName&&u.username.toLowerCase()===byName);
+    if(!target||target.banned)
+     return fail(404,"That reader is not available.");
+    const limit=Math.max(1,Math.min(100,Number(p.limit)||50));
+    const cursorOff=decCursor();
+    if(cursorOff===-1)
+     return fail(400,"Invalid cursor. Start again without a cursor.");
+    const offset=cursorOff??Math.max(0,Number(p.offset)||0);
+    const blockedRows=user?await db.select().from(s.blocked):[];
+    const iBlocked=new Set(blockedRows.filter(b=>b.userId===user?.id)
+     .map(b=>b.name.toLowerCase()));
+    const blockedMe=new Set(blockedRows
+     .filter(b=>b.name.toLowerCase()===user?.username.toLowerCase())
+     .map(b=>b.userId));
+    const targetBlocked=!!user&&user.id!==target.id
+     &&user.role!=="admin"
+     &&(iBlocked.has(target.username.toLowerCase())
+      ||blockedMe.has(target.id));
+    if(targetBlocked)
+     return done({userId:target.id,kind,items:[],total:0,limit,
+      offset,nextCursor:null});
+    const followRows=(await db.select().from(s.userFollows)
+     .where(kind==="followers"
+      ?eq(s.userFollows.targetUserId,target.id)
+      :eq(s.userFollows.userId,target.id)))
+     .sort((a,b)=>b.id-a.id);
+    const otherId=(f:typeof s.userFollows.$inferSelect)=>
+     kind==="followers"?f.userId:f.targetUserId;
+    const users=await usersById(followRows.map(otherId));
+    const myFollowing=new Set(user?(await db.select().from(s.userFollows)
+     .where(eq(s.userFollows.userId,user.id)))
+     .map(f=>f.targetUserId):[]);
+    const visible=followRows.filter(f=>{
+     const u=users.get(otherId(f));
+     if(!u||u.banned)return false;
+     if(user&&u.id!==user.id&&user.role!=="admin"
+      &&(iBlocked.has(u.username.toLowerCase())
+       ||blockedMe.has(u.id)))return false;
+     return true;});
+    const total=visible.length;
+    const page=visible.slice(offset,offset+limit);
+    const items=await Promise.all(page.map(async f=>{
+     const u=users.get(otherId(f))!;
+     const out=await userOut(u);
+     return{id:u.id,publicId:u.publicId,username:u.username,
+      profileName:displayName(u),avatarUrl:out.avatarUrl,hue:u.hue,
+      verified:out.emailVerified,emailVerified:out.emailVerified,
+      badges:out.badges,reputation:out.reputation,
+      followingByMe:myFollowing.has(u.id),
+      followedAt:f.createdAt?f.createdAt.toISOString():null};}));
+    return done({userId:target.id,kind,items,total,limit,offset,
+     nextCursor:offset+page.length<total
+      ?encCursor(offset+page.length):null});}
    case "extras":{
     // Data fitur app di luar baca/bookmark: diambil dari bootstrap web
     // yang sama (sudah terfilter visibilitas 18+/premium/grup/DM per
@@ -8372,6 +8829,37 @@ export const Actions={
      const d=JSON.parse(boot.data);
      const genres=[...new Set((d.series||[]).flatMap((x:any)=>String(x.genres||"").split(",").map((g:string)=>g.trim()).filter(Boolean)))].sort();
      const themePref=await getPref(ctx,user.id,"theme");
+     // Fase5: mute + DM requests eksplisit (turunan pref web yang
+     // sama: commMutedRooms + dmAccepted; posts bootstrap sudah
+     // terfilter DM hanya peserta/hidden/banned).
+     const mutedChannels=String(d.prefs?.commMutedRooms||"").split(",")
+      .map((x:string)=>x.trim()).filter(Boolean);
+     const acceptedDms=new Set(String(d.prefs?.dmAccepted||"")
+      .split(",").map((x:string)=>x.trim()).filter(Boolean));
+     const blockedNames=new Set((d.blocked||[])
+      .map((x:string)=>String(x).toLowerCase()));
+     const dmReqByUser=new Map<number,any>();
+     for(const x of d.posts||[]){
+      if(!/^dm:\d+:\d+$/.test(x.channel)||x.userId===user.id)continue;
+      const author=(d.users||[]).find((u:any)=>u.id===x.userId);
+      if(!author||acceptedDms.has(author.username)
+       ||blockedNames.has(String(author.username).toLowerCase()))
+       continue;
+      const cur=dmReqByUser.get(x.userId);
+      if(cur){cur.messageCount++;continue;}
+      dmReqByUser.set(x.userId,{userId:x.userId,
+       username:author.username,profileName:author.profileName,
+       avatarUrl:author.avatarUrl||null,hue:author.hue,
+       verified:!!author.emailVerified,
+       emailVerified:!!author.emailVerified,
+       badges:author.badges||[],channel:x.channel,messageCount:1,
+       lastMessage:{id:x.id,body:x.body,
+        imageUrl:x.imageUrl||null,
+        createdAt:new Date(x.createdAt).toISOString()},
+       preview:String(x.body||"").slice(0,200),
+       lastAt:new Date(x.createdAt).toISOString()});}
+     const dmRequests=[...dmReqByUser.values()]
+      .sort((a,b)=>b.lastAt.localeCompare(a.lastAt));
      return done({me:d.me,site:d.site,users:d.users,userFollows:d.userFollows,
       notifications:d.notifications,groups:d.groups,groupMembers:d.groupMembers,
       groupIds:d.groupIds,groupFollowIds:d.groupFollowIds,
@@ -8385,6 +8873,7 @@ export const Actions={
       favCharIds:d.favCharIds,likedChapterIds:d.likedChapterIds,
       uploadGroupIds:d.uploadGroupIds,
       prefs:d.prefs,ratings:d.ratings,blocked:d.blocked,genres,
+      mutedChannels,dmRequests,
       themes:SITE_THEMES,
       currentTheme:SITE_THEME_NAMES.includes(themePref)?themePref:site.defaultTheme,
       seriesRequests:d.seriesRequests,canUpload:d.canUpload,
@@ -8420,6 +8909,9 @@ export const Actions={
      "groupPostSave","groupPostPin","groupPostClose","groupPostTag",
      "groupPostDelete","groupEmojiUpload","groupEmojiDelete",
      "groupArtUpload","groupArtRemove",
+     // fase5: edit grup/post forum, mute chat, DM request
+     "groupUpdate","communityPostEdit","groupPostEdit",
+     "chatMute","dmRequestRespond",
      // premium reader
      "offlineDownload","listen"];
     if(!ALLOW.includes(kind))return fail(400,"That action is not available in the app.");

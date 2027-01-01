@@ -4024,6 +4024,381 @@ const kitsu = parseKitsuNovelCandidates({ data: [{
     && (await mob("likedChapters")).status === 401);
 }
 
+
+// --- fase5 grup kelola + komunitas dalam ---
+// Edit grup/post (leader/admin/owner), chat mute/search (pref web
+// commMutedRooms), DM requests (pref dmAccepted, decline=block web),
+// follower/following publik. Otorisasi/privasi tiap op baru.
+{
+  const mob = async (op: string, token = "", payload: unknown = {}) => {
+    const r = await call("mobileApi", { op, token, payload: JSON.stringify(payload) });
+    return { ...r, json: r.data ? JSON.parse(r.data) : null };
+  };
+  const nowMs = Date.now();
+  for (const name of ["f5lead", "f5mod", "f5mem", "f5out", "f5dm", "f5ban"])
+    sqlite.exec(`INSERT INTO users (username,email,pass_hash,role,hue,exp,created_at)
+      SELECT '${name}','${name}@example.com',pass_hash,'user',265,0,${nowMs} FROM users WHERE username='alice'`);
+  const leadId = userId("f5lead"), modId = userId("f5mod"), memId = userId("f5mem");
+  const outId = userId("f5out"), dmId = userId("f5dm"), banId = userId("f5ban");
+  sqlite.exec(`UPDATE users SET banned=1 WHERE id=${banId}`);
+  const leadTok = (await mob("login", "", { identifier: "f5lead", password: STRONG, deviceName: "fase5" })).json.token;
+  const modTok = (await mob("login", "", { identifier: "f5mod", password: STRONG, deviceName: "fase5" })).json.token;
+  const memTok = (await mob("login", "", { identifier: "f5mem", password: STRONG, deviceName: "fase5" })).json.token;
+  const outTok = (await mob("login", "", { identifier: "f5out", password: STRONG, deviceName: "fase5" })).json.token;
+  const ins = (sql: string, ...args: unknown[]) =>
+    sqlite.query(sql).run(...(args as never[]));
+  ins(`INSERT INTO groups_tbl (id,name,description,hue,members,type,tag,link,translates,owner_id,created_at) VALUES
+    (9601,'Grup Fase5 Friends','desc awal',265,3,'Friends','awal','','',${leadId},${nowMs}),
+    (9602,'Grup Fase5 Scan','desc scan',265,2,'Scanlator','scan','','',${leadId},${nowMs})`);
+  ins(`INSERT INTO group_members (group_id,user_id,role,joined_at) VALUES
+    (9601,${leadId},'Leader',${nowMs}),(9601,${modId},'Administrator',${nowMs}),
+    (9601,${memId},'Member',${nowMs}),(9602,${leadId},'Leader',${nowMs}),
+    (9602,${memId},'Uploader',${nowMs})`);
+  const dmLeadOut = "dm:" + Math.min(leadId, outId) + ":" + Math.max(leadId, outId);
+  const dmLeadDm = "dm:" + Math.min(leadId, dmId) + ":" + Math.max(leadId, dmId);
+  const dmMemOut = "dm:" + Math.min(memId, outId) + ":" + Math.max(memId, outId);
+  ins(`INSERT INTO posts (id,user_id,channel,body,hidden,likes,created_at) VALUES
+    (9601,${leadId},'general','kucingfase5 dari lead',0,0,${nowMs}),
+    (9602,${outId},'general','kucingfase5 dari out',0,0,${nowMs + 1}),
+    (9603,${banId},'general','kucingfase5 dari banned',0,0,${nowMs + 2}),
+    (9604,${outId},'general','kucingfase5 hidden out',1,0,${nowMs + 3}),
+    (9605,${leadId},'general','kucingfase5 hidden lead',1,0,${nowMs + 4}),
+    (9606,${outId},'${dmLeadOut}','kucingfase5 dm out ke lead',0,0,${nowMs + 5}),
+    (9607,${dmId},'${dmLeadDm}','halo lead pertama',0,0,${nowMs + 6}),
+    (9608,${dmId},'${dmLeadDm}','halo lead kedua',0,0,${nowMs + 7}),
+    (9609,${memId},'group:9602','kucingfase5 chat scanlator',0,0,${nowMs + 8}),
+    (9610,${memId},'group:9601','kucingfase5 chat friends',0,0,${nowMs + 9})`);
+  ins(`INSERT INTO community_posts (id,user_id,category,title,body,adult,hidden,likes,created_at,updated_at) VALUES
+    (9601,${leadId},'General','Thread fase5','isi awal',0,0,0,${nowMs},${nowMs}),
+    (9602,${outId},'General','Thread out fase5','isi out',0,0,0,${nowMs},${nowMs})`);
+  ins(`INSERT INTO group_posts (id,group_id,user_id,category,title,body,likes,created_at) VALUES
+    (9601,9601,${memId},'Discussion','Post grup fase5','isi grup',0,${nowMs}),
+    (9602,9602,${memId},'Discussion','Post scan fase5','isi scan',0,${nowMs})`);
+  ins(`INSERT INTO user_follows (user_id,target_user_id,created_at) VALUES
+    (${memId},${leadId},${nowMs}),(${outId},${leadId},${nowMs + 1}),
+    (${banId},${leadId},${nowMs + 2}),(${leadId},${memId},${nowMs + 3}),
+    (${leadId},${outId},${nowMs + 4}),(${dmId},${memId},${nowMs + 5})`);
+  ins(`INSERT INTO blocked (user_id,name) VALUES (${memId},'f5out')`);
+  const mact = (token: string, kind: string, payload: unknown) =>
+    mob("act", token, { kind, payload });
+
+  // groupUpdate: leader+administrator boleh, member/outsider tidak.
+  const guLead = await mact(leadTok, "groupUpdate", { groupId: 9601,
+    name: "Grup Fase5 Baru", description: "desc baru", tag: "baru",
+    link: "https://example.com/grup", translates: "Manga A" });
+  const guMod = await mact(modTok, "groupUpdate", { groupId: 9601, description: "desc mod" });
+  check("fase5 groupUpdate leader/administrator ok, member/outsider/link/name invalid ditolak",
+    guLead.ok && guLead.json.group.name === "Grup Fase5 Baru"
+    && guLead.json.group.tag === "baru" && guLead.json.group.translates === "Manga A"
+    && guMod.ok
+    && !(await mact(memTok, "groupUpdate", { groupId: 9601, name: "Bajak" })).ok
+    && !(await mact(outTok, "groupUpdate", { groupId: 9601, name: "Bajak" })).ok
+    && !(await mact(leadTok, "groupUpdate", { groupId: 9601, link: "http://example.com" })).ok
+    && !(await mact(leadTok, "groupUpdate", { groupId: 9601, name: "  " })).ok
+    && (await mob("group", leadTok, { groupId: 9601 })).json.group.description === "desc mod");
+
+  // communityPostEdit: owner/admin, validasi create, sanitasi HTML.
+  const ce = await mact(leadTok, "communityPostEdit", { id: 9601,
+    title: "Thread fase5 edit", category: "Theories",
+    tags: ["#Kucing", "kucing", "Teori"],
+    body: "<p>isi <b>baru</b></p><script>alert(1)</script>" });
+  check("fase5 communityPostEdit owner/admin ok, orang lain/judul/body invalid ditolak",
+    ce.ok && ce.json.post.title === "Thread fase5 edit"
+    && ce.json.post.category === "Theories"
+    && ce.json.post.tags.join(",") === "Kucing,Teori"
+    && !ce.json.post.body.includes("script")
+    && !(await mact(memTok, "communityPostEdit", { id: 9601, title: "Bajak thread" })).ok
+    && !(await mact(leadTok, "communityPostEdit", { id: 9601, title: "ab" })).ok
+    && !(await mact(leadTok, "communityPostEdit", { id: 9601, body: "" })).ok
+    && (await act(adminTok, "communityPostEdit", { id: 9602, title: "Thread out diedit admin", category: "Bogus" })).ok);
+
+  // groupPostEdit: author + manager grup, outsider tidak.
+  const ge = await mact(memTok, "groupPostEdit", { id: 9601,
+    title: "Post grup fase5 edit", body: "isi grup baru", category: "Question", tag: "tanya" });
+  check("fase5 groupPostEdit author/manager ok, outsider ditolak, kategori bogus fallback",
+    ge.ok && ge.json.post.category === "Question" && ge.json.post.tag === "tanya"
+    && (await mact(modTok, "groupPostEdit", { id: 9601, category: "Bogus" })).json.post.category === "Discussion"
+    && !(await mact(outTok, "groupPostEdit", { id: 9601, title: "Bajak" })).ok
+    && !(await mact(outTok, "groupPostEdit", { id: 9602, title: "Bajak scan" })).ok
+    && (await mact(leadTok, "groupPostEdit", { id: 9602, title: "Post scan diedit lead" })).ok
+    && !(await mact(memTok, "groupPostEdit", { id: 9601, title: "" })).ok);
+
+  // chatMute: pref web commMutedRooms, channel divalidasi.
+  const mute1 = await mact(leadTok, "chatMute", { channel: "general", muted: true });
+  await mact(leadTok, "chatMute", { channel: "group:9602", muted: true });
+  await mact(leadTok, "chatMute", { channel: dmLeadDm, muted: true });
+  const extrasLead = await mob("extras", leadTok);
+  check("fase5 chatMute persisten pref web + extras mutedChannels, channel invalid ditolak",
+    mute1.ok && mute1.json.muted === true
+    && extrasLead.json.mutedChannels.includes("general")
+    && extrasLead.json.mutedChannels.includes("group:9602")
+    && extrasLead.json.mutedChannels.includes(dmLeadDm)
+    && String(extrasLead.json.prefs.commMutedRooms).includes("general")
+    && !(await mact(leadTok, "chatMute", { channel: "wall:f5lead", muted: true })).ok
+    && !(await mact(leadTok, "chatMute", { channel: "bogus", muted: true })).ok
+    && !(await mact(leadTok, "chatMute", { channel: dmMemOut, muted: true })).ok
+    && !(await mact(outTok, "chatMute", { channel: "group:9602", muted: true })).ok
+    && (await mact(leadTok, "chatMute", { channel: "general", muted: false })).json.mutedChannels.includes("general") === false);
+
+  // chatSearch room publik: hidden/banned/block tersaring, guest ok.
+  const csLead = await mob("chatSearch", leadTok, { channel: "general", q: "kucingfase5" });
+  const csMem = await mob("chatSearch", memTok, { channel: "general", q: "kucingfase5" });
+  const csGuest = await mob("chatSearch", "", { channel: "general", q: "kucingfase5" });
+  const csPage = await mob("chatSearch", leadTok, { channel: "general", q: "kucingfase5", limit: 1 });
+  const csPage2 = await mob("chatSearch", leadTok, { channel: "general", q: "kucingfase5", limit: 1, cursor: csPage.json.nextCursor });
+  check("fase5 chatSearch publik hidden/banned/block + guest + cursor",
+    csLead.ok && csLead.json.total === 3
+    && csMem.json.total === 1 && csGuest.json.total === 2
+    && !JSON.stringify(csLead.json).includes("dari banned")
+    && !JSON.stringify(csLead.json).includes("hidden out")
+    && csLead.json.items[0].author.username === "f5lead"
+    && "pinned" in csLead.json.items[0] && "reactions" in csLead.json.items[0]
+    && csPage.json.items.length === 1 && !!csPage.json.nextCursor
+    && csPage2.json.items[0].id !== csPage.json.items[0].id
+    && (await mob("chatSearch", leadTok, { channel: "general", cursor: "@@@" })).status === 400
+    && (await mob("chatSearch", leadTok, { channel: "bogus", q: "x" })).status === 400);
+
+  // chatSearch DM/grup: otorisasi persis baca chat.
+  check("fase5 chatSearch DM peserta saja + grup invite member saja + friends publik",
+    (await mob("chatSearch", leadTok, { channel: dmLeadOut, q: "kucingfase5" })).json.total === 1
+    && (await mob("chatSearch", memTok, { channel: dmLeadOut, q: "kucingfase5" })).status === 403
+    && (await mob("chatSearch", "", { channel: dmLeadOut, q: "kucingfase5" })).status === 401
+    && (await mob("chatSearch", memTok, { channel: "group:9602", q: "kucingfase5" })).json.total === 1
+    && (await mob("chatSearch", outTok, { channel: "group:9602", q: "kucingfase5" })).status === 403
+    && (await mob("chatSearch", "", { channel: "group:9602", q: "kucingfase5" })).status === 403
+    && (await mob("chatSearch", "", { channel: "group:9601", q: "kucingfase5" })).json.total === 1);
+
+  // Pin/reaksi penuh: otorisasi web tidak dilonggarkan, payload ikut.
+  const pinBad = await mob("postPin", memTok, { postId: 9601 });
+  const pinOk = await mob("postPin", "", {});
+  const reactOk = await mob("postReact", memTok, { postId: 9601, emoji: "🔥" });
+  const reactBad = await mob("postReact", memTok, { postId: 9601, emoji: "💣" });
+  await act(adminTok, "postPin", { id: 9601 });
+  const csPin = await mob("chatSearch", leadTok, { channel: "general", q: "dari lead" });
+  check("fase5 postPin admin saja + postReact emoji penuh di payload search",
+    !pinBad.ok && pinOk.status === 401 && reactOk.ok && !reactBad.ok
+    && csPin.json.items[0].pinned === true
+    && csPin.json.items[0].reactions["🔥"].includes(memId));
+
+  // profileFollows: publik, banned/block tersaring, followingByMe.
+  const folGuest = await mob("profileFollows", "", { userId: leadId, kind: "followers" });
+  const folLead = await mob("profileFollows", leadTok, { userId: leadId, kind: "followers" });
+  const folMem = await mob("profileFollows", memTok, { userId: leadId, kind: "followers" });
+  const folBlocked = await mob("profileFollows", outTok, { userId: memId, kind: "followers" });
+  const followingGuest = await mob("profileFollows", "", { userId: leadId, kind: "following" });
+  check("fase5 profileFollows guest/banned/block/followingByMe/kind+target invalid",
+    folGuest.ok && folGuest.json.total === 2
+    && folGuest.json.items.every((x: any) => x.followingByMe === false
+      && "verified" in x && Array.isArray(x.badges) && !("email" in x))
+    && folLead.json.items.every((x: any) => x.followingByMe === true)
+    && folMem.json.total === 1 && folMem.json.items[0].username === "f5mem"
+    && folBlocked.json.total === 0 && folBlocked.json.items.length === 0
+    && followingGuest.json.total === 2
+    && (await mob("profileFollows", "", { userId: leadId, kind: "bogus" })).status === 400
+    && (await mob("profileFollows", "", { userId: 424242, kind: "followers" })).status === 404);
+
+  // DM requests: extras turunan dmAccepted, accept persisten,
+  // decline = block web (follow putus, request hilang).
+  const reqNames = extrasLead.json.dmRequests.map((x: any) => x.username);
+  const reqDm = extrasLead.json.dmRequests.find((x: any) => x.username === "f5dm");
+  const acceptDm = await mact(leadTok, "dmRequestRespond", { userId: dmId, accept: true });
+  const extrasAfterAccept = await mob("extras", leadTok);
+  const declineOut = await mact(leadTok, "dmRequestRespond", { userId: outId, accept: false });
+  const extrasAfterDecline = await mob("extras", leadTok);
+  check("fase5 dmRequests extras + accept dmAccepted + decline block web",
+    reqNames.includes("f5dm") && reqNames.includes("f5out")
+    && reqDm.messageCount === 2 && reqDm.preview === "halo lead kedua"
+    && reqDm.channel === dmLeadDm
+    && acceptDm.ok && acceptDm.json.accepted === true
+    && !extrasAfterAccept.json.dmRequests.some((x: any) => x.username === "f5dm")
+    && !(await mact(leadTok, "dmRequestRespond", { userId: dmId, accept: true })).ok
+    && !(await mact(leadTok, "dmRequestRespond", { userId: memId, accept: true })).ok
+    && declineOut.ok && declineOut.json.blocked === true
+    && extrasAfterDecline.json.dmRequests.length === 0
+    && extrasAfterDecline.json.blocked.includes("f5out")
+    && (await mob("profileFollows", "", { userId: leadId, kind: "followers" })).json.total === 1);
+}
+
+
+// --- fase6 akun: recovery, standing, device, push test ---
+// resetPassword/verifyEmail redeem token link di app (semantik web),
+// verifyResend, accountStanding (tanpa warning karangan), revoke
+// device lain, pushTest/status jujur tanpa Firebase.
+{
+  const mob = async (op: string, token = "", payload: unknown = {}) => {
+    const r = await call("mobileApi", { op, token, payload: JSON.stringify(payload) });
+    return { ...r, json: r.data ? JSON.parse(r.data) : null };
+  };
+  const sha = async (v: string) => [...new Uint8Array(
+    await crypto.subtle.digest("SHA-256", new TextEncoder().encode(v)))]
+    .map((x) => x.toString(16).padStart(2, "0")).join("");
+  const pref = (uid: number, k: string) => (sqlite.query(
+    "SELECT value FROM prefs WHERE user_id=? AND key=?").get(uid, k) as any)?.value || "";
+  const setPref = (uid: number, k: string, v: string) => {
+    sqlite.query("DELETE FROM prefs WHERE user_id=? AND key=?").run(uid, k);
+    if (v) sqlite.query("INSERT INTO prefs (user_id,key,value) VALUES (?,?,?)").run(uid, k, v);
+  };
+  const setSetting = (k: string, v: string) => sqlite.query(
+    "INSERT INTO site_settings (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(k, v);
+  const delSetting = (k: string) =>
+    sqlite.query("DELETE FROM site_settings WHERE key=?").run(k);
+  const nowMs = Date.now();
+  for (const name of ["f6reset", "f6ban", "f6ver"])
+    sqlite.exec(`INSERT INTO users (username,email,pass_hash,role,hue,exp,created_at)
+      SELECT '${name}','${name}@example.com',pass_hash,'user',265,0,${nowMs} FROM users WHERE username='alice'`);
+  const resetId = userId("f6reset"), banId6 = userId("f6ban"), verId = userId("f6ver");
+  sqlite.exec(`UPDATE users SET banned=1 WHERE id=${banId6}`);
+
+  // resetPassword: token salah/lemah tidak membakar token asli;
+  // sukses menerbitkan smt_ baru + mencabut semua kredensial lama.
+  const oldDev = await mob("login", "", { identifier: "f6reset", password: STRONG, deviceName: "HP lama" });
+  sqlite.query("INSERT INTO sessions (token,user_id,created_at) VALUES (?,?,?)")
+    .run("f6-web-session", resetId, nowMs);
+  setPref(resetId, "apiKeyHash", "deadbeef");
+  setPref(resetId, "pushTokens", JSON.stringify([{ token: "f6-push-token-0123456789", platform: "android", updatedAt: nowMs }]));
+  const rToken = "f6-reset-token-0123456789abcdef012345";
+  setPref(resetId, "resetTokenHash", await sha(rToken));
+  setPref(resetId, "resetTokenExp", String(nowMs + 3600000));
+  setPref(resetId, "passwordPreVerify", "1");
+  const weakTry = await mob("resetPassword", "", { token: rToken, password: "weak", confirmPassword: "weak" });
+  const badTry = await mob("resetPassword", "", { token: "f6-reset-token-salah-0123456789abcde", password: "Newpass-789", confirmPassword: "Newpass-789" });
+  const resetDone = await mob("resetPassword", "", { token: rToken, password: "Newpass-789", confirmPassword: "Newpass-789", deviceName: "HP baru" });
+  check("fase6 resetPassword redeem: smt_ baru, kredensial lama+push+api mati, token sekali pakai",
+    !weakTry.ok && !badTry.ok && resetDone.ok
+    && resetDone.json.token.startsWith("smt_")
+    && resetDone.json.user.username === "f6reset"
+    && (await mob("me", oldDev.json.token)).status === 401
+    && (await mob("me", resetDone.json.token)).ok
+    && !sqlite.query("SELECT token FROM sessions WHERE token='f6-web-session'").get()
+    && !pref(resetId, "apiKeyHash") && !pref(resetId, "pushTokens")
+    && !pref(resetId, "passwordPreVerify") && !pref(resetId, "resetTokenHash")
+    && !(await mob("resetPassword", "", { token: rToken, password: "Newpass-789", confirmPassword: "Newpass-789" })).ok
+    && !(await mob("login", "", { identifier: "f6reset", password: STRONG })).ok
+    && (await mob("login", "", { identifier: "f6reset", password: "Newpass-789" })).ok);
+
+  // resetPassword kedaluwarsa/banned: pesan generik yang sama.
+  const expToken = "f6-reset-expired-0123456789abcdef0123";
+  setPref(verId, "resetTokenHash", await sha(expToken));
+  setPref(verId, "resetTokenExp", String(nowMs - 1000));
+  const banToken = "f6-reset-banned-0123456789abcdef01234";
+  setPref(banId6, "resetTokenHash", await sha(banToken));
+  setPref(banId6, "resetTokenExp", String(nowMs + 3600000));
+  const expTry = await mob("resetPassword", "", { token: expToken, password: "Newpass-789", confirmPassword: "Newpass-789" });
+  const banTry = await mob("resetPassword", "", { token: banToken, password: "Newpass-789", confirmPassword: "Newpass-789" });
+  check("fase6 resetPassword expired/banned generik + token dibakar",
+    !expTry.ok && !banTry.ok && expTry.message === banTry.message
+    && !pref(verId, "resetTokenHash") && !pref(banId6, "resetTokenHash"));
+
+  // verifyEmail redeem + verifyResend jujur (email mati, lalu mock Brevo).
+  const verTok = (await mob("login", "", { identifier: "f6ver", password: STRONG, deviceName: "HP ver" })).json.token;
+  const resendOff = await mob("verifyResend", verTok);
+  check("fase6 verifyResend guest 401 + email belum terhubung jujur",
+    (await mob("verifyResend", "")).status === 401
+    && !resendOff.ok && resendOff.json.sent === false
+    && resendOff.json.emailVerified === false
+    && resendOff.json.emailConfigured === false);
+  const sentMail: any[] = [];
+  const realFetch6 = globalThis.fetch;
+  globalThis.fetch = (async (url: any, init: any) => {
+    sentMail.push({ url: String(url), body: String(init?.body || "") });
+    return new Response("{}", { status: 201 });
+  }) as any;
+  try {
+    setSetting("emailProvider", "brevo"); setSetting("emailApiKey", "test-key");
+    setSetting("emailSenderEmail", "noreply@example.com");
+    setSetting("emailVerificationRequired", "1");
+    const standingRestricted = await mob("accountStanding", verTok);
+    const resend = await mob("verifyResend", verTok);
+    check("fase6 accountStanding restricted email-unverified + verifyResend terkirim tanpa token bocor",
+      standingRestricted.ok && standingRestricted.json.status === "restricted"
+      && standingRestricted.json.banned === false
+      && standingRestricted.json.warnings.length === 0
+      && standingRestricted.json.restrictions[0].code === "email-unverified"
+      && resend.ok && resend.json.sent === true
+      && sentMail.length === 1 && sentMail[0].body.includes("/verify-email?token=")
+      && !JSON.stringify(resend.json).includes("token="));
+    const vToken = "f6-verify-token-0123456789abcdef01234";
+    setPref(verId, "verifyTokenHash", await sha(vToken));
+    setPref(verId, "verifyTokenExp", String(Date.now() + 3600000));
+    const expBefore = (sqlite.query("SELECT exp FROM users WHERE id=?").get(verId) as any).exp;
+    const vDone = await mob("verifyEmail", "", { token: vToken });
+    const expAfter = (sqlite.query("SELECT exp FROM users WHERE id=?").get(verId) as any).exp;
+    const resendAgain = await mob("verifyResend", verTok);
+    const standingGood = await mob("accountStanding", verTok);
+    check("fase6 verifyEmail redeem sekali pakai + preVerify + EXP + standing good + resend sudah-verified no-op",
+      vDone.ok && vDone.json.emailVerified === true && vDone.json.alreadyVerified === false
+      && pref(verId, "emailVerified") === "1" && pref(verId, "passwordPreVerify") === "1"
+      && expAfter === expBefore + 20
+      && !(await mob("verifyEmail", "", { token: vToken })).ok
+      && resendAgain.ok && resendAgain.json.sent === false
+      && resendAgain.json.emailVerified === true && sentMail.length === 1
+      && standingGood.json.status === "good"
+      && standingGood.json.restrictions.length === 0
+      && standingGood.json.devices >= 1
+      && !JSON.stringify(standingGood.json).includes("hash"));
+  } finally {
+    globalThis.fetch = realFetch6;
+    for (const k of ["emailProvider", "emailApiKey", "emailSenderEmail", "emailVerificationRequired"])
+      delSetting(k);
+  }
+  check("fase6 accountStanding guest 401",
+    (await mob("accountStanding", "")).status === 401);
+
+  // devices tanpa hash + revokeOtherDevices: current hidup, lain mati;
+  // dari sesi web semua device mobile mati.
+  const devA = await mob("login", "", { identifier: "f6ver", password: STRONG, deviceName: "HP A" });
+  const devB = await mob("login", "", { identifier: "f6ver", password: STRONG, deviceName: "HP B" });
+  const devList = await mob("devices", devA.json.token);
+  const revokeOthers = await mob("revokeOtherDevices", devA.json.token);
+  check("fase6 devices tanpa hash/token + revokeOtherDevices current hidup lain mati",
+    devList.ok && devList.json.devices.length >= 3
+    && !JSON.stringify(devList.json).includes("hash")
+    && devList.json.devices.some((d: any) => d.current)
+    && revokeOthers.ok && revokeOthers.json.revoked >= 2
+    && revokeOthers.json.devices.length === 1
+    && (await mob("me", devA.json.token)).ok
+    && (await mob("me", devB.json.token)).status === 401
+    && (await mob("revokeOtherDevices", "")).status === 401);
+  sqlite.query("INSERT INTO sessions (token,user_id,created_at) VALUES (?,?,?)")
+    .run("f6-web-session-2", verId, Date.now());
+  const revokeFromWeb = await mob("revokeOtherDevices", "f6-web-session-2");
+  check("fase6 revokeOtherDevices dari sesi web mencabut semua device mobile",
+    revokeFromWeb.ok && revokeFromWeb.json.revoked === 1
+    && revokeFromWeb.json.devices.length === 0
+    && (await mob("me", devA.json.token)).status === 401);
+
+  // Push: status tanpa token, test jujur belum terhubung, lalu
+  // terhubung-tapi-gagal-kirim (mock OAuth gagal) tanpa Firebase asli.
+  const devC = await mob("login", "", { identifier: "f6ver", password: STRONG, deviceName: "HP C" });
+  const pushTok6 = "f6-push-token-abcdef0123456789:APA91b";
+  await mob("pushRegister", devC.json.token, { pushToken: pushTok6, platform: "android" });
+  const status6 = await mob("pushStatus", devC.json.token);
+  const testOff = await mob("pushTest", devC.json.token);
+  check("fase6 pushStatus platforms/lastRegisteredAt tanpa token + pushTest belum terhubung jujur",
+    status6.ok && status6.json.pushEnabled === false && status6.json.devices === 1
+    && status6.json.platforms.android === 1 && !!status6.json.lastRegisteredAt
+    && !JSON.stringify(status6.json).includes(pushTok6)
+    && !testOff.ok && testOff.json.pushEnabled === false
+    && testOff.json.sent === 0
+    && (await mob("pushTest", "")).status === 401);
+  globalThis.fetch = (async () => new Response("{}", { status: 500 })) as any;
+  try {
+    setSetting("pushEnabled", "1"); setSetting("fcmProjectId", "f6-test-project");
+    setSetting("fcmServiceAccount", JSON.stringify({
+      client_email: "f6@f6-test-project.iam.gserviceaccount.com",
+      private_key: "-----BEGIN PRIVATE KEY-----\ninvalid\n-----END PRIVATE KEY-----\n",
+      project_id: "f6-test-project" }));
+    const testFail = await mob("pushTest", devC.json.token);
+    check("fase6 pushTest terhubung tapi kirim gagal = 502 sent 0 failed 1",
+      !testFail.ok && testFail.status === 502
+      && testFail.json.pushEnabled === true
+      && testFail.json.sent === 0 && testFail.json.failed === 1);
+  } finally {
+    globalThis.fetch = realFetch6;
+    for (const k of ["pushEnabled", "fcmProjectId", "fcmServiceAccount"]) delSetting(k);
+  }
+}
+
 // --- auth rate limiter (last: locks bob's login) ---
 for (let i = 0; i < 10; i++)
   await login("bob", "Wrong-password-1");
@@ -4207,6 +4582,38 @@ try {
     restStatsGuest.status === 401 && restStats.ok === true
     && restStats.data.calendar.length === 30
     && restMy.every((r) => r.ok === true));
+
+  // Fase5 REST: chat/search + profile/follows route hidup.
+  const restChatGuest = await (await fetch(base
+    + "/api/mobile/chat/search?channel=general&q=halo")).json() as any;
+  const restChatDmGuest = await fetch(base
+    + "/api/mobile/chat/search?channel=dm:1:2&q=halo");
+  const restFollows = await (await fetch(base
+    + "/api/mobile/profile/follows?userId=1&kind=followers")).json() as any;
+  check("REST fase5 chat/search + profile/follows guest semantics",
+    restChatGuest.ok === true && Array.isArray(restChatGuest.data.items)
+    && restChatDmGuest.status === 401
+    && restFollows.ok === true && Array.isArray(restFollows.data.items)
+    && restFollows.data.total === 0);
+
+  // Fase6 REST: route hidup, guest semantics, token invalid generik.
+  const restStandingGuest = await fetch(base + "/api/mobile/account/standing");
+  const restStanding = await (await fetch(base + "/api/mobile/account/standing",
+    { headers: { authorization: "Bearer " + restTok } })).json() as any;
+  const restResetBad = await mPost("/api/mobile/reset-password",
+    { token: "rest-reset-token-salah-0123456789abcd", password: STRONG, confirmPassword: STRONG });
+  const restVerifyBad = await mPost("/api/mobile/verify-email",
+    { token: "rest-verify-token-salah-0123456789abc" });
+  const restResendGuest = await mPost("/api/mobile/verify/resend", {});
+  const restPushTest = await mPost("/api/mobile/push/test", {}, restTok);
+  const restRevokeOthers = await mPost("/api/mobile/devices/revoke-others", {}, restTok);
+  check("REST fase6 standing/reset/verify/resend/push-test/revoke-others route hidup",
+    restStandingGuest.status === 401
+    && restStanding.ok === true && restStanding.data.status === "good"
+    && restResetBad.status === 400 && restVerifyBad.status === 400
+    && restResendGuest.status === 401
+    && restPushTest.status === 400 && restPushTest.json.data.pushEnabled === false
+    && restRevokeOthers.status === 200 && restRevokeOthers.json.ok === true);
 } finally {
   proc.kill();
   rmSync(dataDir, { recursive: true, force: true });
